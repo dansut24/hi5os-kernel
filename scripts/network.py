@@ -38,6 +38,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
             }[self.path]
             if self.path.endswith(".js"):self.server.module_received=getattr(self.server,"module_received",0)+1
             self.send_response(200);self.send_header("Content-Type",ctype);self.send_header("Content-Length",str(len(body)));self.send_header("Connection","close");self.end_headers();self.wfile.write(body);self.close_connection=True;return
+        if MODE=="browse" and self.path=="/events.html":
+            body=b"<html><body><button id='run'>Run</button><p id='out'>Before</p><script>let count=0;const button=document.getElementById('run');button.addEventListener('click',()=>{count++;if(count<=2)document.getElementById('out').textContent='Count '+count;});</script></body></html>"
+            self.send_response(200);self.send_header("Content-Type","text/html");self.send_header("Content-Length",str(len(body)));self.send_header("Connection","close");self.end_headers();self.wfile.write(body);self.close_connection=True;return
         if MODE=="browse" and self.path=="/dynamic.js":
             body=b"let externalValue=7; document.getElementById('external').textContent='External script OK';"
             self.server.script_received=True
@@ -252,6 +255,21 @@ def main():
                     assert b"WEB_CORE_JS_MODULES=0x0000000000000002" in tail and b"WEB_CORE_JS_DOM_UPDATES=0x0000000000000002" in tail and b"WEB_CORE_JS_MODULE_ERRORS=0x0000000000000000" in tail,"Module import or Promise DOM update failed"
                     assert getattr(server,"module_received",0)==2,"Module resources not downloaded"
                     call("screendump",{"filename":str(ROOT/"dist"/"browser-module-512m.ppm")})
+                    key("ctrl-l")
+                    for ch in f"http://10.0.2.2:{server.server_port}/events.html":key({":":"shift-semicolon","/":"slash",".":"dot"}.get(ch,ch))
+                    prior=log.read_bytes().count(b"BROWSER_PAGE_RENDERED");key("ret")
+                    deadline=time.monotonic()+30
+                    while log.read_bytes().count(b"BROWSER_PAGE_RENDERED")<=prior and time.monotonic()<deadline:time.sleep(.1)
+                    assert log.read_bytes().count(b"BROWSER_PAGE_RENDERED")>prior,"Event fixture did not render"
+                    prior=len(log.read_bytes());key("ctrl-j");deadline=time.monotonic()+90
+                    while b"WEB_CORE_JS_EXECUTED=" not in log.read_bytes()[prior:] and time.monotonic()<deadline:time.sleep(.1)
+                    assert b"WEB_CORE_JS_EXECUTED=0x0000000000000001" in log.read_bytes()[prior:],"Event script did not initialise"
+                    for expected in (1,1,0):
+                        prior=len(log.read_bytes());key("ctrl-k");deadline=time.monotonic()+30
+                        marker=b"WEB_CORE_JS_CLICK_UPDATES="+f"0x{expected:016x}".encode()
+                        while marker not in log.read_bytes()[prior:] and time.monotonic()<deadline:time.sleep(.1)
+                        assert marker in log.read_bytes()[prior:],"Persistent click state failed"
+                    call("screendump",{"filename":str(ROOT/"dist"/"browser-events-512m.ppm")})
                     key("ctrl-l")
                     for ch in f"http://10.0.2.2:{server.server_port}/long.html":key({":":"shift-semicolon","/":"slash",".":"dot"}.get(ch,ch))
                     prior=log.read_bytes().count(b"BROWSER_PAGE_RENDERED");key("ret")

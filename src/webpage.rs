@@ -15,8 +15,8 @@ const EMPTY_RULE:Rule=Rule{selector:[0;96],len:0,style:EMPTY,spec:0,important:fa
 const RULE_CAP:usize=1536;
 static mut RULES:[Rule;RULE_CAP]=[EMPTY_RULE;RULE_CAP];
 const TEXT:usize=192;
-#[derive(Clone,Copy)]struct Block{buf:[u8;TEXT],len:usize,kind:u8,color:Option<Color>,bg:Option<Color>,id:[u8;32],id_len:usize,link:Link,image:u8,align:u8,padding:u8,margin:u8,hidden:bool,display:Option<bool>,align_set:bool,layout:u8,columns:u8,tracks:[u16;4],gap:u8,group:u16,item:u16,group_cols:u8,group_tracks:[u16;4],group_gap:u8,flow:u16,node:u16,width_px:u16,width_pct:u8,max_px:u16,min_h:u16,auto_margin:bool,list_none:bool,abs_pos:bool,clip_hidden:bool,declared:u32,flex_column:bool}
-const EMPTY:Block=Block{buf:[0;TEXT],len:0,kind:0,color:None,bg:None,id:[0;32],id_len:0,link:EMPTY_LINK,image:0,align:0,padding:0,margin:0,hidden:false,display:None,align_set:false,layout:0,columns:0,tracks:[0;4],gap:0,group:0,item:0,group_cols:0,group_tracks:[0;4],group_gap:0,flow:0,node:0,width_px:0,width_pct:0,max_px:0,min_h:0,auto_margin:false,list_none:false,abs_pos:false,clip_hidden:false,declared:0,flex_column:false};
+#[derive(Clone,Copy)]struct Block{buf:[u8;TEXT],len:usize,kind:u8,color:Option<Color>,bg:Option<Color>,id:[u8;32],id_len:usize,link:Link,image:u8,align:u8,padding:u8,margin:u8,hidden:bool,display:Option<bool>,align_set:bool,layout:u8,columns:u8,tracks:[u16;4],gap:u8,group:u16,item:u16,group_cols:u8,group_tracks:[u16;4],group_gap:u8,flow:u16,node:u16,width_px:u16,width_pct:u8,max_px:u16,min_h:u16,auto_margin:bool,list_none:bool,abs_pos:bool,clip_hidden:bool,button:bool,declared:u32,flex_column:bool}
+const EMPTY:Block=Block{buf:[0;TEXT],len:0,kind:0,color:None,bg:None,id:[0;32],id_len:0,link:EMPTY_LINK,image:0,align:0,padding:0,margin:0,hidden:false,display:None,align_set:false,layout:0,columns:0,tracks:[0;4],gap:0,group:0,item:0,group_cols:0,group_tracks:[0;4],group_gap:0,flow:0,node:0,width_px:0,width_pct:0,max_px:0,min_h:0,auto_margin:false,list_none:false,abs_pos:false,clip_hidden:false,button:false,declared:0,flex_column:false};
 #[derive(Clone,Copy)]pub struct Page{blocks:[Block;MAX],pub count:usize,pub styled:usize,pub images:usize,pub scripts:usize,pub stylesheets:[Link;CSS_LIMIT],pub stylesheet_count:usize,pub image_urls:[Link;IMAGE_LIMIT],pub image_count:usize,pub loaded_images:usize,pub dom_nodes:usize,pub requires_js:bool,pub empty_document:bool,pub truncated:bool,pub form:Form,pub form_focus:bool,title:[u8;96],title_len:usize}
 pub static mut PAGE:Page=Page::new();
 static mut TAB_PAGES:[Page;4]=[Page::new();4];
@@ -106,6 +106,7 @@ fn merge_style(b:&mut Block,s:&Block){
 #[derive(Clone,Copy)]struct Cell{index:usize,start:usize,end:usize,x:usize,w:usize,last:usize}
 struct LayoutRow{cells:[Cell;4],len:usize,h:usize}
 #[derive(Default)]pub struct JsReport{pub executed:usize,pub skipped:usize,pub errors:usize,pub external:usize,pub changes:usize,pub modules:usize,pub module_errors:usize}
+pub struct LivePage{session:crate::webjs::Session,targets:alloc::vec::Vec<usize>,added:[Option<usize>;8]}
 impl Page{
     pub const fn new()->Self{Self{blocks:[EMPTY;MAX],count:0,styled:0,images:0,scripts:0,stylesheets:[EMPTY_LINK;CSS_LIMIT],stylesheet_count:0,image_urls:[EMPTY_LINK;IMAGE_LIMIT],image_count:0,loaded_images:0,dom_nodes:0,requires_js:false,empty_document:false,truncated:false,form:Form::new(),form_focus:false,title:[0;96],title_len:0}}
     pub fn clear(&mut self){self.count=0;self.styled=0;self.images=0;self.scripts=0;self.title_len=0;self.stylesheet_count=0;self.image_count=0;self.loaded_images=0;self.dom_nodes=0;self.requires_js=false;self.empty_document=false;self.truncated=false;self.form=Form::new();self.form_focus=false;unsafe{for p in (&mut *core::ptr::addr_of_mut!(PHOTOS)).iter_mut(){p.w=0;p.h=0;}}}
@@ -166,7 +167,7 @@ impl Page{
             if depth>=coreweb::DEPTH&&!void{self.push(&mut b);overflow=1;continue;}
             // Keep each source element with explicit parent/child/sibling relationships.
             let node=dom.append(parents[depth-1],start,p-start,false).unwrap_or(parents[depth-1]);
-            let mut next=computed[depth-1];next.len=0;next.id_len=0;next.image=0;next.node=node as u16;next.padding=0;next.margin=0;next.display=None;next.align_set=false;next.declared=0;next.flex_column=false;next.layout=0;next.columns=0;next.tracks=[0;4];next.gap=0;next.width_px=0;next.width_pct=0;next.max_px=0;next.auto_margin=false;next.min_h=0;next.abs_pos=false;next.clip_hidden=false;if !void&&!inline_tag(tag){next.flow=node as u16;}let parent=computed[depth-1];if parent.layout==1||parent.layout==2{next.group=parent.node;next.item=node as u16;next.group_cols=if parent.layout==2{if parent.columns==0{2}else{parent.columns.min(4)}}else{4};next.group_tracks=if parent.layout==2{parent.tracks}else{[0;4]};next.group_gap=parent.gap.max(4);}
+            let mut next=computed[depth-1];next.len=0;next.id_len=0;next.image=0;next.node=node as u16;next.padding=0;next.margin=0;next.display=None;next.align_set=false;next.declared=0;next.flex_column=false;next.layout=0;next.columns=0;next.tracks=[0;4];next.gap=0;next.width_px=0;next.width_pct=0;next.max_px=0;next.auto_margin=false;next.min_h=0;next.abs_pos=false;next.clip_hidden=false;next.button=tag.eq_ignore_ascii_case(b"button");if !void&&!inline_tag(tag){next.flow=node as u16;}let parent=computed[depth-1];if parent.layout==1||parent.layout==2{next.group=parent.node;next.item=node as u16;next.group_cols=if parent.layout==2{if parent.columns==0{2}else{parent.columns.min(4)}}else{4};next.group_tracks=if parent.layout==2{parent.tracks}else{[0;4]};next.group_gap=parent.gap.max(4);}
             self.push(&mut b);
             if heading||tag.eq_ignore_ascii_case(b"strong"){next.kind=1;}
             if tag.eq_ignore_ascii_case(b"center")||attr(a,b"align").is_some_and(|v|v.eq_ignore_ascii_case(b"center")){next.align=1;}
@@ -220,7 +221,7 @@ impl Page{
         }changed
     }
 
-    pub fn run_js(&mut self,src:&[u8],base:&[u8],ram_mib:u64,mut fetch:impl FnMut(&Link)->Option<alloc::vec::Vec<u8>>)->Result<JsReport,&'static str>{
+    pub fn run_js(&mut self,src:&[u8],base:&[u8],ram_mib:u64,mut fetch:impl FnMut(&Link)->Option<alloc::vec::Vec<u8>>)->Result<(JsReport,Option<LivePage>),&'static str>{
         use alloc::vec::Vec;
         let mut snippets=[(0usize,0usize,EMPTY_LINK,false);48];let mut script_count=0usize;let mut pos=0usize;let mut report=JsReport::default();
         while pos<src.len()&&script_count<snippets.len(){
@@ -242,15 +243,15 @@ impl Page{
             }
             pos+=end;
         }
-        if script_count==snippets.len()&&pos<src.len(){report.skipped+=1;}if script_count==0{return Ok(report);}
+        if script_count==snippets.len()&&pos<src.len(){report.skipped+=1;}if script_count==0{return Ok((report,None));}
         let mut session=crate::webjs::Session::new(ram_mib)?;
         let mut bootstrap=Vec::with_capacity(8192);
-        bootstrap.extend_from_slice(b"globalThis.window=globalThis;globalThis.self=globalThis;const __h5nodes=Object.create(null),__h5added=[],__h5events=[]; const __h5on=(t,f)=>{if((t==='DOMContentLoaded'||t==='load')&&typeof f==='function'&&__h5events.length<16)__h5events.push(f)}; globalThis.document={readyState:'loading',getElementById:id=>__h5nodes[String(id)]||null,querySelector:s=>typeof s==='string'&&s[0]==='#'?__h5nodes[s.slice(1)]||null:null,createElement:t=>({tagName:String(t).toUpperCase(),textContent:''}),body:{appendChild(n){if(n&&__h5added.length<8)__h5added.push(n);return n}},addEventListener:__h5on};globalThis.addEventListener=__h5on;globalThis.console={log(){},warn(){},error(){}};");
+        bootstrap.extend_from_slice(b"globalThis.window=globalThis;globalThis.self=globalThis;const __h5nodes=Object.create(null),__h5added=[],__h5events=[];const __h5make=(id,text)=>{const listeners=[];return {id,textContent:text,onclick:null,addEventListener(t,f){if(t==='click'&&typeof f==='function'&&listeners.length<16&&!listeners.includes(f))listeners.push(f)},removeEventListener(t,f){if(t==='click'){const i=listeners.indexOf(f);if(i>=0)listeners.splice(i,1)}},__click(){let handled=false;const e={type:'click',target:this,currentTarget:this,defaultPrevented:false,preventDefault(){this.defaultPrevented=true}};if(typeof this.onclick==='function'){handled=true;this.onclick.call(this,e)}for(const f of listeners.slice()){handled=true;f.call(this,e)}return handled}}}; const __h5on=(t,f)=>{if((t==='DOMContentLoaded'||t==='load')&&typeof f==='function'&&__h5events.length<16)__h5events.push(f)}; globalThis.document={readyState:'loading',getElementById:id=>__h5nodes[String(id)]||null,querySelector:s=>typeof s==='string'&&s[0]==='#'?__h5nodes[s.slice(1)]||null:null,createElement:t=>({tagName:String(t).toUpperCase(),textContent:''}),body:{appendChild(n){if(n&&__h5added.length<8)__h5added.push(n);return n}},addEventListener:__h5on};globalThis.addEventListener=__h5on;globalThis.console={log(){},warn(){},error(){}};");
         bootstrap.extend_from_slice(b"document.title=");js_quote(&mut bootstrap,&self.title[..self.title_len]);bootstrap.extend_from_slice(b";globalThis.location={href:");js_quote(&mut bootstrap,base);bootstrap.extend_from_slice(b"};");
         let mut targets=[0usize;96];let mut target_count=0;
         for i in 0..self.count{let b=&self.blocks[i];if b.id_len==0||b.hidden||b.kind>=2||target_count==targets.len(){continue;}
             let id=&b.id[..b.id_len];if !id.iter().all(|v|v.is_ascii_alphanumeric()||matches!(*v,b'-'|b'_'|b'.'|b':'))||targets[..target_count].iter().any(|&j|&self.blocks[j].id[..self.blocks[j].id_len]==id){continue;}
-            targets[target_count]=i;target_count+=1;bootstrap.extend_from_slice(b"__h5nodes[");js_quote(&mut bootstrap,id);bootstrap.extend_from_slice(b"]={id:");js_quote(&mut bootstrap,id);bootstrap.extend_from_slice(b",textContent:");js_quote(&mut bootstrap,&b.buf[..b.len]);bootstrap.extend_from_slice(b"};");
+            targets[target_count]=i;target_count+=1;bootstrap.extend_from_slice(b"__h5nodes[");js_quote(&mut bootstrap,id);bootstrap.extend_from_slice(b"]=__h5make(");js_quote(&mut bootstrap,id);bootstrap.push(b',');js_quote(&mut bootstrap,&b.buf[..b.len]);bootstrap.extend_from_slice(b");");
         }
         if bootstrap.len()>crate::webjs::SOURCE_CAP{return Err("DOM bootstrap exceeds budget");}
         session.exec(&bootstrap)?;
@@ -278,20 +279,31 @@ impl Page{
         session.exec(b"document.readyState='interactive'")?;
         for key in &module_keys{match session.exec_module(key){Ok(())=>{report.executed+=1;report.modules+=1;},Err("JavaScript exception - unsupported API or syntax")=>{report.errors+=1;report.module_errors+=1;},Err(e)=>return Err(e)}}
         match session.exec(b"document.readyState='complete';for(const f of __h5events){try{f.call(window)}catch(e){}};"){Ok(())=>session.drain_jobs()?,Err("JavaScript exception - unsupported API or syntax")=>report.errors+=1,Err(e)=>return Err(e)}
-        let mut edits=Vec::with_capacity(target_count);let mut query=Vec::with_capacity(8192);
-        query.extend_from_slice(b"[");
-        for (n,&i) in targets[..target_count].iter().enumerate(){if n>0{query.push(b',');}let b=&self.blocks[i];query.extend_from_slice(b"String(__h5nodes[");js_quote(&mut query,&b.id[..b.id_len]);query.extend_from_slice(b"]?.textContent??'').slice(0,192)");}
-        for i in 0..8{if i>0||target_count>0{query.push(b',');}query.extend_from_slice(b"String(__h5added[");query.push(b'0'+i);query.extend_from_slice(b"]?.textContent??'').slice(0,192)");}
-        query.extend_from_slice(b"].map(v=>v.replace(/\\u001f/g,' ')).join('\\u001f')");
-        let mut output=Vec::new();let cap=(target_count+8)*769;output.try_reserve_exact(cap).map_err(|_|"DOM result buffer allocation")?;output.resize(cap,0);
-        let n=session.eval(&query,&mut output)?;let mut values=output[..n].split(|b|*b==31);
-        for &i in &targets[..target_count]{let value=values.next().ok_or("Incomplete DOM result")?;let mut buf=[0u8;TEXT];let len=js_text(value,&mut buf);let b=&self.blocks[i];if &b.buf[..b.len]!=&buf[..len]{edits.push((i,buf,len));}}
-        let mut added=Vec::new();for _ in 0..8{let value=values.next().ok_or("Incomplete DOM result")?;if !value.is_empty(){let mut buf=[0u8;TEXT];let len=js_text(value,&mut buf);added.push((buf,len));}}
-        if values.next().is_some(){return Err("Invalid DOM result");}
         report.errors+=session.job_errors();
-        let mut changed=edits.len();for (i,buf,len) in edits{self.blocks[i].buf=buf;self.blocks[i].len=len;}
-        for (buf,len) in added{if len==0||self.count>=MAX{continue;}let mut block=EMPTY;block.buf=buf;block.len=len;self.push(&mut block);changed+=1;}
-        report.changes=changed;Ok(report)
+        let mut live=LivePage{session,targets:targets[..target_count].to_vec(),added:[None;8]};
+        report.changes=self.sync_live(&mut live)?;Ok((report,Some(live)))
+    }
+    fn sync_live(&mut self,live:&mut LivePage)->Result<usize,&'static str>{
+        use alloc::vec::Vec;
+        let mut query=Vec::with_capacity(8192);query.push(b'[');
+        for (n,&i) in live.targets.iter().enumerate(){if n>0{query.push(b',');}let b=self.blocks.get(i).ok_or("DOM index invalid")?;query.extend_from_slice(b"String(__h5nodes[");js_quote(&mut query,&b.id[..b.id_len]);query.extend_from_slice(b"]?.textContent??'').slice(0,192)");}
+        for i in 0..8{if i>0||!live.targets.is_empty(){query.push(b',');}query.extend_from_slice(b"String(__h5added[");query.push(b'0'+i as u8);query.extend_from_slice(b"]?.textContent??'').slice(0,192)");}
+        query.extend_from_slice(b"].map(v=>v.replace(/\\u001f/g,' ')).join('\\u001f')");
+        let mut output=Vec::new();let cap=(live.targets.len()+8)*769;output.try_reserve_exact(cap).map_err(|_|"DOM result buffer allocation")?;output.resize(cap,0);
+        let n=live.session.eval(&query,&mut output)?;let values:Vec<&[u8]>=output[..n].split(|b|*b==31).collect();
+        if values.len()!=live.targets.len()+8{return Err("Invalid DOM result");}
+        let mut changed=0;
+        for (&i,value) in live.targets.iter().zip(&values){let mut buf=[0u8;TEXT];let len=js_text(value,&mut buf);let b=&mut self.blocks[i];if &b.buf[..b.len]!=&buf[..len]{b.buf=buf;b.len=len;changed+=1;}}
+        for (i,value) in values[live.targets.len()..].iter().enumerate(){let mut buf=[0u8;TEXT];let len=js_text(value,&mut buf);if let Some(index)=live.added[i]{let b=&mut self.blocks[index];if &b.buf[..b.len]!=&buf[..len]{b.buf=buf;b.len=len;changed+=1;}}else if len>0&&self.count<MAX{let index=self.count;let mut block=EMPTY;block.buf=buf;block.len=len;self.push(&mut block);if self.count>index{live.added[i]=Some(index);changed+=1;}}}
+        Ok(changed)
+    }
+    pub fn click_id(&self,width:usize,y:usize,floor:usize,scroll:usize,x:usize,click:usize)->Option<([u8;32],usize)>{let b=self.cell_hit(width,y,floor,scroll,x,click)?;if b.id_len==0||b.hidden||b.kind>=2||b.link.len>0{return None;}Some((b.id,b.id_len))}
+    pub fn first_button(&self)->Option<([u8;32],usize)>{self.blocks[..self.count].iter().find(|b|b.button&&b.id_len>0&&b.len>0&&b.kind<2&&!b.hidden).map(|b|(b.id,b.id_len))}
+    pub fn dispatch_click(&mut self,live:&mut LivePage,id:&[u8])->Result<(bool,usize),&'static str>{
+        if !live.targets.iter().any(|&i|{let b=&self.blocks[i];&b.id[..b.id_len]==id}){return Ok((false,0));}
+        let mut cmd=alloc::vec::Vec::new();cmd.extend_from_slice(b"String(__h5nodes[");js_quote(&mut cmd,id);cmd.extend_from_slice(b"]?.__click()===true)");
+        let mut out=[0u8;8];let n=live.session.eval(&cmd,&mut out)?;if &out[..n]!=b"true"{return Ok((false,0));}
+        live.session.drain_jobs()?;let changed=self.sync_live(live)?;Ok((true,changed))
     }
 
     pub fn load_image(&mut self,i:usize,bytes:&[u8])->bool{
@@ -351,7 +363,7 @@ impl Page{
     fn draw_line(&self,c:&Canvas,b:&Block,x:usize,y:usize,width:usize,start:usize,end:usize,floor:usize,ink:Color,sub:Color){
         if y>=floor{return;}let right=x+width;let height=Self::cell_height(b,width);let visible=height.min(floor-y);
         if let Some(p)=Self::photo(b){let(w,h)=Self::image_size(p,width);let ox=if b.align==1{x+(width-w)/2}else if b.align==2{x+width-w}else{x+3};for j in 0..h.min(floor-y){for k in 0..w{let at=((j*p.h/h)*p.w+k*p.w/w)*3;c.pixel(ox+k,y+j,[p.bytes[at],p.bytes[at+1],p.bytes[at+2]]);}}return;}
-        if let Some(bg)=b.bg{c.rect(x,y,width,visible,bg);}else if b.kind==2{c.rect(x,y,width,visible,sub);}
+        if let Some(bg)=b.bg{c.rect(x,y,width,visible,bg);}else if b.kind==2{c.rect(x,y,width,visible,sub);}else if b.button{c.rect(x,y,width.min(180),visible,[227,231,237]);}
         if y+height>floor{return;}
         if let Ok(t)=core::str::from_utf8(trim(&b.buf[start..end])){let big=b.kind==1;let mut color=b.color.unwrap_or(if b.link.len>0{[31,97,185]}else{ink});let bg=b.bg.unwrap_or(if b.kind==2{sub}else{[255,255,255]});let lum=|c:Color| (299*c[0]as i32+587*c[1]as i32+114*c[2]as i32)/1000;if (lum(color)-lum(bg)).abs()<45{color=if lum(bg)>128{[30,34,40]}else{[240,243,247]};}let inset=b.padding as usize+b.margin as usize+3;let tw=Canvas::measure_text(t.as_bytes(),big);let tx=if b.align==1{x+width.saturating_sub(tw)/2}else if b.align==2{right.saturating_sub(tw+inset).max(x)}else{x+inset};
             if matches!(b.kind,3|4){let cw=if b.kind==3{width.min(420)}else{width.min(180)};let ox=if b.align==1{x+(width-cw)/2}else{x};if cw<14{return;}c.round(ox+2,y+2,cw-4,height-4,5,if b.kind==3&&self.form_focus{[207,224,247]}else{[227,231,237]});let val=if b.kind==3&&self.form.len>0{core::str::from_utf8(&self.form.value[..self.form.len]).unwrap_or("")}else{t};c.text_limit(ox+10,y+10,val,[30,34,40],false,ox+cw-5);}
