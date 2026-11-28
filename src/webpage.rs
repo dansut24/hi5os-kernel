@@ -106,8 +106,8 @@ fn merge_style(b:&mut Block,s:&Block){
 #[derive(Clone,Copy)]struct Cell{index:usize,start:usize,end:usize,x:usize,w:usize,last:usize}
 struct LayoutRow{cells:[Cell;4],len:usize,h:usize}
 #[derive(Default)]pub struct JsReport{pub executed:usize,pub skipped:usize,pub errors:usize,pub external:usize,pub changes:usize,pub modules:usize,pub module_errors:usize}
-pub struct LivePage{session:crate::webjs::Session,targets:alloc::vec::Vec<usize>,added:[Option<usize>;8],next_timer:Option<u64>}
-impl LivePage{pub fn timer_due(&self,now:u64)->bool{self.next_timer.is_some_and(|t|now>=t)}}
+pub struct LivePage{session:crate::webjs::Session,targets:alloc::vec::Vec<usize>,added:[Option<usize>;8],next_timer:Option<u64>,api_pending:bool}
+impl LivePage{pub fn timer_due(&self,now:u64)->bool{self.next_timer.is_some_and(|t|now>=t)}pub fn api_pending(&self)->bool{self.api_pending}}
 impl Page{
     pub const fn new()->Self{Self{blocks:[EMPTY;MAX],count:0,styled:0,images:0,scripts:0,stylesheets:[EMPTY_LINK;CSS_LIMIT],stylesheet_count:0,image_urls:[EMPTY_LINK;IMAGE_LIMIT],image_count:0,loaded_images:0,dom_nodes:0,requires_js:false,empty_document:false,truncated:false,form:Form::new(),form_focus:false,title:[0;96],title_len:0}}
     pub fn clear(&mut self){self.count=0;self.styled=0;self.images=0;self.scripts=0;self.title_len=0;self.stylesheet_count=0;self.image_count=0;self.loaded_images=0;self.dom_nodes=0;self.requires_js=false;self.empty_document=false;self.truncated=false;self.form=Form::new();self.form_focus=false;unsafe{for p in (&mut *core::ptr::addr_of_mut!(PHOTOS)).iter_mut(){p.w=0;p.h=0;}}}
@@ -251,6 +251,8 @@ impl Page{
         // Timer deadlines use the kernel's 100 Hz monotonic tick counter.
         // At most 16 queued callbacks; interval ticks coalesce, no catch-up bursts.
         bootstrap.extend_from_slice(b"let __h5now=0,__h5timerId=0;const __h5timers=new Map();const __h5advance=t=>{__h5now=Math.max(__h5now,t)};const __h5schedule=(repeat,f,ms,args)=>{if(typeof f!=='function'||__h5timers.size>=16||__h5timerId>=2147483647)return 0;const d=Math.max(10,Math.min(6000,Math.ceil((Number(ms)||0)/10)));const id=++__h5timerId;__h5timers.set(id,{f,args,d,at:__h5now+d,repeat});return id};globalThis.setTimeout=(f,ms,...args)=>__h5schedule(false,f,ms,args);globalThis.setInterval=(f,ms,...args)=>__h5schedule(true,f,ms,args);globalThis.clearTimeout=globalThis.clearInterval=id=>{__h5timers.delete(Number(id))};const __h5next=()=>{let at=-1;for(const t of __h5timers.values())if(at<0||t.at<at)at=t.at;return String(at)};const __h5runTimers=now=>{__h5advance(now);let ran=0;for(const [id,t] of Array.from(__h5timers)){if(ran>=4)break;if(!__h5timers.has(id)||t.at>__h5now)continue;if(t.repeat)t.at=__h5now+t.d;else __h5timers.delete(id);ran++;t.f.apply(window,t.args)}return String(ran)};");
+        // Network work is queued, never performed from inside the WASM interpreter.
+        bootstrap.extend_from_slice(b"const __h5requests=new Map();let __h5requestId=0;globalThis.fetch=(input,init={})=>new Promise((resolve,reject)=>{if(typeof input!=='string'||input.length>128||!input.length||String(init.method||'GET').toUpperCase()!=='GET'||init.body!=null||init.headers!=null||init.credentials==='include'||init.mode==='no-cors'||__h5requests.size>=8||__h5requestId>=64){reject(new TypeError('Unsupported request or request budget'));return}__h5requests.set(++__h5requestId,{url:input,resolve,reject})});const __h5requestNext=()=>{for(const [id,r] of __h5requests)return String(id)+':'+r.url;return ''};const __h5requestDone=(id,status,body)=>{const r=__h5requests.get(id);if(!r)return;__h5requests.delete(id);if(!status){r.reject(new TypeError('Network or origin policy'));return}r.resolve({status,ok:status>=200&&status<300,text:()=>Promise.resolve(body),json:()=>Promise.resolve().then(()=>JSON.parse(body))})};globalThis.XMLHttpRequest=class{constructor(){this.readyState=0;this.status=0;this.responseText='';this.response=null;this.responseType='';this.onload=null;this.onerror=null;this.onreadystatechange=null;this._listeners={};this._sent=false;this._aborted=false}addEventListener(t,f){if(typeof f==='function'&&['load','error','readystatechange','abort'].includes(t)){const a=this._listeners[t]||(this._listeners[t]=[]);if(a.length<8)a.push(f)}}_fire(t){const e={type:t,target:this};const f=this['on'+t];if(typeof f==='function')f.call(this,e);for(const h of this._listeners[t]||[])h.call(this,e)}open(method,url,async=true){if(String(method).toUpperCase()!=='GET'||async===false||this._sent)throw new TypeError('Only asynchronous GET supported');this._url=String(url);this.readyState=1;this._fire('readystatechange')}send(body=null){if(this.readyState!==1||this._sent||body!=null)throw new TypeError('Unsupported XHR request');this._sent=true;fetch(this._url).then(async r=>{const text=await r.text();if(this._aborted)return;this.status=r.status;this.responseText=text;this.response=this.responseType==='json'?JSON.parse(text):text;this.readyState=4;this._fire('readystatechange');this._fire('load')}).catch(()=>{if(!this._aborted){this.status=0;this.readyState=4;this._fire('readystatechange');this._fire('error')}})}abort(){this._aborted=true;this.readyState=0;this._fire('abort')}setRequestHeader(){throw new TypeError('Custom headers unsupported')}};");
         bootstrap.extend_from_slice(b"document.title=");js_quote(&mut bootstrap,&self.title[..self.title_len]);bootstrap.extend_from_slice(b";globalThis.location={href:");js_quote(&mut bootstrap,base);bootstrap.extend_from_slice(b"};");
         let mut targets=[0usize;96];let mut target_count=0;
         for i in 0..self.count{let b=&self.blocks[i];if b.id_len==0||b.hidden||b.kind>=2||target_count==targets.len(){continue;}
@@ -285,7 +287,7 @@ impl Page{
         for key in &module_keys{match session.exec_module(key){Ok(())=>{report.executed+=1;report.modules+=1;},Err("JavaScript exception - unsupported API or syntax")=>{report.errors+=1;report.module_errors+=1;},Err(e)=>return Err(e)}}
         match session.exec(b"document.readyState='complete';for(const f of __h5events){try{f.call(window)}catch(e){}};"){Ok(())=>session.drain_jobs()?,Err("JavaScript exception - unsupported API or syntax")=>report.errors+=1,Err(e)=>return Err(e)}
         report.errors+=session.job_errors();
-        let mut live=LivePage{session,targets:targets[..target_count].to_vec(),added:[None;8],next_timer:None};
+        let mut live=LivePage{session,targets:targets[..target_count].to_vec(),added:[None;8],next_timer:None,api_pending:false};
         report.changes=self.sync_live(&mut live)?;Self::refresh_timer(&mut live)?;Ok((report,Some(live)))
     }
     fn sync_live(&mut self,live:&mut LivePage)->Result<usize,&'static str>{
@@ -302,7 +304,21 @@ impl Page{
         for (i,value) in values[live.targets.len()..].iter().enumerate(){let mut buf=[0u8;TEXT];let len=js_text(value,&mut buf);if let Some(index)=live.added[i]{let b=&mut self.blocks[index];if &b.buf[..b.len]!=&buf[..len]{b.buf=buf;b.len=len;changed+=1;}}else if len>0&&self.count<MAX{let index=self.count;let mut block=EMPTY;block.buf=buf;block.len=len;self.push(&mut block);if self.count>index{live.added[i]=Some(index);changed+=1;}}}
         Ok(changed)
     }
-    fn refresh_timer(live:&mut LivePage)->Result<(),&'static str>{let mut out=[0u8;32];let n=live.session.eval(b"__h5next()",&mut out)?;let text=core::str::from_utf8(&out[..n]).map_err(|_|"Invalid timer deadline")?;live.next_timer=if text=="-1"{None}else{Some(text.parse::<u64>().map_err(|_|"Invalid timer deadline")?)};Ok(())}
+    fn refresh_timer(live:&mut LivePage)->Result<(),&'static str>{let mut out=[0u8;32];let n=live.session.eval(b"__h5next()",&mut out)?;let text=core::str::from_utf8(&out[..n]).map_err(|_|"Invalid timer deadline")?;live.next_timer=if text=="-1"{None}else{Some(text.parse::<u64>().map_err(|_|"Invalid timer deadline")?)};let n=live.session.eval(b"String(__h5requests.size>0)",&mut out)?;live.api_pending=&out[..n]==b"true";Ok(())}
+    // Read one request from the document's private queue. The host validates the URL
+    // independently of all JavaScript-visible state. Only bounded UTF-8 text is returned.
+    pub fn dispatch_api(&mut self,live:&mut LivePage,base:&[u8],mut fetch:impl FnMut(&[u8])->Option<(u16,alloc::vec::Vec<u8>)>)->Result<(bool,usize),&'static str>{
+        let mut request=[0u8;800];let n=live.session.eval(b"__h5requestNext()",&mut request)?;
+        if n==0{Self::refresh_timer(live)?;return Ok((false,0));}
+        let request=&request[..n];let split=request.iter().position(|&b|b==b':').ok_or("Invalid API request")?;
+        let id=core::str::from_utf8(&request[..split]).ok().and_then(|v|v.parse::<u32>().ok()).filter(|&id|(1..=64).contains(&id)).ok_or("Invalid API request ID")?;
+        let mut target=[0u8;128];let result=crate::http::resolve_url(base,&request[split+1..],&mut target).filter(|&n|crate::hi5webcore::same_origin(base,&target[..n])).and_then(|n|fetch(&target[..n]));
+        let mut command=alloc::format!("__h5requestDone({},",id).into_bytes();
+        let mut success=false;
+        if let Some((status,body))=result{if (200..=599).contains(&status)&&body.len()<=65536{if let Ok(text)=core::str::from_utf8(&body){command.extend_from_slice(alloc::format!("{},",status).as_bytes());js_utf8_quote(&mut command,text);success=true;}}}
+        if !success{command.extend_from_slice(b"0,' '");}
+        command.push(b')');live.session.exec(&command)?;live.session.drain_jobs()?;let changed=self.sync_live(live)?;Self::refresh_timer(live)?;Ok((success,changed))
+    }
     pub fn dispatch_timers(&mut self,live:&mut LivePage,now:u64)->Result<(usize,usize),&'static str>{
         live.session.short_calls(true);
         let result=(||{let cmd=alloc::format!("__h5runTimers({})",now);let mut out=[0u8;8];let n=live.session.eval(cmd.as_bytes(),&mut out)?;let ran=core::str::from_utf8(&out[..n]).ok().and_then(|v|v.parse::<usize>().ok()).filter(|&v|v<=4).ok_or("Invalid timer result")?;live.session.drain_jobs()?;let changed=if ran>0{self.sync_live(live)?}else{0};Self::refresh_timer(live)?;Ok((ran,changed))})();
@@ -398,6 +414,10 @@ fn numeric_entity(s:&[u8])->Option<(u8,usize)>{
 }
 fn utf8_ascii(s:&[u8])->Option<(u8,usize)>{let first=*s.first()?;let n=match first{0xc2..=0xdf=>2,0xe0..=0xef=>3,0xf0..=0xf4=>4,_=>return None};let c=core::str::from_utf8(s.get(..n)?).ok()?.chars().next()?;Some((ascii_codepoint(c as u32),n))}
 fn js_quote(out:&mut alloc::vec::Vec<u8>,s:&[u8]){out.push(b'"');const H:&[u8;16]=b"0123456789abcdef";for &b in s{match b{b'"'|b'\\'=>{out.push(b'\\');out.push(b);},32..=126=>out.push(b),_=>{out.extend_from_slice(b"\\u00");out.push(H[(b>>4)as usize]);out.push(H[(b&15)as usize]);}}}out.push(b'"');}
+fn js_utf8_quote(out:&mut alloc::vec::Vec<u8>,s:&str){
+    const H:&[u8;16]=b"0123456789abcdef";out.push(b'"');
+    for ch in s.chars(){match ch{'"'|'\\'=>{out.push(b'\\');out.push(ch as u8);},'\u{2028}'|'\u{2029}'=>{out.extend_from_slice(if ch=='\u{2028}'{b"\\u2028"}else{b"\\u2029"});},c if (c as u32)<32=>{let b=c as u8;out.extend_from_slice(b"\\u00");out.push(H[(b>>4)as usize]);out.push(H[(b&15)as usize]);},c=>{let mut tmp=[0;4];out.extend_from_slice(c.encode_utf8(&mut tmp).as_bytes());}}}out.push(b'"');
+}
 fn js_text(s:&[u8],out:&mut[u8;TEXT])->usize{let mut n=0;for &b in s{if n==TEXT{break;}if b&0xc0==0x80{continue;}out[n]=if b.is_ascii_whitespace(){b' '}else if (32..127).contains(&b){b}else{b'?'};n+=1;}n}
 fn url(base:&[u8],href:&[u8])->Option<Link>{let mut decoded=[0u8;128];let(mut i,mut n)=(0,0);while i<href.len(){if n==decoded.len(){return None;}let mut consumed=1;let mut b=href[i];for ent in [b"&amp;".as_slice(),b"&#38;",b"&#x26;"]{if href[i..].starts_with(ent){b=b'&';consumed=ent.len();break;}}decoded[n]=b;n+=1;i+=consumed;}let mut l=EMPTY_LINK;l.len=crate::http::resolve_url(base,&decoded[..n],&mut l.url)?;if base.starts_with(b"https://")&&!l.url[..l.len].starts_with(b"https://"){return None;}Some(l)}
 fn tag_end(s:&[u8])->Option<usize>{let mut q=0;for(i,b)in s.iter().enumerate().skip(1){if q!=0{if *b==q{q=0;}}else if *b==b'\''||*b==b'"'{q=*b;}else if *b==b'>'{return Some(i);}}None}

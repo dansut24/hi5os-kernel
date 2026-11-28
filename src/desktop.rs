@@ -821,11 +821,23 @@ impl Ui{
     fn browser_timer_tick(&mut self){
         let now=p::ticks();
         if self.auth.stage!=0||self.power_menu||self.rmm.entering||self.app!=Some(App::Browser)||self.minimized||!self.web_ok||!self.web_text||self.browser_settings||self.drag.is_some()||self.resize.is_some()||self.motion.is_some()||self.mode_preview.is_some()||self.context.is_some()||self.menu||self.notifications||self.task_switch||self.shell_notice.is_some(){return;}
-        let i=self.tab_index;if !self.live_js[i].as_ref().is_some_and(|v|v.timer_due(now)){return;}
+        let i=self.tab_index;if self.live_js[i].as_ref().is_some_and(|v|v.api_pending()){self.browser_api_tick();return;}if !self.live_js[i].as_ref().is_some_and(|v|v.timer_due(now)){return;}
         let Some(mut live)=self.live_js[i].take()else{return;};
         self.browser_busy_begin();let result=self.page.dispatch_timers(&mut live,now);let cancelled=self.browser_busy_end();
         if cancelled{self.web_msg="JavaScript timers stopped - static page retained";self.draw();return;}
         match result{Ok((ran,changed))=>{self.live_js[i]=Some(live);if ran>0{self.touch_script(i);serial::metric("H5K: WEB_CORE_JS_TIMER_CALLBACKS=",ran as u64);serial::metric("H5K: WEB_CORE_JS_TIMER_UPDATES=",changed as u64);}if changed>0{self.web_msg="JavaScript timer updated page";self.draw();}},Err(e)=>{self.web_msg=e;serial::line("H5K: WEB_CORE_JS_TIMER_FAILED");self.draw();}}
+    }
+    fn browser_api_tick(&mut self){
+        let i=self.tab_index;let Some(mut live)=self.live_js[i].take()else{return;};
+        self.browser_busy_begin();
+        let base=&self.source[..self.source_len];let nic=&mut self.nic;
+        let result=self.page.dispatch_api(&mut live,base,|url|{
+            if browser_poll(){return None;}let nic=nic.as_mut()?;let buffer=unsafe{&mut *ptr::addr_of_mut!(WEB_ASSET)};
+            let (n,status)=nic.get_web_api(base,url,buffer).ok()?;if n>65536{return None;}
+            let mut out=alloc::vec::Vec::new();out.try_reserve_exact(n).ok()?;out.extend_from_slice(&buffer[..n]);Some((status,out))
+        });
+        let cancelled=self.browser_busy_end();if cancelled{self.web_msg="Website request stopped - static page retained";self.draw();return;}
+        match result{Ok((ok,changed))=>{self.live_js[i]=Some(live);self.touch_script(i);serial::metric("H5K: WEB_CORE_API_RESULT=",ok as u64);serial::metric("H5K: WEB_CORE_API_UPDATES=",changed as u64);if changed>0{self.web_msg="Website API updated page";self.draw();}},Err(e)=>{self.web_msg=e;serial::line("H5K: WEB_CORE_API_FAILED");self.draw();}}
     }
     fn load_graphics(&mut self){
         if !self.web_ok||!self.web_text||self.web_status!=200{return;}self.live_js[self.tab_index]=None;self.web_msg="Loading graphics - Esc to stop";self.draw();if self.nic.is_none(){return;}self.browser_busy_begin();let nic=self.nic.as_mut().unwrap();

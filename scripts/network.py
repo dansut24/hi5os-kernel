@@ -38,6 +38,18 @@ class Handler(http.server.BaseHTTPRequestHandler):
             }[self.path]
             if self.path.endswith(".js"):self.server.module_received=getattr(self.server,"module_received",0)+1
             self.send_response(200);self.send_header("Content-Type",ctype);self.send_header("Content-Length",str(len(body)));self.send_header("Connection","close");self.end_headers();self.wfile.write(body);self.close_connection=True;return
+        if MODE=="browse" and self.path=="/api.html":
+            body=b"<html><body><button id='run'>Verify</button><p id='out'>Before</p><script>let good=0,bad=0;const out=document.getElementById('out');fetch('/api-data').then(r=>r.json()).then(v=>{if(v.value===42)good++;out.textContent='Fetch '+good});const x=new XMLHttpRequest();x.open('GET','/api-missing');x.onload=()=>{if(x.status===404&&x.responseText==='Missing')good++;out.textContent='XHR '+good};x.send();fetch('http://10.0.2.2:1/forbidden').catch(()=>{bad++;out.textContent='Blocked '+bad});fetch('/api-redirect').catch(()=>{bad++;out.textContent='Blocked '+bad});document.getElementById('run').onclick=()=>{if(good===2&&bad===2)out.textContent='Verified';};</script></body></html>"
+            self.send_response(200);self.send_header("Content-Type","text/html");self.send_header("Content-Length",str(len(body)));self.send_header("Connection","close");self.end_headers();self.wfile.write(body);self.close_connection=True;return
+        if MODE=="browse" and self.path in ("/api-data","/api-missing","/api-redirect"):
+            self.server.api_paths=getattr(self.server,"api_paths",[])+[self.path]
+            if self.path=="/api-redirect":
+                self.send_response(302);self.send_header("Location","http://10.0.2.2:1/forbidden");body=b""
+            elif self.path=="/api-data":
+                self.send_response(200);self.send_header("Content-Type","application/json");body=b'{"value":42}'
+            else:
+                self.send_response(404);self.send_header("Content-Type","text/plain");body=b"Missing"
+            self.send_header("Content-Length",str(len(body)));self.send_header("Connection","close");self.end_headers();self.wfile.write(body);self.close_connection=True;return
         if MODE=="browse" and self.path=="/timers.html":
             body=b"<html><body><button id='run'>Verify</button><p id='out'>Before</p><script>let count=0,done=false,bad=false;const out=document.getElementById('out');const cancelled=setTimeout(()=>{bad=true;out.textContent='Bad'},100);clearTimeout(cancelled);let interval=setInterval(()=>{count++;out.textContent='Tick '+count;if(count===2){clearInterval(interval);setTimeout(()=>Promise.resolve().then(()=>{done=true;out.textContent='Done'}),300)}},300);document.getElementById('run').onclick=()=>{if(count===2&&done&&!bad)out.textContent='Verified';};</script></body></html>"
             self.send_response(200);self.send_header("Content-Type","text/html");self.send_header("Content-Length",str(len(body)));self.send_header("Connection","close");self.end_headers();self.wfile.write(body);self.close_connection=True;return
@@ -318,6 +330,14 @@ def main():
                     assert tail.count(marker)==3 and tail.count(b"WEB_CORE_JS_TIMER_UPDATES=0x0000000000000001")==3 and b"WEB_CORE_JS_TIMER_FAILED" not in tail,"Timer callbacks, cancellation, interval or Promise update failed"
                     event_click(1)
                     call("screendump",{"filename":str(ROOT/"dist"/"browser-timers-512m.ppm")})
+                    prior=len(log.read_bytes());event_load("api.html")
+                    deadline=time.monotonic()+60
+                    while log.read_bytes()[prior:].count(b"WEB_CORE_API_RESULT=")<4 and time.monotonic()<deadline:time.sleep(.1)
+                    tail=log.read_bytes()[prior:]
+                    assert tail.count(b"WEB_CORE_API_RESULT=0x0000000000000001")==2 and tail.count(b"WEB_CORE_API_RESULT=0x0000000000000000")==2,"Fetch/XHR or origin/redirect policy failed"
+                    assert getattr(server,"api_paths",[])==["/api-data","/api-missing","/api-redirect"],"Unexpected API requests"
+                    event_click(1)
+                    call("screendump",{"filename":str(ROOT/"dist"/"browser-api-512m.ppm")})
                     key("ctrl-l")
                     for ch in f"http://10.0.2.2:{server.server_port}/long.html":key({":":"shift-semicolon","/":"slash",".":"dot"}.get(ch,ch))
                     prior=log.read_bytes().count(b"BROWSER_PAGE_RENDERED");key("ret")
