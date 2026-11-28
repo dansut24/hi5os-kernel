@@ -5,20 +5,23 @@ use crate::net::{Nic,MAX_RESPONSE};
 use crate::ui::{Palette,palette,ACCENT as BLUE,TEAL};
 const WHITE:Color=[255,255,255];const GOLD:Color=[234,178,66];
 #[derive(Clone,Copy,PartialEq)]enum App{System,Files,Network,Terminal,Notepad,Browser,Sheet,Store,WinDemo,WinLive,Word,TaskManager}
-impl App{fn title(self)->&'static str{match self{Self::System=>"Settings",Self::Files=>"Hi5Explorer",Self::Network=>"Network",Self::Terminal=>"Terminal",Self::Notepad=>"Notepad",Self::Browser=>"Hi5Browser",Self::Sheet=>"Hi5Sheet",Self::Store=>"Hi5Store",Self::WinDemo=>"Windows GUI test",Self::WinLive=>"7-Zip File Manager",Self::Word=>"Hi5Word - Hi5Office",Self::TaskManager=>"Hi5TaskManager"}}}
+impl App{fn title(self)->&'static str{match self{Self::System=>"Settings",Self::Files=>"Hi5Explorer",Self::Network=>"Network",Self::Terminal=>"Terminal",Self::Notepad=>"Notepad",Self::Browser=>"Hi5Browser",Self::Sheet=>"Hi5Office | Hi5Sheet",Self::Store=>"Hi5Store",Self::WinDemo=>"Windows GUI test",Self::WinLive=>"7-Zip File Manager",Self::Word=>"Hi5Office | Hi5Word",Self::TaskManager=>"Hi5TaskManager"}}}
 const APPS:[App;7]=[App::System,App::Files,App::Network,App::Terminal,App::Notepad,App::Browser,App::Word];
 const LAUNCH:[App;9]=[App::Word,App::Sheet,App::Browser,App::Files,App::Notepad,App::Store,App::System,App::Network,App::Terminal];
 const LABELS:[&str;9]=["Hi5Word","Hi5Sheet","Browser","Files","Notepad","Hi5Store","Settings","Network","Terminal"];
 const PINNED:[App;6]=[App::Files,App::Browser,App::Word,App::Sheet,App::Store,App::System];
 const RAIL:[&str;7]=["Home","Hi5Central","Hi5Browser","Hi5Word","Hi5Sheet","Hi5Slides","More Apps"];
 const GLASS:Color=[7,31,51];const RIM:Color=[37,120,153];const SOFT:Color=[179,216,234];
+const HI5_NAVY:Color=[7,38,54];const HI5_SURFACE:Color=[13,60,75];const HI5_MINT:Color=[55,229,208];const HI5_CORAL:Color=[255,135,118];const HI5_PALE:Color=[199,234,236];
+fn start_tile(w:usize,i:usize)->(usize,usize){let unit=w.saturating_sub(70)/3;(12+i*unit,unit.saturating_sub(8))}
+fn workspace_layout_test()->bool{[532usize,560,640,800,1024,1920].iter().all(|&w|{let(a,aw)=start_tile(w,0);let(b,bw)=start_tile(w,1);let(c,cw)=start_tile(w,2);aw>=140&&a+aw<=b&&b+bw<=c&&c+cw<=w-44})}
 fn footer_height(h:usize)->usize{if h>=700{54}else{0}}
 fn dock_top(h:usize)->usize{h.saturating_sub(footer_height(h)+60)}
 fn date_text(t:u64)->[u8;10]{let mut days=t/86400;let mut year=1970u64;let leap=|y:u64|y%4==0&&(y%100!=0||y%400==0);while year<9999{let n=365+leap(year)as u64;if days<n{break;}days-=n;year+=1;}let mut month=1u64;for n in [31,28+leap(year)as u64,31,30,31,30,31,31,30,31,30,31]{if days<n{break;}days-=n;month+=1;}let day=(days+1).min(31);let dig=|v:u64|b'0'+(v%10)as u8;[dig(year/1000),dig(year/100),dig(year/10),dig(year),b'-',dig(month/10),dig(month),b'-',dig(day/10),dig(day)]}
 fn app_label_matches(label:&str,q:&[u8])->bool{q.is_empty()||label.as_bytes().windows(q.len()).any(|w|w.eq_ignore_ascii_case(q))}
 fn card_rect(w:usize,by:usize,i:usize)->Rect{let top=56;let avail=by.saturating_sub(top+8);let wide=w>=900&&by>=540;let width=if wide{310}else{(w/3).clamp(206,282)};let (start,end)=if wide{let boundaries=[0,3,7,10,12];(avail*boundaries[i]/12,avail*boundaries[i+1]/12)}else{(avail*i/4,avail*(i+1)/4)};Rect{x:w-width-12,y:top+start,w:width,h:end.saturating_sub(start+7)}}
 fn cards_fit(w:usize,by:usize)->bool{w>=640&&by>=360}
-pub fn shell_test()->bool{[640usize,800,1024,1280,1920].iter().all(|&w|[420usize,480,606,660,966].iter().all(|&by|{let a=card_rect(w,by,0);let b=card_rect(w,by,3);a.x>=120&&a.x+a.w<=w&&b.y+b.h<=by&&(0..3).all(|i|{let a=card_rect(w,by,i);let b=card_rect(w,by,i+1);a.y+a.h<=b.y})}))&&[480usize,600,720,768,1080].iter().all(|&h|dock_top(h)+60+footer_height(h)==h)&&date_text(0)==*b"1970-01-01"&&date_text(951782400)==*b"2000-02-29"&&app_label_matches("Hi5Word",b"word")&&!app_label_matches("Hi5Word",b"slides")}
+pub fn shell_test()->bool{workspace_layout_test()&&[640usize,800,1024,1280,1920].iter().all(|&w|[420usize,480,606,660,966].iter().all(|&by|{let a=card_rect(w,by,0);let b=card_rect(w,by,3);a.x>=120&&a.x+a.w<=w&&b.y+b.h<=by&&(0..3).all(|i|{let a=card_rect(w,by,i);let b=card_rect(w,by,i+1);a.y+a.h<=b.y})}))&&[480usize,600,720,768,1080].iter().all(|&h|dock_top(h)+60+footer_height(h)==h)&&date_text(0)==*b"1970-01-01"&&date_text(951782400)==*b"2000-02-29"&&app_label_matches("Hi5Word",b"word")&&!app_label_matches("Hi5Word",b"slides")}
 
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]struct Rect{x:usize,y:usize,w:usize,h:usize}
 #[derive(Clone,Copy)]struct Resize{old:Rect,x:usize,y:usize,edges:u8}
@@ -154,7 +157,7 @@ impl Ui{
     fn menu_tile(r:Rect,i:usize)->Rect{Rect{x:r.x+20+(i%3)*139,y:r.y+88+(i/3)*75,w:132,h:68}}
     fn button(&self,r:Rect,t:&str,fill:Color,ink:Color){self.c.control(r.x,r.y,r.w,r.h,t,fill,ink);}
     fn icon(&self,a:App,x:usize,y:usize){let c=&self.c;
-        let tile=match a{App::System=>[38,103,169],App::Files=>[176,117,34],App::Network=>[17,119,133],App::Terminal=>[19,38,56],App::Notepad=>[90,112,146],App::Browser=>[16,128,142],App::Word=>[28,88,180],App::Sheet=>[24,123,83],_=>[61,88,143]};
+        let tile=match a{App::System=>[38,103,169],App::Files=>[176,117,34],App::Network=>[17,119,133],App::Terminal=>[19,38,56],App::Notepad=>[90,112,146],App::Browser=>[16,128,142],App::Word=>[187,83,79],App::Sheet=>[13,137,126],_=>[61,88,143]};
         c.tile_gradient(x,y,34,34,core::array::from_fn(|i|(tile[i]as u16+55).min(255)as u8),tile);c.round(x+5,y+2,24,2,1,[125,180,209]);
         match a{
             App::System=>{c.round(x+5,y+6,24,17,3,WHITE);c.rect(x+7,y+8,20,12,tile);c.rect(x+15,y+23,4,4,WHITE);c.rect(x+10,y+27,14,2,WHITE);}
@@ -162,7 +165,7 @@ impl Ui{
             App::TaskManager=>{c.round(x+5,y+6,24,21,4,WHITE);c.rect(x+7,y+8,20,17,tile);for (i,h)in [5,12,8,15].iter().enumerate(){c.rect(x+9+i*4,y+24-h,3,*h,TEAL);}},
             App::Network=>{for i in 0..3{let h=7+i*5;c.round(x+6+i*8,y+28-h,5,h,2,WHITE);}}
             App::Terminal=>{c.text(x+6,y+5,">_",TEAL);}
-            App::Notepad|App::Word=>{c.round(x+8,y+4,18,26,3,WHITE);if a==App::Word{c.text(x+10,y+6,"W",tile);}else{for i in 0..4{c.rect(x+11,y+9+i*4,12,1,tile);}}}
+            App::Notepad|App::Word=>{c.round(x+8,y+4,18,26,3,WHITE);if a==App::Word{for i in 0..3{c.rect(x+12,y+10+i*5,10-i*2,2,tile);}}else{for i in 0..4{c.rect(x+11,y+9+i*4,12,1,tile);}}}
             App::Browser=>{c.round(x+5,y+5,24,24,12,WHITE);c.round(x+8,y+8,18,18,9,tile);c.rect(x+6,y+16,22,2,WHITE);c.rect(x+16,y+7,2,20,WHITE);}
             App::Sheet=>{c.round(x+6,y+6,22,22,3,WHITE);for i in 1..3{c.rect(x+6+i*7,y+6,1,22,tile);c.rect(x+6,y+6+i*7,22,1,tile);}}
             _=>{c.round(x+7,y+11,20,17,3,WHITE);c.round(x+12,y+6,10,8,3,WHITE);c.round(x+14,y+8,6,5,2,tile);}
@@ -534,15 +537,16 @@ impl Ui{
                 self.button(Rect{x,y:y+229,w:190,h:34},"Connect / DHCP (C)",BLUE,WHITE);c.text_limit(x,y+267,self.net_status,q.muted,false,right);
             }
             App::Browser=>{
+                c.round(x-8,y-7,r.w-28,113,10,HI5_NAVY);
                 let tw=self.tab_width();
-                for i in 0..self.tab_count{let tx=x+i*tw;let selected=i==self.tab_index;c.round(tx,y,tw-4,28,5,if selected{BLUE}else{q.sub});let u=&self.tabs[i];let label=if u.len==0{"New tab"}else{let raw=&u.url[..u.len];let host=raw.strip_prefix(b"https://").or_else(||raw.strip_prefix(b"http://")).unwrap_or(raw);let host=host.split(|v|matches!(*v,b'/'|b'?')).next().unwrap_or(host);core::str::from_utf8(host).unwrap_or("Website")};let ink=if selected{WHITE}else{q.ink};c.text_limit(tx+5,y+4,label,ink,false,tx+tw-25);c.text(tx+tw-20,y+4,"x",ink);}
-                self.button(Rect{x:x+self.tab_count*tw,y,w:35,h:28},"+",q.sub,q.ink);
-                for (ox,w,label) in [(0,35,"<"),(39,35,">"),(78,65,"Reload"),(147,59,"Home"),(210,81,"Graphics"),(295,80,"Settings")]{self.button(Rect{x:x+ox,y:y+33,w,h:30},label,q.sub,q.ink);}
-                if r.w>=540{self.button(Rect{x:x+379,y:y+33,w:90,h:30},"Downloads",q.sub,q.ink);}
-                c.round(x,y+69,r.w-132,32,5,q.sub);
-                let https=self.url[..self.url_len].starts_with(b"https://");c.text(x+5,y+74,if https{"HTTPS"}else{"URL"},q.muted);c.rect(x+66,y+76,1,18,q.edge);
-                if let Ok(t)=core::str::from_utf8(&self.url[..self.url_len]){c.text_limit(x+76,y+74,t,q.ink,false,right-90);}
-                self.button(Rect{x:r.x+r.w-95,y:y+69,w:72,h:32},"Go",BLUE,WHITE);
+                for i in 0..self.tab_count{let tx=x+i*tw;let selected=i==self.tab_index;c.round(tx,y,tw-4,28,5,if selected{HI5_MINT}else{HI5_SURFACE});let u=&self.tabs[i];let label=if u.len==0{"New tab"}else{let raw=&u.url[..u.len];let host=raw.strip_prefix(b"https://").or_else(||raw.strip_prefix(b"http://")).unwrap_or(raw);let host=host.split(|v|matches!(*v,b'/'|b'?')).next().unwrap_or(host);core::str::from_utf8(host).unwrap_or("Website")};let ink=if selected{HI5_NAVY}else{HI5_PALE};c.text_limit(tx+5,y+4,label,ink,false,tx+tw-25);c.text(tx+tw-20,y+4,"x",ink);}
+                self.button(Rect{x:x+self.tab_count*tw,y,w:35,h:28},"+",HI5_SURFACE,HI5_PALE);
+                for (ox,w,label) in [(0,35,"<"),(39,35,">"),(78,65,"Reload"),(147,59,"Home"),(210,81,"Graphics"),(295,80,"Settings")]{self.button(Rect{x:x+ox,y:y+33,w,h:30},label,HI5_SURFACE,HI5_PALE);}
+                if r.w>=540{self.button(Rect{x:x+379,y:y+33,w:90,h:30},"Downloads",HI5_SURFACE,HI5_PALE);}
+                c.round(x,y+69,r.w-132,32,8,HI5_SURFACE);
+                let https=self.url[..self.url_len].starts_with(b"https://");c.text(x+5,y+74,if https{"HTTPS"}else{"URL"},HI5_PALE);c.rect(x+66,y+76,1,18,HI5_MINT);
+                if let Ok(t)=core::str::from_utf8(&self.url[..self.url_len]){c.text_limit(x+76,y+74,t,WHITE,false,right-90);}
+                self.button(Rect{x:r.x+r.w-95,y:y+69,w:72,h:32},"Go",HI5_MINT,HI5_NAVY);
                 c.text_limit(x,y+106,self.web_msg,q.muted,false,right);
                 let top=y+130;let floor=r.y+r.h-25;
                 if self.browser_settings{
@@ -562,8 +566,11 @@ impl Ui{
                         if self.web_status==200&&top+108<=floor{self.button(Rect{x,y:top+74,w:180,h:30},"Save download (F9)",q.sub,q.ink);}
                     }
                 }else{
-                    c.rect(x,top,right.saturating_sub(x),floor.saturating_sub(top),q.sub);c.text_limit(x+12,top+12,"Hi5Browser - enter a website address",q.ink,false,right);
-                    if top+76<=floor{self.button(Rect{x:x+12,y:top+40,w:110,h:30},"Google",BLUE,WHITE);c.text_limit(x+132,top+45,"Ctrl+L address | Ctrl+S settings",q.muted,false,right);}
+                    c.round(x,top,right.saturating_sub(x),floor.saturating_sub(top),12,HI5_NAVY);
+                    if top+34<=floor{c.text_limit(x+12,top+9,"Hi5Browser | Your workspace",HI5_MINT,true,right-8);}
+                    if top+76<=floor{for(i,label)in ["Web search","Hi5Central","Hi5Office"].iter().enumerate(){let(dx,w)=start_tile(r.w,i);self.button(Rect{x:x+dx,y:top+40,w,h:30},label,if i==0{HI5_MINT}else{HI5_SURFACE},if i==0{HI5_NAVY}else{WHITE});}}
+                    if top+108<=floor{c.text_limit(x+12,top+83,"Enter any website or search term in the address field.",HI5_PALE,false,right-8);}
+                    if top+132<=floor{c.text_limit(x+12,top+108,"Local workspace | Ctrl+L address | Ctrl+T new tab",HI5_PALE,false,right-8);}
                 }
             }
             App::Word=>self.word_draw(q),
@@ -582,20 +589,21 @@ impl Ui{
                 c.text_limit(x,r.y+r.h-33,"F6 / Ctrl+S save - F7 next file - Esc close",q.muted,false,right);
             }
             App::Sheet=>{
-                c.title(x,y,"Hi5Sheet - workbook",q.ink);c.text_limit(x+250,y+4,"HOME / FORMULAS",q.muted,false,right);c.round(x-5,y+28,r.w-34,39,7,q.bar);
+                c.round(x-8,y-8,r.w-28,75,10,HI5_NAVY);c.text_limit(x,y,"Hi5Office | Sheet",HI5_MINT,true,right);if r.w>=650{self.button(Rect{x:x+300,y,w:90,h:25},"Writer",HI5_SURFACE,HI5_PALE);self.button(Rect{x:x+396,y,w:90,h:25},"Browser",HI5_SURFACE,HI5_PALE);}
                 let name=crate::sheet::Sheet::cell_name(self.sheet_cell);let label=core::str::from_utf8(&name).unwrap_or("a1");
-                c.text(x,y+36,label,q.ink);c.round(x+44,y+32,r.w-88,30,4,q.sub);
-                if let Ok(t)=core::str::from_utf8(&self.sheet_edit[..self.sheet_len]){c.text_limit(x+50,y+36,t,q.ink,false,right);}
+                c.text(x,y+36,label,HI5_MINT);c.round(x+44,y+32,r.w-88,30,8,HI5_SURFACE);
+                if self.sheet_len==0{let expression=self.sheet.expression(self.sheet_cell);c.text_limit(x+50,y+36,&expression,HI5_PALE,false,right);}else if let Ok(t)=core::str::from_utf8(&self.sheet_edit[..self.sheet_len]){c.text_limit(x+50,y+36,t,WHITE,false,right);}
                 let cw=(r.w-76)/4;
                 for col in 0..4{let b=[b'A'+col as u8];c.text(x+30+col*cw+8,y+67,core::str::from_utf8(&b).unwrap_or(""),q.muted);}
                 for row in 0..4{let b=[b'1'+row as u8];c.text(x,y+90+row*30,core::str::from_utf8(&b).unwrap_or(""),q.muted);
                     for col in 0..4{let i=row*4+col;let xx=x+30+col*cw;let yy=y+87+row*30;
-                        c.rect(xx,yy,cw-2,28,if i==self.sheet_cell{TEAL}else{q.edge});c.rect(xx+1,yy+1,cw-4,26,q.sub);
+                        c.rect(xx,yy,cw-2,28,if i==self.sheet_cell{HI5_MINT}else{q.edge});c.rect(xx+1,yy+1,cw-4,26,if i==self.sheet_cell{HI5_SURFACE}else{q.sub});
                         if let Some(v)=self.sheet.value(i){let mut num=[0u8;20];let mut j=num.len();let mut n=v.unsigned_abs();loop{j-=1;num[j]=b'0'+(n%10)as u8;n/=10;if n==0{break;}}if v<0{j-=1;num[j]=b'-';}
-                            if let Ok(t)=core::str::from_utf8(&num[j..]){c.text_limit(xx+4,yy+2,t,q.ink,false,xx+cw-3);}}
+                            if let Ok(t)=core::str::from_utf8(&num[j..]){c.text_limit(xx+4,yy+2,t,if i==self.sheet_cell{WHITE}else{q.ink},false,xx+cw-3);}}
                     }}
                 c.text_limit(x,y+212,self.sheet_msg,q.muted,false,right);
-                c.text_limit(x,y+238,"Tab: next cell   Enter: apply   F11: open",q.muted,false,right);
+                c.text_limit(x,y+238,"Tab: next cell | Enter: apply | Workbook is session-only",q.muted,false,right);
+                if y+410<=r.y+r.h{let col=self.sheet_cell%4;let values:[Option<i64>;4]=core::array::from_fn(|i|self.sheet.value(i*4+col));let max=values.iter().flatten().map(|v|v.unsigned_abs()).max().unwrap_or(1).max(1);let ty=y+265;c.round(x,ty,r.w-44,130,9,HI5_NAVY);c.text_limit(x+10,ty+5,"Selected column | value magnitude",HI5_MINT,false,right);for(i,v)in values.iter().enumerate(){let yy=ty+29+i*24;let label=[b'1'+i as u8];c.text_limit(x+10,yy,core::str::from_utf8(&label).unwrap_or(""),HI5_PALE,false,x+30);if let Some(v)=v{let width=((v.unsigned_abs()as u128*(r.w-100)as u128)/max as u128)as usize;c.round(x+36,yy+3,width,10,4,if *v<0{HI5_CORAL}else{HI5_MINT});}}}
             }
             App::Terminal=>{
                 c.rect(r.x+8,r.y+49,r.w-16,r.h-57,[22,32,43]);let fg=[220,234,247];let green=[112,220,164];
@@ -681,21 +689,22 @@ impl Ui{
         self.word_follow();self.draw();
     }
     fn word_extended(&mut self,key:u8){let extend=self.term.shift;let cur=self.word.cursor;let target=match key{0x4b=>Some(if !extend{self.word.selection().map_or(cur.saturating_sub(1),|v|v.0)}else{cur.saturating_sub(1)}),0x4d=>Some(if !extend{self.word.selection().map_or((cur+1).min(self.word.len()),|v|v.1)}else{(cur+1).min(self.word.len())}),0x47=>Some(0),0x4f=>Some(self.word.len()),0x53=>{self.word.delete();None},0x48|0x50=>{let rows=self.word_rows();let i=self.word_row_index(&rows);let col=cur-rows[i].0;let next=if key==0x48{i.saturating_sub(1)}else{(i+1).min(rows.len()-1)};Some((rows[next].0+col).min(rows[next].1))},0x49=>{self.word_scroll=self.word_scroll.saturating_sub(4);None},0x51=>{self.word_scroll=(self.word_scroll+4).min(self.word_rows().len()-1);None},_=>None};if let Some(pos)=target{self.word.move_to(pos,extend);}if !matches!(key,0x49|0x51){self.word_follow();}self.draw();}
-    fn word_paper(&self)->Rect{let r=self.win;let w=(r.w.saturating_sub(64)).min(700);Rect{x:r.x+(r.w-w)/2,y:r.y+153,w,h:r.h.saturating_sub(186)}}
+    fn word_paper(&self)->Rect{let r=self.win;let wide=r.w>=1000;let w=(r.w.saturating_sub(if wide{332}else{64})).min(700);Rect{x:r.x+if wide{(r.w-w-90)/2}else{(r.w-w)/2},y:r.y+153,w,h:r.h.saturating_sub(186)}}
     fn word_advance(&self,i:usize)->usize{let(b,s)=self.word.at(i);Canvas::measure_text(&[b],s&crate::office::LARGE!=0)+if s&crate::office::BOLD!=0{1}else{0}}
     fn word_rows(&self)->alloc::vec::Vec<(usize,usize,usize)>{let width=self.word_paper().w.saturating_sub(32).max(1);let mut rows=alloc::vec::Vec::new();let mut start=0;let mut i=0;let mut used=0;while i<self.word.len(){if self.word.at(i).0==10{rows.push((start,i,used));i+=1;start=i;used=0;continue;}let adv=self.word_advance(i);if i>start&&used+adv>width{let split=(start..i).rev().find(|&j|self.word.at(j).0==b' ').map(|j|j+1).filter(|&j|j>start&&j<i).unwrap_or(i);let left=(start..split).map(|j|self.word_advance(j)).sum();rows.push((start,split,left));start=split;used=(start..i).map(|j|self.word_advance(j)).sum();}used+=adv;i+=1;}rows.push((start,i,used));rows}
     fn word_row_index(&self,rows:&[(usize,usize,usize)])->usize{rows.iter().rposition(|r|r.0<=self.word.cursor).unwrap_or(0)}
     fn word_follow(&mut self){let rows=self.word_rows();let row=self.word_row_index(&rows);let visible=(self.word_paper().h.saturating_sub(20)/34).max(1);if row<self.word_scroll{self.word_scroll=row;}else if row>=self.word_scroll+visible{self.word_scroll=row+1-visible;}self.word_scroll=self.word_scroll.min(rows.len()-1);}
     fn word_row_x(&self,p:Rect,width:usize)->usize{let usable=p.w.saturating_sub(32);p.x+16+match self.word.align{1=>usable.saturating_sub(width)/2,2=>usable.saturating_sub(width),_=>0}}
     fn word_draw(&self,q:Palette){let c=&self.c;let r=self.win;let x=r.x+22;let y=r.y+58;let right=r.x+r.w-14;
-        c.text_limit(x,y,self.word_native.and_then(|id|self.hi5fs.as_ref().and_then(|f|f.entry(id))).map_or(crate::office::NAMES[self.word_slot],|e|e.name()),q.ink,false,right);if self.word.dirty{c.text_limit(x+180,y,"Unsaved",q.muted,false,right);}c.round(x-6,y+18,r.w-32,68,9,q.bar);c.rect(x+182,y+25,1,22,q.edge);c.rect(x+190,y+55,1,24,q.edge);c.rect(x+334,y+55,1,24,q.edge);if r.w>=850{c.rect(x+445,y+26,1,52,q.edge);c.text_limit(x+462,y+27,"DOCUMENT",q.muted,false,right);c.text_limit(x+462,y+54,"Local editing and DOCX export",q.ink,false,right);}
-        for(i,label)in ["New","Save","DOCX","Open 1","2","3","4"].iter().enumerate(){let bx=x+i*62;if bx+59<=right{self.button(Rect{x:bx,y:y+22,w:59,h:27},label,if i==1{BLUE}else{q.sub},if i==1{WHITE}else{q.ink});}}
-        for(i,label)in ["B","I","U","18pt","Left","Center","Right","Undo","Redo"].iter().enumerate(){let bx=x+i*48;if bx+46<=right{let on=if i<4{self.word.style&(1<<i)!=0}else if i<7{self.word.align as usize==i-4}else{false};self.button(Rect{x:bx,y:y+53,w:46,h:28},label,if on{BLUE}else{q.sub},if on{WHITE}else{q.ink});}}
+        c.round(x-8,y-8,r.w-28,96,10,HI5_NAVY);c.text_limit(x,y,self.word_native.and_then(|id|self.hi5fs.as_ref().and_then(|f|f.entry(id))).map_or(crate::office::NAMES[self.word_slot],|e|e.name()),WHITE,false,right);if self.word.dirty{c.text_limit(x+180,y,"Unsaved",HI5_CORAL,false,right);}c.round(x-6,y+18,r.w-32,68,9,HI5_SURFACE);c.rect(x+182,y+25,1,22,q.edge);c.rect(x+190,y+55,1,24,q.edge);c.rect(x+334,y+55,1,24,q.edge);if r.w>=850{c.rect(x+445,y+26,1,52,q.edge);self.button(Rect{x:x+462,y:y+22,w:112,h:27},"Hi5Sheet",HI5_SURFACE,HI5_MINT);self.button(Rect{x:x+580,y:y+22,w:112,h:27},"Browser",HI5_SURFACE,HI5_MINT);c.text_limit(x+462,y+54,"Local editing | DOCX export",HI5_PALE,false,right);}
+        for(i,label)in ["New","Save","DOCX","Open 1","2","3","4"].iter().enumerate(){let bx=x+i*62;if bx+59<=right{self.button(Rect{x:bx,y:y+22,w:59,h:27},label,if i==1{HI5_MINT}else{HI5_NAVY},if i==1{HI5_NAVY}else{HI5_PALE});}}
+        for(i,label)in ["B","I","U","18pt","Left","Center","Right","Undo","Redo"].iter().enumerate(){let bx=x+i*48;if bx+46<=right{let on=if i<4{self.word.style&(1<<i)!=0}else if i<7{self.word.align as usize==i-4}else{false};self.button(Rect{x:bx,y:y+53,w:46,h:28},label,if on{HI5_MINT}else{HI5_NAVY},if on{HI5_NAVY}else{HI5_PALE});}}
         let paper=self.word_paper();c.round(x-7,paper.y-7,r.w-30,paper.h+14,8,q.sub);c.rect(paper.x+3,paper.y+4,paper.w,paper.h,q.edge);c.rect(paper.x,paper.y,paper.w,paper.h,WHITE);
+        if r.w>=1000&&paper.h>=120{let left=x;let lw=paper.x.saturating_sub(left+9);let rx=paper.x+paper.w+13;let rw=right.saturating_sub(rx);c.round(left,paper.y,lw,paper.h,8,HI5_NAVY);c.round(rx,paper.y,rw,paper.h,8,HI5_NAVY);c.text_limit(left+8,paper.y+8,"Hi5Office",HI5_MINT,false,left+lw-4);c.text_limit(left+8,paper.y+40,"Writer",WHITE,false,left+lw-4);c.text_limit(left+8,paper.y+70,"Local file",HI5_PALE,false,left+lw-4);c.text_limit(rx+10,paper.y+8,"Document",HI5_MINT,false,right-4);c.text_limit(rx+10,paper.y+39,if self.word.dirty{"Unsaved changes"}else{"No unsaved edits"},if self.word.dirty{HI5_CORAL}else{HI5_PALE},false,right-4);c.text_limit(rx+10,paper.y+69,"Word count",HI5_PALE,false,right-4);c.num(rx+10,paper.y+92,self.word.word_count()as u64,WHITE);}
         let rows=self.word_rows();let cursor_row=self.word_row_index(&rows);let floor=paper.y+paper.h;for (ri,&(start,end,width))in rows.iter().enumerate().skip(self.word_scroll){let py=paper.y+10+(ri-self.word_scroll)*34;if py+32>floor{break;}let mut px=self.word_row_x(paper,width);for i in start..end{if self.word.selection().is_some_and(|(a,b)|a<=i&&i<b){c.rect(px,py+1,self.word_advance(i).max(1),32,[192,218,247]);}if ri==cursor_row&&i==self.word.cursor{c.rect(px,py+3,1,25,BLUE);}let(b,s)=self.word.at(i);c.office_glyph(px,py,b,s,[27,43,61],paper.x+paper.w-10,floor);px+=self.word_advance(i);}if ri==cursor_row&&self.word.cursor==end{c.rect(px,py+3,1,25,BLUE);}}
         let sy=r.y+r.h-27;c.rect(x,sy-5,r.w-44,1,q.edge);c.text_limit(x,sy,self.word_msg,q.muted,false,right.saturating_sub(105));c.num(right.saturating_sub(100),sy,self.word.word_count()as u64,q.ink);c.text(right.saturating_sub(62),sy,"words",q.muted);
     }
-    fn word_click(&mut self,x:usize,y:usize){let r=self.win;let bx=r.x+22;let yy=r.y+58;if x>=bx&&y>=yy+22&&y<yy+49{match(x-bx)/62{0=>self.word.clear(),1=>self.word_save(),2=>self.word_export(),3..=6=>self.word_open((x-bx)/62-3),_=>{}}}else if x>=bx&&y>=yy+53&&y<yy+81{match(x-bx)/48{0..=3=>self.word.toggle_style(1<<((x-bx)/48)),4..=6=>self.word.alignment(((x-bx)/48-4)as u8),7=>self.word.undo(),8=>self.word.redo(),_=>{}}}else{let p=self.word_paper();if p.hit(x,y){let rows=self.word_rows();let ri=(self.word_scroll+y.saturating_sub(p.y+10)/34).min(rows.len()-1);let(start,end,width)=rows[ri];let mut px=self.word_row_x(p,width);let mut pos=end;for i in start..end{let adv=self.word_advance(i);if x<px+adv/2{pos=i;break;}px+=adv;}self.word.move_to(pos,self.term.shift);}}self.word_follow();self.draw();}
+    fn word_click(&mut self,x:usize,y:usize){let r=self.win;let bx=r.x+22;let yy=r.y+58;if r.w>=850&&y>=yy+22&&y<yy+49{if x>=bx+462&&x<bx+574{self.select(App::Sheet);return;}if x>=bx+580&&x<bx+692{self.select(App::Browser);return;}}if x>=bx&&y>=yy+22&&y<yy+49{match(x-bx)/62{0=>self.word.clear(),1=>self.word_save(),2=>self.word_export(),3..=6=>self.word_open((x-bx)/62-3),_=>{}}}else if x>=bx&&y>=yy+53&&y<yy+81{match(x-bx)/48{0..=3=>self.word.toggle_style(1<<((x-bx)/48)),4..=6=>self.word.alignment(((x-bx)/48-4)as u8),7=>self.word.undo(),8=>self.word.redo(),_=>{}}}else{let p=self.word_paper();if p.hit(x,y){let rows=self.word_rows();let ri=(self.word_scroll+y.saturating_sub(p.y+10)/34).min(rows.len()-1);let(start,end,width)=rows[ri];let mut px=self.word_row_x(p,width);let mut pos=end;for i in start..end{let adv=self.word_advance(i);if x<px+adv/2{pos=i;break;}px+=adv;}self.word.move_to(pos,self.term.shift);}}self.word_follow();self.draw();}
 
     fn load_note(&mut self){self.note.fill(0);self.note_len=0;if let Some(b)=self.files.read(){self.note[..b.len()].copy_from_slice(b);self.note_len=b.len();}}
     fn save_note(&mut self){if self.files.write(&self.note[..self.note_len]){
@@ -771,7 +780,7 @@ impl Ui{
     fn web_document_diagnostics(&mut self){serial::metric("H5K: WEB_CORE_SCRIPTS=",self.page.scripts as u64);if self.page.requires_js{self.web_msg="Website requires JavaScript - search results not supplied";serial::line("H5K: WEB_CORE_JS_REQUIRED");}else if self.page.empty_document{self.web_msg="HTML received - no supported visible content";serial::line("H5K: WEB_CORE_EMPTY_DOCUMENT");}if self.page.truncated{serial::line("H5K: WEB_CORE_DOCUMENT_TRUNCATED");}}
     fn follow_link(&mut self,i:usize){if i>=self.web_link_count{return;}let l=self.web_links[i];self.url=l.url;self.url_len=l.len;serial::line("H5K: BROWSER_LINK_OPENED");self.fetch_web();}
     fn remember_page(&mut self){if self.history_replay||!self.web_ok{return;}let l=crate::http::Link{url:self.source,len:self.source_len};if self.history_len>0&&self.history[self.history_pos].url[..self.history[self.history_pos].len]==l.url[..l.len]{return;}if self.history_len>0{self.history_len=self.history_pos+1;}if self.history_len==16{self.history.copy_within(1..16,0);self.history_len=15;}self.history[self.history_len]=l;self.history_pos=self.history_len;self.history_len+=1;}
-    fn history_go(&mut self,forward:bool){if self.history_len==0{return;}let next=if forward{(self.history_pos+1).min(self.history_len-1)}else{self.history_pos.saturating_sub(1)};if next==self.history_pos{return;}self.history_pos=next;let l=self.history[next];self.url=l.url;self.url_len=l.len;self.history_replay=true;self.fetch_web();self.history_replay=false;serial::line("H5K: BROWSER_HISTORY_NAVIGATED");}
+    fn history_go(&mut self,forward:bool){if self.history_len==0{return;}let next=if forward{(self.history_pos+1).min(self.history_len-1)}else if self.url_len==0{self.history_pos}else{self.history_pos.saturating_sub(1)};if next==self.history_pos&&!(self.url_len==0&&!forward){return;}self.history_pos=next;let l=self.history[next];self.url=l.url;self.url_len=l.len;self.history_replay=true;self.fetch_web();self.history_replay=false;serial::line("H5K: BROWSER_HISTORY_NAVIGATED");}
     fn literal_preview(&mut self){if !self.web_text{return;}let n=self.page.literal_update(&self.web[..self.web_len]);self.web_msg=if n>0{"Limited textContent update applied"}else{"No supported script update (general JS disabled)"};serial::metric("H5K: BROWSER_LITERAL_UPDATES=",n as u64);self.draw();}
     fn dynamic_preview(&mut self){
         if !self.web_text||self.page.scripts==0{return;}
@@ -804,7 +813,9 @@ impl Ui{
     fn tab_switch(&mut self,i:usize){if i>=self.tab_count||i==self.tab_index{return;}if self.web_ok{self.url=self.source;self.url_len=self.source_len;}self.tab_save();self.tab_cache_save();self.tab_index=i;self.tab_open();}
     fn tab_width(&self)->usize{(self.win.w.saturating_sub(96)/self.tab_count.max(1)).clamp(65,180)}
     fn browser_settings_toggle(&mut self){self.browser_settings=!self.browser_settings;self.page.form_focus=false;serial::line(if self.browser_settings{"H5K: BROWSER_SETTINGS_OPEN"}else{"H5K: BROWSER_SETTINGS_CLOSED"});self.draw();}
-    fn browser_home(&mut self){let u=b"https://www.google.com/";self.url[..u.len()].copy_from_slice(u);self.url_len=u.len();self.browser_settings=false;self.fetch_web();}
+    fn browser_google(&mut self){let u=b"https://www.google.com/";self.url[..u.len()].copy_from_slice(u);self.url_len=u.len();self.browser_settings=false;self.fetch_web();}
+    fn browser_home(&mut self){self.browser_settings=false;self.page.clear();self.url_len=0;self.source_len=0;self.web_len=0;self.web_ok=false;self.web_text=false;self.web_status=0;self.web_link_count=0;self.web_scroll=0;self.web_msg="Hi5 workspace - enter address or choose a shortcut";unsafe{(*ptr::addr_of_mut!(WEB_CACHE))[self.tab_index]=EMPTY_WEB;}self.tab_save();serial::line("H5K: HI5_BROWSER_WORKSPACE_HOME");self.draw();}
+    fn browser_central(&mut self){let u=b"https://hi5central.com/";self.url[..u.len()].copy_from_slice(u);self.url_len=u.len();self.fetch_web();}
     fn persist_browser_settings(&self){let flags=self.auto_graphics as u8|((self.browser_diagnostics as u8)<<1);if self.store.save_browser_settings(flags){serial::line("H5K: BROWSER_SETTINGS_SAVED");}}
     fn browser_toggle(&mut self,i:usize){match i{0=>{self.auto_graphics=!self.auto_graphics;serial::metric("H5K: BROWSER_AUTO_GRAPHICS=",self.auto_graphics as u64);self.persist_browser_settings();},1=>{self.auto_script=!self.auto_script;serial::metric("H5K: BROWSER_AUTO_SCRIPT=",self.auto_script as u64);},2=>{self.browser_diagnostics=!self.browser_diagnostics;serial::metric("H5K: BROWSER_DIAGNOSTICS=",self.browser_diagnostics as u64);self.persist_browser_settings();},_=>{}}self.draw();}
     fn tab_open(&mut self){self.browser_settings=false;let h=unsafe{(*ptr::addr_of!(TAB_HISTORIES))[self.tab_index]};self.history=h.links;self.history_len=h.len;self.history_pos=h.pos;self.page.form_focus=false;if self.tab_cache_load(){}else if self.tabs[self.tab_index].len>0{let t=self.tabs[self.tab_index];self.url=t.url;self.url_len=t.len;self.history_replay=true;self.fetch_web();self.history_replay=false;}else{self.url_len=0;self.web_ok=false;self.web_len=0;self.web_status=0;self.web_text=false;self.web_link_count=0;self.page.clear();self.web_msg="New tab - enter address";self.draw();}serial::metric("H5K: BROWSER_TAB_COUNT=",self.tab_count as u64);serial::metric("H5K: BROWSER_TAB_ACTIVE=",self.tab_index as u64);}
@@ -910,7 +921,7 @@ impl Ui{
             if a==App::WinLive{if x>=bx&&y>=yy{crate::trial::live_click(x-bx,y-yy);if !crate::trial::live_active(){self.close();}else{self.draw();}}return;}
             if a==App::Store&&x>=bx+240&&x<bx+455&&y>=yy+144&&y<yy+178{self.launch_registered();return;}
             if a==App::Store&&x>=bx&&x<bx+230{if y>=yy+98&&y<yy+132{self.package_action(x<bx+120);return;}if y>=yy+144&&y<yy+178{self.select(App::Terminal);return;}}
-            if a==App::Sheet&&x>=bx+30&&y>=yy+87&&y<yy+207{let cw=(r.w-76)/4;let col=(x-bx-30)/cw;let row=(y-yy-87)/30;if col<4{self.sheet_cell=row*4+col;self.sheet_len=0;self.draw();}return;}
+            if a==App::Sheet&&r.w>=650&&y>=yy&&y<yy+25{if x>=bx+300&&x<bx+390{self.select(App::Word);return;}if x>=bx+396&&x<bx+486{self.select(App::Browser);return;}}if a==App::Sheet&&x>=bx+30&&y>=yy+87&&y<yy+207{let cw=(r.w-76)/4;let col=(x-bx-30)/cw;let row=(y-yy-87)/30;if col<4{self.sheet_cell=row*4+col;self.sheet_len=0;self.draw();}return;}
             if a==App::Network&&y>=yy+229&&y<yy+263&&x>=bx&&x<bx+190{self.connect_net();return;}
             if a==App::Browser{
                 let right=r.x+r.w-22;let floor=r.y+r.h-25;let top=yy+130;
@@ -921,7 +932,7 @@ impl Ui{
                 let top=top+if self.web_ok&&self.browser_diagnostics{24}else{0};
                 if self.web_text&&y>=top&&y<floor&&x>=bx&&x<right{let w=right.saturating_sub(bx+13);if x>=right-10{let rows=self.page.rows(w).max(1);self.web_scroll=((y-top)*rows/floor.saturating_sub(top).max(1)).min(rows-1);self.draw();return;}let control=self.page.control_hit_xy(w,top+3,floor,self.web_scroll,x-bx,y);if control==3{self.page.form_focus=true;self.draw();return;}if control==4{self.submit_form();return;}if let Some(l)=self.page.hit_xy(w,top+3,floor,self.web_scroll,x-bx,y){self.url=l.url;self.url_len=l.len;serial::line("H5K: BROWSER_INLINE_LINK");self.fetch_web();return;}}
                 if self.web_ok&&!self.web_text&&self.web_status==200&&crate::webpage::Bitmap::parse(&self.web[..self.web_len]).is_none()&&y>=top+74&&y<top+104&&x>=bx&&x<bx+180{self.save_web();return;}
-                if !self.web_ok&&y>=top+40&&y<top+70&&x>=bx+12&&x<bx+122{self.browser_home();}
+                if !self.web_ok&&top+76<=floor&&y>=top+40&&y<top+70{for i in 0..3{let(dx,w)=start_tile(r.w,i);if x>=bx+dx&&x<bx+dx+w{match i{0=>self.browser_google(),1=>self.browser_central(),_=>self.select(App::Word)}return;}}}
                 return;
             }
             if a==App::Word{self.word_click(x,y);return;}

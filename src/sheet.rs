@@ -1,5 +1,5 @@
 //! Hi5Sheet prototype: 4x4 cells, signed integers, SUM ranges, cycle/overflow detection.
-//! In-memory only; no XLSX parser or GUI grid yet.
+//! In-memory only; native GUI, no XLSX parser.
 #[derive(Clone,Copy)]enum Cell{Empty,Value(i64),Sum(usize,usize)}
 pub struct Sheet{cells:[Cell;16]}
 fn index(s:&[u8])->Option<usize>{
@@ -27,6 +27,7 @@ impl Sheet{
             let mut sum=0i64;for row in a/4..=z/4{for col in a%4..=z%4{sum=sum.checked_add(self.eval(row*4+col,seen)?)?;}}Some(sum)
         }}
     }
+    pub fn expression(&self,i:usize)->alloc::string::String{use alloc::string::String;match self.cells.get(i).copied().unwrap_or(Cell::Empty){Cell::Empty=>String::new(),Cell::Value(v)=>alloc::format!("{}",v),Cell::Sum(a,z)=>{let a=Self::cell_name(a);let z=Self::cell_name(z);alloc::format!("=SUM({}:{})",core::str::from_utf8(&a).unwrap_or(""),core::str::from_utf8(&z).unwrap_or(""))}}}
     pub fn cell_name(i:usize)->[u8;2]{[b'a'+(i%4)as u8,b'1'+(i/4)as u8]}
     pub fn value(&self,i:usize)->Option<i64>{if i>=16||matches!(self.cells[i],Cell::Empty){None}else{self.eval(i,0)}}
     pub fn get(&self,cell:&[u8])->Option<i64>{self.eval(index(cell)?,0)}
@@ -39,5 +40,5 @@ impl Sheet{
 pub fn self_test()->bool{
     let mut s=Sheet::new();s.set(b"a1",b"12")&&s.set(b"a2",b"30")&&s.set(b"b1",b"=sum(a1:a2)")&&s.get(b"b1")==Some(42)&&
     s.set(b"a1",b"-2")&&s.get(b"b1")==Some(28)&&!s.set(b"a1",b"=sum(b1:b1)")&&s.get(b"a1")==Some(-2)&&
-    !s.set(b"a2",b"-9223372036854775808")&&s.get(b"a2")==Some(30)&&s.command(b"get b1")==Some(28)
+    !s.set(b"a2",b"-9223372036854775808")&&s.get(b"a2")==Some(30)&&s.command(b"get b1")==Some(28)&&s.expression(1)=="=SUM(a1:a2)"&&s.expression(0)=="-2"&&s.expression(15).is_empty()
 }
