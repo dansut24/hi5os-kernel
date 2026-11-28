@@ -40,6 +40,7 @@ mod rmm_agent;
 mod http;
 mod webpage;
 mod hi5webcore;
+mod browser_engine;
 mod webjs;
 mod heap;
 mod security;

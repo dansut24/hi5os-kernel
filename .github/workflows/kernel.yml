@@ -143,3 +143,34 @@ jobs:
           compression-level: 6
           if-no-files-found: error
           retention-days: 14
+
+  servo-host-qualification:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Servo host runtime dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends python3-pil libgl1 libegl1 libgl1-mesa-dri mesa-vulkan-drivers libvulkan1 libxcursor1 libxrandr2 libxi6 libxkbcommon0 libxkbcommon-x11-0 libwayland-client0 libasound2t64 libfontconfig1 libfreetype6 fonts-dejavu-core libgstreamer1.0-0 libgstreamer-plugins-base1.0-0 libgstreamer-plugins-bad1.0-0 gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-plugins-ugly
+      - name: Download pinned official Servo v0.8.0 and verify digest
+        run: |
+          mkdir -p servo-host servo-evidence
+          curl --fail --location --retry 3 --max-time 180 https://github.com/servo/servo/releases/download/v0.8.0/servo-x86_64-linux-gnu.tar.gz -o servo-host/servo.tar.gz
+          echo '02a78892746e69bc39d471da2bb012fd8ce228e464cda5a017334d0e88c61de1  servo-host/servo.tar.gz' | sha256sum -c -
+          tar -xzf servo-host/servo.tar.gz -C servo-host
+          exe=$(find "$PWD/servo-host" -type f \( -name servoshell -o -name servo \) -executable -print -quit)
+          test -n "$exe"
+          echo "SERVO_EXE=$exe" >> "$GITHUB_ENV"
+          ldd "$exe" | tee servo-evidence/dependencies.txt
+          if grep -q 'not found' servo-evidence/dependencies.txt; then exit 1; fi
+      - name: Real Servo HTML CSS JS and pixels (isolated Linux host only)
+        run: sudo -n unshare --net bash -c 'ip link set lo up; exec runuser -u "$1" -- /usr/bin/python3 scripts/servo_qualify.py --servo "$2" --out servo-evidence' bash "$USER" "$SERVO_EXE"
+      - name: Retain Servo host qualification evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: hi5-servo-host-evidence
+          path: servo-evidence/
+          if-no-files-found: warn
+          retention-days: 14

@@ -552,7 +552,8 @@ impl Ui{
                 if self.browser_settings{
                     c.rect(x,top,right.saturating_sub(x),floor.saturating_sub(top),q.sub);c.text_limit(x+10,top+3,"Browser settings",q.ink,false,right);
                     for (i,label,on) in [(0,"Automatic images and CSS",self.auto_graphics),(1,"Experimental JavaScript",self.auto_script),(2,"Show technical diagnostics",self.browser_diagnostics)]{let ty=top+27+i*32;if ty+29<=floor{c.text_limit(x+10,ty+5,label,q.ink,false,right-88);self.button(Rect{x:right-78,y:ty,w:68,h:27},if on{"On"}else{"Off"},if on{BLUE}else{q.panel},if on{WHITE}else{q.ink});}}
-                    if top+151<=floor{c.text_limit(x+10,top+127,"JavaScript: bounded scripts and modules; session opt-in.",q.muted,false,right);}
+                    if top+151<=floor{c.text_limit(x+10,top+127,crate::browser_engine::status(),q.muted,false,right);}
+                    if top+175<=floor{c.text_limit(x+10,top+151,"Servo 0.8.0: host qualification only; native port pending.",q.muted,false,right);}
                 }else if self.web_ok{
                     let mut top=top;if self.browser_diagnostics{c.text(x,top,"HTTP",q.muted);c.num(x+48,top,self.web_status as u64,q.ink);c.text(x+100,top,"Bytes",q.muted);c.num(x+155,top,self.web_len as u64,q.ink);c.text(x+252,top,"DOM",q.muted);c.num(x+298,top,self.page.dom_nodes as u64,q.ink);top+=24;}
                     let kind=match crate::compat::classify(&self.web[..self.web_len]){crate::compat::Kind::Pe64=>"PE64 executable candidate",crate::compat::Kind::Pe32=>"PE32 executable candidate",crate::compat::Kind::Compound=>"OLE compound-file candidate",_=>"Text or unknown binary"};
@@ -825,6 +826,8 @@ impl Ui{
     fn tab_close_at(&mut self,index:usize){if self.tab_count<=1||index>=self.tab_count{return;}self.tab_save();self.tab_cache_save();let active=self.tab_index;let histories=unsafe{&mut *ptr::addr_of_mut!(TAB_HISTORIES)};for i in index..self.tab_count-1{self.tabs[i]=self.tabs[i+1];histories[i]=histories[i+1];crate::webpage::Page::cache_move(i+1,i);unsafe{(*ptr::addr_of_mut!(WEB_CACHE))[i]=(*ptr::addr_of!(WEB_CACHE))[i+1];ptr::copy_nonoverlapping(ptr::addr_of!(WEB_CACHE_BYTES).cast::<[u8;CACHE_CAP]>().add(i+1),ptr::addr_of_mut!(WEB_CACHE_BYTES).cast::<[u8;CACHE_CAP]>().add(i),1);}}self.tab_count-=1;self.tabs[self.tab_count]=crate::http::EMPTY_LINK;histories[self.tab_count]=EMPTY_HISTORY;unsafe{(*ptr::addr_of_mut!(WEB_CACHE))[self.tab_count]=EMPTY_WEB;}self.tab_index=if index<active{active-1}else{active.min(self.tab_count-1)};if index==active{self.tab_open();}else{serial::metric("H5K: BROWSER_TAB_COUNT=",self.tab_count as u64);self.draw();}}
     fn submit_form(&mut self){let Some(l)=self.page.form.target()else{self.web_msg="Search URL too long or unsupported form";self.draw();return;};self.page.form_focus=false;self.url=l.url;self.url_len=l.len;serial::line("H5K: WEB_CORE_FORM_SUBMITTED");self.fetch_web();}
     fn fetch_web(&mut self){
+        // Native renderer remains active until the advanced backend is actually linked and qualified.
+        debug_assert!(crate::browser_engine::select(crate::browser_engine::Request::Automatic)==crate::browser_engine::Engine::Native);
         self.browser_settings=false;unsafe{(*ptr::addr_of_mut!(WEB_CACHE))[self.tab_index]=EMPTY_WEB;}self.web_ok=false;self.web_len=0;self.web_status=0;self.web_text=false;self.web_link_count=0;self.web_msg="Connecting - Esc to stop";self.draw();
         if self.url_len==0{self.web_msg="Enter a website or search term";self.draw();return;}
         let raw=&self.url[..self.url_len];if !raw.starts_with(b"http://")&&!raw.starts_with(b"https://")&&(raw.contains(&b' ')||(!raw.contains(&b'.')&&!raw.contains(&b'/')&&!raw.contains(&b':'))){
