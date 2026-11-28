@@ -6,7 +6,7 @@ for tool in cargo mkfs.vfat mmd mcopy clang lld-link curl; do command -v "$tool"
 /usr/bin/python3 scripts/shell_art.py
 mkdir -p target/hi5-fixture
 # Independently compiled native user-mode ABI fixture, not linked into kernel text.
-clang --target=x86_64-unknown-none-elf -ffreestanding -fno-stack-protector -fno-pic -fno-pie -mno-red-zone -mcmodel=large -O2 -c fixtures/native-user.c -o target/hi5-fixture/native-user.o
+clang --target=x86_64-unknown-none-elf -ffreestanding -fno-stack-protector -fpie -fvisibility=hidden -mno-red-zone -mcmodel=small -O2 -c fixtures/native-user.c -o target/hi5-fixture/native-user.o
 ld.lld -static -z max-page-size=4096 -T fixtures/native-user.ld -o target/hi5-fixture/native-user.elf target/hi5-fixture/native-user.o
 python3 scripts/native_elf_check.py target/hi5-fixture/native-user.elf
 /usr/bin/python3 scripts/prepare7zip.py

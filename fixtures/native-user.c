@@ -1,6 +1,6 @@
 /* Hi5OS native ABI 2, independent C fixture. No Linux syscalls. */
 typedef unsigned long long u64;
-__attribute__((section(".data.marker"))) volatile u64 marker = 0x12345678ULL;
+__attribute__((section(".data.marker"))) static volatile u64 marker = 0x12345678ULL;
 static volatile unsigned char zeros[8192];
 static inline u64 call(u64 op,u64 arg) {
     register u64 a __asm__("rax")=op;
