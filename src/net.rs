@@ -184,6 +184,30 @@ impl Nic{
         serial::line("H5K: NET_TCP_OK");
         Ok(Tcp{nic:self,mac,ip,port,remote,closed:false,peer_fin:false})
     }
+
+    // Private RMM transport, separate from browser state. Exact HTTPS origin,
+    // verified CA and hostname, bounded response, no redirects or auth forwarding.
+    pub fn rmm_request(&mut self,host:&[u8],req:&[u8],response:&mut[u8])->Result<(u16,usize),&'static str>{
+        if host!=crate::rmm_protocol::host().as_bytes()||req.is_empty()||req.len()>2048||response.len()>16384{return Err("RMM request policy");}
+        let epoch=crate::security::now().ok_or("RMM requires UTC clock")?;
+        let mut name=[0u8;254];name[..host.len()].copy_from_slice(host);
+        let tcp=self.connect_policy(host,443,!crate::rmm_protocol::fixture())?;
+        let mut seed=[0;48];if !crate::security::random(&mut seed){crate::account::wipe(&mut seed);return Err("RMM requires hardware entropy");}
+        let mut tls=TlsSocket{tcp,stash:[0;B],pos:0,len:0,deadline:p::ticks()+1200};
+        let code=unsafe{hi5_tls_request((&mut tls as *mut TlsSocket).cast(),name.as_ptr(),epoch,seed.as_ptr(),req.as_ptr(),req.len())};
+        crate::account::wipe(&mut seed);if code!=0{return Err("RMM TLS verification failed");}
+        let mut stream=WebStream::Secure(tls);let end=p::ticks()+1200;let mut used=0;let mut buf=[0u8;B];
+        let result=(||{loop{
+            if crate::desktop::browser_poll(){return Err("RMM operation cancelled");}
+            let(n,fin)=stream.read(&mut buf,end)?;if n>response.len().saturating_sub(used){return Err("RMM response too large");}
+            response[used..used+n].copy_from_slice(&buf[..n]);used+=n;
+            let status=crate::http::status_code(&response[..used]);
+            if status.is_some_and(|s|(300..400).contains(&s)){return Err("RMM redirects prohibited");}
+            if let Some((len,_))=crate::http::complete(response,used,fin)?{return Ok((status.ok_or("RMM invalid status")?,len));}
+            if fin{return Err("RMM incomplete response");}
+        }})();crate::account::wipe(&mut buf);stream.finish();result
+    }
+
     pub fn get_follow(&mut self,url:&[u8],response:&mut[u8;MAX_RESPONSE])->Result<(usize,[u8;128],usize,u16),&'static str>{
         if url.len()>128{return Err("URL too long");}let mut current=[0;128];current[..url.len()].copy_from_slice(url);let mut n=url.len();
         for _ in 0..5{match self.get_once(&current[..n],response,None)?{Ok((size,status))=>return Ok((size,current,n,status)),Err((next,len))=>{if current[..n].starts_with(b"https://")&&!next[..len].starts_with(b"https://"){return Err("HTTPS downgrade blocked");}if next[..len]==current[..n]{return Err("HTTP redirect loop");}current=next;n=len;serial::line("H5K: HTTP_REDIRECT_FOLLOWED");}}}Err("HTTP redirect limit")

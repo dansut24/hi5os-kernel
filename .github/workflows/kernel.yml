@@ -24,6 +24,8 @@ jobs:
         run: python3 scripts/hi5fs_host.py
       - name: Hi5Update state and SHA-256 model (required)
         run: python3 scripts/update_host.py
+      - name: Hi5OS native RMM wire protocol (required)
+        run: python3 scripts/rmm_host.py
       - name: Build UEFI image
         run: bash scripts/build.sh
       - name: Qualify 256 MiB VM

@@ -4,7 +4,7 @@ import pathlib,tempfile,shutil,subprocess,time,socket,json,threading,struct,ssl,
 from routed import MAC,GW,DM,IP,G,D,R,udp,tcp,exact
 from smoke import ROOT,firmware,validate
 
-def peer(listener,seen,errors,context,host,success):
+def peer(listener,seen,errors,context,host,success,agent=False):
     try:
         s,_=listener.accept()
         with s:
@@ -50,11 +50,18 @@ def peer(listener,seen,errors,context,host,success):
                 elif r[23]==6 and r[30:34]==R:
                     sp,dp,seq,ack=struct.unpack_from("!HHII",r,off);assert dp==443
                     flags=r[off+13];b=r[off+(r[off+12]>>4)*4:14+struct.unpack_from("!H",r,16)[0]]
-                    if flags&4:return
+                    if flags&4:
+                        if agent:continue
+                        return
                     if flags&2:
+                        if agent:
+                            cin=ssl.MemoryBIO();cout=ssl.MemoryBIO();tls=context.wrap_bio(cin,cout,server_side=True)
+                            server_seq=1001;established=False;replied=False;req=b""
                         client_seq=seq+1;send(tcp(dp,sp,1000,client_seq,0x12));seen.add("syn");continue
                     if flags&1:
-                        client_seq=seq+1;send(tcp(dp,sp,server_seq,client_seq,0x11));return
+                        client_seq=seq+1;send(tcp(dp,sp,server_seq,client_seq,0x11))
+                        if agent:continue
+                        return
                     if not b:continue
                     assert seq==client_seq,(seq,client_seq);client_seq+=len(b);send(tcp(dp,sp,server_seq,client_seq,0x10))
                     cin.write(b)
@@ -64,9 +71,39 @@ def peer(listener,seen,errors,context,host,success):
                         if not replied:
                             req+=tls.read(4096)
                             if b"\r\n\r\n" in req:
-                                assert req.startswith(b"GET / HTTP/1.1\r\nHost: "+host.encode()+b"\r\n");seen.add("http")
-                                body=b"<html><body>Native HTTPS verified</body></html>"
-                                tls.write(b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nConnection: close\r\nContent-Length: "+str(len(body)).encode()+b"\r\n\r\n"+body);replied=True
+                                head,payload=req.split(b"\r\n\r\n",1)
+                                headers=dict((a.lower(),b.strip()) for a,b in (v.split(b":",1) for v in head.split(b"\r\n")[1:]))
+                                if len(payload)<int(headers.get(b"content-length",b"0")):
+                                    drain(dp,sp);continue
+                                assert len(payload)==int(headers.get(b"content-length",b"0"))
+                                if agent:
+                                    assert headers[b"host"]==host.encode()
+                                    route=head.split(b"\r\n",1)[0]
+                                    status=b"200 OK"
+                                    if route==b"GET /api/v1/agent/capabilities HTTP/1.1":
+                                        assert b"x-hi5-agent-secret" not in headers and not payload
+                                        body=b'{"success":true,"hi5os":true}';seen.add("capability")
+                                    elif route==b"POST /api/v1/agent/enroll HTTP/1.1":
+                                        assert "capability" in seen and b"x-hi5-agent-secret" not in headers
+                                        data=json.loads(payload)
+                                        assert data["hostname"]=="hi5os-vm" and data["platform"]=="hi5os" and data["architecture"]=="x86_64"
+                                        assert len(data["fingerprint"])==64 and all(c in "0123456789abcdef" for c in data["fingerprint"])
+                                        assert data["agentVersion"].endswith(data["osBuild"])
+                                        if data["enrollmentToken"]=="fixture-denied":
+                                            status=b"403 Forbidden";body=b'{"success":false}';seen.add("denied")
+                                        else:
+                                            assert data["enrollmentToken"]=="fixture-token" and "denied" in seen
+                                            status=b"201 Created";body=b'{"success":true,"device_id":"11111111-1111-4111-8111-111111111111","device_key":"fixture_abcdefghijklmnopqrstuvwxyz","tenant_id":"22222222-2222-4222-8222-222222222222","reference":"RMM-1"}';seen.add("enrolled")
+                                    elif route==b"POST /api/v1/agent/devices/telemetry HTTP/1.1":
+                                        assert "enrolled" in seen and headers[b"x-hi5-device-id"]==b"11111111-1111-4111-8111-111111111111" and headers[b"x-hi5-agent-secret"]==b"fixture_abcdefghijklmnopqrstuvwxyz"
+                                        data=json.loads(payload);assert data["serviceStatus"]=="running" and data["websocketStatus"]=="not-connected" and data["uptimeSeconds"]>=0
+                                        body=b'{"success":true}';seen.add("telemetry")
+                                    else:raise AssertionError("Unexpected RMM route")
+                                    mime=b"application/json"
+                                else:
+                                    assert req.startswith(b"GET / HTTP/1.1\r\nHost: "+host.encode()+b"\r\n");seen.add("http")
+                                    status=b"200 OK";mime=b"text/html";body=b"<html><body>Native HTTPS verified</body></html>"
+                                tls.write(b"HTTP/1.1 "+status+b"\r\nContent-Type: "+mime+b"\r\nConnection: close\r\nContent-Length: "+str(len(body)).encode()+b"\r\n\r\n"+body);replied=True
                                 try:tls.unwrap()
                                 except ssl.SSLWantReadError:pass
                         elif replied:
@@ -80,12 +117,12 @@ def peer(listener,seen,errors,context,host,success):
     except (EOFError,ConnectionResetError,BrokenPipeError):pass
     except Exception as e:errors.append(repr(e))
 
-def qualify(image,context,host,success,tmp):
-    code,var=firmware();tag=host.replace(".","-")+("-trusted" if success else "-reject");vars=tmp/f"{tag}.fd";shutil.copyfile(var,vars)
+def qualify(image,context,host,success,tmp,agent=False):
+    code,var=firmware();tag=host.replace(".","-")+("-trusted" if success else "-reject")+("-rmm" if agent else "");vars=tmp/f"{tag}.fd";shutil.copyfile(var,vars)
     qmp=tmp/f"{tag}.sock";log=ROOT/"dist"/f"tls-{tag}.log";log.unlink(missing_ok=True)
     with socket.socket() as listener:
         listener.bind(("127.0.0.1",0));listener.listen(1);listener.settimeout(60)
-        seen=set();errors=[];threading.Thread(target=peer,args=(listener,seen,errors,context,host,success),daemon=True).start()
+        seen=set();errors=[];threading.Thread(target=peer,args=(listener,seen,errors,context,host,success,agent),daemon=True).start()
         cmd=["qemu-system-x86_64","-machine","q35,accel=tcg","-cpu","max,+rdrand","-m","512","-smp","1","-drive",f"if=pflash,format=raw,readonly=on,file={code}","-drive",f"if=pflash,format=raw,file={vars}","-drive",f"if=none,id=os,format=raw,readonly=on,file={image}","-device","qemu-xhci","-device","usb-storage,drive=os,bootindex=1","-netdev",f"socket,id=n0,connect=127.0.0.1:{listener.getsockname()[1]}","-device","e1000,netdev=n0,mac=52:54:00:12:34:56","-vga","std","-monitor","none","-no-reboot","-serial",f"file:{log}","-display","none","-qmp",f"unix:{qmp},server=on,wait=off"]
         proc=subprocess.Popen(cmd)
         def wait(mark,seconds=60):
@@ -108,16 +145,29 @@ def qualify(image,context,host,success,tmp):
                         if "return" in v:return v["return"]
                 call("qmp_capabilities")
                 def key(k):call("human-monitor-command",{"command-line":"sendkey "+k});time.sleep(.23)
-                key("6");wait(b"GUI_BROWSER_OPEN",5);key("ctrl-l")
-                for ch in f"https://{host}/":key({":":"shift-semicolon","/":"slash",".":"dot"}.get(ch,ch))
-                key("ret")
-                if success:
-                    wait(b"TLS_VERIFIED",40);wait(b"BROWSER_PAGE_RENDERED",30);assert "http" in seen
+                if agent:
+                    key("f4");wait(b"GUI_TERMINAL_OPEN",5)
+                    def enter(v):
+                        for ch in v:key({"-":"minus"}.get(ch,ch))
+                        key("ret")
+                    enter("rmm");wait(b"RMM_INPUT_READY",5);enter("fixture-denied")
+                    wait(b"RMM_ENROLL_REJECTED",45);assert "denied" in seen
+                    enter("rmm");enter("fixture-token");wait(b"RMM_ENROLLED",45)
+                    enter("rmmping");wait(b"RMM_TELEMETRY_OK",40)
+                    enter("rmmstop");wait(b"RMM_STOPPED",10)
+                    assert {"capability","denied","enrolled","telemetry"}<=seen
+                    b=log.read_bytes();assert b"fixture-token" not in b and b"fixture-denied" not in b and b"fixture_abcdefghijklmnopqrstuvwxyz" not in b
                 else:
-                    wait(b"HTTP_DOWNLOAD_FAILED",40);b=log.read_bytes();assert b"TLS_ERROR=" in b and b"TLS_VERIFIED" not in b and "http" not in seen
+                    key("6");wait(b"GUI_BROWSER_OPEN",5);key("ctrl-l")
+                    for ch in f"https://{host}/":key({":":"shift-semicolon","/":"slash",".":"dot"}.get(ch,ch))
+                    key("ret")
+                    if success:
+                        wait(b"TLS_VERIFIED",40);wait(b"BROWSER_PAGE_RENDERED",30);assert "http" in seen
+                    else:
+                        wait(b"HTTP_DOWNLOAD_FAILED",40);b=log.read_bytes();assert b"TLS_ERROR=" in b and b"TLS_VERIFIED" not in b and "http" not in seen
                 call("screendump",{"filename":str(ROOT/"dist"/f"tls-{tag}.ppm")});call("quit")
             proc.wait(timeout=10)
-            print(f"PASS: {host} expected {'trusted HTTPS' if success else 'certificate rejection'}")
+            print("PASS: isolated native RMM rejection, enrollment, telemetry and stop" if agent else f"PASS: {host} expected {'trusted HTTPS' if success else 'certificate rejection'}")
         finally:
             if proc.poll() is None:proc.terminate();proc.wait(timeout=10)
             if log.exists():print(log.read_text(errors="replace"))
@@ -131,12 +181,13 @@ def main():
         ext.write_text("basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature\nextendedKeyUsage=serverAuth\nsubjectAltName=DNS:tls.test\n")
         run("openssl","x509","-req","-in",str(csr),"-CA",str(ca),"-CAkey",str(key),"-CAcreateserial","-out",str(cert),"-days","2","-extfile",str(ext))
         subprocess.run(["/usr/bin/python3",str(ROOT/"scripts/prepare_tls.py"),str(ca)],check=True)
-        env=os.environ.copy();env["RUSTFLAGS"]="-Lnative="+str(ROOT/"target/hi5-tls/test")+" -Lnative="+str(ROOT/"target/hi5-image");env["CARGO_TARGET_DIR"]=str(t/"cargo")
+        env=os.environ.copy();env["RUSTFLAGS"]="-Lnative="+str(ROOT/"target/hi5-tls/test")+" -Lnative="+str(ROOT/"target/hi5-image");env["CARGO_TARGET_DIR"]=str(t/"cargo");env["HI5_RMM_FIXTURE"]="1"
         subprocess.run(["cargo","build","--release","--locked","--target","x86_64-unknown-uefi"],cwd=ROOT,env=env,check=True)
         image=t/"test.img";shutil.copyfile(ROOT/"dist/hi5os-v0.3.4.img",image)
         subprocess.run(["mcopy","-o","-i",str(image),str(t/"cargo/x86_64-unknown-uefi/release/hi5kernel.efi"),"::/EFI/BOOT/BOOTX64.EFI"],check=True)
         ctx=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER);ctx.minimum_version=ctx.maximum_version=ssl.TLSVersion.TLSv1_2;ctx.load_cert_chain(cert,serverkey)
         qualify(image,ctx,"tls.test",True,t);qualify(image,ctx,"wrong.test",False,t)
+        qualify(image,ctx,"tls.test",True,t,agent=True)
         # Same server with shipping Mozilla-root image: private test CA must fail.
         qualify(ROOT/"dist/hi5os-v0.3.4.img",ctx,"tls.test",False,t)
 if __name__=="__main__":main()

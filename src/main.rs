@@ -35,6 +35,8 @@ mod procman;
 mod runtime;
 mod pegraph;
 mod net;
+mod rmm_protocol;
+mod rmm_agent;
 mod http;
 mod webpage;
 mod hi5webcore;

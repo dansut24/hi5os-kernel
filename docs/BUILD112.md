@@ -1,0 +1,11 @@
+# Build 112 — Hi5OS native RMM candidate
+
+Based on Build 111 (4dc5317), retaining all Hi5Update, Hi5Power, browser and prior mandatory tests. No production deployment is part of this branch.
+
+Native Hi5Shell commands: rmm (masked one-time tenant token), rmmstatus, rmmping, rmmstop. Agent uses dedicated verified HTTPS with no redirects, scoped enrollment and authenticated telemetry. Enrollment requires a signed-in local account on the shipping image. Device reports Hi5OS/x86_64, CI build number in agent version and osBuild, session-generated random fingerprint, actual uptime and service state. No invented CPU, RAM, disk or WebSocket status.
+
+Live enrollment is **fail-closed** until the RMM API advertises GET /api/v1/agent/capabilities returning {"success":true,"hi5os":true}. This must only be implemented after the server, inventory classification, UI capability gating and job routing genuinely support Hi5OS. Existing server normalization defaults unknown platforms to Windows, so no token should be submitted before that compatibility change. Do not enable or call real enrollment until this is qualified. Tokens must be tenant-scoped, one-time/short-lived, delivered separately; never place them in Git, build logs or a public image. Generic images are not tenant-bound by default.
+
+Credentials are held in RAM only; local stop/lock/power clears them. A cold reboot requires new enrollment and may create a new device. No secure storage/TPM binding, stable persisted identity, remote command execution, file browsing, streaming or unattended access yet. Hi5OS lacks kernel-level account isolation and encrypted storage; persistence must be designed and qualified before real tenant rollout. Telemetry is HTTPS polling, not an online WebSocket broker session. Network operations are bounded synchronous guest work and may briefly block other UI activity.
+
+CI: existing mandatory tests retained plus host wire-format assertions, guest boot protocol marker and an isolated TLS guest fixture testing denied enrollment, successful enrollment, authenticated telemetry, local stop and absence of secrets from serial logs. The fixture CA and host override are confined to temporary qualification images. CI and live tenant acceptance still required before release. No tenant was registered and no production service was changed by this commit.
