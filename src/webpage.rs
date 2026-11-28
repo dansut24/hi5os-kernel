@@ -10,13 +10,13 @@ const PIX_W:usize=320;const PIX_H:usize=180;const PIX_CAP:usize=PIX_W*PIX_H*3;
 const NO_PHOTO:Photo=Photo{w:0,h:0,bytes:[0;PIX_CAP]};
 static mut PHOTOS:[Photo;IMAGE_LIMIT]=[NO_PHOTO;IMAGE_LIMIT];
 #[link(name="hi5image",kind="static")]extern "C"{fn hi5_image_decode(data:*const u8,len:usize,out:*mut u8,cap:usize,w:*mut u32,h:*mut u32)->i32;}
-#[derive(Clone,Copy)]struct Rule{selector:[u8;96],len:usize,style:Block,spec:u16}
-const EMPTY_RULE:Rule=Rule{selector:[0;96],len:0,style:EMPTY,spec:0};
+#[derive(Clone,Copy)]struct Rule{selector:[u8;96],len:usize,style:Block,spec:u16,important:bool}
+const EMPTY_RULE:Rule=Rule{selector:[0;96],len:0,style:EMPTY,spec:0,important:false};
 const RULE_CAP:usize=1536;
 static mut RULES:[Rule;RULE_CAP]=[EMPTY_RULE;RULE_CAP];
 const TEXT:usize=192;
-#[derive(Clone,Copy)]struct Block{buf:[u8;TEXT],len:usize,kind:u8,color:Option<Color>,bg:Option<Color>,id:[u8;32],id_len:usize,link:Link,image:u8,align:u8,padding:u8,margin:u8,hidden:bool,display:Option<bool>,align_set:bool,layout:u8,columns:u8,tracks:[u16;4],gap:u8,group:u16,item:u16,group_cols:u8,group_tracks:[u16;4],group_gap:u8,flow:u16,node:u16,width_px:u16,width_pct:u8,max_px:u16,min_h:u16,auto_margin:bool,list_none:bool,abs_pos:bool,clip_hidden:bool}
-const EMPTY:Block=Block{buf:[0;TEXT],len:0,kind:0,color:None,bg:None,id:[0;32],id_len:0,link:EMPTY_LINK,image:0,align:0,padding:0,margin:0,hidden:false,display:None,align_set:false,layout:0,columns:0,tracks:[0;4],gap:0,group:0,item:0,group_cols:0,group_tracks:[0;4],group_gap:0,flow:0,node:0,width_px:0,width_pct:0,max_px:0,min_h:0,auto_margin:false,list_none:false,abs_pos:false,clip_hidden:false};
+#[derive(Clone,Copy)]struct Block{buf:[u8;TEXT],len:usize,kind:u8,color:Option<Color>,bg:Option<Color>,id:[u8;32],id_len:usize,link:Link,image:u8,align:u8,padding:u8,margin:u8,hidden:bool,display:Option<bool>,align_set:bool,layout:u8,columns:u8,tracks:[u16;4],gap:u8,group:u16,item:u16,group_cols:u8,group_tracks:[u16;4],group_gap:u8,flow:u16,node:u16,width_px:u16,width_pct:u8,max_px:u16,min_h:u16,auto_margin:bool,list_none:bool,abs_pos:bool,clip_hidden:bool,declared:u32,flex_column:bool}
+const EMPTY:Block=Block{buf:[0;TEXT],len:0,kind:0,color:None,bg:None,id:[0;32],id_len:0,link:EMPTY_LINK,image:0,align:0,padding:0,margin:0,hidden:false,display:None,align_set:false,layout:0,columns:0,tracks:[0;4],gap:0,group:0,item:0,group_cols:0,group_tracks:[0;4],group_gap:0,flow:0,node:0,width_px:0,width_pct:0,max_px:0,min_h:0,auto_margin:false,list_none:false,abs_pos:false,clip_hidden:false,declared:0,flex_column:false};
 #[derive(Clone,Copy)]pub struct Page{blocks:[Block;MAX],pub count:usize,pub styled:usize,pub images:usize,pub scripts:usize,pub stylesheets:[Link;CSS_LIMIT],pub stylesheet_count:usize,pub image_urls:[Link;IMAGE_LIMIT],pub image_count:usize,pub loaded_images:usize,pub dom_nodes:usize,pub requires_js:bool,pub empty_document:bool,pub truncated:bool,pub form:Form,pub form_focus:bool,title:[u8;96],title_len:usize}
 pub static mut PAGE:Page=Page::new();
 static mut TAB_PAGES:[Page;4]=[Page::new();4];
@@ -63,7 +63,46 @@ fn track_widths(width:usize,gap:usize,count:usize,tracks:[u16;4])->Option<[usize
     for i in 0..count{let t=tracks[i];let v=if t&FIXED_TRACK!=0{usize::from(t&!FIXED_TRACK)}else{cumulative+=usize::from(t.max(1));let next=remaining*cumulative/weight.max(1);let v=next-assigned;assigned=next;v};if v<80{return None;}result[i]=v;}
     Some(result)
 }
-fn style(b:&mut Block,s:&[u8]){for decl in s.split(|v|*v==b';'){if let Some(i)=decl.iter().position(|v|*v==b':'){let k=trim(&decl[..i]);let v=trim(&decl[i+1..]);let v=trim(v.strip_suffix(b"!important").unwrap_or(v));if k.eq_ignore_ascii_case(b"color"){if let Some(c)=rgb(v){b.color=Some(c);}}else if k.eq_ignore_ascii_case(b"background-color")||k.eq_ignore_ascii_case(b"background"){if let Some(c)=background(v){b.bg=Some(c);}}else if k.eq_ignore_ascii_case(b"font-weight")&&matches!(v,b"bold"|b"700"){b.kind=1;}else if k.eq_ignore_ascii_case(b"font-size")&&matches!(v,b"24px"|b"28px"|b"32px"){b.kind=1;}else if k.eq_ignore_ascii_case(b"text-align"){b.align_set=true;b.align=if v.eq_ignore_ascii_case(b"center"){1}else if v.eq_ignore_ascii_case(b"right"){2}else{0};}else if k.eq_ignore_ascii_case(b"position"){b.abs_pos=matches!(v,b"absolute"|b"fixed");}else if k.eq_ignore_ascii_case(b"clip")||k.eq_ignore_ascii_case(b"clip-path"){if v.starts_with(b"rect(0")||v.starts_with(b"inset(50%"){b.clip_hidden=true;}}else if k.eq_ignore_ascii_case(b"width"){if let Some(n)=v.strip_suffix(b"%").and_then(dim){b.width_pct=n.min(100)as u8;b.width_px=0;}else if let Some(n)=dim(v){b.width_px=n;b.width_pct=0;}}else if k.eq_ignore_ascii_case(b"max-width"){if let Some(n)=dim(v){b.max_px=n;}}else if k.eq_ignore_ascii_case(b"height")||k.eq_ignore_ascii_case(b"min-height"){if let Some(n)=dim(v){b.min_h=n.min(600);}}else if k.eq_ignore_ascii_case(b"list-style")||k.eq_ignore_ascii_case(b"list-style-type"){if v==b"none"{b.list_none=true;}}else if k.eq_ignore_ascii_case(b"padding"){if let Some(n)=px(v){b.padding=n;}}else if k.eq_ignore_ascii_case(b"margin"){if let Some(n)=px(v){b.margin=n;}else if v==b"auto"||v.ends_with(b" auto"){b.auto_margin=true;}}else if k.eq_ignore_ascii_case(b"gap"){if let Some(n)=px(v){b.gap=n.min(24);}}else if k.eq_ignore_ascii_case(b"grid-template-columns"){if let Some((n,t))=grid_tracks(v){b.columns=n;b.tracks=t;}}else if k.eq_ignore_ascii_case(b"flex-direction")&&v.eq_ignore_ascii_case(b"column"){b.layout=3;}else if k.eq_ignore_ascii_case(b"display"){if v.eq_ignore_ascii_case(b"none"){b.display=Some(false);}else if [b"block".as_slice(),b"inline",b"inline-block",b"flex",b"grid",b"table",b"list-item",b"contents"].iter().any(|x|v.eq_ignore_ascii_case(x)){b.display=Some(true);if v.eq_ignore_ascii_case(b"flex"){if b.layout!=3{b.layout=1;}}else if v.eq_ignore_ascii_case(b"grid"){b.layout=2;}else{b.layout=0;}}}}}}
+// Declaration presence is distinct from a zero/false value. Cascade normal and
+// important declarations separately; unsupported declarations never erase valid ones.
+const COLOR:u32=1<<0;const BG:u32=1<<1;const FONT:u32=1<<2;const ALIGN:u32=1<<3;
+const POSITION:u32=1<<4;const CLIP:u32=1<<5;const WIDTH:u32=1<<6;const MAX_WIDTH:u32=1<<7;
+const HEIGHT:u32=1<<8;const LIST:u32=1<<9;const PADDING:u32=1<<10;const MARGIN:u32=1<<11;
+const GAP:u32=1<<12;const GRID:u32=1<<13;const DIRECTION:u32=1<<14;const DISPLAY:u32=1<<15;
+fn style(b:&mut Block,s:&[u8],important:bool){
+    for decl in s.split(|v|*v==b';'){
+        let Some(i)=decl.iter().position(|v|*v==b':')else{continue;};let k=trim(&decl[..i]);let mut v=trim(&decl[i+1..]);
+        let imp=v.iter().rposition(|&x|x==b'!').filter(|&n|trim(&v[n+1..]).eq_ignore_ascii_case(b"important"));
+        if imp.is_some()!=important{continue;}if let Some(n)=imp{v=trim(&v[..n]);}
+        let bit=if k.eq_ignore_ascii_case(b"color"){if let Some(c)=rgb(v){b.color=Some(c);COLOR}else{0}}
+        else if k.eq_ignore_ascii_case(b"background-color")||k.eq_ignore_ascii_case(b"background"){if v==b"transparent"||v==b"none"{b.bg=None;BG}else if let Some(c)=background(v){b.bg=Some(c);BG}else{0}}
+        else if k.eq_ignore_ascii_case(b"font-weight"){if matches!(v,b"bold"|b"700"){b.kind=1;FONT}else if matches!(v,b"normal"|b"400"){b.kind=0;FONT}else{0}}
+        else if k.eq_ignore_ascii_case(b"font-size"){if matches!(v,b"24px"|b"28px"|b"32px"){b.kind=1;FONT}else{0}}
+        else if k.eq_ignore_ascii_case(b"text-align"){if matches!(v,b"left"|b"start"|b"center"|b"right"|b"end"){b.align_set=true;b.align=if v==b"center"{1}else if matches!(v,b"right"|b"end"){2}else{0};ALIGN}else{0}}
+        else if k.eq_ignore_ascii_case(b"position"){if matches!(v,b"static"|b"relative"|b"absolute"|b"fixed"|b"sticky"){b.abs_pos=matches!(v,b"absolute"|b"fixed");POSITION}else{0}}
+        else if k.eq_ignore_ascii_case(b"clip")||k.eq_ignore_ascii_case(b"clip-path"){if v.starts_with(b"rect(0")||v.starts_with(b"inset(50%"){b.clip_hidden=true;CLIP}else if matches!(v,b"auto"|b"none"){b.clip_hidden=false;CLIP}else{0}}
+        else if k.eq_ignore_ascii_case(b"width"){if v==b"auto"{b.width_px=0;b.width_pct=0;WIDTH}else if let Some(n)=v.strip_suffix(b"%").and_then(dim).filter(|n|*n>0){b.width_pct=n.min(100)as u8;b.width_px=0;WIDTH}else if let Some(n)=dim(v).filter(|n|*n>0){b.width_px=n;b.width_pct=0;WIDTH}else{0}}
+        else if k.eq_ignore_ascii_case(b"max-width"){if v==b"none"{b.max_px=0;MAX_WIDTH}else if let Some(n)=dim(v){b.max_px=n;MAX_WIDTH}else{0}}
+        else if k.eq_ignore_ascii_case(b"height")||k.eq_ignore_ascii_case(b"min-height"){if v==b"auto"{b.min_h=0;HEIGHT}else if let Some(n)=dim(v){b.min_h=n.min(600);HEIGHT}else{0}}
+        else if k.eq_ignore_ascii_case(b"list-style")||k.eq_ignore_ascii_case(b"list-style-type"){if matches!(v,b"none"|b"disc"|b"circle"|b"square"|b"decimal"){b.list_none=v==b"none";LIST}else{0}}
+        else if k.eq_ignore_ascii_case(b"padding"){if let Some(n)=px(v){b.padding=n;PADDING}else{0}}
+        else if k.eq_ignore_ascii_case(b"margin"){if let Some(n)=px(v){b.margin=n;b.auto_margin=false;MARGIN}else if v==b"auto"||v.ends_with(b" auto"){b.margin=0;b.auto_margin=true;MARGIN}else{0}}
+        else if k.eq_ignore_ascii_case(b"gap"){if let Some(n)=px(v){b.gap=n.min(24);GAP}else{0}}
+        else if k.eq_ignore_ascii_case(b"grid-template-columns"){if v==b"none"{b.columns=0;b.tracks=[0;4];GRID}else if let Some((n,t))=grid_tracks(v){b.columns=n;b.tracks=t;GRID}else{0}}
+        else if k.eq_ignore_ascii_case(b"flex-direction"){if matches!(v,b"row"|b"column"){b.flex_column=v==b"column";DIRECTION}else{0}}
+        else if k.eq_ignore_ascii_case(b"display"){if v==b"none"{b.display=Some(false);b.layout=0;DISPLAY}else if [b"block".as_slice(),b"inline",b"inline-block",b"flex",b"inline-flex",b"grid",b"inline-grid",b"table",b"list-item",b"contents"].contains(&v){b.display=Some(true);b.layout=if matches!(v,b"flex"|b"inline-flex"){1}else if matches!(v,b"grid"|b"inline-grid"){2}else{0};DISPLAY}else{0}}
+        else{0};b.declared|=bit;
+    }
+}
+fn merge_style(b:&mut Block,s:&Block){
+    let f=s.declared;
+    if f&COLOR!=0{b.color=s.color;}if f&BG!=0{b.bg=s.bg;}if f&FONT!=0{b.kind=s.kind;}
+    if f&ALIGN!=0{b.align=s.align;b.align_set=true;}if f&POSITION!=0{b.abs_pos=s.abs_pos;}if f&CLIP!=0{b.clip_hidden=s.clip_hidden;}
+    if f&WIDTH!=0{b.width_px=s.width_px;b.width_pct=s.width_pct;}if f&MAX_WIDTH!=0{b.max_px=s.max_px;}if f&HEIGHT!=0{b.min_h=s.min_h;}
+    if f&LIST!=0{b.list_none=s.list_none;}if f&PADDING!=0{b.padding=s.padding;}if f&MARGIN!=0{b.margin=s.margin;b.auto_margin=s.auto_margin;}
+    if f&GAP!=0{b.gap=s.gap;}if f&GRID!=0{b.columns=s.columns;b.tracks=s.tracks;}if f&DIRECTION!=0{b.flex_column=s.flex_column;}
+    if f&DISPLAY!=0{b.display=s.display;b.layout=s.layout;}b.declared|=f;
+}
 #[derive(Clone,Copy)]struct Cell{index:usize,start:usize,end:usize,x:usize,w:usize,last:usize}
 struct LayoutRow{cells:[Cell;4],len:usize,h:usize}
 #[derive(Default)]pub struct JsReport{pub executed:usize,pub skipped:usize,pub errors:usize,pub external:usize,pub changes:usize,pub modules:usize,pub module_errors:usize}
@@ -102,7 +141,7 @@ impl Page{
             }
         }
         // Stable insertion sort: later equal-specificity rules retain source order.
-        for i in 1..nr{let rule=rules[i];let mut j=i;while j>0&&rules[j-1].spec>rule.spec{rules[j]=rules[j-1];j-=1;}rules[j]=rule;}
+        for i in 1..nr{let rule=rules[i];let mut j=i;while j>0&&(rules[j-1].important,rules[j-1].spec)>(rule.important,rule.spec){rules[j]=rules[j-1];j-=1;}rules[j]=rule;}
         let mut p=0;let mut b=EMPTY;let mut skip=0u8;let mut active=EMPTY_LINK;
         let dom=unsafe{&mut *core::ptr::addr_of_mut!(coreweb::DOM)};dom.clear();let mut parents=[0usize;coreweb::DEPTH];// Allocate the fixed-depth cascade scratch in the heap, not on the shared kernel stack.
         let mut computed=alloc::vec::Vec::new();if computed.try_reserve_exact(coreweb::DEPTH).is_err(){self.truncated=true;return;}computed.resize(coreweb::DEPTH,EMPTY);let mut tags=[(0usize,0usize);coreweb::DEPTH];let mut depth=1usize;let mut overflow=0usize;let mut in_form=false;let mut submit=false;let mut placeholders=0usize;
@@ -127,14 +166,18 @@ impl Page{
             if depth>=coreweb::DEPTH&&!void{self.push(&mut b);overflow=1;continue;}
             // Keep each source element with explicit parent/child/sibling relationships.
             let node=dom.append(parents[depth-1],start,p-start,false).unwrap_or(parents[depth-1]);
-            let mut next=computed[depth-1];next.len=0;next.id_len=0;next.image=0;next.node=node as u16;next.padding=0;next.margin=0;next.display=None;next.align_set=false;next.layout=0;next.columns=0;next.tracks=[0;4];next.gap=0;next.width_px=0;next.width_pct=0;next.min_h=0;next.abs_pos=false;next.clip_hidden=false;if !void&&!inline_tag(tag){next.flow=node as u16;}let parent=computed[depth-1];if parent.layout==1||parent.layout==2{next.group=parent.node;next.item=node as u16;next.group_cols=if parent.layout==2{if parent.columns==0{2}else{parent.columns.min(4)}}else{4};next.group_tracks=if parent.layout==2{parent.tracks}else{[0;4]};next.group_gap=parent.gap.max(4);}
+            let mut next=computed[depth-1];next.len=0;next.id_len=0;next.image=0;next.node=node as u16;next.padding=0;next.margin=0;next.display=None;next.align_set=false;next.declared=0;next.flex_column=false;next.layout=0;next.columns=0;next.tracks=[0;4];next.gap=0;next.width_px=0;next.width_pct=0;next.max_px=0;next.auto_margin=false;next.min_h=0;next.abs_pos=false;next.clip_hidden=false;if !void&&!inline_tag(tag){next.flow=node as u16;}let parent=computed[depth-1];if parent.layout==1||parent.layout==2{next.group=parent.node;next.item=node as u16;next.group_cols=if parent.layout==2{if parent.columns==0{2}else{parent.columns.min(4)}}else{4};next.group_tracks=if parent.layout==2{parent.tracks}else{[0;4]};next.group_gap=parent.gap.max(4);}
             self.push(&mut b);
             if heading||tag.eq_ignore_ascii_case(b"strong"){next.kind=1;}
             if tag.eq_ignore_ascii_case(b"center")||attr(a,b"align").is_some_and(|v|v.eq_ignore_ascii_case(b"center")){next.align=1;}
             if tag.eq_ignore_ascii_case(b"a"){next.link=attr(a,b"href").and_then(|v|url(base,v)).unwrap_or(EMPTY_LINK);}
-            // Cascade in ascending specificity, then inline declarations. Inherit text style.
-            for rule in &rules[..nr]{if selector_match(&rule.selector[..rule.len],tag,a,src,dom,parents[depth-1]){let st=rule.style;if st.color.is_some(){next.color=st.color;}if st.bg.is_some(){next.bg=st.bg;}if st.kind==1{next.kind=1;}if st.align_set{next.align=st.align;}if st.padding>0{next.padding=st.padding;}if st.margin>0{next.margin=st.margin;}if st.display.is_some(){next.display=st.display;next.layout=st.layout;}if st.columns>0{next.columns=st.columns;next.tracks=st.tracks;}if st.gap>0{next.gap=st.gap;}if st.width_px>0||st.width_pct>0{next.width_px=st.width_px;next.width_pct=st.width_pct;}if st.max_px>0{next.max_px=st.max_px;}if st.min_h>0{next.min_h=st.min_h;}next.auto_margin|=st.auto_margin;next.list_none|=st.list_none;next.abs_pos|=st.abs_pos;next.clip_hidden|=st.clip_hidden;if st.layout==3{next.layout=3;}}}
-            if let Some(v)=attr(a,b"style"){style(&mut next,v);}if let Some(v)=attr(a,b"id"){let n=v.len().min(32);next.id[..n].copy_from_slice(&v[..n]);next.id_len=n;}
+            // Author normal rules, inline normal, author important rules, inline important.
+            for important in [false,true]{
+                for rule in &rules[..nr]{if rule.important==important&&selector_match(&rule.selector[..rule.len],tag,a,src,dom,parents[depth-1]){merge_style(&mut next,&rule.style);}}
+                if let Some(v)=attr(a,b"style"){let mut st=EMPTY;style(&mut st,v,important);merge_style(&mut next,&st);}
+            }
+            if next.layout==1&&next.flex_column{next.layout=3;}
+            if let Some(v)=attr(a,b"id"){let n=v.len().min(32);next.id[..n].copy_from_slice(&v[..n]);next.id_len=n;}
             // aria-hidden affects accessibility, not visual display. An ancestor display:none cannot be overridden by a descendant.
             next.hidden=computed[depth-1].hidden||next.display==Some(false)||attr(a,b"hidden").is_some()||(next.abs_pos&&(next.clip_hidden||(next.width_px==1&&next.min_h==1)));
             if tag.eq_ignore_ascii_case(b"form")&&!self.form.ready&&!in_form&&!next.hidden{
@@ -386,8 +429,10 @@ fn css_rules(mut css:&[u8],out:&mut[Rule;RULE_CAP],count:&mut usize,viewport:usi
         let mut depth=1usize;let mut end=None;let mut quote=0u8;let mut escaped=false;
         for (j,&v) in css[i+1..].iter().enumerate(){if quote!=0{if escaped{escaped=false;}else if v==b'\\'{escaped=true;}else if v==quote{quote=0;}continue;}if matches!(v,b'\''|b'"'){quote=v;continue;}if v==b'{'{depth+=1;}else if v==b'}'{depth-=1;if depth==0{end=Some(i+1+j);break;}}}
         let Some(j)=end else{break;};let sel=trim(&css[..i]);let body=&css[i+1..j];css=&css[j+1..];if sel.starts_with(b"@"){if level<4{if let Some(q)=sel.strip_prefix(b"@media"){if media_applies(q,viewport){css_rules(body,out,count,viewport,level+1);}}}continue;}
-        let mut b=EMPTY;style(&mut b,body);if b.color.is_none()&&b.bg.is_none()&&b.kind==0&&!b.align_set&&b.padding==0&&b.margin==0&&b.display.is_none()&&b.columns==0&&b.gap==0&&b.layout==0&&b.width_px==0&&b.width_pct==0&&b.max_px==0&&b.min_h==0&&!b.auto_margin&&!b.list_none&&!b.abs_pos&&!b.clip_hidden{continue;}
-        for s in sel.split(|v|*v==b','){let s=trim(s);if s.len()>96||*count>=out.len(){continue;}let Some(spec)=selector_spec(s)else{continue;};let mut r=EMPTY_RULE;r.selector[..s.len()].copy_from_slice(s);r.len=s.len();r.spec=spec;r.style=b;out[*count]=r;*count+=1;}
+        for important in [false,true]{
+            let mut b=EMPTY;style(&mut b,body,important);if b.declared==0{continue;}
+            for s in sel.split(|v|*v==b','){let s=trim(s);if s.len()>96||*count>=out.len(){continue;}let Some(spec)=selector_spec(s)else{continue;};let mut r=EMPTY_RULE;r.selector[..s.len()].copy_from_slice(s);r.len=s.len();r.spec=spec;r.important=important;r.style=b;out[*count]=r;*count+=1;}
+        }
     }
 }
 // Only a bounded string-literal concatenation expression; no arbitrary JS, loops or host calls.
@@ -420,5 +465,11 @@ pub fn self_test()->bool{
     p.parse_at_width(b"<style>@media screen and (min-width: 400px) and (max-width: 800px), (width: 1000px){p{color:#123456}}</style><p>Range</p>",b"https://example.test/",&[],600);
     let media_ok=p.blocks[0].color==Some([18,52,86])&&!media_applies(b"screen and (min-width:400px) and (max-width:800px)",900)&&media_applies(b"print, (width:1000px)",1000)&&!media_applies(b"(prefers-color-scheme:dark)",600);
     let tracks_ok=grid_tracks(b"repeat(3, 2fr)")==Some((3,[2,2,2,0]))&&grid_tracks(b"1fr garbage").is_none()&&track_widths(200,10,2,[FIXED_TRACK|180,1,0,0]).is_none();
-    p.clear();mixed_grid_ok&&media_ok&&tracks_ok&&ok&&css_ok&&form_ok&&result_ok&&interstitial_ok&&empty_ok&&layout_ok&&script_ok&&responsive_ok&&wide_ok&&box_ok&&child_ok&&grid_ok&&entity_ok&&rgb_ok&&coreweb::self_test()&&Bitmap::parse(b"BM").is_none()
+    p.parse_at(b"<p id='test' class='item' style='color:#111111;padding:0;margin:0;background:transparent'>Cascade</p><style>#test{color:#222222;padding:20px;margin:auto;background:#112233}.item{color:#123456 ! important}</style>",b"https://example.test/",&[]);
+    let cascade_ok=p.count==1&&p.blocks[0].color==Some([18,52,86])&&p.blocks[0].bg.is_none()&&p.blocks[0].padding==0&&p.blocks[0].margin==0&&!p.blocks[0].auto_margin;
+    p.parse(b"<p id='test' style='color:#334455 !IMPORTANT'>Inline</p><style>#test{color:#123456!important}</style>");
+    let inline_ok=p.blocks[0].color==Some([51,68,85]);
+    p.parse(b"<div style='flex-direction:column;display:flex'><p>A</p><p>B</p></div><div style='display:flex;flex-direction:row'><p>C</p><p>D</p></div>");
+    let flex_ok=p.count==4&&p.rows(600)==3&&p.blocks[0].group==0&&p.blocks[2].group!=0;
+    p.clear();cascade_ok&&inline_ok&&flex_ok&&mixed_grid_ok&&media_ok&&tracks_ok&&ok&&css_ok&&form_ok&&result_ok&&interstitial_ok&&empty_ok&&layout_ok&&script_ok&&responsive_ok&&wide_ok&&box_ok&&child_ok&&grid_ok&&entity_ok&&rgb_ok&&coreweb::self_test()&&Bitmap::parse(b"BM").is_none()
 }
