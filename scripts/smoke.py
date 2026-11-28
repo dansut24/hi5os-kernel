@@ -10,7 +10,7 @@ import socket
 import json
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-REQUIRED = [b'H5K: BOOT v0.3.4', b'H5K: GOP_FOUND', b'H5K: EXIT_BOOT_SERVICES_OK', b'H5K: KERNEL_ENTERED', b'H5K: STACK_OK', b'H5K: MEMORY_MAP_OK', b'H5K: ALLOCATOR_OK', b'H5K: FRAME_RW_REUSE_OK', b'H5K: STACK_CANARY_OK', b'H5K: CPUID_MAX=', b'H5K: GDT_IDT_BREAKPOINT_OK', b'H5K: OWN_PAGING_OK', b'H5K: GUARD_FAULT_OK', b'H5K: USER_SYSCALL_OK', b'H5K: HEAP_ALLOC_FREE_OK', b'H5K: SECURITY_FOUNDATIONS_OK', b'H5K: SHEET_FORMULAS_OK', b'H5K: OFFICE_FORMATS_OK', b'H5K: HI5UI_TOKENS_OK', b'H5K: POINTER_MODEL_OK', b'H5K: DISPLAY_MODEL_OK', b'H5K: SVGA_MODEL_OK', b'H5K: SHELL_LAYOUT_OK', b'H5K: COMPOSITOR_MODEL_OK', b'H5K: WINDOW_REFINEMENT_OK', b'H5K: COOPERATIVE_SCHEDULER_OK', b'H5K: PROCESS_MODEL_OK', b'H5K: RAMFS_OK', b'H5K: HI5FS_MODEL_OK', b'H5K: WINDOW_OBJECT_TEST_OK', b'H5K: MSI_CONTAINER_TEST_OK', b'H5K: COMPAT_FORMAT_PROBE_OK', b'H5K: PE_STAGE_OK', b'H5K: PE_IMPORT_KERNEL32_EXITPROCESS_RESOLVED', b'H5K: PE_EXIT_CODE=0x000000000000002a', b'H5K: PE_WINDOWS_FIXTURE_EXECUTED', b'H5K: PE_IMPORT_INVENTORY_OK', b'H5K: PE_RELOC_SELFTEST_OK', b'H5K: PE_RUNTIME_FOUR_IMPORTS_RESOLVED', b'H5K: PE_RUNTIME_EXIT=0x000000000000002a', b'H5K: PE_RUNTIME_EXECUTED', b'H5K: PE_CONSOLE_IMPORTS_RESOLVED', b'H5K: PE_CONSOLE_EXIT=0x000000000000002a', b'H5K: PE_CONSOLE_OUTPUT=Hello from Windows console!', b'H5K: PE_CONSOLE_EXECUTED', b'H5K: PCI_SCAN_OK', b'H5K: DOUBLE_BUFFER_OK', b'H5K: FRAMEBUFFER_OK', b'H5K: DESKTOP_READY', b'H5K: TIMER_IRQ_OK', b'H5K: NET_FORMAT_TEST_OK', b'H5K: KERNEL_READY']
+REQUIRED = [b'H5K: BOOT v0.3.4', b'H5K: GOP_FOUND', b'H5K: EXIT_BOOT_SERVICES_OK', b'H5K: KERNEL_ENTERED', b'H5K: STACK_OK', b'H5K: MEMORY_MAP_OK', b'H5K: ALLOCATOR_OK', b'H5K: FRAME_RW_REUSE_OK', b'H5K: STACK_CANARY_OK', b'H5K: CPUID_MAX=', b'H5K: GDT_IDT_BREAKPOINT_OK', b'H5K: OWN_PAGING_OK', b'H5K: GUARD_FAULT_OK', b'H5K: USER_SYSCALL_OK', b'H5K: HEAP_ALLOC_FREE_OK', b'H5K: SECURITY_FOUNDATIONS_OK', b'H5K: SHEET_FORMULAS_OK', b'H5K: OFFICE_FORMATS_OK', b'H5K: HI5UI_TOKENS_OK', b'H5K: POINTER_MODEL_OK', b'H5K: DISPLAY_MODEL_OK', b'H5K: SVGA_MODEL_OK', b'H5K: SHELL_LAYOUT_OK', b'H5K: COMPOSITOR_MODEL_OK', b'H5K: WINDOW_REFINEMENT_OK', b'H5K: COOPERATIVE_SCHEDULER_OK', b'H5K: PROCESS_MODEL_OK', b'H5K: RAMFS_OK', b'H5K: HI5FS_MODEL_OK', b'H5K: WINDOW_OBJECT_TEST_OK', b'H5K: MSI_CONTAINER_TEST_OK', b'H5K: COMPAT_FORMAT_PROBE_OK', b'H5K: PE_STAGE_OK', b'H5K: PE_IMPORT_KERNEL32_EXITPROCESS_RESOLVED', b'H5K: PE_EXIT_CODE=0x000000000000002a', b'H5K: PE_WINDOWS_FIXTURE_EXECUTED', b'H5K: PE_IMPORT_INVENTORY_OK', b'H5K: PE_RELOC_SELFTEST_OK', b'H5K: PE_RUNTIME_FOUR_IMPORTS_RESOLVED', b'H5K: PE_RUNTIME_EXIT=0x000000000000002a', b'H5K: PE_RUNTIME_EXECUTED', b'H5K: PE_CONSOLE_IMPORTS_RESOLVED', b'H5K: PE_CONSOLE_EXIT=0x000000000000002a', b'H5K: PE_CONSOLE_OUTPUT=Hello from Windows console!', b'H5K: PE_CONSOLE_EXECUTED', b'H5K: PCI_SCAN_OK', b'H5K: DOUBLE_BUFFER_OK', b'H5K: FRAMEBUFFER_OK', b'H5K: DESKTOP_READY', b'H5K: TIMER_IRQ_OK', b'H5K: NATIVE_RUNTIME_OK', b'H5K: NATIVE_PREEMPTION_OK', b'H5K: NATIVE_ADDRESS_SPACE_OK', b'H5K: NATIVE_IPC_OK', b'H5K: NATIVE_FAULT_ISOLATION_OK', b'H5K: NATIVE_FILE_HANDLE_OK', b'H5K: NATIVE_THREAD_LIFECYCLE_OK', b'H5K: NET_FORMAT_TEST_OK', b'H5K: KERNEL_READY']
 
 def validate(data):
     pos = 0
@@ -31,6 +31,7 @@ def firmware():
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--memory', type=int, default=256)
+    parser.add_argument('--smp', type=int, choices=[1,2,4], default=1)
     parser.add_argument('--timeout', type=int, default=60)
     parser.add_argument('--interactive', action='store_true')
     parser.add_argument('--display-test', action='store_true')
@@ -48,7 +49,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix='hi5os-vm-') as tmp:
         variables = pathlib.Path(tmp)/'vars.fd'
         shutil.copyfile(var, variables)
-        cmd = ['qemu-system-x86_64','-machine','q35,accel=tcg','-cpu',args.cpu,'-m',str(args.memory),'-smp','1', '-drive',f'if=pflash,format=raw,readonly=on,file={code}', '-drive',f'if=pflash,format=raw,file={variables}', '-drive',f'if=none,id=os,format=raw,readonly=on,file={img}', '-device','qemu-xhci','-device','usb-storage,drive=os,bootindex=1','-vga','std','-nic','none','-monitor','none','-no-reboot','-serial',f'file:{log}']
+        cmd = ['qemu-system-x86_64','-machine','q35,accel=tcg','-cpu',args.cpu,'-m',str(args.memory),'-smp',str(args.smp), '-drive',f'if=pflash,format=raw,readonly=on,file={code}', '-drive',f'if=pflash,format=raw,file={variables}', '-drive',f'if=none,id=os,format=raw,readonly=on,file={img}', '-device','qemu-xhci','-device','usb-storage,drive=os,bootindex=1','-vga','std','-nic','none','-monitor','none','-no-reboot','-serial',f'file:{log}']
         if args.security_test: cmd += ['-rtc','base=2026-01-02T03:04:05,clock=vm']
         if args.interactive:
             return subprocess.call(cmd)

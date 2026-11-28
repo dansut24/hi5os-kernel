@@ -26,3 +26,5 @@ Build numbers are milestones not promises; existing mandatory regression tests s
 105 also implements outline transitions, Explorer grid/list and local slot search, and modest office/Settings visual polish. Full surface animations and vector typography remain outstanding.
 
 106: bounded Hi5FS v1 persistent native volume, copy-on-write catalogue/data, protected directory hierarchy, explicit legacy copy migration, Explorer and Word path integration. Large-disk and ACL isolation future.
+
+107: actual single-BSP native CPL3 timer preemption and context switching, separate page roots, lifecycle, IPC and bounded file snapshot capability; native Task Manager. AP boot/SMP, general native loader, complete ABI and GUI process migration remain future.

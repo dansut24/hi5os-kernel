@@ -1,0 +1,357 @@
+//! Hi5Runtime v1: actual CPL3 CPU contexts, PIT preemption and private page roots.
+//! Bundled known programs only. Single BSP. No arbitrary executable loader.
+use alloc::{alloc::{alloc_zeroed,dealloc,Layout},vec::Vec};
+use core::{arch::{asm,global_asm,x86_64::__cpuid},ptr};
+use crate::{platform,cpu,serial};
+pub const BASE:u64=0x1_0000_0000;
+pub const DATA:u64=BASE+4096;
+const NX:u64=1<<63;
+const PAGES:usize=8;const PAGE:usize=4096;
+pub const LIMIT:usize=8;pub const THREADS:usize=2;
+const SLICE:u64=1; // PIT 100 Hz, 10 ms maximum nominal slice
+const TIMER:u64=1;const SYSCALL:u64=2;const FAULT:u64=3;
+const ERR:u64=u64::MAX;
+#[repr(C,align(16))]#[derive(Clone,Copy)]struct Fx([u8;512]);
+impl Fx{fn fresh()->Self{let mut f=Self([0;512]);f.0[..2].copy_from_slice(&0x037fu16.to_le_bytes());f.0[24..28].copy_from_slice(&0x1f80u32.to_le_bytes());f}}
+#[derive(Clone,Copy)]#[repr(C)]struct Frame{r:[u64;20]}
+impl Frame{
+    fn new(ip:u64,sp:u64,arg:u64)->Self{let mut r=[0;20];r[2]=arg;r[15]=ip;r[16]=0x23;r[17]=0x202;r[18]=sp;r[19]=0x1b;Self{r}}
+}
+#[no_mangle]static mut H5_NATIVE_ACTIVE:u64=0;
+#[no_mangle]static mut H5_NATIVE_STATUS:u64=0;
+#[no_mangle]static mut H5_NATIVE_BUDGET:u64=0;
+#[no_mangle]static mut H5_NATIVE_KSP:u64=0;
+#[no_mangle]static mut H5_NATIVE_KROOT:u64=0;
+#[no_mangle]static mut H5_NATIVE_FRAME:Frame=Frame{r:[0;20]};
+#[no_mangle]static mut H5_NATIVE_FX:Fx=Fx([0;512]);
+#[no_mangle]static mut H5_NATIVE_KFX:Fx=Fx([0;512]);
+global_asm!(r#"
+.text
+.global h5_native_enter
+h5_native_enter:
+    pushfq
+    cli
+    push rbx
+    push rbp
+    push rsi
+    push rdi
+    push r12
+    push r13
+    push r14
+    push r15
+    fxsave64 [rip+H5_NATIVE_KFX]
+    mov [rip+H5_NATIVE_KSP],rsp
+    mov rax,cr3
+    mov [rip+H5_NATIVE_KROOT],rax
+    mov cr3,rcx
+    mov qword ptr [rip+H5_NATIVE_ACTIVE],1
+    lea rax,[rip+H5_NATIVE_FRAME]
+    push qword ptr [rax+152]
+    push qword ptr [rax+144]
+    push qword ptr [rax+136]
+    push qword ptr [rax+128]
+    push qword ptr [rax+120]
+    fxrstor64 [rip+H5_NATIVE_FX]
+    mov rbx,[rax+8]
+    mov rcx,[rax+16]
+    mov rdx,[rax+24]
+    mov rsi,[rax+32]
+    mov rdi,[rax+40]
+    mov rbp,[rax+48]
+    mov r8,[rax+56]
+    mov r9,[rax+64]
+    mov r10,[rax+72]
+    mov r11,[rax+80]
+    mov r12,[rax+88]
+    mov r13,[rax+96]
+    mov r14,[rax+104]
+    mov r15,[rax+112]
+    mov rax,[rax]
+    iretq
+.global h5_native_timer
+h5_native_timer:
+    cmp qword ptr [rsp+8],0x23
+    jne h5_native_timer_done
+    dec qword ptr [rip+H5_NATIVE_BUDGET]
+    jnz h5_native_timer_done
+    mov qword ptr [rip+H5_NATIVE_STATUS],1
+    jmp h5_native_save
+h5_native_timer_done:
+    iretq
+.global h5_native_syscall
+h5_native_syscall:
+    cmp qword ptr [rip+H5_NATIVE_ACTIVE],1
+    jne h5_bad
+    cmp qword ptr [rsp+8],0x23
+    jne h5_bad
+    mov qword ptr [rip+H5_NATIVE_STATUS],2
+    jmp h5_native_save
+.global h5_native_fault_error
+h5_native_fault_error:
+    cmp qword ptr [rsp+16],0x23
+    jne h5_bad
+    add rsp,8
+.global h5_native_fault_noerror
+h5_native_fault_noerror:
+    cmp qword ptr [rsp+8],0x23
+    jne h5_bad
+    mov qword ptr [rip+H5_NATIVE_STATUS],3
+h5_native_save:
+    cli
+    cld
+    push r15
+    push r14
+    push r13
+    push r12
+    push r11
+    push r10
+    push r9
+    push r8
+    push rbp
+    push rdi
+    push rsi
+    push rdx
+    push rcx
+    push rbx
+    push rax
+    fxsave64 [rip+H5_NATIVE_FX]
+    mov rsi,rsp
+    lea rdi,[rip+H5_NATIVE_FRAME]
+    mov ecx,20
+    rep movsq
+    mov rax,[rip+H5_NATIVE_KROOT]
+    mov cr3,rax
+    mov qword ptr [rip+H5_NATIVE_ACTIVE],0
+    mov rsp,[rip+H5_NATIVE_KSP]
+    fxrstor64 [rip+H5_NATIVE_KFX]
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rdi
+    pop rsi
+    pop rbp
+    pop rbx
+    popfq
+    ret
+
+// Bundled position-independent native samples, copied to read-only user code.
+// ABI: INT 82h; RAX syscall, RCX/RDX/R8 arguments. No external relocations.
+.global h5_counter_start
+.global h5_counter_end
+h5_counter_start:
+    mov rbx,0x100001000
+    mov r12,0x12345678
+h5_counter_loop:
+    inc r12
+    movq xmm1,r12
+    inc qword ptr [rbx]
+    jmp h5_counter_loop
+h5_counter_end:
+.global h5_fault_start
+.global h5_fault_end
+h5_fault_start:
+    mov rax,0x100000
+    mov rax,[rax]
+    ud2
+h5_fault_end:
+.global h5_exit_start
+.global h5_exit_end
+h5_exit_start:
+    mov eax,1
+    mov ecx,42
+    int 0x82
+    ud2
+h5_exit_end:
+.global h5_send_start
+.global h5_send_end
+h5_send_start:
+    mov edx,0x4835
+    mov eax,4
+    int 0x82
+    xor ecx,ecx
+    mov eax,1
+    int 0x82
+    ud2
+h5_send_end:
+.global h5_recv_start
+.global h5_recv_end
+h5_recv_start:
+    mov eax,5
+    int 0x82
+    cmp rax,-1
+    jne h5_recv_got
+    mov eax,2
+    int 0x82
+    jmp h5_recv_start
+h5_recv_got:
+    mov rbx,0x100001000
+    mov [rbx],rax
+    mov ecx,eax
+    mov eax,1
+    int 0x82
+    ud2
+h5_recv_end:
+.global h5_file_start
+.global h5_file_end
+h5_file_start:
+    mov eax,7
+    mov ecx,99
+    xor edx,edx
+    mov r8d,1
+    int 0x82
+    cmp rax,-1
+    jne h5_file_fail
+    mov eax,7
+    mov ecx,1
+    mov edx,4095
+    mov r8d,2
+    int 0x82
+    cmp rax,-1
+    jne h5_file_fail
+    mov eax,7
+    mov ecx,1
+    xor edx,edx
+    mov r8d,4096
+    int 0x82
+    cmp rax,-1
+    je h5_file_fail
+    mov ecx,eax
+    mov eax,1
+    int 0x82
+    ud2
+h5_file_fail:
+    mov ecx,255
+    mov eax,1
+    int 0x82
+    ud2
+h5_file_end:
+.global h5_sleep_start
+.global h5_sleep_end
+h5_sleep_start:
+    mov eax,3
+    mov ecx,3
+    int 0x82
+    mov eax,1
+    mov ecx,17
+    int 0x82
+    ud2
+h5_sleep_end:
+"#);
+extern "efiapi"{fn h5_native_enter(root:u64);fn h5_native_syscall();fn h5_counter_start();fn h5_counter_end();fn h5_fault_start();fn h5_fault_end();fn h5_exit_start();fn h5_exit_end();fn h5_send_start();fn h5_send_end();fn h5_recv_start();fn h5_recv_end();fn h5_file_start();fn h5_file_end();fn h5_sleep_start();fn h5_sleep_end();}
+pub unsafe fn install_gate(){platform::gate(130,h5_native_syscall as usize,0xee);}
+fn supported()->bool{unsafe{__cpuid(0x80000000).eax>=0x80000001&&__cpuid(0x80000001).edx&(1<<20)!=0&&__cpuid(1).edx&(1<<24)!=0}}
+unsafe fn msr(n:u32)->u64{let a:u32;let d:u32;asm!("rdmsr",in("ecx")n,out("eax")a,out("edx")d,options(nostack));(d as u64)<<32|a as u64}
+unsafe fn set_msr(n:u32,v:u64){asm!("wrmsr",in("ecx")n,in("eax")v as u32,in("edx")(v>>32)as u32,options(nostack));}
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]pub enum Program{Counter,Fault,Exit,Send,Receive,File,Sleep}
+impl Program{
+    pub fn name(self)->&'static str{match self{Self::Counter=>"Counter",Self::Fault=>"Fault probe",Self::Exit=>"Exit probe",Self::Send=>"IPC sender",Self::Receive=>"IPC receiver",Self::File=>"Hi5FS reader",Self::Sleep=>"Sleep probe"}}
+    fn code(self)->&'static[u8]{let(a,b)=match self{Self::Counter=>(h5_counter_start as usize,h5_counter_end as usize),Self::Fault=>(h5_fault_start as usize,h5_fault_end as usize),Self::Exit=>(h5_exit_start as usize,h5_exit_end as usize),Self::Send=>(h5_send_start as usize,h5_send_end as usize),Self::Receive=>(h5_recv_start as usize,h5_recv_end as usize),Self::File=>(h5_file_start as usize,h5_file_end as usize),Self::Sleep=>(h5_sleep_start as usize,h5_sleep_end as usize)};if b<=a||b-a>PAGE{return &[];}unsafe{core::slice::from_raw_parts(a as *const u8,b-a)}}
+}
+struct Space{p:*mut u8}
+impl Space{
+    fn new(program:Program)->Option<Self>{
+        let code=program.code();if code.is_empty(){return None;}
+        let layout=Layout::from_size_align(PAGES*PAGE,PAGE).ok()?;let p=unsafe{alloc_zeroed(layout)};if p.is_null(){return None;}let s=Self{p};
+        if p as usize>=0x1_0000_0000-PAGES*PAGE||!(0..PAGES).all(|i|cpu::writable_identity(s.addr(i))){return None;}
+        unsafe{
+            // PML4, PDPT, PD, PT, read-only code, writable NX data,
+            // private stack page for each of two threads. Missing guard pages.
+            s.table(0).write(s.addr(1)|7);
+            crate::platform::native_low_map(s.table(1));
+            s.table(1).add(4).write(s.addr(2)|7);
+            s.table(2).write(s.addr(3)|7);
+            s.table(3).write(s.addr(4)|5);
+            s.table(3).add(1).write(s.addr(5)|7|NX);
+            s.table(3).add(3).write(s.addr(6)|7|NX);
+            s.table(3).add(5).write(s.addr(7)|7|NX);
+            ptr::copy_nonoverlapping(code.as_ptr(),s.p.add(4*PAGE),code.len());
+        }Some(s)
+    }
+    fn addr(&self,n:usize)->u64{self.p as u64+(n*PAGE)as u64}
+    unsafe fn table(&self,n:usize)->*mut u64{self.p.add(n*PAGE).cast()}
+    fn data(&self)->&[u8]{unsafe{core::slice::from_raw_parts(self.p.add(5*PAGE),PAGE)}}
+    fn data_mut(&mut self)->&mut[u8]{unsafe{core::slice::from_raw_parts_mut(self.p.add(5*PAGE),PAGE)}}
+}
+impl Drop for Space{fn drop(&mut self){unsafe{ptr::write_bytes(self.p,0,PAGES*PAGE);dealloc(self.p,Layout::from_size_align_unchecked(PAGES*PAGE,PAGE));}}}
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]pub enum State{Ready,Sleeping,Suspended,Exited,Faulted}
+#[derive(Clone,Copy)]struct Thread{frame:Frame,fx:Fx,state:State,prior:State,due:u64,ticks:u64,slices:u64,preemptions:u64,code:u64}
+impl Thread{fn new(slot:usize,arg:u64)->Self{Self{frame:Frame::new(BASE,BASE+(4+slot as u64*2)*4096-16,arg),fx:Fx::fresh(),state:State::Ready,prior:State::Ready,due:0,ticks:0,slices:0,preemptions:0,code:0}}}
+struct Process{pid:u32,program:Program,space:Space,threads:[Option<Thread>;THREADS],mail:Vec<(u32,u64)>,file:Vec<u8>}
+#[derive(Clone,Copy)]pub struct Info{pub pid:u32,pub name:&'static str,pub threads:usize,pub state:State,pub ticks:u64,pub slices:u64,pub preemptions:u64,pub value:u64,pub code:u64,pub bytes:usize}
+pub struct Runtime{slots:Vec<Option<Process>>,next:u32,cursor:usize,pub switches:u64}
+impl Runtime{
+    pub fn new()->Self{Self{slots:(0..LIMIT).map(|_|None).collect(),next:100,cursor:0,switches:0}}
+    pub fn spawn(&mut self,program:Program,arg:u64,file:&[u8])->Option<u32>{
+        if !supported()||file.len()>PAGE||(!file.is_empty()&&program!=Program::File){return None;}
+        let slot=self.slots.iter().position(|p|p.is_none())?;let pid=self.next;self.next=self.next.checked_add(1)?;
+        let space=Space::new(program)?;let mut payload=Vec::new();payload.try_reserve_exact(file.len()).ok()?;payload.extend_from_slice(file);
+        let mut mail=Vec::new();mail.try_reserve_exact(8).ok()?;
+        self.slots[slot]=Some(Process{pid,program,space,threads:[Some(Thread::new(0,arg)),None],mail,file:payload});Some(pid)
+    }
+    fn index(&self,pid:u32)->Option<usize>{self.slots.iter().position(|p|p.as_ref().is_some_and(|p|p.pid==pid))}
+    pub fn thread(&mut self,pid:u32)->bool{let Some(i)=self.index(pid)else{return false;};let p=self.slots[i].as_mut().unwrap();if p.program!=Program::Counter||p.threads[1].is_some()||!p.threads[0].is_some_and(|t|matches!(t.state,State::Ready|State::Sleeping)){return false;}p.threads[1]=Some(Thread::new(1,0));true}
+    pub fn suspend(&mut self,pid:u32)->bool{let Some(i)=self.index(pid)else{return false;};let mut ok=false;for t in self.slots[i].as_mut().unwrap().threads.iter_mut().flatten(){if matches!(t.state,State::Ready|State::Sleeping){t.prior=t.state;t.state=State::Suspended;ok=true;}}ok}
+    pub fn resume(&mut self,pid:u32)->bool{let Some(i)=self.index(pid)else{return false;};let mut ok=false;for t in self.slots[i].as_mut().unwrap().threads.iter_mut().flatten(){if t.state==State::Suspended{t.state=t.prior;ok=true;}}ok}
+    pub fn terminate(&mut self,pid:u32)->bool{let Some(i)=self.index(pid)else{return false;};self.slots[i]=None;for p in self.slots.iter_mut().flatten(){p.mail.retain(|(from,_)|*from!=pid);}true}
+    pub fn clear(&mut self){for slot in &mut self.slots{*slot=None;}}
+    pub fn info(&self)->Vec<Info>{self.slots.iter().flatten().map(|p|{let t=p.threads[0].unwrap();let state=if p.threads.iter().flatten().any(|t|t.state==State::Ready){State::Ready}else if p.threads.iter().flatten().any(|t|t.state==State::Sleeping){State::Sleeping}else if p.threads.iter().flatten().any(|t|t.state==State::Suspended){State::Suspended}else if p.threads.iter().flatten().any(|t|t.state==State::Faulted){State::Faulted}else{State::Exited};Info{pid:p.pid,name:p.program.name(),threads:p.threads.iter().flatten().count(),state,ticks:p.threads.iter().flatten().map(|t|t.ticks).sum(),slices:p.threads.iter().flatten().map(|t|t.slices).sum(),preemptions:p.threads.iter().flatten().map(|t|t.preemptions).sum(),value:u64::from_le_bytes(p.space.data()[..8].try_into().unwrap()),code:t.code,bytes:PAGES*PAGE+p.file.capacity()}}).collect()}
+    pub fn run_one(&mut self)->bool{
+        let now=platform::ticks();
+        for p in self.slots.iter_mut().flatten(){for t in p.threads.iter_mut().flatten(){if t.state==State::Sleeping&&now>=t.due{t.state=State::Ready;}}}
+        let mut choice=None;for _ in 0..LIMIT*THREADS{let n=self.cursor;self.cursor=(n+1)%(LIMIT*THREADS);let(i,j)=(n/THREADS,n%THREADS);if self.slots[i].as_ref().and_then(|p|p.threads[j]).is_some_and(|t|t.state==State::Ready){choice=Some((i,j));break;}}
+        let Some((i,j))=choice else{return false;};
+        let before=platform::ticks();let p=self.slots[i].as_mut().unwrap();let t=p.threads[j].as_mut().unwrap();
+        // Restore all GPRs, RFLAGS, RIP/RSP and x87/SSE state. User page tables
+        // contain only this process, plus the supervisor-only low kernel map.
+        let status=unsafe{
+            let efer=msr(0xc0000080);set_msr(0xc0000080,efer|1<<11);
+            ptr::addr_of_mut!(H5_NATIVE_FRAME).write(t.frame);ptr::addr_of_mut!(H5_NATIVE_FX).write(t.fx);
+            ptr::addr_of_mut!(H5_NATIVE_BUDGET).write(SLICE);ptr::addr_of_mut!(H5_NATIVE_STATUS).write(0);
+            h5_native_enter(p.space.addr(0));
+            t.frame=ptr::addr_of!(H5_NATIVE_FRAME).read();t.fx=ptr::addr_of!(H5_NATIVE_FX).read();
+            set_msr(0xc0000080,efer);
+            ptr::read_volatile(ptr::addr_of!(H5_NATIVE_STATUS))
+        };
+        t.ticks=t.ticks.saturating_add(platform::ticks().saturating_sub(before));t.slices+=1;self.switches+=1;
+        match status{TIMER=>{t.preemptions+=1;},SYSCALL=>self.syscall(i,j),FAULT=>{t.state=State::Faulted;t.code=ERR;serial::metric("H5K: NATIVE_FAULT_PID=",p.pid as u64);},_=>{t.state=State::Faulted;t.code=ERR;}}
+        true
+    }
+    fn syscall(&mut self,i:usize,j:usize){
+        let p=self.slots[i].as_ref().unwrap();let pid=p.pid;let r=p.threads[j].unwrap().frame.r;
+        let mut result=ERR;match r[0]{
+            1=>{let t=self.slots[i].as_mut().unwrap().threads[j].as_mut().unwrap();t.state=State::Exited;t.code=r[2];serial::metric("H5K: NATIVE_EXIT_PID=",pid as u64);serial::metric("H5K: NATIVE_EXIT_CODE=",r[2]);return;},
+            2=>result=0,
+            3=>{let t=self.slots[i].as_mut().unwrap().threads[j].as_mut().unwrap();t.due=platform::ticks().saturating_add(r[2].clamp(1,6000));t.state=State::Sleeping;result=0;},
+            4=>{if let Ok(to)=u32::try_from(r[2]){if let Some(k)=self.index(to){let dst=self.slots[k].as_mut().unwrap();if dst.mail.len()<8&&dst.threads.iter().flatten().any(|t|matches!(t.state,State::Ready|State::Sleeping|State::Suspended)){dst.mail.push((pid,r[3]));result=0;}}}},
+            5=>{let p=self.slots[i].as_mut().unwrap();if !p.mail.is_empty(){let(from,value)=p.mail.remove(0);result=value;p.threads[j].as_mut().unwrap().frame.r[3]=from as u64;}},
+            6=>result=pid as u64,
+            7=>{let p=self.slots[i].as_mut().unwrap();if r[2]==1&&p.program==Program::File&&r[3]<=PAGE as u64&&r[7]<=PAGE as u64&&r[3]+r[7]<=PAGE as u64{let off=r[3]as usize;let n=(r[7]as usize).min(p.file.len());p.space.data_mut()[off..off+n].copy_from_slice(&p.file[..n]);result=n as u64;}},
+            _=>{}
+        }
+        self.slots[i].as_mut().unwrap().threads[j].as_mut().unwrap().frame.r[0]=result;
+    }
+}
+pub fn logical_cpus()->u32{unsafe{let max=__cpuid(0).eax;if max>=0xb{let b=core::arch::x86_64::__cpuid_count(0xb,1);if b.ebx!=0{return b.ebx&0xffff;}}let b=__cpuid(1);if b.edx&(1<<28)!=0{((b.ebx>>16)&255).max(1)}else{1}}}
+pub fn self_test()->bool{
+    serial::metric("H5K: NATIVE_CPU_PRESENTED=",logical_cpus()as u64);serial::metric("H5K: NATIVE_CPU_ACTIVE=",1);
+    let test=||->Option<()>{
+        let mut r=Runtime::new();let a=r.spawn(Program::Counter,0,&[])?;let b=r.spawn(Program::Counter,0,&[])?;
+        if !r.thread(a)||r.thread(a){return None;}
+        for _ in 0..6{if !r.run_one(){return None;}}
+        let ia=r.info().into_iter().find(|v|v.pid==a)?;let ib=r.info().into_iter().find(|v|v.pid==b)?;
+        if ia.preemptions<4||ib.preemptions<2||ia.value==0||ib.value==0||ia.threads!=2||ia.ticks<4||ib.ticks<2{return None;}
+        let pa=r.index(a)?;let pb=r.index(b)?;
+        let sa=r.slots[pa].as_ref()?;let sb=r.slots[pb].as_ref()?;
+        if sa.space.addr(0)==sb.space.addr(0)||sa.space.addr(5)==sb.space.addr(5)||sa.threads[0]?.frame.r[11]<=0x12345678||sa.threads[1]?.frame.r[11]<=0x12345678||u64::from_le_bytes(sa.threads[0]?.fx.0[176..184].try_into().ok()?)<0x12345678{return None;}
+        if !r.suspend(a){return None;}for _ in 0..2{r.run_one();}
+        if r.info().into_iter().find(|v|v.pid==a)?.value!=ia.value||!r.resume(a){return None;}
+        if !r.terminate(a)||!r.terminate(b){return None;}
+        let fault=r.spawn(Program::Fault,0,&[])?;let exit=r.spawn(Program::Exit,0,&[])?;let rx=r.spawn(Program::Receive,0,&[])?;let tx=r.spawn(Program::Send,rx as u64,&[])?;let file=r.spawn(Program::File,0,b"Hi5FS")?;let sleep=r.spawn(Program::Sleep,0,&[])?;
+        for _ in 0..50{if !r.run_one(){platform::wait_tick();}if r.info().iter().all(|v|matches!(v.state,State::Exited|State::Faulted)){break;}}
+        let infos=r.info();let find=|id|infos.iter().find(|v|v.pid==id);
+        if find(fault)?.state!=State::Faulted||find(exit)?.code!=42||find(rx)?.code!=0x4835||find(tx)?.code!=0||find(file)?.code!=5||find(sleep)?.code!=17{return None;}
+        if r.slots[r.index(file)?].as_ref()?.space.data()[..5]!=*b"Hi5FS"{return None;}
+        serial::line("H5K: NATIVE_PREEMPTION_OK");serial::line("H5K: NATIVE_ADDRESS_SPACE_OK");serial::line("H5K: NATIVE_IPC_OK");serial::line("H5K: NATIVE_FAULT_ISOLATION_OK");serial::line("H5K: NATIVE_FILE_HANDLE_OK");serial::line("H5K: NATIVE_THREAD_LIFECYCLE_OK");Some(())
+    };test().is_some()
+}

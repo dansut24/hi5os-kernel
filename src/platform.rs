@@ -49,10 +49,14 @@ global_asm!(r#"
 .text
 .global h5_break
 h5_break:
+    cmp qword ptr [rip + H5_NATIVE_ACTIVE],1
+    je h5_native_fault_noerror
     inc qword ptr [rip + H5_BREAK]
     iretq
 .global h5_fault
 h5_fault:
+    cmp qword ptr [rip + H5_NATIVE_ACTIVE],1
+    je h5_native_fault_error
     cmp qword ptr [rip + H5_TRIAL_ACTIVE], 1
     jne h5_regular_fault
     cmp qword ptr [rsp + 16], 0x23
@@ -85,6 +89,8 @@ h5_timer:
     mov al, 0x20
     out 0x20, al
     pop rax
+    cmp qword ptr [rip + H5_NATIVE_ACTIVE],1
+    je h5_native_timer
     cmp qword ptr [rip + H5_TRIAL_ACTIVE], 1
     jne h5_timer_done
     cmp qword ptr [rsp + 8], 0x23
@@ -104,6 +110,8 @@ h5_bad:
     ud2
 .global h5_syscall
 h5_syscall:
+    cmp qword ptr [rip + H5_NATIVE_ACTIVE],1
+    je h5_native_fault_noerror
     cmp qword ptr [rip + H5_TRIAL_ACTIVE], 1
     jne h5_normal_syscall
     cmp qword ptr [rsp + 8], 0x23
@@ -311,6 +319,7 @@ pub fn init(info:&BootInfo)->Result<(), &'static str>{
         gate(3,h5_break as usize,0x8e);gate(14,h5_fault as usize,0x8e);
         gate(32,h5_timer as usize,0x8e);gate(128,h5_syscall as usize,0xee);
         crate::trial::install_gates();
+        crate::runtime::install_gate();
         let id=Dtr{limit:4095,base:addr(ptr::addr_of!(IDT))};
         asm!("lidt [{}]",in(reg)&id,options(readonly,nostack,preserves_flags));
         asm!("int3");
@@ -408,4 +417,11 @@ fn run_fixture(mode:u8)->bool{
         if console{let mut text=[0u8;128];let n=console_output(&mut text);if exit!=42||&text[..n]!=b"Hello from Windows console!"{return false;}serial::write("H5K: PE_CONSOLE_OUTPUT=");serial::line(core::str::from_utf8(&text[..n]).unwrap_or(""));serial::line("H5K: PE_CONSOLE_EXECUTED");return true;}
         if exit==42{serial::line(if runtime{"H5K: PE_RUNTIME_EXECUTED"}else{"H5K: PE_WINDOWS_FIXTURE_EXECUTED"});true}else{false}
     }
+}
+
+// Copy ONLY the supervisor identity-map branches. Native processes never inherit
+// compatibility/user fixture page tables. Caller owns and aligns every table.
+pub(crate) unsafe fn native_low_map(pdpt:*mut u64){
+    let src=ptr::addr_of!(PDPT.0).cast::<u64>();
+    for i in 0..4{pdpt.add(i).write(src.add(i).read()&!4);}
 }

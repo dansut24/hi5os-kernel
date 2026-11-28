@@ -28,6 +28,7 @@ mod wincontrols;
 mod winpanel;
 mod msi;
 mod procman;
+mod runtime;
 mod pegraph;
 mod net;
 mod http;
