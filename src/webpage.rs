@@ -15,8 +15,8 @@ const EMPTY_RULE:Rule=Rule{selector:[0;96],len:0,style:EMPTY,spec:0};
 const RULE_CAP:usize=1536;
 static mut RULES:[Rule;RULE_CAP]=[EMPTY_RULE;RULE_CAP];
 const TEXT:usize=192;
-#[derive(Clone,Copy)]struct Block{buf:[u8;TEXT],len:usize,kind:u8,color:Option<Color>,bg:Option<Color>,id:[u8;32],id_len:usize,link:Link,image:u8,align:u8,padding:u8,margin:u8,hidden:bool,display:Option<bool>,align_set:bool,layout:u8,columns:u8,gap:u8,group:u16,item:u16,group_cols:u8,group_gap:u8,flow:u16,node:u16,width_px:u16,width_pct:u8,max_px:u16,min_h:u16,auto_margin:bool,list_none:bool,abs_pos:bool,clip_hidden:bool}
-const EMPTY:Block=Block{buf:[0;TEXT],len:0,kind:0,color:None,bg:None,id:[0;32],id_len:0,link:EMPTY_LINK,image:0,align:0,padding:0,margin:0,hidden:false,display:None,align_set:false,layout:0,columns:0,gap:0,group:0,item:0,group_cols:0,group_gap:0,flow:0,node:0,width_px:0,width_pct:0,max_px:0,min_h:0,auto_margin:false,list_none:false,abs_pos:false,clip_hidden:false};
+#[derive(Clone,Copy)]struct Block{buf:[u8;TEXT],len:usize,kind:u8,color:Option<Color>,bg:Option<Color>,id:[u8;32],id_len:usize,link:Link,image:u8,align:u8,padding:u8,margin:u8,hidden:bool,display:Option<bool>,align_set:bool,layout:u8,columns:u8,tracks:[u16;4],gap:u8,group:u16,item:u16,group_cols:u8,group_tracks:[u16;4],group_gap:u8,flow:u16,node:u16,width_px:u16,width_pct:u8,max_px:u16,min_h:u16,auto_margin:bool,list_none:bool,abs_pos:bool,clip_hidden:bool}
+const EMPTY:Block=Block{buf:[0;TEXT],len:0,kind:0,color:None,bg:None,id:[0;32],id_len:0,link:EMPTY_LINK,image:0,align:0,padding:0,margin:0,hidden:false,display:None,align_set:false,layout:0,columns:0,tracks:[0;4],gap:0,group:0,item:0,group_cols:0,group_tracks:[0;4],group_gap:0,flow:0,node:0,width_px:0,width_pct:0,max_px:0,min_h:0,auto_margin:false,list_none:false,abs_pos:false,clip_hidden:false};
 #[derive(Clone,Copy)]pub struct Page{blocks:[Block;MAX],pub count:usize,pub styled:usize,pub images:usize,pub scripts:usize,pub stylesheets:[Link;CSS_LIMIT],pub stylesheet_count:usize,pub image_urls:[Link;IMAGE_LIMIT],pub image_count:usize,pub loaded_images:usize,pub dom_nodes:usize,pub requires_js:bool,pub empty_document:bool,pub truncated:bool,pub form:Form,pub form_focus:bool,title:[u8;96],title_len:usize}
 pub static mut PAGE:Page=Page::new();
 static mut TAB_PAGES:[Page;4]=[Page::new();4];
@@ -37,7 +37,33 @@ fn rgb_function(s:&[u8])->Option<Color>{
 fn background(s:&[u8])->Option<Color>{if let Some(c)=rgb(s){return Some(c);}let s=trim(s);if s.starts_with(b"linear-gradient(")||s.starts_with(b"radial-gradient("){for token in s.split(|v|v.is_ascii_whitespace()||matches!(*v,b','|b'(' |b')')){if token.starts_with(b"#"){if let Some(c)=rgb(token){return Some(c);}}}}None}
 fn px(s:&[u8])->Option<u8>{let s=s.strip_suffix(b"px").unwrap_or(s);if s.is_empty()||s.len()>3||!s.iter().all(u8::is_ascii_digit){return None;}let mut n=0u16;for v in s{n=n*10+(v-48)as u16;}Some(n.min(40)as u8)}
 fn dim(s:&[u8])->Option<u16>{let s=s.strip_suffix(b"px").unwrap_or(s);if s.is_empty()||s.len()>4||!s.iter().all(u8::is_ascii_digit){return None;}let mut n=0u16;for v in s{n=n*10+(v-48)as u16;}Some(n.min(2048))}
-fn style(b:&mut Block,s:&[u8]){for decl in s.split(|v|*v==b';'){if let Some(i)=decl.iter().position(|v|*v==b':'){let k=trim(&decl[..i]);let v=trim(&decl[i+1..]);let v=trim(v.strip_suffix(b"!important").unwrap_or(v));if k.eq_ignore_ascii_case(b"color"){if let Some(c)=rgb(v){b.color=Some(c);}}else if k.eq_ignore_ascii_case(b"background-color")||k.eq_ignore_ascii_case(b"background"){if let Some(c)=background(v){b.bg=Some(c);}}else if k.eq_ignore_ascii_case(b"font-weight")&&matches!(v,b"bold"|b"700"){b.kind=1;}else if k.eq_ignore_ascii_case(b"font-size")&&matches!(v,b"24px"|b"28px"|b"32px"){b.kind=1;}else if k.eq_ignore_ascii_case(b"text-align"){b.align_set=true;b.align=if v.eq_ignore_ascii_case(b"center"){1}else if v.eq_ignore_ascii_case(b"right"){2}else{0};}else if k.eq_ignore_ascii_case(b"position"){b.abs_pos=matches!(v,b"absolute"|b"fixed");}else if k.eq_ignore_ascii_case(b"clip")||k.eq_ignore_ascii_case(b"clip-path"){if v.starts_with(b"rect(0")||v.starts_with(b"inset(50%"){b.clip_hidden=true;}}else if k.eq_ignore_ascii_case(b"width"){if let Some(n)=v.strip_suffix(b"%").and_then(dim){b.width_pct=n.min(100)as u8;b.width_px=0;}else if let Some(n)=dim(v){b.width_px=n;b.width_pct=0;}}else if k.eq_ignore_ascii_case(b"max-width"){if let Some(n)=dim(v){b.max_px=n;}}else if k.eq_ignore_ascii_case(b"height")||k.eq_ignore_ascii_case(b"min-height"){if let Some(n)=dim(v){b.min_h=n.min(600);}}else if k.eq_ignore_ascii_case(b"list-style")||k.eq_ignore_ascii_case(b"list-style-type"){if v==b"none"{b.list_none=true;}}else if k.eq_ignore_ascii_case(b"padding"){if let Some(n)=px(v){b.padding=n;}}else if k.eq_ignore_ascii_case(b"margin"){if let Some(n)=px(v){b.margin=n;}else if v==b"auto"||v.ends_with(b" auto"){b.auto_margin=true;}}else if k.eq_ignore_ascii_case(b"gap"){if let Some(n)=px(v){b.gap=n.min(24);}}else if k.eq_ignore_ascii_case(b"grid-template-columns"){let count=v.split(|b|b.is_ascii_whitespace()).filter(|x|!x.is_empty()).count();if (2..=4).contains(&count)&&v.split(|b|b.is_ascii_whitespace()).filter(|x|!x.is_empty()).all(|x|x==b"1fr"){b.columns=count as u8;}else if let Some(inner)=v.strip_prefix(b"repeat(").and_then(|x|x.strip_suffix(b")")){if let Some(i)=inner.iter().position(|x|*x==b','){if trim(&inner[i+1..])==b"1fr"{if let Some(n)=dim(trim(&inner[..i])){if (2..=4).contains(&n){b.columns=n as u8;}}}}}}else if k.eq_ignore_ascii_case(b"flex-direction")&&v.eq_ignore_ascii_case(b"column"){b.layout=3;}else if k.eq_ignore_ascii_case(b"display"){if v.eq_ignore_ascii_case(b"none"){b.display=Some(false);}else if [b"block".as_slice(),b"inline",b"inline-block",b"flex",b"grid",b"table",b"list-item",b"contents"].iter().any(|x|v.eq_ignore_ascii_case(x)){b.display=Some(true);if v.eq_ignore_ascii_case(b"flex"){if b.layout!=3{b.layout=1;}}else if v.eq_ignore_ascii_case(b"grid"){b.layout=2;}else{b.layout=0;}}}}}}
+// Bounded explicit grid tracks: integer px/fr, auto and repeat(n, track).
+// Unsupported syntax is rejected atomically rather than partially applied.
+const FIXED_TRACK:u16=0x8000;
+fn track(s:&[u8])->Option<u16>{
+    if s==b"auto"{return Some(1);}
+    let (n,fixed)=if let Some(v)=s.strip_suffix(b"px"){(v,true)}else{(s.strip_suffix(b"fr")?,false)};
+    if n.is_empty()||n.len()>4||!n.iter().all(u8::is_ascii_digit){return None;}
+    let mut x=0u16;for b in n{x=x*10+(b-48)as u16;}
+    if x==0||x>2048{return None;}Some(if fixed{x|FIXED_TRACK}else{x})
+}
+fn grid_tracks(s:&[u8])->Option<(u8,[u16;4])>{
+    let s=trim(s);let mut tracks=[0u16;4];let mut n=0;
+    if let Some(inner)=s.strip_prefix(b"repeat(").and_then(|v|v.strip_suffix(b")")){
+        let comma=inner.iter().position(|b|*b==b',')?;let count=trim(&inner[..comma]);if count.len()!=1||!(b'1'..=b'4').contains(&count[0]){return None;}
+        n=(count[0]-48)as usize;let t=track(trim(&inner[comma+1..]))?;tracks[..n].fill(t);
+    }else{for part in s.split(|b|b.is_ascii_whitespace()).filter(|v|!v.is_empty()){if n==4{return None;}tracks[n]=track(part)?;n+=1;}}
+    (n>0).then_some((n as u8,tracks))
+}
+fn track_widths(width:usize,gap:usize,count:usize,tracks:[u16;4])->Option<[usize;4]>{
+    if !(1..=4).contains(&count){return None;}
+    let usable=width.checked_sub(gap.checked_mul(count-1)?)?;let mut fixed=0usize;let mut weight=0usize;
+    for &t in &tracks[..count]{if t&FIXED_TRACK!=0{fixed+=usize::from(t&!FIXED_TRACK);}else{weight+=usize::from(t.max(1));}}
+    if fixed>usable{return None;}let remaining=usable-fixed;let mut result=[0;4];let mut cumulative=0usize;let mut assigned=0usize;
+    for i in 0..count{let t=tracks[i];let v=if t&FIXED_TRACK!=0{usize::from(t&!FIXED_TRACK)}else{cumulative+=usize::from(t.max(1));let next=remaining*cumulative/weight.max(1);let v=next-assigned;assigned=next;v};if v<80{return None;}result[i]=v;}
+    Some(result)
+}
+fn style(b:&mut Block,s:&[u8]){for decl in s.split(|v|*v==b';'){if let Some(i)=decl.iter().position(|v|*v==b':'){let k=trim(&decl[..i]);let v=trim(&decl[i+1..]);let v=trim(v.strip_suffix(b"!important").unwrap_or(v));if k.eq_ignore_ascii_case(b"color"){if let Some(c)=rgb(v){b.color=Some(c);}}else if k.eq_ignore_ascii_case(b"background-color")||k.eq_ignore_ascii_case(b"background"){if let Some(c)=background(v){b.bg=Some(c);}}else if k.eq_ignore_ascii_case(b"font-weight")&&matches!(v,b"bold"|b"700"){b.kind=1;}else if k.eq_ignore_ascii_case(b"font-size")&&matches!(v,b"24px"|b"28px"|b"32px"){b.kind=1;}else if k.eq_ignore_ascii_case(b"text-align"){b.align_set=true;b.align=if v.eq_ignore_ascii_case(b"center"){1}else if v.eq_ignore_ascii_case(b"right"){2}else{0};}else if k.eq_ignore_ascii_case(b"position"){b.abs_pos=matches!(v,b"absolute"|b"fixed");}else if k.eq_ignore_ascii_case(b"clip")||k.eq_ignore_ascii_case(b"clip-path"){if v.starts_with(b"rect(0")||v.starts_with(b"inset(50%"){b.clip_hidden=true;}}else if k.eq_ignore_ascii_case(b"width"){if let Some(n)=v.strip_suffix(b"%").and_then(dim){b.width_pct=n.min(100)as u8;b.width_px=0;}else if let Some(n)=dim(v){b.width_px=n;b.width_pct=0;}}else if k.eq_ignore_ascii_case(b"max-width"){if let Some(n)=dim(v){b.max_px=n;}}else if k.eq_ignore_ascii_case(b"height")||k.eq_ignore_ascii_case(b"min-height"){if let Some(n)=dim(v){b.min_h=n.min(600);}}else if k.eq_ignore_ascii_case(b"list-style")||k.eq_ignore_ascii_case(b"list-style-type"){if v==b"none"{b.list_none=true;}}else if k.eq_ignore_ascii_case(b"padding"){if let Some(n)=px(v){b.padding=n;}}else if k.eq_ignore_ascii_case(b"margin"){if let Some(n)=px(v){b.margin=n;}else if v==b"auto"||v.ends_with(b" auto"){b.auto_margin=true;}}else if k.eq_ignore_ascii_case(b"gap"){if let Some(n)=px(v){b.gap=n.min(24);}}else if k.eq_ignore_ascii_case(b"grid-template-columns"){if let Some((n,t))=grid_tracks(v){b.columns=n;b.tracks=t;}}else if k.eq_ignore_ascii_case(b"flex-direction")&&v.eq_ignore_ascii_case(b"column"){b.layout=3;}else if k.eq_ignore_ascii_case(b"display"){if v.eq_ignore_ascii_case(b"none"){b.display=Some(false);}else if [b"block".as_slice(),b"inline",b"inline-block",b"flex",b"grid",b"table",b"list-item",b"contents"].iter().any(|x|v.eq_ignore_ascii_case(x)){b.display=Some(true);if v.eq_ignore_ascii_case(b"flex"){if b.layout!=3{b.layout=1;}}else if v.eq_ignore_ascii_case(b"grid"){b.layout=2;}else{b.layout=0;}}}}}}
 #[derive(Clone,Copy)]struct Cell{index:usize,start:usize,end:usize,x:usize,w:usize,last:usize}
 struct LayoutRow{cells:[Cell;4],len:usize,h:usize}
 #[derive(Default)]pub struct JsReport{pub executed:usize,pub skipped:usize,pub errors:usize,pub external:usize,pub changes:usize,pub modules:usize,pub module_errors:usize}
@@ -101,13 +127,13 @@ impl Page{
             if depth>=coreweb::DEPTH&&!void{self.push(&mut b);overflow=1;continue;}
             // Keep each source element with explicit parent/child/sibling relationships.
             let node=dom.append(parents[depth-1],start,p-start,false).unwrap_or(parents[depth-1]);
-            let mut next=computed[depth-1];next.len=0;next.id_len=0;next.image=0;next.node=node as u16;next.padding=0;next.margin=0;next.display=None;next.align_set=false;next.layout=0;next.columns=0;next.gap=0;next.width_px=0;next.width_pct=0;next.min_h=0;next.abs_pos=false;next.clip_hidden=false;if !void&&!inline_tag(tag){next.flow=node as u16;}let parent=computed[depth-1];if parent.layout==1||parent.layout==2{next.group=parent.node;next.item=node as u16;next.group_cols=if parent.layout==2{parent.columns.max(2).min(4)}else{4};next.group_gap=parent.gap.max(4);}
+            let mut next=computed[depth-1];next.len=0;next.id_len=0;next.image=0;next.node=node as u16;next.padding=0;next.margin=0;next.display=None;next.align_set=false;next.layout=0;next.columns=0;next.tracks=[0;4];next.gap=0;next.width_px=0;next.width_pct=0;next.min_h=0;next.abs_pos=false;next.clip_hidden=false;if !void&&!inline_tag(tag){next.flow=node as u16;}let parent=computed[depth-1];if parent.layout==1||parent.layout==2{next.group=parent.node;next.item=node as u16;next.group_cols=if parent.layout==2{if parent.columns==0{2}else{parent.columns.min(4)}}else{4};next.group_tracks=if parent.layout==2{parent.tracks}else{[0;4]};next.group_gap=parent.gap.max(4);}
             self.push(&mut b);
             if heading||tag.eq_ignore_ascii_case(b"strong"){next.kind=1;}
             if tag.eq_ignore_ascii_case(b"center")||attr(a,b"align").is_some_and(|v|v.eq_ignore_ascii_case(b"center")){next.align=1;}
             if tag.eq_ignore_ascii_case(b"a"){next.link=attr(a,b"href").and_then(|v|url(base,v)).unwrap_or(EMPTY_LINK);}
             // Cascade in ascending specificity, then inline declarations. Inherit text style.
-            for rule in &rules[..nr]{if selector_match(&rule.selector[..rule.len],tag,a,src,dom,parents[depth-1]){let st=rule.style;if st.color.is_some(){next.color=st.color;}if st.bg.is_some(){next.bg=st.bg;}if st.kind==1{next.kind=1;}if st.align_set{next.align=st.align;}if st.padding>0{next.padding=st.padding;}if st.margin>0{next.margin=st.margin;}if st.display.is_some(){next.display=st.display;next.layout=st.layout;}if st.columns>0{next.columns=st.columns;}if st.gap>0{next.gap=st.gap;}if st.width_px>0||st.width_pct>0{next.width_px=st.width_px;next.width_pct=st.width_pct;}if st.max_px>0{next.max_px=st.max_px;}if st.min_h>0{next.min_h=st.min_h;}next.auto_margin|=st.auto_margin;next.list_none|=st.list_none;next.abs_pos|=st.abs_pos;next.clip_hidden|=st.clip_hidden;if st.layout==3{next.layout=3;}}}
+            for rule in &rules[..nr]{if selector_match(&rule.selector[..rule.len],tag,a,src,dom,parents[depth-1]){let st=rule.style;if st.color.is_some(){next.color=st.color;}if st.bg.is_some(){next.bg=st.bg;}if st.kind==1{next.kind=1;}if st.align_set{next.align=st.align;}if st.padding>0{next.padding=st.padding;}if st.margin>0{next.margin=st.margin;}if st.display.is_some(){next.display=st.display;next.layout=st.layout;}if st.columns>0{next.columns=st.columns;next.tracks=st.tracks;}if st.gap>0{next.gap=st.gap;}if st.width_px>0||st.width_pct>0{next.width_px=st.width_px;next.width_pct=st.width_pct;}if st.max_px>0{next.max_px=st.max_px;}if st.min_h>0{next.min_h=st.min_h;}next.auto_margin|=st.auto_margin;next.list_none|=st.list_none;next.abs_pos|=st.abs_pos;next.clip_hidden|=st.clip_hidden;if st.layout==3{next.layout=3;}}}
             if let Some(v)=attr(a,b"style"){style(&mut next,v);}if let Some(v)=attr(a,b"id"){let n=v.len().min(32);next.id[..n].copy_from_slice(&v[..n]);next.id_len=n;}
             // aria-hidden affects accessibility, not visual display. An ancestor display:none cannot be overridden by a descendant.
             next.hidden=computed[depth-1].hidden||next.display==Some(false)||attr(a,b"hidden").is_some()||(next.abs_pos&&(next.clip_hidden||(next.width_px==1&&next.min_h==1)));
@@ -250,12 +276,12 @@ impl Page{
         if *offset==0&&b.group!=0&&b.group_cols>=2&&width>=220{
             let limit=b.group_cols.min(4)as usize;let mut starts=[0usize;4];let mut ends=[0usize;4];let mut count=0;let mut at=*index;
             while count<limit&&at<self.count{let v=&self.blocks[at];if v.group!=b.group||v.item==0{break;}let item=v.item;let begin=at;while at<self.count&&self.blocks[at].group==b.group&&self.blocks[at].item==item{at+=1;}starts[count]=begin;ends[count]=at;count+=1;}
-            let gap=b.group_gap as usize;let tracks=if b.group_cols<4{b.group_cols as usize}else{count};let cw=width.saturating_sub(gap*(tracks.saturating_sub(1)))/tracks.max(1);
-            if count>1&&cw>=80{
-                row.len=count;row.h=0;for i in 0..count{let v=&self.blocks[starts[i]];let cell=Cell{index:starts[i],start:0,end:v.len,x:i*(cw+gap),w:cw,last:ends[i]};
-                    row.h=row.h.max(self.card_height(&cell));row.cells[i]=cell;
+            let gap=b.group_gap as usize;let explicit=b.group_tracks[0]!=0;let tracks=if explicit||b.group_cols<4{b.group_cols as usize}else{count};
+            if (count>1||explicit)&&count>0{if let Some(widths)=track_widths(width,gap,tracks,b.group_tracks){
+                row.len=count;row.h=0;let mut x=0;for i in 0..count{let v=&self.blocks[starts[i]];let cw=widths[i];let cell=Cell{index:starts[i],start:0,end:v.len,x,w:cw,last:ends[i]};
+                    row.h=row.h.max(self.card_height(&cell));row.cells[i]=cell;x+=cw+gap;
                 }if row.h<=200{*index=at;return Some(row);}row=LayoutRow{cells:[Cell{index:*index,start:*offset,end:b.len,x:0,w:width,last:0};4],len:1,h:Self::cell_height(b,width)};
-            }
+            }}
         }
         if *offset==0&&b.width_px==0&&b.width_pct==0&&b.max_px==0&&b.flow!=0&&b.group==0&&b.kind==0&&b.align==0&&b.bg.is_none()&&b.padding==0&&b.margin==0{
             let mut count=0;let mut used=0usize;
@@ -337,11 +363,21 @@ fn selector_match(s:&[u8],tag:&[u8],attrs:&[u8],src:&[u8],dom:&coreweb::Tree,mut
     }if !found{return false;}}true
 }
 fn inline_tag(t:&[u8])->bool{[b"a".as_slice(),b"span",b"em",b"strong",b"b",b"i",b"small",b"label",b"abbr",b"code",b"u",b"time"].iter().any(|v|t.eq_ignore_ascii_case(v))}
-fn media_applies(s:&[u8],width:usize)->bool{
-    let mut q=trim(s);if q.starts_with(b"screen"){q=trim(&q[6..]);if q.is_empty(){return true;}let Some(v)=q.strip_prefix(b"and")else{return false;};q=trim(v);}
-    if q==b"all"{return true;}let Some(q)=q.strip_prefix(b"(").and_then(|v|v.strip_suffix(b")"))else{return false;};
-    let Some(i)=q.iter().position(|b|*b==b':')else{return false;};let key=trim(&q[..i]);let Some(v)=trim(&q[i+1..]).strip_suffix(b"px")else{return false;};if v.is_empty()||v.len()>5||!v.iter().all(u8::is_ascii_digit){return false;}let mut n=0usize;for b in v{n=n*10+(b-b'0')as usize;}match key{b"min-width"=>width>=n,b"max-width"=>width<=n,_=>false}
+fn media_feature(s:&[u8],width:usize)->bool{
+    let Some(i)=s.iter().position(|b|*b==b':')else{return false;};let key=trim(&s[..i]);let Some(v)=trim(&s[i+1..]).strip_suffix(b"px")else{return false;};
+    if v.is_empty()||v.len()>5||!v.iter().all(u8::is_ascii_digit){return false;}let mut n=0usize;for b in v{n=n*10+(b-b'0')as usize;}
+    match key{b"min-width"=>width>=n,b"max-width"=>width<=n,b"width"=>width==n,_=>false}
 }
+fn media_clause(s:&[u8],width:usize)->bool{
+    let mut q=trim(s);if let Some(v)=q.strip_prefix(b"only "){q=trim(v);}
+    if !q.starts_with(b"("){
+        let end=q.iter().position(|b|b.is_ascii_whitespace()).unwrap_or(q.len());
+        if !matches!(&q[..end],b"screen"|b"all"){return false;}q=trim(&q[end..]);if q.is_empty(){return true;}
+        let Some(v)=q.strip_prefix(b"and")else{return false;};q=trim(v);
+    }
+    for _ in 0..8{let Some(v)=q.strip_prefix(b"(")else{return false;};let Some(end)=v.iter().position(|b|*b==b')')else{return false;};if !media_feature(trim(&v[..end]),width){return false;}q=trim(&v[end+1..]);if q.is_empty(){return true;}let Some(v)=q.strip_prefix(b"and")else{return false;};q=trim(v);}false
+}
+fn media_applies(s:&[u8],width:usize)->bool{s.split(|b|*b==b',').take(8).any(|q|media_clause(q,width))}
 fn css_rules(mut css:&[u8],out:&mut[Rule;RULE_CAP],count:&mut usize,viewport:usize,level:usize){
     while !css.is_empty()&&*count<out.len(){crate::desktop::browser_poll();
         css=trim(css);if css.starts_with(b"/*"){let Some(e)=css[2..].windows(2).position(|v|v==b"*/")else{break;};css=&css[e+4..];continue;}
@@ -379,5 +415,10 @@ pub fn self_test()->bool{
     p.parse_at(b"<div style='display:grid;grid-template-columns:repeat(2, 1fr)'><article><h3>First</h3><a href='/one'>One</a></article><article><h3>Second</h3><a href='/two'>Two</a></article></div>",b"https://example.test/",&[]);let grid_ok=p.count==4&&p.rows(600)==1&&p.hit_xy(600,0,200,0,10,31).is_some_and(|l|&l.url[..l.len]==b"https://example.test/one")&&p.hit_xy(600,0,200,0,350,31).is_some_and(|l|&l.url[..l.len]==b"https://example.test/two");
     p.parse(b"<p>It&#x27;s &#39;fine&#39; &amp; &#x2014; OK</p>");let entity_ok=p.count==1&&&p.blocks[0].buf[..p.blocks[0].len]==b"It\'s \'fine\' & - OK";
     let rgb_ok=rgb(b"rgb(18, 52, 86)")==Some([18,52,86])&&rgb(b"rgb(100% 0% 0%)")==Some([255,0,0])&&background(b"linear-gradient(120deg, #112233, #445566)")==Some([17,34,51])&&rgb(b"rgba(1,2,3,0.5)").is_none();
-    p.clear();ok&&css_ok&&form_ok&&result_ok&&interstitial_ok&&empty_ok&&layout_ok&&script_ok&&responsive_ok&&wide_ok&&box_ok&&child_ok&&grid_ok&&entity_ok&&rgb_ok&&coreweb::self_test()&&Bitmap::parse(b"BM").is_none()
+    p.parse_at(b"<div style='display:grid;grid-template-columns:120px 1fr 2fr;gap:10px'><a href='/a'>A</a><a href='/b'>B</a><a href='/c'>C</a><a href='/d'>D</a></div>",b"https://example.test/",&[]);
+    let mixed_grid_ok={let(mut i,mut off)=(0,0);let first=p.next_row(500,&mut i,&mut off);let last=p.next_row(500,&mut i,&mut off);first.is_some_and(|r|r.len==3&&r.cells[0].w==120&&r.cells[1].x==130&&r.cells[1].w==120&&r.cells[2].x==260&&r.cells[2].w==240)&&last.is_some_and(|r|r.len==1&&r.cells[0].w==120)&&p.hit_xy(500,0,200,0,300,5).is_some_and(|l|&l.url[..l.len]==b"https://example.test/c")};
+    p.parse_at_width(b"<style>@media screen and (min-width: 400px) and (max-width: 800px), (width: 1000px){p{color:#123456}}</style><p>Range</p>",b"https://example.test/",&[],600);
+    let media_ok=p.blocks[0].color==Some([18,52,86])&&!media_applies(b"screen and (min-width:400px) and (max-width:800px)",900)&&media_applies(b"print, (width:1000px)",1000)&&!media_applies(b"(prefers-color-scheme:dark)",600);
+    let tracks_ok=grid_tracks(b"repeat(3, 2fr)")==Some((3,[2,2,2,0]))&&grid_tracks(b"1fr garbage").is_none()&&track_widths(200,10,2,[FIXED_TRACK|180,1,0,0]).is_none();
+    p.clear();mixed_grid_ok&&media_ok&&tracks_ok&&ok&&css_ok&&form_ok&&result_ok&&interstitial_ok&&empty_ok&&layout_ok&&script_ok&&responsive_ok&&wide_ok&&box_ok&&child_ok&&grid_ok&&entity_ok&&rgb_ok&&coreweb::self_test()&&Bitmap::parse(b"BM").is_none()
 }

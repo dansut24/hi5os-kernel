@@ -145,6 +145,8 @@ jobs:
           retention-days: 14
 
   servo-host-qualification:
+    # Optional comparison only: Hi5Browser never loads Servo.
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     steps:

@@ -1,0 +1,7 @@
+# Build 118 — Hi5WebCore proprietary direction
+
+User selected proprietary browser engine, not Servo/Chromium or Linux compatibility. Shipping Hi5Browser continues to use its own Rust HTML/CSS/layout engine. Existing bounded QuickJS-NG/Wasmi, BearSSL and image libraries remain dependencies with their notices; proprietary engine does not imply all dependencies are proprietary. Servo host comparison is manual workflow_dispatch only; no Servo native code or dependency.
+
+Native layout improvements: explicit 1–4 CSS grid tracks (integer px/fr, auto as a simple flexible track, repeat(n, single track)), mixed widths, gap-aware fractional sizing, last row retains explicit tracks, shared render/hit testing, safe narrow-width fallback. Added media width/range/AND/comma-OR support and boot tests for track allocation, actual link hit-testing, last row and media rules. Existing renderer and regression suites retained. Unsupported grid syntax, complex nested layout and fractional values remain incomplete; no claim of full standards compliance. No new JS capabilities or browser isolation in this build.
+
+Build 117 corrective runtime work retained, not rolled back; its VM checks were still in progress at inspection. Next milestones: robust cascade/inheritance and DOM tree/inline box model; JS DOM/events/persistent per-tab contexts with resource budgets; origin-scoped cookies/storage/fetch with explicit security policies; full standards fixtures and real websites. No production changes.

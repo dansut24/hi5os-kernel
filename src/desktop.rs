@@ -553,7 +553,7 @@ impl Ui{
                     c.rect(x,top,right.saturating_sub(x),floor.saturating_sub(top),q.sub);c.text_limit(x+10,top+3,"Browser settings",q.ink,false,right);
                     for (i,label,on) in [(0,"Automatic images and CSS",self.auto_graphics),(1,"Experimental JavaScript",self.auto_script),(2,"Show technical diagnostics",self.browser_diagnostics)]{let ty=top+27+i*32;if ty+29<=floor{c.text_limit(x+10,ty+5,label,q.ink,false,right-88);self.button(Rect{x:right-78,y:ty,w:68,h:27},if on{"On"}else{"Off"},if on{BLUE}else{q.panel},if on{WHITE}else{q.ink});}}
                     if top+151<=floor{c.text_limit(x+10,top+127,crate::browser_engine::status(),q.muted,false,right);}
-                    if top+175<=floor{c.text_limit(x+10,top+151,"Servo 0.8.0: host qualification only; native port pending.",q.muted,false,right);}
+                    if top+175<=floor{c.text_limit(x+10,top+151,"Native Hi5 engine | JavaScript remains experimental.",q.muted,false,right);}
                 }else if self.web_ok{
                     let mut top=top;if self.browser_diagnostics{c.text(x,top,"HTTP",q.muted);c.num(x+48,top,self.web_status as u64,q.ink);c.text(x+100,top,"Bytes",q.muted);c.num(x+155,top,self.web_len as u64,q.ink);c.text(x+252,top,"DOM",q.muted);c.num(x+298,top,self.page.dom_nodes as u64,q.ink);top+=24;}
                     let kind=match crate::compat::classify(&self.web[..self.web_len]){crate::compat::Kind::Pe64=>"PE64 executable candidate",crate::compat::Kind::Pe32=>"PE32 executable candidate",crate::compat::Kind::Compound=>"OLE compound-file candidate",_=>"Text or unknown binary"};
