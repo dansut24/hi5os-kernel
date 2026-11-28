@@ -8,6 +8,7 @@ mkdir -p target/hi5-fixture
 # Independently compiled native user-mode ABI fixture, not linked into kernel text.
 clang --target=x86_64-unknown-none-elf -ffreestanding -fno-stack-protector -fno-pic -fno-pie -mno-red-zone -mcmodel=large -O2 -c fixtures/native-user.c -o target/hi5-fixture/native-user.o
 ld.lld -static -z max-page-size=4096 -T fixtures/native-user.ld -o target/hi5-fixture/native-user.elf target/hi5-fixture/native-user.o
+python3 scripts/native_elf_check.py target/hi5-fixture/native-user.elf
 /usr/bin/python3 scripts/prepare7zip.py
 /usr/bin/python3 scripts/prepare_gui.py
 clang --target=x86_64-pc-windows-msvc -c fixtures/hello.s -o target/hi5-fixture/hello.obj

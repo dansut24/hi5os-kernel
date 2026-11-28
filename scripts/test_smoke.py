@@ -47,6 +47,7 @@ class MarkerTests(unittest.TestCase):
         # Independent of REQUIRED: this is the order emitted in the
         # retained Build 107 boot evidence, plus Build 115 ELF gate.
         native = [
+            b'H5K: NATIVE_ELF_MEMORY_OK',
             b'H5K: NATIVE_ELF_ABI_OK',
             b'H5K: NATIVE_PREEMPTION_OK',
             b'H5K: NATIVE_ADDRESS_SPACE_OK',

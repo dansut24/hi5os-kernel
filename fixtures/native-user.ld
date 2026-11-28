@@ -5,9 +5,9 @@ PHDRS {
 }
 SECTIONS {
   . = 0x100000000;
-  .text : { *(.text.entry) *(.text*) *(.rodata*) } :text
-  . = 0x100001000;
-  .data : { *(.data*) } :data
-  .bss : { *(.bss*) *(COMMON) } :data
+  .text : { *(.text.entry) *(.text*) *(.ltext*) *(.rodata*) *(.lrodata*) } :text
+  . = 0x100010000;
+  .data : { *(.data.marker) *(.data*) *(.ldata*) } :data
+  .bss : { *(.bss*) *(.lbss*) *(COMMON) } :data
   /DISCARD/ : { *(.eh_frame*) *(.comment*) *(.note*) }
 }

@@ -248,12 +248,13 @@ impl Program{
     pub fn name(self)->&'static str{match self{Self::Counter=>"Counter",Self::Fault=>"Fault probe",Self::Exit=>"Exit probe",Self::Send=>"IPC sender",Self::Receive=>"IPC receiver",Self::File=>"Hi5FS reader",Self::Sleep=>"Sleep probe",Self::NativeElf=>"Native ELF ABI probe"}}
     fn code(self)->&'static[u8]{let(a,b)=match self{Self::Counter=>(h5_counter_start as usize,h5_counter_end as usize),Self::Fault=>(h5_fault_start as usize,h5_fault_end as usize),Self::Exit=>(h5_exit_start as usize,h5_exit_end as usize),Self::Send=>(h5_send_start as usize,h5_send_end as usize),Self::Receive=>(h5_recv_start as usize,h5_recv_end as usize),Self::File=>(h5_file_start as usize,h5_file_end as usize),Self::Sleep=>(h5_sleep_start as usize,h5_sleep_end as usize),Self::NativeElf=>return &[]};if b<=a||b-a>PAGE{return &[];}unsafe{core::slice::from_raw_parts(a as *const u8,b-a)}}
 }
-struct Space{p:*mut u8}
+const ELF_PAGES:usize=68;const ELF_DATA:usize=20;const ELF_STACK:usize=36;const ELF_HEAP:usize=52;
+struct Space{p:*mut u8,pages:usize,data_page:usize,heap_pages:usize}
 impl Space{
     fn new(program:Program)->Option<Self>{
         let image=if program==Program::NativeElf{Some(crate::native_elf::parse(crate::native_elf::FIXTURE)?)}else{None};let code=image.as_ref().map_or_else(||program.code(),|i|i.code);if code.is_empty(){return None;}
-        let layout=Layout::from_size_align(PAGES*PAGE,PAGE).ok()?;let p=unsafe{alloc_zeroed(layout)};if p.is_null(){return None;}let s=Self{p};
-        if p as usize>=0x1_0000_0000-PAGES*PAGE||!(0..PAGES).all(|i|cpu::writable_identity(s.addr(i))){return None;}
+        let pages=if image.is_some(){ELF_PAGES}else{PAGES};let layout=Layout::from_size_align(pages*PAGE,PAGE).ok()?;let p=unsafe{alloc_zeroed(layout)};if p.is_null(){return None;}let s=Self{p,pages,data_page:if image.is_some(){ELF_DATA}else{5},heap_pages:0};
+        if p as usize>=0x1_0000_0000-pages*PAGE||!(0..pages).all(|i|cpu::writable_identity(s.addr(i))){return None;}
         unsafe{
             // PML4, PDPT, PD, PT, read-only code, writable NX data,
             // private stack page for each of two threads. Missing guard pages.
@@ -261,20 +262,30 @@ impl Space{
             crate::platform::native_low_map(s.table(1));
             s.table(1).add(4).write(s.addr(2)|7);
             s.table(2).write(s.addr(3)|7);
-            s.table(3).write(s.addr(4)|5);
-            s.table(3).add(1).write(s.addr(5)|7|NX);
-            s.table(3).add(3).write(s.addr(6)|7|NX);
-            s.table(3).add(5).write(s.addr(7)|7|NX);
-            ptr::copy_nonoverlapping(code.as_ptr(),s.p.add(4*PAGE),code.len());
-            if let Some(i)=image{ptr::copy_nonoverlapping(i.data.as_ptr(),s.p.add(5*PAGE),i.data.len());}
+            if let Some(i)=image{
+                for n in 0..i.code_mem.div_ceil(PAGE){s.table(3).add(n).write(s.addr(4+n)|5);}
+                for n in 0..i.data_mem.div_ceil(PAGE){s.table(3).add(16+n).write(s.addr(ELF_DATA+n)|7|NX);}
+                // Virtual page 32 is a guard; pages 33..48 form a 64 KiB stack.
+                for n in 0..16{s.table(3).add(33+n).write(s.addr(ELF_STACK+n)|7|NX);}
+                ptr::copy_nonoverlapping(code.as_ptr(),s.p.add(4*PAGE),code.len());
+                ptr::copy_nonoverlapping(i.data.as_ptr(),s.p.add(ELF_DATA*PAGE),i.data.len());
+            }else{
+                s.table(3).write(s.addr(4)|5);
+                s.table(3).add(1).write(s.addr(5)|7|NX);
+                s.table(3).add(3).write(s.addr(6)|7|NX);
+                s.table(3).add(5).write(s.addr(7)|7|NX);
+                ptr::copy_nonoverlapping(code.as_ptr(),s.p.add(4*PAGE),code.len());
+            }
         }Some(s)
     }
     fn addr(&self,n:usize)->u64{self.p as u64+(n*PAGE)as u64}
     unsafe fn table(&self,n:usize)->*mut u64{self.p.add(n*PAGE).cast()}
-    fn data(&self)->&[u8]{unsafe{core::slice::from_raw_parts(self.p.add(5*PAGE),PAGE)}}
-    fn data_mut(&mut self)->&mut[u8]{unsafe{core::slice::from_raw_parts_mut(self.p.add(5*PAGE),PAGE)}}
+    fn data(&self)->&[u8]{unsafe{core::slice::from_raw_parts(self.p.add(self.data_page*PAGE),PAGE)}}
+    fn data_mut(&mut self)->&mut[u8]{unsafe{core::slice::from_raw_parts_mut(self.p.add(self.data_page*PAGE),PAGE)}}
+    fn map_heap(&mut self,n:u64)->u64{if self.pages!=ELF_PAGES||self.heap_pages!=0||!(1..=16).contains(&n){return ERR;}let n=n as usize;unsafe{ptr::write_bytes(self.p.add(ELF_HEAP*PAGE),0,n*PAGE);for k in 0..n{self.table(3).add(64+k).write(self.addr(ELF_HEAP+k)|7|NX);}}self.heap_pages=n;crate::native_elf::HEAP}
+    fn unmap_heap(&mut self,addr:u64)->u64{if self.heap_pages==0||addr!=crate::native_elf::HEAP{return ERR;}unsafe{for k in 0..self.heap_pages{self.table(3).add(64+k).write(0);}ptr::write_bytes(self.p.add(ELF_HEAP*PAGE),0,self.heap_pages*PAGE);}self.heap_pages=0;0}
 }
-impl Drop for Space{fn drop(&mut self){unsafe{ptr::write_bytes(self.p,0,PAGES*PAGE);dealloc(self.p,Layout::from_size_align_unchecked(PAGES*PAGE,PAGE));}}}
+impl Drop for Space{fn drop(&mut self){unsafe{ptr::write_bytes(self.p,0,self.pages*PAGE);dealloc(self.p,Layout::from_size_align_unchecked(self.pages*PAGE,PAGE));}}}
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]pub enum State{Ready,Sleeping,Suspended,Exited,Faulted}
 #[derive(Clone,Copy)]struct Thread{frame:Frame,fx:Fx,state:State,prior:State,due:u64,ticks:u64,slices:u64,preemptions:u64,code:u64}
 impl Thread{fn new(slot:usize,arg:u64)->Self{Self{frame:Frame::new(BASE,BASE+(4+slot as u64*2)*4096-16,arg),fx:Fx::fresh(),state:State::Ready,prior:State::Ready,due:0,ticks:0,slices:0,preemptions:0,code:0}}}
@@ -286,7 +297,7 @@ impl Runtime{
     pub fn spawn(&mut self,program:Program,arg:u64,file:&[u8])->Option<u32>{
         if !supported()||file.len()>PAGE||(!file.is_empty()&&program!=Program::File){return None;}
         let slot=self.slots.iter().position(|p|p.is_none())?;let pid=self.next;self.next=self.next.checked_add(1)?;
-        let space=Space::new(program)?;let mut initial=Thread::new(0,arg);if program==Program::NativeElf{initial.frame.r[15]=crate::native_elf::parse(crate::native_elf::FIXTURE)?.entry;}let mut payload=Vec::new();payload.try_reserve_exact(file.len()).ok()?;payload.extend_from_slice(file);
+        let space=Space::new(program)?;let mut initial=Thread::new(0,arg);if program==Program::NativeElf{initial.frame.r[15]=crate::native_elf::parse(crate::native_elf::FIXTURE)?.entry;initial.frame.r[18]=crate::native_elf::STACK_TOP-8;}let mut payload=Vec::new();payload.try_reserve_exact(file.len()).ok()?;payload.extend_from_slice(file);
         let mut mail=Vec::new();mail.try_reserve_exact(8).ok()?;
         self.slots[slot]=Some(Process{pid,program,space,threads:[Some(initial),None],mail,file:payload});Some(pid)
     }
@@ -296,7 +307,7 @@ impl Runtime{
     pub fn resume(&mut self,pid:u32)->bool{let Some(i)=self.index(pid)else{return false;};let mut ok=false;for t in self.slots[i].as_mut().unwrap().threads.iter_mut().flatten(){if t.state==State::Suspended{t.state=t.prior;ok=true;}}ok}
     pub fn terminate(&mut self,pid:u32)->bool{let Some(i)=self.index(pid)else{return false;};self.slots[i]=None;for p in self.slots.iter_mut().flatten(){p.mail.retain(|(from,_)|*from!=pid);}true}
     pub fn clear(&mut self){for slot in &mut self.slots{*slot=None;}}
-    pub fn info(&self)->Vec<Info>{self.slots.iter().flatten().map(|p|{let t=p.threads[0].unwrap();let state=if p.threads.iter().flatten().any(|t|t.state==State::Ready){State::Ready}else if p.threads.iter().flatten().any(|t|t.state==State::Sleeping){State::Sleeping}else if p.threads.iter().flatten().any(|t|t.state==State::Suspended){State::Suspended}else if p.threads.iter().flatten().any(|t|t.state==State::Faulted){State::Faulted}else{State::Exited};Info{pid:p.pid,name:p.program.name(),threads:p.threads.iter().flatten().count(),state,ticks:p.threads.iter().flatten().map(|t|t.ticks).sum(),slices:p.threads.iter().flatten().map(|t|t.slices).sum(),preemptions:p.threads.iter().flatten().map(|t|t.preemptions).sum(),value:u64::from_le_bytes(p.space.data()[..8].try_into().unwrap()),code:t.code,bytes:PAGES*PAGE+p.file.capacity()}}).collect()}
+    pub fn info(&self)->Vec<Info>{self.slots.iter().flatten().map(|p|{let t=p.threads[0].unwrap();let state=if p.threads.iter().flatten().any(|t|t.state==State::Ready){State::Ready}else if p.threads.iter().flatten().any(|t|t.state==State::Sleeping){State::Sleeping}else if p.threads.iter().flatten().any(|t|t.state==State::Suspended){State::Suspended}else if p.threads.iter().flatten().any(|t|t.state==State::Faulted){State::Faulted}else{State::Exited};Info{pid:p.pid,name:p.program.name(),threads:p.threads.iter().flatten().count(),state,ticks:p.threads.iter().flatten().map(|t|t.ticks).sum(),slices:p.threads.iter().flatten().map(|t|t.slices).sum(),preemptions:p.threads.iter().flatten().map(|t|t.preemptions).sum(),value:u64::from_le_bytes(p.space.data()[..8].try_into().unwrap()),code:t.code,bytes:p.space.pages*PAGE+p.file.capacity()}}).collect()}
     pub fn run_one(&mut self)->bool{
         let now=platform::ticks();
         for p in self.slots.iter_mut().flatten(){for t in p.threads.iter_mut().flatten(){if t.state==State::Sleeping&&now>=t.due{t.state=State::Ready;}}}
@@ -329,7 +340,9 @@ impl Runtime{
             6=>result=pid as u64,
             7=>{let p=self.slots[i].as_mut().unwrap();if r[2]==1&&p.program==Program::File&&r[3]<=PAGE as u64&&r[7]<=PAGE as u64&&r[3]+r[7]<=PAGE as u64{let off=r[3]as usize;let n=(r[7]as usize).min(p.file.len());p.space.data_mut()[off..off+n].copy_from_slice(&p.file[..n]);result=n as u64;}},
             8=>result=platform::ticks(), // monotonic 100 Hz ticks
-            9=>result=1, // native ABI version
+            9=>result=2, // native ABI version
+            10=>result=self.slots[i].as_mut().unwrap().space.map_heap(r[2]),
+            11=>result=self.slots[i].as_mut().unwrap().space.unmap_heap(r[2]),
             _=>{}
         }
         self.slots[i].as_mut().unwrap().threads[j].as_mut().unwrap().frame.r[0]=result;
@@ -355,9 +368,10 @@ pub fn self_test()->bool{
         let infos=r.info();let find=|id|infos.iter().find(|v|v.pid==id);
         if find(fault)?.state!=State::Faulted||find(exit)?.code!=42||find(rx)?.code!=0x4835||find(tx)?.code!=0||find(file)?.code!=5||find(sleep)?.code!=17{return None;}
         if r.slots[r.index(file)?].as_ref()?.space.data()[..5]!=*b"Hi5FS"{return None;}
-        if !crate::native_elf::self_test(){return None;}
+        if !crate::native_elf::self_test(){serial::line("H5K: NATIVE_ELF_VALIDATION_FAILED");return None;}
         let elf=r.spawn(Program::NativeElf,0,&[])?;for _ in 0..30{if !r.run_one(){platform::wait_tick();}if r.info().iter().any(|v|v.pid==elf&&matches!(v.state,State::Exited|State::Faulted)){break;}}
-        let e=r.info().into_iter().find(|v|v.pid==elf)?;if e.state!=State::Exited||e.code!=73||e.value!=0x4835454c46{return None;}
+        let e=r.info().into_iter().find(|v|v.pid==elf)?;if e.state!=State::Exited||e.code!=73||e.value!=0x4835454c46{serial::metric("H5K: NATIVE_ELF_FAILURE_CODE=",e.code);return None;}
+        serial::line("H5K: NATIVE_ELF_MEMORY_OK");
         serial::line("H5K: NATIVE_ELF_ABI_OK");
         serial::line("H5K: NATIVE_PREEMPTION_OK");serial::line("H5K: NATIVE_ADDRESS_SPACE_OK");serial::line("H5K: NATIVE_IPC_OK");serial::line("H5K: NATIVE_FAULT_ISOLATION_OK");serial::line("H5K: NATIVE_FILE_HANDLE_OK");serial::line("H5K: NATIVE_THREAD_LIFECYCLE_OK");Some(())
     };test().is_some()
