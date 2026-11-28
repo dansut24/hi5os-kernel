@@ -8,6 +8,7 @@ import tempfile
 import time
 import socket
 import json
+import re
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 REQUIRED = [b'H5K: BOOT v0.3.4', b'H5K: GOP_FOUND', b'H5K: EXIT_BOOT_SERVICES_OK', b'H5K: KERNEL_ENTERED', b'H5K: STACK_OK', b'H5K: MEMORY_MAP_OK', b'H5K: ALLOCATOR_OK', b'H5K: FRAME_RW_REUSE_OK', b'H5K: STACK_CANARY_OK', b'H5K: CPUID_MAX=', b'H5K: GDT_IDT_BREAKPOINT_OK', b'H5K: OWN_PAGING_OK', b'H5K: GUARD_FAULT_OK', b'H5K: USER_SYSCALL_OK', b'H5K: HEAP_ALLOC_FREE_OK', b'H5K: SECURITY_FOUNDATIONS_OK', b'H5K: SHEET_FORMULAS_OK', b'H5K: OFFICE_FORMATS_OK', b'H5K: HI5UI_TOKENS_OK', b'H5K: POINTER_MODEL_OK', b'H5K: DISPLAY_MODEL_OK', b'H5K: SVGA_MODEL_OK', b'H5K: SHELL_LAYOUT_OK', b'H5K: COMPOSITOR_MODEL_OK', b'H5K: WINDOW_REFINEMENT_OK', b'H5K: COOPERATIVE_SCHEDULER_OK', b'H5K: PROCESS_MODEL_OK', b'H5K: RAMFS_OK', b'H5K: HI5FS_MODEL_OK', b'H5K: HI5UPDATE_MODEL_OK', b'H5K: POWER_MODEL_OK', b'H5K: WINDOW_OBJECT_TEST_OK', b'H5K: MSI_CONTAINER_TEST_OK', b'H5K: COMPAT_FORMAT_PROBE_OK', b'H5K: PE_STAGE_OK', b'H5K: PE_IMPORT_KERNEL32_EXITPROCESS_RESOLVED', b'H5K: PE_EXIT_CODE=0x000000000000002a', b'H5K: PE_WINDOWS_FIXTURE_EXECUTED', b'H5K: PE_IMPORT_INVENTORY_OK', b'H5K: PE_RELOC_SELFTEST_OK', b'H5K: PE_RUNTIME_FOUR_IMPORTS_RESOLVED', b'H5K: PE_RUNTIME_EXIT=0x000000000000002a', b'H5K: PE_RUNTIME_EXECUTED', b'H5K: PE_CONSOLE_IMPORTS_RESOLVED', b'H5K: PE_CONSOLE_EXIT=0x000000000000002a', b'H5K: PE_CONSOLE_OUTPUT=Hello from Windows console!', b'H5K: PE_CONSOLE_EXECUTED', b'H5K: PCI_SCAN_OK', b'H5K: DOUBLE_BUFFER_OK', b'H5K: FRAMEBUFFER_OK', b'H5K: DESKTOP_READY', b'H5K: TIMER_IRQ_OK', b'H5K: NATIVE_ELF_MEMORY_OK', b'H5K: NATIVE_ELF_ABI_OK', b'H5K: NATIVE_PREEMPTION_OK', b'H5K: NATIVE_ADDRESS_SPACE_OK', b'H5K: NATIVE_IPC_OK', b'H5K: NATIVE_FAULT_ISOLATION_OK', b'H5K: NATIVE_FILE_HANDLE_OK', b'H5K: NATIVE_THREAD_LIFECYCLE_OK', b'H5K: NATIVE_RUNTIME_OK', b'H5K: NET_FORMAT_TEST_OK', b'H5K: KERNEL_READY']
@@ -159,7 +160,21 @@ def main():
                                 print(f'GRAPHICS MODE {w}x{h}: PASS (hardware readback and QMP screenshot)',flush=True)
                     time.sleep(1)
                     if proc.poll() is not None: raise RuntimeError('QEMU exited after kernel-ready marker')
-                    validate(log.read_bytes())
+                    evidence=log.read_bytes()
+                    validate(evidence)
+                    def metric(name):
+                        m=re.search(rb"H5K: "+name+rb"=0x([0-9a-fA-F]+)",evidence)
+                        assert m is not None, "missing heap metric: "+str(name)
+                        return int(m.group(1),16)
+                    managed=metric(b"MANAGED_PAGES")
+                    heap=metric(b"HEAP_RUNTIME_BYTES")
+                    target=metric(b"HEAP_TARGET_BYTES")
+                    free=metric(b"HEAP_FREE_FRAME_PAGES")
+                    assert heap in [x*1024*1024 for x in (32,40,64,96,128,192,256)]
+                    assert heap<=target and free+heap//4096<=managed
+                    if args.memory>=1024 and managed>=512*256: assert heap>=256*1024*1024, "1 GiB VM heap did not reach 256 MiB"
+                    elif args.memory>=512 and managed>=256*256: assert heap>=128*1024*1024, "512 MiB VM heap did not reach 128 MiB"
+                    print(f"PASS: adaptive heap {heap//1048576} MiB, {free//256} MiB free conventional frames",flush=True)
                     print(log.read_text(errors='replace'))
                     print(f'PASS: {args.memory} MiB UEFI post-handoff boot')
                     return 0

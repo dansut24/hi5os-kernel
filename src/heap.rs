@@ -1,19 +1,24 @@
-//! Runtime-reserved kernel heap (32–40 MiB), single CPU. No interrupt-context allocation.
+//! Adaptive runtime-reserved kernel heap (32–256 MiB), single CPU. No interrupt-context allocation.
 //! GlobalAlloc interface; sized for the bounded WASM interpreter and its linear memory.
 use core::{alloc::{GlobalAlloc,Layout},cell::UnsafeCell,ptr,sync::atomic::{AtomicBool,AtomicUsize,Ordering}};
-pub const CAP:usize=40*1024*1024;
+const MIB:usize=1024*1024;
+pub const CAP:usize=256*MIB;
+const TIERS:[usize;7]=[256,192,128,96,64,40,32];
+pub fn capacity()->usize{ACTIVE_CAP.load(Ordering::Acquire)}
+fn preferred(available_pages:u64)->usize{let half_mib=available_pages/512;TIERS.iter().copied().find(|&n|n as u64<=half_mib).unwrap_or(32)*MIB}
 const UNIT:usize=64;
 const COUNT:usize=CAP/UNIT;
 static BASE:AtomicUsize=AtomicUsize::new(0);
 static ACTIVE_CAP:AtomicUsize=AtomicUsize::new(0);
 pub fn init(a:&mut crate::memory::Allocator)->bool{
     if BASE.load(Ordering::Acquire)!=0{return false;}
-    // 256 MiB remains a supported VM size; prefer the previous stable heap
-    // size on small machines, and retain 40 MiB on larger ones.
-    let preferred=if a.total/256>=384{CAP}else{32*1024*1024};
-    let (base,cap)=if let Some(base)=a.reserve_contiguous(preferred/4096){(base,preferred)}
-        else if preferred>32*1024*1024{let Some(base)=a.reserve_contiguous(32*1024*1024/4096)else{return false;};(base,32*1024*1024)}
-        else{return false;};
+    // Reserve at most half of usable conventional frames when possible.
+    // Fall back through smaller contiguous tiers without consuming failed attempts.
+    let target=preferred(a.available);let mut region=None;
+    for mib in TIERS{let cap=mib*MIB;if cap>target{continue;}if let Some(base)=a.reserve_contiguous(cap/4096){region=Some((base,cap));break;}}
+    let Some((base,cap))=region else{return false;};
+    crate::serial::metric("H5K: HEAP_TARGET_BYTES=",target as u64);
+    crate::serial::metric("H5K: HEAP_FREE_FRAME_PAGES=",a.available);
     unsafe{ptr::write_bytes(base as *mut u8,0,cap);}
     ACTIVE_CAP.store(cap,Ordering::Release);BASE.store(base as usize,Ordering::Release);
     // The physical allocator must never return or free a reserved heap frame.
@@ -58,7 +63,8 @@ unsafe impl GlobalAlloc for Heap{
 pub fn self_test()->bool{
     unsafe{
         let base=Heap::base()as u64;let cap=Heap::capacity();
-        if base==0||cap<32*1024*1024||base.checked_add(cap as u64).map_or(true,|e|e>1u64<<32)||!(0..cap).step_by(4096).all(|i|crate::cpu::writable_identity(base+i as u64)){return false;}
+        if preferred(0x4534)!=32*MIB||preferred(0x14534)!=128*MIB||preferred(0x34534)!=256*MIB||!TIERS.contains(&(cap/MIB)){return false;}
+        if base==0||cap<32*1024*1024||cap>CAP||base.checked_add(cap as u64).map_or(true,|e|e>1u64<<32)||!(0..cap).step_by(4096).all(|i|crate::cpu::writable_identity(base+i as u64)){return false;}
         let small=Layout::from_size_align(73,64).unwrap();let aligned=Layout::from_size_align(4096,4096).unwrap();
         let a=HEAP.alloc(small);let b=HEAP.alloc_zeroed(aligned);
         if a.is_null()||b.is_null()||a as usize%64!=0||b as usize%4096!=0||a==b{return false;}

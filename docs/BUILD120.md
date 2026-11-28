@@ -1,0 +1,7 @@
+# Build 120 — adaptive native heap and JavaScript memory budgets
+
+Build 119 completed successfully. User requested higher limits before implementing persistent JavaScript event contexts. The earlier proposed click/event change was not committed; this build prioritises resource capacity first.
+
+Actual Build 119 serial evidence: 256 MiB QEMU managed 0x4534 pages (~69 MiB), heap 32 MiB; 512 MiB managed 0x14534 (~325 MiB), heap 32 MiB; 1024 MiB managed 0x34534 (~837 MiB), heap 40 MiB. Heap now selects contiguous 32/40/64/96/128/192/256 MiB tiers with a target of at most half usable free conventional memory (32 MiB legacy fallback), preserving the rest for the physical allocator. Targets for these fixtures: 32/128/256 MiB. Reserve and zero only the chosen tier, verify mapping and allocation/reuse as before. Boot logs target, actual heap and remaining pages; VM tests verify resource accounting and large-VM minimums.
+
+JavaScript linear-memory and QuickJS allocation ceilings now follow the actual heap, e.g. 8/3 MiB for 32 MiB, 32/12 MiB for 128 MiB, 64/24 MiB for 256 MiB. Intermediate tiers supported. Existing source, fuel, time, module and network limits remain. Browser VM fixture now requires an actual 7 MiB typed array allocation and unchanged existing DOM results. No unbounded resource allocation, new live events, simultaneous per-tab sessions or full browser standards claim. Next: bounded active DOM events, per-tab memory budgeting/eviction, scalable virtual-memory allocation and larger resources. No production changes.

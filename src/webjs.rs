@@ -12,11 +12,15 @@ const CALL_TICKS:u64=1500;
 static CALL_DEADLINE:AtomicU64=AtomicU64::new(u64::MAX);
 fn cooperative_poll()->bool{crate::desktop::browser_poll()||crate::platform::ticks()>=CALL_DEADLINE.load(Ordering::Relaxed)}
 const MODULE_CAP:usize=2*1024*1024;
+// Choose from the actually reserved heap, not the VM's configured RAM.
+// Keep spare capacity for Wasmi metadata, other native applications and allocation growth.
+fn memory_budget(heap:usize)->(usize,i32){const M:usize=1024*1024;let(wasm,js)=if heap>=256*M{(64,24)}else if heap>=192*M{(48,20)}else if heap>=128*M{(32,12)}else if heap>=96*M{(24,8)}else if heap>=40*M{(16,6)}else{(8,3)};(wasm*M,(js*M)as i32)}
 struct Host{limits:StoreLimits,modules:Vec<(Vec<u8>,Vec<u8>)>,bytes:usize,deadline:u64,job_errors:usize}
 pub struct Session{store:Store<Host>,instance:Instance,memory:Memory}
 impl Session{
     pub fn new(ram_mib:u64)->Result<Self,&'static str>{
-        let memory_limit=if ram_mib>=384{16*1024*1024}else{8*1024*1024};let js_limit=if ram_mib>=384{6*1024*1024}else{3*1024*1024};
+        let (memory_limit,js_limit)=memory_budget(crate::heap::capacity());
+        crate::serial::metric("H5K: WEB_CORE_JS_LINEAR_LIMIT=",memory_limit as u64);crate::serial::metric("H5K: WEB_CORE_JS_HEAP_LIMIT=",js_limit as u64);
         let mut config=Config::default();config.consume_fuel(true);
         let engine=Engine::new(&config);
         let module=Module::new(&engine,WASM).map_err(|_|"invalid WASM module")?;
@@ -139,6 +143,7 @@ fn module_host(c:&mut Caller<'_,Host>,kind:i32,params:&[Value])->Option<i32>{
         let p=guest_alloc(c,&copy)?;let m=c.get_export("memory")?.into_memory()?;m.write(&mut *c,ptr as usize,&len.to_le_bytes()).ok()?;Some(p)}
 }
 pub fn self_test()->bool{
+    const M:usize=1024*1024;if memory_budget(32*M)!=(8*M,(3*M)as i32)||memory_budget(128*M)!=(32*M,(12*M)as i32)||memory_budget(256*M)!=(64*M,(24*M)as i32){return false;}
     let Ok(mut s)=Session::new(256)else{return false;};
     let mut out=[0u8;64];
     let a=s.eval(b"let sum=0; for(let i=1;i<=7;i++){sum+=i}; String(sum)",&mut out);
