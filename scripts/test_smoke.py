@@ -1,5 +1,5 @@
 import unittest
-from smoke import ROOT, REQUIRED, validate
+from smoke import ROOT, REQUIRED, validate, validate_heap
 import tomllib
 import re, ipaddress
 
@@ -82,5 +82,32 @@ class MarkerTests(unittest.TestCase):
         with self.assertRaises(ValueError): validate(b'\n'.join(REQUIRED)+b'\nH5K: PANIC')
     def test_firmware_failure(self):
         with self.assertRaises(ValueError): validate(b'\n'.join(REQUIRED)+b'\nH5K: EFI_STATUS=')
+
+class HeapEvidenceTests(unittest.TestCase):
+    @staticmethod
+    def evidence(managed, heap, target=None, free=None):
+        mib=1024*1024
+        values={"MANAGED_PAGES":managed,"HEAP_RUNTIME_BYTES":heap*mib,
+                "HEAP_TARGET_BYTES":(heap if target is None else target)*mib,
+                "HEAP_FREE_FRAME_PAGES":managed-heap*256 if free is None else free}
+        return b"\\r\\n".join(f"H5K: {key}=0x{val:016x}".encode() for key,val in values.items())
+    def test_adaptive_heap_tiers(self):
+        for ram,pages,heap in [(256,0x4534,32),(512,0x14534,128),(1024,0x34534,256)]:
+            with self.subTest(ram=ram):
+                self.assertEqual(validate_heap(self.evidence(pages,heap),ram),(heap*1048576,pages-heap*256))
+    def test_missing_metric(self):
+        with self.assertRaises(ValueError): validate_heap(b"H5K: MANAGED_PAGES=0x4534",256)
+    def test_invalid_tier(self):
+        with self.assertRaises(ValueError): validate_heap(self.evidence(0x14534,100),512)
+    def test_below_minimum(self):
+        for ram,pages,heap in [(512,0x14534,96),(1024,0x34534,192)]:
+            with self.subTest(ram=ram):
+                with self.assertRaises(ValueError): validate_heap(self.evidence(pages,heap),ram)
+    def test_over_target(self):
+        with self.assertRaises(ValueError): validate_heap(self.evidence(0x14534,128,target=96),512)
+    def test_invalid_free_accounting(self):
+        with self.assertRaises(ValueError): validate_heap(self.evidence(0x14534,128,free=0x14534),512)
+    def test_small_memory_fallback(self):
+        self.assertEqual(validate_heap(self.evidence(0x4534,32,target=40),256)[0],32*1048576)
 
 if __name__ == '__main__': unittest.main()
