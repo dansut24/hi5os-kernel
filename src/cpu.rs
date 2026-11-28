@@ -2,7 +2,9 @@
 use crate::{boot::BootInfo, kernel};
 use core::{arch::asm, mem::MaybeUninit, ptr};
 
-const STACK_SIZE: usize = 64 * 1024;
+// Desktop, native runtime and bounded web parsing share the BSP kernel stack.
+// Keep an unmapped low guard page and enough room for nested service calls.
+const STACK_SIZE: usize = 512 * 1024;
 #[repr(C, align(4096))]
 struct Stack([u8; STACK_SIZE]);
 static mut STACK: Stack = Stack([0; STACK_SIZE]);
@@ -39,6 +41,10 @@ pub fn stack_ok() -> bool {
     unsafe { asm!("mov {}, rsp", out(reg) rsp, options(nomem, nostack, preserves_flags)); }
     rsp > stack_base()+4096 && rsp < stack_base()+STACK_SIZE &&
         unsafe { ptr::read_volatile(stack_base() as *const u64) == CANARY }
+}
+pub fn stack_headroom()->usize{
+    let rsp:usize;unsafe{asm!("mov {}, rsp",out(reg)rsp,options(nomem,nostack,preserves_flags));}
+    let base=stack_base();if rsp>=base+4096&&rsp<base+STACK_SIZE{rsp-base-4096}else{0}
 }
 pub fn cr3() -> u64 {
     let value: u64;

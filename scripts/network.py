@@ -88,6 +88,8 @@ def main():
         "-drive",f"if=none,id=data,format=raw,file={data}","-device","ide-hd,bus=ide.1,drive=data,bootindex=2",
         "-netdev",net,"-device","e1000,netdev=n0,mac=52:54:00:12:34:56",*([] if MODE in ("sevenzip","msi") else ["-object",f"filter-dump,id=cap,netdev=n0,file={capture}"]),
         "-vga","std","-monitor","none","-no-reboot","-serial",f"file:{log}","-display","none","-qmp",f"unix:{qmp},server=on,wait=off"]
+        debug=ROOT/"dist"/f"network-{MODE}-cpu.log"
+        if MODE=="browse":cmd.extend(["-d","int,cpu_reset","-D",str(debug)])
         first_log=None
         proc=subprocess.Popen(cmd)
         def wait(marker,seconds=30):
@@ -95,7 +97,7 @@ def main():
             while time.monotonic()<end:
                 b=log.read_bytes() if log.exists() else b""
                 if marker in b:return b
-                if proc.poll() is not None or b"H5K: FAIL " in b or b"H5K: PANIC" in b or b"H5K: HTTP_DOWNLOAD_FAILED" in b:raise RuntimeError(f"Guest failed: {b!r}")
+                if proc.poll() is not None or b"H5K: FAIL " in b or b"H5K: PANIC" in b or b"H5K: HTTP_DOWNLOAD_FAILED" in b:raise RuntimeError(f"Guest failed (QEMU returncode={proc.poll()}): {b!r}")
                 time.sleep(.1)
             raise RuntimeError(f"Missing {marker!r}: {b!r}")
         try:
@@ -135,7 +137,7 @@ def main():
                     assert log.read_bytes().count(b"BROWSER_PAGE_RENDERED")>prior,"Index document did not render"
                     wait(b"BROWSER_LINKS=0x0000000000000001",5)
                     wait(b"BROWSER_STYLE_BLOCKS=0x0000000000000001",5)
-                    key("ctrl-i");wait(b"BROWSER_STYLESHEETS_LOADED=0x0000000000000001",45);wait(b"BROWSER_IMAGES_LOADED=0x0000000000000002",45);wait(b"BROWSER_STYLE_BLOCKS=0x0000000000000002",5)
+                    key("ctrl-i");wait(b"BROWSER_EXTERNAL_CSS_PARSE_BEGIN",45);wait(b"BROWSER_EXTERNAL_CSS_PARSE_END",45);wait(b"BROWSER_STYLESHEETS_LOADED=0x0000000000000001",45);wait(b"BROWSER_IMAGES_LOADED=0x0000000000000002",45);wait(b"BROWSER_STYLE_BLOCKS=0x0000000000000002",5)
                     key("ctrl-shift-j");wait(b"BROWSER_LITERAL_UPDATES=0x0000000000000001",5)
                     call("screendump",{"filename":str(ROOT/"dist"/"browser-page-512m.ppm")})
                     key("ctrl-1");wait(b"BROWSER_LINK_OPENED",5);wait(b"HTTP_REDIRECT_FOLLOWED",30)
@@ -292,5 +294,8 @@ def main():
                     with first_log.open("ab") as fh:fh.write(b"\n--- COLD BOOT ---\n"+log.read_bytes())
                 log=first_log
             if log.exists():print(log.read_text(errors="replace"))
+            if MODE=="browse" and debug.exists():
+                # Preserve final CPU exception/reset context rather than flooding the job log.
+                with debug.open("rb") as fh:fh.seek(max(0,debug.stat().st_size-12000));print(fh.read().decode(errors="replace"))
             server.shutdown()
 if __name__=="__main__":main()

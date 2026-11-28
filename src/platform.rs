@@ -33,6 +33,8 @@ static mut TSS:Tss=Tss([0;104]);
 #[repr(C,align(16))]
 struct EntryStack([u8;16384]);
 static mut ENTRY:EntryStack=EntryStack([0;16384]);
+#[repr(C,align(4096))]struct EmergencyStack([u8;16384]);
+static mut EMERGENCY:EmergencyStack=EmergencyStack([0;16384]);
 #[repr(C)]
 #[derive(Clone,Copy)]
 struct Gate{lo:u16,sel:u16,ist:u8,attr:u8,mid:u16,hi:u32,zero:u32}
@@ -101,6 +103,14 @@ h5_timer:
     jmp h5_trial_return
 h5_timer_done:
     iretq
+.global h5_double_fault
+h5_double_fault:
+    cli
+    cld
+    and rsp,-16
+    sub rsp,32
+    call h5_double_fault_report
+    ud2
 .global h5_bad
 h5_bad:
     cli
@@ -255,9 +265,11 @@ h5_user_return:
     ret
 "#);
 extern "efiapi" {
-    fn h5_break(); fn h5_fault(); fn h5_timer(); fn h5_bad(); fn h5_syscall();
+    fn h5_double_fault(); fn h5_break(); fn h5_fault(); fn h5_timer(); fn h5_bad(); fn h5_syscall();
     fn h5_probe_fault(address:u64); fn h5_run_user(ip:u64,sp:u64);
 }
+#[no_mangle]
+extern "efiapi" fn h5_double_fault_report()->! {serial::line("H5K: FAIL DOUBLE_FAULT");kernel::halt()}
 #[no_mangle]
 extern "efiapi" fn h5_fatal()->! {serial::line("H5K: FAIL UNEXPECTED_CPU_EXCEPTION");kernel::halt()}
 fn addr<T>(p:*const T)->u64{p as u64}
@@ -274,7 +286,7 @@ pub fn init(info:&BootInfo)->Result<(), &'static str>{
     let guard=cpu::stack_base() as u64;
     // Candidate explicitly limited to identity-mapped low 4 GiB VM firmware.
     if guard%4096!=0 || guard>=1<<32 || addr(ptr::addr_of!(ROOT))>=1<<32 ||
-       addr(ptr::addr_of!(USER_STACK))+4096>1<<32 ||
+       addr(ptr::addr_of!(USER_STACK))+4096>1<<32 || addr(ptr::addr_of!(EMERGENCY))+16384>1<<32 ||
        addr(h5_fatal as *const ())>=1<<32 ||
        info.framebuffer.map(|f|(f.base as u64).checked_add(f.size as u64).map_or(true,|e|e>1<<32)).unwrap_or(false) {return Err("ADDRESS_OUTSIDE_VM_MAP");}
     unsafe{
@@ -309,6 +321,8 @@ pub fn init(info:&BootInfo)->Result<(), &'static str>{
 
         let t=ptr::addr_of_mut!(TSS).cast::<u8>();
         ptr::write_unaligned(t.add(4).cast::<u64>(),addr(ptr::addr_of!(ENTRY))+16384);
+        // IST1: independent stack for double faults, including kernel stack overflow.
+        ptr::write_unaligned(t.add(36).cast::<u64>(),addr(ptr::addr_of!(EMERGENCY))+16384);
         ptr::write_unaligned(t.add(102).cast::<u16>(),104);
         let tb=addr(t);let g=ptr::addr_of_mut!(GDT.0).cast::<u64>();
         g.add(5).write(103|((tb&0xffffff)<<16)|(0x89<<40)|(((tb>>24)&255)<<56));
@@ -320,6 +334,8 @@ pub fn init(info:&BootInfo)->Result<(), &'static str>{
         gate(32,h5_timer as usize,0x8e);gate(128,h5_syscall as usize,0xee);
         crate::trial::install_gates();
         crate::runtime::install_gate();
+        gate(8,h5_double_fault as usize,0x8e);
+        (*ptr::addr_of_mut!(IDT).cast::<Gate>().add(8)).ist=1;
         let id=Dtr{limit:4095,base:addr(ptr::addr_of!(IDT))};
         asm!("lidt [{}]",in(reg)&id,options(readonly,nostack,preserves_flags));
         asm!("int3");
