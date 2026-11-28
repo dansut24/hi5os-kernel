@@ -20,6 +20,7 @@ mod hi5fs;
 mod update_format;
 mod update_sha;
 mod update;
+mod power;
 mod compat;
 mod imports;
 mod relocate;

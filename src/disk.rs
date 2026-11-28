@@ -344,3 +344,5 @@ impl Store{
         }}found.ok_or("No recognised Hi5Update volume")
     }
 }
+
+impl Store{pub fn flush_for_power(&self)->bool{match self.port{None=>true,Some(p)=>{let mut b=[0;512];p.read(0,&mut b)&&header_ok(&b)&&p.flush()}}}}

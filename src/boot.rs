@@ -23,6 +23,8 @@ pub struct SystemTable {
     stderr: usize,
     runtime_services: usize,
     boot_services: *const BootServices,
+    config_count: usize,
+    config_table: *const u8,
 }
 
 type GetMap = unsafe extern "efiapi" fn(*mut usize, *mut c_void, *mut usize, *mut usize, *mut u32) -> usize;
@@ -73,6 +75,7 @@ pub struct BootInfo {
 // Compile-time ABI guards for the only supported architecture.
 const _: () = {
     assert!(core::mem::offset_of!(SystemTable, boot_services) == 96);
+    assert!(core::mem::offset_of!(SystemTable, config_table) == 112);
     assert!(core::mem::offset_of!(BootServices, get_memory_map) == 56);
     assert!(core::mem::offset_of!(BootServices, free_pool) == 72);
     assert!(core::mem::offset_of!(BootServices, exit_boot_services) == 232);
@@ -144,6 +147,7 @@ pub unsafe fn start(image: usize, table: *mut SystemTable) -> ! {
     let mut loaded=ptr::null_mut();
     if hp(image,&g,&mut loaded)==0&&!loaded.is_null(){let p=loaded.cast::<u8>();let n=p.add(48).cast::<u32>().read();let options=p.add(56).cast::<*const u8>().read();if n==48&&!options.is_null(){crate::update::capture_token(core::slice::from_raw_parts(options,48));}}
     serial::line(if crate::update::candidate_boot(){"H5K: UPDATE_CANDIDATE_BOOT"}else{"H5K: UPDATE_BASE_BOOT"});
+    crate::power::capture((*table).config_table,(*table).config_count);
     let clock=read_clock(table);
     let framebuffer = graphics(bs);
     if framebuffer.is_some() { serial::line("H5K: GOP_FOUND"); } else { serial::line("H5K: GOP_UNAVAILABLE"); }

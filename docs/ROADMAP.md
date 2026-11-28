@@ -30,3 +30,5 @@ Build numbers are milestones not promises; existing mandatory regression tests s
 107: actual single-BSP native CPL3 timer preemption and context switching, separate page roots, lifecycle, IPC and bounded file snapshot capability; native Task Manager. AP boot/SMP, general native loader, complete ABI and GUI process migration remain future.
 
 109: Hi5Update v1 optional update media with pinned SHA-256, immutable Hi5Boot baseline, trial/confirm and rollback; online signed release service and multi-generation updates deferred. Next Hi5Package after qualification.
+
+110 Hi5Power: ACPI restart/shutdown, power menu on desktop/login, unsaved confirmation, storage flush and update restart. Hi5Package moves to next after update/power qualification; further Windows/Linux parity: VFS/large volumes, SMP, driver frameworks, general native SDK/loader, shell services, app install and session management, graphical files, networking and security.

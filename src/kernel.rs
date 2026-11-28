@@ -69,6 +69,8 @@ pub fn on_stack(info:BootInfo)->! {
     serial::line("H5K: HI5FS_MODEL_OK");
     if !crate::update::self_test(){fail(&mut screen,"HI5UPDATE_MODEL_TEST");}
     serial::line("H5K: HI5UPDATE_MODEL_OK");
+    if !crate::power::self_test(){fail(&mut screen,"POWER_MODEL_TEST");}
+    serial::line("H5K: POWER_MODEL_OK");crate::power::report();
     if !crate::winwindow::self_test(){fail(&mut screen,"WINDOW_OBJECT_TEST");}
     serial::line("H5K: WINDOW_OBJECT_TEST_OK");
     if !crate::msi::self_test(){fail(&mut screen,"MSI_CONTAINER_TEST");}

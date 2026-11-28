@@ -46,6 +46,8 @@ jobs:
         run: python3 scripts/hi5fs_guest.py
       - name: Hi5Update real UEFI trial, confirmation and rollback (required)
         run: python3 scripts/update_guest.py
+      - name: Hi5Power real guest restart, shutdown and saved-data protection (required)
+        run: python3 scripts/power_guest.py
       - name: First-run setup, cold login and lock (required)
         run: python3 scripts/account_setup.py
       - name: Absolute pointer direct taps and account setup (required)
