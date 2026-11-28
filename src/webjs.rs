@@ -17,7 +17,7 @@ const MODULE_CAP:usize=2*1024*1024;
 fn memory_budget(heap:usize)->(usize,i32){const M:usize=1024*1024;let(wasm,js)=if heap>=256*M{(64,24)}else if heap>=192*M{(48,20)}else if heap>=128*M{(32,12)}else if heap>=96*M{(24,8)}else if heap>=40*M{(16,6)}else{(8,3)};(wasm*M,(js*M)as i32)}
 pub fn session_limit(heap:usize)->usize{if heap>=128*1024*1024{2}else{1}}
 struct Host{limits:StoreLimits,modules:Vec<(Vec<u8>,Vec<u8>)>,bytes:usize,deadline:u64,job_errors:usize}
-pub struct Session{store:Store<Host>,instance:Instance,memory:Memory}
+pub struct Session{store:Store<Host>,instance:Instance,memory:Memory,call_ticks:u64}
 impl Session{
     pub fn new(ram_mib:u64)->Result<Self,&'static str>{
         let (memory_limit,js_limit)=memory_budget(crate::heap::capacity());
@@ -62,7 +62,7 @@ impl Session{
         instance.get_typed_func::<i32,()>(&store,"qjs_set_memory_limit").map_err(|_|"memory limit export")?.call(&mut store,js_limit).map_err(|_|"memory limit setup")?;
         instance.get_typed_func::<i32,()>(&store,"qjs_set_module_loader").map_err(|_|"module loader export")?.call(&mut store,1).map_err(|_|"module loader init")?;
         instance.get_typed_func::<i32,()>(&store,"qjs_set_interrupt_handler").map_err(|_|"interrupt handler export")?.call(&mut store,1).map_err(|_|"interrupt handler init")?;
-        Ok(Self{store,instance,memory})
+        Ok(Self{store,instance,memory,call_ticks:CALL_TICKS})
     }
     fn alloc(&mut self,n:usize)->Result<i32,&'static str>{
         if n==0||n>SOURCE_CAP+1{return Err("WASM input limit");}
@@ -71,7 +71,8 @@ impl Session{
     }
     fn free(&mut self,p:i32){if let Ok(f)=self.instance.get_typed_func::<i32,()>(&self.store,"wasm_free"){let _=f.call(&mut self.store,p);}}
     fn input(&mut self,b:&[u8])->Result<i32,&'static str>{let p=self.alloc(b.len()+1)?;self.memory.write(&mut self.store,p as usize,b).map_err(|_|"WASM write")?;self.memory.write(&mut self.store,p as usize+b.len(),&[0]).map_err(|_|"WASM write")?;Ok(p)}
-    fn begin_call(&mut self){let deadline=crate::platform::ticks().saturating_add(CALL_TICKS);self.store.data_mut().deadline=deadline;CALL_DEADLINE.store(deadline,Ordering::Relaxed);}
+    pub fn short_calls(&mut self,on:bool){self.call_ticks=if on{100}else{CALL_TICKS};}
+    fn begin_call(&mut self){let deadline=crate::platform::ticks().saturating_add(self.call_ticks);self.store.data_mut().deadline=deadline;CALL_DEADLINE.store(deadline,Ordering::Relaxed);}
     fn check_call(&self)->Result<(),&'static str>{if crate::desktop::browser_poll(){Err("JavaScript cancelled")}else if crate::platform::ticks()>=self.store.data().deadline{Err("JavaScript time slice exceeded")}else{Ok(())}}
     fn evaluate(&mut self,src:&[u8])->Result<i32,&'static str>{
         if src.len()>SOURCE_CAP{return Err("JS size limit");}self.begin_call();self.check_call()?;

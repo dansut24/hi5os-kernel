@@ -106,7 +106,8 @@ fn merge_style(b:&mut Block,s:&Block){
 #[derive(Clone,Copy)]struct Cell{index:usize,start:usize,end:usize,x:usize,w:usize,last:usize}
 struct LayoutRow{cells:[Cell;4],len:usize,h:usize}
 #[derive(Default)]pub struct JsReport{pub executed:usize,pub skipped:usize,pub errors:usize,pub external:usize,pub changes:usize,pub modules:usize,pub module_errors:usize}
-pub struct LivePage{session:crate::webjs::Session,targets:alloc::vec::Vec<usize>,added:[Option<usize>;8]}
+pub struct LivePage{session:crate::webjs::Session,targets:alloc::vec::Vec<usize>,added:[Option<usize>;8],next_timer:Option<u64>}
+impl LivePage{pub fn timer_due(&self,now:u64)->bool{self.next_timer.is_some_and(|t|now>=t)}}
 impl Page{
     pub const fn new()->Self{Self{blocks:[EMPTY;MAX],count:0,styled:0,images:0,scripts:0,stylesheets:[EMPTY_LINK;CSS_LIMIT],stylesheet_count:0,image_urls:[EMPTY_LINK;IMAGE_LIMIT],image_count:0,loaded_images:0,dom_nodes:0,requires_js:false,empty_document:false,truncated:false,form:Form::new(),form_focus:false,title:[0;96],title_len:0}}
     pub fn clear(&mut self){self.count=0;self.styled=0;self.images=0;self.scripts=0;self.title_len=0;self.stylesheet_count=0;self.image_count=0;self.loaded_images=0;self.dom_nodes=0;self.requires_js=false;self.empty_document=false;self.truncated=false;self.form=Form::new();self.form_focus=false;unsafe{for p in (&mut *core::ptr::addr_of_mut!(PHOTOS)).iter_mut(){p.w=0;p.h=0;}}}
@@ -247,6 +248,9 @@ impl Page{
         let mut session=crate::webjs::Session::new(ram_mib)?;
         let mut bootstrap=Vec::with_capacity(8192);
         bootstrap.extend_from_slice(b"globalThis.window=globalThis;globalThis.self=globalThis;const __h5nodes=Object.create(null),__h5added=[],__h5events=[];const __h5make=(id,text)=>{const listeners=[];return {id,textContent:text,onclick:null,addEventListener(t,f){if(t==='click'&&typeof f==='function'&&listeners.length<16&&!listeners.includes(f))listeners.push(f)},removeEventListener(t,f){if(t==='click'){const i=listeners.indexOf(f);if(i>=0)listeners.splice(i,1)}},__click(){let handled=false;const e={type:'click',target:this,currentTarget:this,defaultPrevented:false,preventDefault(){this.defaultPrevented=true}};if(typeof this.onclick==='function'){handled=true;this.onclick.call(this,e)}for(const f of listeners.slice()){handled=true;f.call(this,e)}return handled}}}; const __h5on=(t,f)=>{if((t==='DOMContentLoaded'||t==='load')&&typeof f==='function'&&__h5events.length<16)__h5events.push(f)}; globalThis.document={readyState:'loading',getElementById:id=>__h5nodes[String(id)]||null,querySelector:s=>typeof s==='string'&&s[0]==='#'?__h5nodes[s.slice(1)]||null:null,createElement:t=>({tagName:String(t).toUpperCase(),textContent:''}),body:{appendChild(n){if(n&&__h5added.length<8)__h5added.push(n);return n}},addEventListener:__h5on};globalThis.addEventListener=__h5on;globalThis.console={log(){},warn(){},error(){}};");
+        // Timer deadlines use the kernel's 100 Hz monotonic tick counter.
+        // At most 16 queued callbacks; interval ticks coalesce, no catch-up bursts.
+        bootstrap.extend_from_slice(b"let __h5now=0,__h5timerId=0;const __h5timers=new Map();const __h5advance=t=>{__h5now=Math.max(__h5now,t)};const __h5schedule=(repeat,f,ms,args)=>{if(typeof f!=='function'||__h5timers.size>=16||__h5timerId>=2147483647)return 0;const d=Math.max(10,Math.min(6000,Math.ceil((Number(ms)||0)/10)));const id=++__h5timerId;__h5timers.set(id,{f,args,d,at:__h5now+d,repeat});return id};globalThis.setTimeout=(f,ms,...args)=>__h5schedule(false,f,ms,args);globalThis.setInterval=(f,ms,...args)=>__h5schedule(true,f,ms,args);globalThis.clearTimeout=globalThis.clearInterval=id=>{__h5timers.delete(Number(id))};const __h5next=()=>{let at=-1;for(const t of __h5timers.values())if(at<0||t.at<at)at=t.at;return String(at)};const __h5runTimers=now=>{__h5advance(now);let ran=0;for(const [id,t] of Array.from(__h5timers)){if(ran>=4)break;if(!__h5timers.has(id)||t.at>__h5now)continue;if(t.repeat)t.at=__h5now+t.d;else __h5timers.delete(id);ran++;t.f.apply(window,t.args)}return String(ran)};");
         bootstrap.extend_from_slice(b"document.title=");js_quote(&mut bootstrap,&self.title[..self.title_len]);bootstrap.extend_from_slice(b";globalThis.location={href:");js_quote(&mut bootstrap,base);bootstrap.extend_from_slice(b"};");
         let mut targets=[0usize;96];let mut target_count=0;
         for i in 0..self.count{let b=&self.blocks[i];if b.id_len==0||b.hidden||b.kind>=2||target_count==targets.len(){continue;}
@@ -255,6 +259,7 @@ impl Page{
         }
         if bootstrap.len()>crate::webjs::SOURCE_CAP{return Err("DOM bootstrap exceeds budget");}
         session.exec(&bootstrap)?;
+        session.exec(alloc::format!("__h5advance({})",crate::platform::ticks()).as_bytes())?;
         let mut total=0usize;let mut external=0usize;let mut module_keys:Vec<Vec<u8>>=Vec::new();
         // Preload only the modules explicitly named by this document. No recursive network fetches or dynamic network import.
         for (ordinal,&(start,len,link,module)) in snippets[..script_count].iter().enumerate(){if crate::desktop::browser_poll(){return Err("JavaScript cancelled");}
@@ -280,8 +285,8 @@ impl Page{
         for key in &module_keys{match session.exec_module(key){Ok(())=>{report.executed+=1;report.modules+=1;},Err("JavaScript exception - unsupported API or syntax")=>{report.errors+=1;report.module_errors+=1;},Err(e)=>return Err(e)}}
         match session.exec(b"document.readyState='complete';for(const f of __h5events){try{f.call(window)}catch(e){}};"){Ok(())=>session.drain_jobs()?,Err("JavaScript exception - unsupported API or syntax")=>report.errors+=1,Err(e)=>return Err(e)}
         report.errors+=session.job_errors();
-        let mut live=LivePage{session,targets:targets[..target_count].to_vec(),added:[None;8]};
-        report.changes=self.sync_live(&mut live)?;Ok((report,Some(live)))
+        let mut live=LivePage{session,targets:targets[..target_count].to_vec(),added:[None;8],next_timer:None};
+        report.changes=self.sync_live(&mut live)?;Self::refresh_timer(&mut live)?;Ok((report,Some(live)))
     }
     fn sync_live(&mut self,live:&mut LivePage)->Result<usize,&'static str>{
         use alloc::vec::Vec;
@@ -297,13 +302,20 @@ impl Page{
         for (i,value) in values[live.targets.len()..].iter().enumerate(){let mut buf=[0u8;TEXT];let len=js_text(value,&mut buf);if let Some(index)=live.added[i]{let b=&mut self.blocks[index];if &b.buf[..b.len]!=&buf[..len]{b.buf=buf;b.len=len;changed+=1;}}else if len>0&&self.count<MAX{let index=self.count;let mut block=EMPTY;block.buf=buf;block.len=len;self.push(&mut block);if self.count>index{live.added[i]=Some(index);changed+=1;}}}
         Ok(changed)
     }
+    fn refresh_timer(live:&mut LivePage)->Result<(),&'static str>{let mut out=[0u8;32];let n=live.session.eval(b"__h5next()",&mut out)?;let text=core::str::from_utf8(&out[..n]).map_err(|_|"Invalid timer deadline")?;live.next_timer=if text=="-1"{None}else{Some(text.parse::<u64>().map_err(|_|"Invalid timer deadline")?)};Ok(())}
+    pub fn dispatch_timers(&mut self,live:&mut LivePage,now:u64)->Result<(usize,usize),&'static str>{
+        live.session.short_calls(true);
+        let result=(||{let cmd=alloc::format!("__h5runTimers({})",now);let mut out=[0u8;8];let n=live.session.eval(cmd.as_bytes(),&mut out)?;let ran=core::str::from_utf8(&out[..n]).ok().and_then(|v|v.parse::<usize>().ok()).filter(|&v|v<=4).ok_or("Invalid timer result")?;live.session.drain_jobs()?;let changed=if ran>0{self.sync_live(live)?}else{0};Self::refresh_timer(live)?;Ok((ran,changed))})();
+        live.session.short_calls(false);result
+    }
     pub fn click_id(&self,width:usize,y:usize,floor:usize,scroll:usize,x:usize,click:usize)->Option<([u8;32],usize)>{let b=self.cell_hit(width,y,floor,scroll,x,click)?;if b.id_len==0||b.hidden||b.kind>=2||b.link.len>0{return None;}Some((b.id,b.id_len))}
     pub fn first_button(&self)->Option<([u8;32],usize)>{self.blocks[..self.count].iter().find(|b|b.button&&b.id_len>0&&b.len>0&&b.kind<2&&!b.hidden).map(|b|(b.id,b.id_len))}
     pub fn dispatch_click(&mut self,live:&mut LivePage,id:&[u8])->Result<(bool,usize),&'static str>{
         if !live.targets.iter().any(|&i|{let b=&self.blocks[i];&b.id[..b.id_len]==id}){return Ok((false,0));}
+        live.session.exec(alloc::format!("__h5advance({})",crate::platform::ticks()).as_bytes())?;
         let mut cmd=alloc::vec::Vec::new();cmd.extend_from_slice(b"String(__h5nodes[");js_quote(&mut cmd,id);cmd.extend_from_slice(b"]?.__click()===true)");
         let mut out=[0u8;8];let n=live.session.eval(&cmd,&mut out)?;if &out[..n]!=b"true"{return Ok((false,0));}
-        live.session.drain_jobs()?;let changed=self.sync_live(live)?;Ok((true,changed))
+        live.session.drain_jobs()?;let changed=self.sync_live(live)?;Self::refresh_timer(live)?;Ok((true,changed))
     }
 
     pub fn load_image(&mut self,i:usize,bytes:&[u8])->bool{

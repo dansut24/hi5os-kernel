@@ -38,6 +38,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
             }[self.path]
             if self.path.endswith(".js"):self.server.module_received=getattr(self.server,"module_received",0)+1
             self.send_response(200);self.send_header("Content-Type",ctype);self.send_header("Content-Length",str(len(body)));self.send_header("Connection","close");self.end_headers();self.wfile.write(body);self.close_connection=True;return
+        if MODE=="browse" and self.path=="/timers.html":
+            body=b"<html><body><button id='run'>Verify</button><p id='out'>Before</p><script>let count=0,done=false,bad=false;const out=document.getElementById('out');const cancelled=setTimeout(()=>{bad=true;out.textContent='Bad'},100);clearTimeout(cancelled);let interval=setInterval(()=>{count++;out.textContent='Tick '+count;if(count===2){clearInterval(interval);setTimeout(()=>Promise.resolve().then(()=>{done=true;out.textContent='Done'}),300)}},300);document.getElementById('run').onclick=()=>{if(count===2&&done&&!bad)out.textContent='Verified';};</script></body></html>"
+            self.send_response(200);self.send_header("Content-Type","text/html");self.send_header("Content-Length",str(len(body)));self.send_header("Connection","close");self.end_headers();self.wfile.write(body);self.close_connection=True;return
         if MODE=="browse" and self.path in ("/events.html","/events2.html","/events3.html"):
             body=b"<html><body><button id='run'>Run</button><p id='out'>Before</p><script>let count=0;const button=document.getElementById('run');button.addEventListener('click',()=>{count++;if(count<=2)document.getElementById('out').textContent='Count '+count;});</script></body></html>"
             self.send_response(200);self.send_header("Content-Type","text/html");self.send_header("Content-Length",str(len(body)));self.send_header("Connection","close");self.end_headers();self.wfile.write(body);self.close_connection=True;return
@@ -305,6 +308,16 @@ def main():
                     event_click(0)
                     event_switch(1)
                     call("screendump",{"filename":str(ROOT/"dist"/"browser-events-512m.ppm")})
+                    prior=len(log.read_bytes())
+                    event_load("timers.html")
+                    marker=b"WEB_CORE_JS_TIMER_CALLBACKS=0x0000000000000001"
+                    deadline=time.monotonic()+45
+                    while log.read_bytes()[prior:].count(marker)<3 and time.monotonic()<deadline:time.sleep(.1)
+                    time.sleep(1.2)
+                    tail=log.read_bytes()[prior:]
+                    assert tail.count(marker)==3 and tail.count(b"WEB_CORE_JS_TIMER_UPDATES=0x0000000000000001")==3 and b"WEB_CORE_JS_TIMER_FAILED" not in tail,"Timer callbacks, cancellation, interval or Promise update failed"
+                    event_click(1)
+                    call("screendump",{"filename":str(ROOT/"dist"/"browser-timers-512m.ppm")})
                     key("ctrl-l")
                     for ch in f"http://10.0.2.2:{server.server_port}/long.html":key({":":"shift-semicolon","/":"slash",".":"dot"}.get(ch,ch))
                     prior=log.read_bytes().count(b"BROWSER_PAGE_RENDERED");key("ret")

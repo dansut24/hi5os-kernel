@@ -818,6 +818,15 @@ impl Ui{
         if cancelled{self.web_msg="JavaScript stopped - static page retained";self.draw();return true;}
         match result{Ok((handled,changed))=>{self.live_js[self.tab_index]=Some(live);self.touch_script(self.tab_index);if handled{self.web_msg="JavaScript click event handled";serial::line("H5K: WEB_CORE_JS_CLICK");serial::metric("H5K: WEB_CORE_JS_CLICK_UPDATES=",changed as u64);self.draw();}handled},Err(e)=>{self.web_msg=e;serial::line("H5K: WEB_CORE_JS_EVENT_FAILED");self.draw();true}}
     }
+    fn browser_timer_tick(&mut self){
+        let now=p::ticks();
+        if self.auth.stage!=0||self.power_menu||self.rmm.entering||self.app!=Some(App::Browser)||self.minimized||!self.web_ok||!self.web_text||self.browser_settings||self.drag.is_some()||self.resize.is_some()||self.motion.is_some()||self.mode_preview.is_some()||self.context.is_some()||self.menu||self.notifications||self.task_switch||self.shell_notice.is_some(){return;}
+        let i=self.tab_index;if !self.live_js[i].as_ref().is_some_and(|v|v.timer_due(now)){return;}
+        let Some(mut live)=self.live_js[i].take()else{return;};
+        self.browser_busy_begin();let result=self.page.dispatch_timers(&mut live,now);let cancelled=self.browser_busy_end();
+        if cancelled{self.web_msg="JavaScript timers stopped - static page retained";self.draw();return;}
+        match result{Ok((ran,changed))=>{self.live_js[i]=Some(live);if ran>0{self.touch_script(i);serial::metric("H5K: WEB_CORE_JS_TIMER_CALLBACKS=",ran as u64);serial::metric("H5K: WEB_CORE_JS_TIMER_UPDATES=",changed as u64);}if changed>0{self.web_msg="JavaScript timer updated page";self.draw();}},Err(e)=>{self.web_msg=e;serial::line("H5K: WEB_CORE_JS_TIMER_FAILED");self.draw();}}
+    }
     fn load_graphics(&mut self){
         if !self.web_ok||!self.web_text||self.web_status!=200{return;}self.live_js[self.tab_index]=None;self.web_msg="Loading graphics - Esc to stop";self.draw();if self.nic.is_none(){return;}self.browser_busy_begin();let nic=self.nic.as_mut().unwrap();
         let buffer=unsafe{&mut *ptr::addr_of_mut!(WEB_ASSET)};let css=unsafe{&mut *ptr::addr_of_mut!(WEB_CSS)};let mut used=0;let mut sheets=0;
@@ -1124,6 +1133,7 @@ pub fn run(fb:Framebuffer,ram:u64,nics:u32,files:Files,tasks:Tasks,mut store:Sto
             if ui.auth.stage==0&&ui.drag.is_none()&&ui.resize.is_none()&&ui.app!=Some(App::WinLive)&&crate::security::now().is_some_and(|t|t/60!=ui.last_minute){ui.draw();}
             if ui.auth.stage==0&&!ui.power_menu&&!ui.rmm.entering&&ui.rmm.credentials.is_some()&&p::ticks()>=ui.rmm.next&&ui.drag.is_none()&&ui.resize.is_none()&&ui.mode_preview.is_none()&&ui.app!=Some(App::WinLive){ui.rmm_ping(false);}
             if ui.auth.stage==0&&!ui.power_menu{ui.runtime.run_one();if ui.app==Some(App::TaskManager)&&!ui.minimized&&ui.drag.is_none()&&ui.resize.is_none()&&ui.mode_preview.is_none()&&ui.context.is_none()&&!ui.menu&&!ui.notifications&&!ui.task_switch&&p::ticks().saturating_sub(ui.rt_refresh)>=50{ui.rt_refresh=p::ticks();ui.draw();}}
+            ui.browser_timer_tick();
             if ui.auth.stage==0&&!ui.power_menu&&ui.app==Some(App::WinLive){crate::trial::live_tick();if !crate::trial::live_active(){ui.close();}}else{core::hint::spin_loop();}},_=>p::wait_tick(),
     }}
 }
