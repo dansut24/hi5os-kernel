@@ -28,3 +28,5 @@ Build numbers are milestones not promises; existing mandatory regression tests s
 106: bounded Hi5FS v1 persistent native volume, copy-on-write catalogue/data, protected directory hierarchy, explicit legacy copy migration, Explorer and Word path integration. Large-disk and ACL isolation future.
 
 107: actual single-BSP native CPL3 timer preemption and context switching, separate page roots, lifecycle, IPC and bounded file snapshot capability; native Task Manager. AP boot/SMP, general native loader, complete ABI and GUI process migration remain future.
+
+109: Hi5Update v1 optional update media with pinned SHA-256, immutable Hi5Boot baseline, trial/confirm and rollback; online signed release service and multi-generation updates deferred. Next Hi5Package after qualification.

@@ -136,6 +136,14 @@ pub unsafe fn start(image: usize, table: *mut SystemTable) -> ! {
     if table.is_null() || (*table).header.signature != SYSTEM_SIGNATURE || ((*table).header.size as usize) < core::mem::size_of::<SystemTable>() { fail("H5K: BAD_SYSTEM_TABLE", 0); }
     let bs = (*table).boot_services;
     if bs.is_null() || (*bs).header.signature != BOOT_SIGNATURE || ((*bs).header.size as usize) < core::mem::size_of::<BootServices>() { fail("H5K: BAD_BOOT_SERVICES", 0); }
+    // A trusted local dispatcher supplies this only for a candidate image.
+    // Confirmation additionally matches the attempted state on the recognised disk.
+    type HandleProtocol=unsafe extern "efiapi" fn(usize,*const Guid,*mut *mut c_void)->usize;
+    let hp:HandleProtocol=core::mem::transmute((bs as *const usize).add(19).read());
+    let g=Guid{a:0x5b1b31a1,b:0x9562,c:0x11d2,d:[0x8e,0x3f,0,0xa0,0xc9,0x69,0x72,0x3b]};
+    let mut loaded=ptr::null_mut();
+    if hp(image,&g,&mut loaded)==0&&!loaded.is_null(){let p=loaded.cast::<u8>();let n=p.add(48).cast::<u32>().read();let options=p.add(56).cast::<*const u8>().read();if n==48&&!options.is_null(){crate::update::capture_token(core::slice::from_raw_parts(options,48));}}
+    serial::line(if crate::update::candidate_boot(){"H5K: UPDATE_CANDIDATE_BOOT"}else{"H5K: UPDATE_BASE_BOOT"});
     let clock=read_clock(table);
     let framebuffer = graphics(bs);
     if framebuffer.is_some() { serial::line("H5K: GOP_FOUND"); } else { serial::line("H5K: GOP_UNAVAILABLE"); }

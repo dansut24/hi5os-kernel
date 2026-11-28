@@ -11,7 +11,8 @@ struct Dma([u8;4096]);
 static mut CL:Dma=Dma([0;4096]);
 static mut RF:Dma=Dma([0;4096]);
 static mut CT:Dma=Dma([0;4096]);
-static mut DB:Dma=Dma([0;4096]);
+#[repr(C,align(4096))]struct Bulk([u8;65536]);
+static mut DB:Bulk=Bulk([0;65536]);
 #[derive(Clone,Copy)]struct Port{base:usize}
 fn rd(a:usize)->u32{unsafe{ptr::read_volatile(a as *const u32)}}
 fn wr(a:usize,v:u32){unsafe{ptr::write_volatile(a as *mut u32,v)}}
@@ -33,30 +34,30 @@ impl Port{
         wr(a+0x14,0);wr(a+0x10,u32::MAX);wr(a+0x30,u32::MAX);
         wr(a+0x18,rd(a+0x18)|(1<<4));wr(a+0x18,rd(a+0x18)|1);true
     }
-    fn transfer(self,cmd:u8,lba:u32,buf:&mut [u8;512],write:bool)->bool{
+    fn transfer(self,cmd:u8,lba:u32,buf:&mut [u8],write:bool)->bool{
         let a=self.base;
-        if (lba>32767)||!wait(a+0x20,0x88,0)||rd(a+0x38)!=0{serial::metric("H5K: AHCI_NOT_READY_TFD=",rd(a+0x20)as u64);return false;}
+        if (buf.is_empty()||buf.len()>65536||buf.len()%512!=0||lba as u64+buf.len()as u64/512>crate::update_format::SECTORS)||!wait(a+0x20,0x88,0)||rd(a+0x38)!=0{serial::metric("H5K: AHCI_NOT_READY_TFD=",rd(a+0x20)as u64);return false;}
         let flush=cmd==0xea;
         unsafe{
             let cl=ptr::addr_of_mut!(CL.0).cast::<u8>();let ct=ptr::addr_of_mut!(CT.0).cast::<u8>();let db=ptr::addr_of_mut!(DB.0).cast::<u8>();
-            if ct as usize>=0xffff_f000||db as usize>=0xffff_f000{return false;}
+            if ct as usize>=0xffff_f000||db as usize>0xffff_0000{return false;}
             ptr::write_bytes(cl,0,32);ptr::write_bytes(ct,0,256);
-            if write&&!flush{ptr::copy_nonoverlapping(buf.as_ptr(),db,512);}else{ptr::write_bytes(db,0,512);}
+            if write&&!flush{ptr::copy_nonoverlapping(buf.as_ptr(),db,buf.len());}else{ptr::write_bytes(db,0,buf.len());}
             ptr::write_unaligned(cl.cast::<u16>(),5|if write&&!flush{1<<6}else{0});
             ptr::write_unaligned(cl.add(2).cast::<u16>(),if flush{0}else{1});
             ptr::write_unaligned(cl.add(8).cast::<u32>(),ct as u32);
             ct.write(0x27);ct.add(1).write(0x80);ct.add(2).write(cmd);
             ct.add(4).write(lba as u8);ct.add(5).write((lba>>8)as u8);ct.add(6).write((lba>>16)as u8);ct.add(7).write(0x40);ct.add(8).write((lba>>24)as u8);
-            if !flush{ct.add(12).write(1);ptr::write_unaligned(ct.add(128).cast::<u32>(),db as u32);ptr::write_unaligned(ct.add(140).cast::<u32>(),511);}
+            if !flush{ct.add(12).write((buf.len()/512) as u8);ptr::write_unaligned(ct.add(128).cast::<u32>(),db as u32);ptr::write_unaligned(ct.add(140).cast::<u32>(),(buf.len()-1) as u32);}
             core::sync::atomic::fence(core::sync::atomic::Ordering::SeqCst);
             wr(a+0x10,u32::MAX);wr(a+0x38,1);
             if !wait(a+0x38,1,0)||rd(a+0x10)&(1<<30)!=0||rd(a+0x20)&1!=0{serial::metric("H5K: AHCI_CMD_ERROR_IS=",rd(a+0x10)as u64);serial::metric("H5K: AHCI_CMD_ERROR_TFD=",rd(a+0x20)as u64);serial::metric("H5K: AHCI_CMD_ERROR_CI=",rd(a+0x38)as u64);return false;}
             core::sync::atomic::fence(core::sync::atomic::Ordering::SeqCst);
-            if !write&&!flush{ptr::copy_nonoverlapping(db,buf.as_mut_ptr(),512);}
+            if !write&&!flush{ptr::copy_nonoverlapping(db,buf.as_mut_ptr(),buf.len());}
         }true
     }
-    fn read(self,lba:u32,b:&mut [u8;512])->bool{self.transfer(0x25,lba,b,false)}
-    fn write(self,lba:u32,b:&mut [u8;512])->bool{self.transfer(0x35,lba,b,true)}
+    fn read(self,lba:u32,b:&mut [u8;512])->bool{lba<=32767&&self.transfer(0x25,lba,b,false)}
+    fn write(self,lba:u32,b:&mut [u8;512])->bool{lba<=32767&&self.transfer(0x35,lba,b,true)}
     fn flush(self)->bool{self.transfer(0xea,0,&mut [0;512],false)}
 }
 fn find()->Option<Port>{
@@ -315,4 +316,31 @@ impl crate::hi5fs::Device for Hi5Disk{
 impl Store{
     pub fn hi5disk(&self)->Option<Hi5Disk>{let p=self.port?;let mut b=[0;512];if !p.read(0,&mut b)||!header_ok(&b){return None;}Some(Hi5Disk{p})}
     pub fn legacy_note(&self,file:usize)->Option<alloc::vec::Vec<u8>>{if file>=FILE_COUNT{return None;}let p=self.port?;let mut a=[0;512];let mut b=[0;512];if !p.read(1+file as u32*2,&mut a)||!p.read(2+file as u32*2,&mut b){return None;}let r=[(&a,decode(&a)),(&b,decode(&b))].into_iter().filter_map(|(b,v)|v.map(|v|(b,v))).max_by_key(|v|v.1.0)?;if !r.1.1{return None;}Some(r.0[20..20+r.1.2].to_vec())}
+}
+
+// Separate update volume. Never expose raw sector writes to the shell.
+pub struct UpdateDisk{p:Port,pub payload:crate::update_format::Payload}
+impl UpdateDisk{
+    pub fn read_state(&mut self,lba:u64,b:&mut[u8;512])->bool{matches!(lba,1|2)&&self.p.read(lba as u32,b)}
+    pub fn write_state(&mut self,lba:u64,b:&[u8;512])->bool{
+        if !matches!(lba,1|2){return false;}let mut h=[0;512];
+        if !self.p.read(0,&mut h)||crate::update_format::Payload::decode(&h)!=Some(self.payload){return false;}
+        let mut q=*b;self.p.write(lba as u32,&mut q)&&self.p.flush()
+    }
+    pub fn digest(&mut self)->Option<[u8;32]>{let mut h=crate::update_sha::Sha256::new();let mut buf=alloc::vec![0u8;65536];let mut remaining=self.payload.len as usize;let mut lba=crate::update_format::START as u32;while remaining!=0{let n=remaining.min(buf.len());let sectors=(n+511)/512;if !self.p.transfer(0x25,lba,&mut buf[..sectors*512],false){return None;}h.update(&buf[..n]);remaining-=n;lba+=sectors as u32;}Some(h.finish())}
+}
+impl Store{
+    pub fn update_disk(&self)->Result<UpdateDisk,&'static str>{
+        let mut found=None;
+        for dev in 0..32u32{for fun in 0..8u32{
+            let b=0x80000000|(dev<<11)|(fun<<8);if pci_read(b,0)&0xffff==0xffff||pci_read(b,8)>>8!=0x010601{continue;}
+            let bar=pci_read(b,0x24);if bar&7!=0||bar==0||bar==u32::MAX{continue;}let base=(bar&!15)as usize;if base<0x8000_0000||base>0xffff_e000{continue;}
+            let cmd=pci_read(b,4);pci_write(b,4,(cmd&0xffff)|6);wr(base+4,(rd(base+4)|(1<<31))&!2);
+            let pi=rd(base+0x0c);for i in 0..32usize{if pi&(1u32<<i)==0{continue;}
+                let p=Port{base:base+0x100+i*0x80};if self.port.is_some_and(|v|v.base==p.base)||rd(p.base+0x28)&15!=3||matches!(rd(p.base+0x24),0xeb140101|0x96690101|0xc33c0101){continue;}
+                if !p.setup(){continue;}let mut h=[0;512];let candidate=if p.read(0,&mut h){crate::update_format::Payload::decode(&h)}else{None};
+                if let Some(payload)=candidate{if found.is_some(){let _=p.stop();return Err("Multiple update disks; detach extras");}found=Some(UpdateDisk{p,payload});}else if !p.stop(){return Err("AHCI update scan failed");}
+            }
+        }}found.ok_or("No recognised Hi5Update volume")
+    }
 }

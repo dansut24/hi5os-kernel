@@ -22,6 +22,8 @@ jobs:
         run: python3 -m unittest discover -s scripts -p 'test_*.py'
       - name: Hi5FS native filesystem host fault-injection (required)
         run: python3 scripts/hi5fs_host.py
+      - name: Hi5Update state and SHA-256 model (required)
+        run: python3 scripts/update_host.py
       - name: Build UEFI image
         run: bash scripts/build.sh
       - name: Qualify 256 MiB VM
@@ -42,6 +44,8 @@ jobs:
         run: python3 scripts/persistence.py
       - name: Hi5FS real AHCI cold boot, recovery and Hi5Runtime guest lifecycle (required)
         run: python3 scripts/hi5fs_guest.py
+      - name: Hi5Update real UEFI trial, confirmation and rollback (required)
+        run: python3 scripts/update_guest.py
       - name: First-run setup, cold login and lock (required)
         run: python3 scripts/account_setup.py
       - name: Absolute pointer direct taps and account setup (required)
@@ -113,12 +117,25 @@ jobs:
           cp -r dist/hi5-js-notices target/vmware-upgrade/
           cp -r dist/7zip-notices target/vmware-upgrade/
           mdir -i target/vmware-upgrade/Hi5OS-system-flat.vmdk@@1048576 ::/EFI/BOOT/BOOTX64.EFI
+          mdir -i target/vmware-upgrade/Hi5OS-system-flat.vmdk@@1048576 ::/EFI/BOOT/BASE.EFI
+          python3 scripts/update_media.py dist/BASE.EFI target/update-media --release "${GITHUB_RUN_NUMBER}"
+          (cd dist && sha256sum BASE.EFI) > target/vmware-upgrade/Hi5Update-Trusted-Payload-SHA256.txt
       - name: Retain VMware system-only upgrade
         if: success()
         uses: actions/upload-artifact@v4
         with:
           name: Hi5OS-Build${{ github.run_number }}-VMware-Upgrade
           path: target/vmware-upgrade/
+          compression-level: 6
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Retain optional Hi5Update qualification media
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Hi5OS-Build${{ github.run_number }}-Update-Media
+          path: target/update-media/
           compression-level: 6
           if-no-files-found: error
           retention-days: 14

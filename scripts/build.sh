@@ -35,7 +35,11 @@ cp target/hi5-fixture/h5dll.dll dist/hi5-test.dll
 cp target/hi5-fixture/hello.exe dist/hi5-winhello.exe
 cp target/hi5-fixture/runtime.exe dist/hi5-winruntime.exe
 cp target/hi5-fixture/console.exe dist/hi5-winconsole.exe
-cp target/x86_64-unknown-uefi/release/hi5kernel.efi dist/BOOTX64.EFI
+cp target/x86_64-unknown-uefi/release/hi5kernel.efi dist/BASE.EFI
+# Stable, small pre-boot selector; BASE.EFI remains the immutable recovery image.
+H5_BASE_SIZE="$(stat -c %s dist/BASE.EFI)" H5_BASE_HASH="$(sha256sum dist/BASE.EFI | cut -d' ' -f1)" \
+  rustc --edition=2021 --target x86_64-unknown-uefi -C panic=abort -C opt-level=2 src/update_loader.rs -o dist/BOOTX64.EFI
+test "$(stat -c %s dist/BOOTX64.EFI)" -lt 1048576
 rm -rf dist/7zip-notices
 cp -r target/hi5-fixture/7zip-notices dist/7zip-notices
 cp target/hi5-tls/bearssl-0.6/LICENSE.txt dist/BEARSSL-LICENSE.txt
@@ -46,10 +50,11 @@ truncate -s 64M dist/hi5os-v0.3.4.img
 mkfs.vfat -F 32 -n HI5OS dist/hi5os-v0.3.4.img
 mmd -i dist/hi5os-v0.3.4.img ::/EFI ::/EFI/BOOT
 mcopy -i dist/hi5os-v0.3.4.img dist/BOOTX64.EFI ::/EFI/BOOT/BOOTX64.EFI
+mcopy -i dist/hi5os-v0.3.4.img dist/BASE.EFI ::/EFI/BOOT/BASE.EFI
 mcopy -s -i dist/hi5os-v0.3.4.img dist/7zip-notices ::/7ZIP-NOTICES
 mcopy -s -i dist/hi5os-v0.3.4.img dist/hi5-js-notices ::/HI5-JS-NOTICES
 rm -f dist/hi5os-data-v1.img
 python3 scripts/data_image.py dist/hi5os-data-v1.img
 rm -f dist/hi5os-setup-data.img
 python3 scripts/data_image.py dist/hi5os-setup-data.img --setup
-(cd dist && sha256sum hi5-wingui.exe hi5-test.dll hi5-winhello.exe hi5-winruntime.exe hi5-winconsole.exe BOOTX64.EFI hi5os-v0.3.4.img hi5os-data-v1.img hi5os-setup-data.img > SHA256SUMS)
+(cd dist && sha256sum hi5-wingui.exe hi5-test.dll hi5-winhello.exe hi5-winruntime.exe hi5-winconsole.exe BOOTX64.EFI BASE.EFI hi5os-v0.3.4.img hi5os-data-v1.img hi5os-setup-data.img > SHA256SUMS)
