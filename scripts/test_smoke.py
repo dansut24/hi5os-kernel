@@ -43,6 +43,29 @@ class MarkerTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             validate(b"\n".join([b"H5K: BOOT v0.0.0", *REQUIRED[1:]]))
     def test_valid(self): validate(b'\r\n'.join(REQUIRED))
+    def test_native_runtime_real_boot_order(self):
+        # Independent of REQUIRED: this is the order emitted in the
+        # retained Build 107 256 MiB QEMU serial boot evidence.
+        native = [
+            b'H5K: NATIVE_PREEMPTION_OK',
+            b'H5K: NATIVE_ADDRESS_SPACE_OK',
+            b'H5K: NATIVE_IPC_OK',
+            b'H5K: NATIVE_FAULT_ISOLATION_OK',
+            b'H5K: NATIVE_FILE_HANDLE_OK',
+            b'H5K: NATIVE_THREAD_LIFECYCLE_OK',
+            b'H5K: NATIVE_RUNTIME_OK',
+        ]
+        prefix = REQUIRED[:REQUIRED.index(b'H5K: TIMER_IRQ_OK')+1]
+        suffix = REQUIRED[REQUIRED.index(b'H5K: NET_FORMAT_TEST_OK'):]
+        validate(b'\r\n'.join(prefix + native + suffix))
+        # Overall success must not precede its individual qualification gates.
+        with self.assertRaises(ValueError):
+            validate(b'\r\n'.join(prefix + [native[-1]] + native[:-1] + suffix))
+        # Every runtime gate is mandatory; a generic success is insufficient.
+        for missing in native:
+            with self.subTest(missing=missing):
+                with self.assertRaises(ValueError):
+                    validate(b'\r\n'.join(prefix + [m for m in native if m != missing] + suffix))
     def test_missing_handoff(self):
         with self.assertRaises(ValueError): validate(b'\n'.join(m for m in REQUIRED if m != b'H5K: EXIT_BOOT_SERVICES_OK'))
     def test_wrong_order(self):
