@@ -38,7 +38,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             }[self.path]
             if self.path.endswith(".js"):self.server.module_received=getattr(self.server,"module_received",0)+1
             self.send_response(200);self.send_header("Content-Type",ctype);self.send_header("Content-Length",str(len(body)));self.send_header("Connection","close");self.end_headers();self.wfile.write(body);self.close_connection=True;return
-        if MODE=="browse" and self.path=="/events.html":
+        if MODE=="browse" and self.path in ("/events.html","/events2.html","/events3.html"):
             body=b"<html><body><button id='run'>Run</button><p id='out'>Before</p><script>let count=0;const button=document.getElementById('run');button.addEventListener('click',()=>{count++;if(count<=2)document.getElementById('out').textContent='Count '+count;});</script></body></html>"
             self.send_response(200);self.send_header("Content-Type","text/html");self.send_header("Content-Length",str(len(body)));self.send_header("Connection","close");self.end_headers();self.wfile.write(body);self.close_connection=True;return
         if MODE=="browse" and self.path=="/dynamic.js":
@@ -264,11 +264,46 @@ def main():
                     prior=len(log.read_bytes());key("ctrl-j");deadline=time.monotonic()+90
                     while b"WEB_CORE_JS_EXECUTED=" not in log.read_bytes()[prior:] and time.monotonic()<deadline:time.sleep(.1)
                     assert b"WEB_CORE_JS_EXECUTED=0x0000000000000001" in log.read_bytes()[prior:],"Event script did not initialise"
-                    for expected in (1,1,0):
+                    def event_click(expected):
                         prior=len(log.read_bytes());key("ctrl-k");deadline=time.monotonic()+30
                         marker=b"WEB_CORE_JS_CLICK_UPDATES="+f"0x{expected:016x}".encode()
                         while marker not in log.read_bytes()[prior:] and time.monotonic()<deadline:time.sleep(.1)
                         assert marker in log.read_bytes()[prior:],"Persistent click state failed"
+                    def event_switch(index):
+                        prior=len(log.read_bytes());key("ctrl-tab");deadline=time.monotonic()+30
+                        marker=b"BROWSER_TAB_ACTIVE="+f"0x{index:016x}".encode()
+                        while marker not in log.read_bytes()[prior:] and time.monotonic()<deadline:time.sleep(.1)
+                        assert marker in log.read_bytes()[prior:],"Tab switch failed"
+                        return log.read_bytes()[prior:]
+                    def event_load(path):
+                        key("ctrl-l")
+                        for ch in f"http://10.0.2.2:{server.server_port}/{path}":key({":":"shift-semicolon","/":"slash",".":"dot"}.get(ch,ch))
+                        prior=log.read_bytes().count(b"BROWSER_PAGE_RENDERED");key("ret")
+                        deadline=time.monotonic()+30
+                        while log.read_bytes().count(b"BROWSER_PAGE_RENDERED")<=prior and time.monotonic()<deadline:time.sleep(.1)
+                        assert log.read_bytes().count(b"BROWSER_PAGE_RENDERED")>prior,"Event document did not load"
+                        prior=len(log.read_bytes());key("ctrl-j");deadline=time.monotonic()+90
+                        while b"WEB_CORE_JS_EXECUTED=" not in log.read_bytes()[prior:] and time.monotonic()<deadline:time.sleep(.1)
+                        assert b"WEB_CORE_JS_EXECUTED=0x0000000000000001" in log.read_bytes()[prior:],"Event document did not initialise"
+                        return log.read_bytes()[prior:]
+                    event_click(1)
+                    event_switch(0)
+                    tail=event_load("events2.html")
+                    assert b"WEB_CORE_JS_LIVE_TABS=0x0000000000000002" in tail,"Two live sessions required"
+                    event_click(1)
+                    assert b"WEB_CORE_JS_TAB_RESTORED=0x0000000000000001" in event_switch(1)
+                    event_click(1);event_click(0)
+                    assert b"WEB_CORE_JS_TAB_RESTORED=0x0000000000000000" in event_switch(0)
+                    event_click(1);event_click(0)
+                    # Third live context evicts the least recently used (tab 1).
+                    key("ctrl-t")
+                    tail=event_load("events3.html")
+                    assert b"WEB_CORE_JS_TAB_EVICTED=0x0000000000000001" in tail and b"WEB_CORE_JS_LIVE_TABS=0x0000000000000002" in tail,"LRU context eviction failed"
+                    event_click(1)
+                    key("ctrl-w")
+                    event_switch(0)
+                    event_click(0)
+                    event_switch(1)
                     call("screendump",{"filename":str(ROOT/"dist"/"browser-events-512m.ppm")})
                     key("ctrl-l")
                     for ch in f"http://10.0.2.2:{server.server_port}/long.html":key({":":"shift-semicolon","/":"slash",".":"dot"}.get(ch,ch))
