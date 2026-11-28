@@ -243,15 +243,15 @@ pub unsafe fn install_gate(){platform::gate(130,h5_native_syscall as usize,0xee)
 fn supported()->bool{unsafe{__cpuid(0x80000000).eax>=0x80000001&&__cpuid(0x80000001).edx&(1<<20)!=0&&__cpuid(1).edx&(1<<24)!=0}}
 unsafe fn msr(n:u32)->u64{let a:u32;let d:u32;asm!("rdmsr",in("ecx")n,out("eax")a,out("edx")d,options(nostack));(d as u64)<<32|a as u64}
 unsafe fn set_msr(n:u32,v:u64){asm!("wrmsr",in("ecx")n,in("eax")v as u32,in("edx")(v>>32)as u32,options(nostack));}
-#[derive(Clone,Copy,Debug,PartialEq,Eq)]pub enum Program{Counter,Fault,Exit,Send,Receive,File,Sleep}
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]pub enum Program{Counter,Fault,Exit,Send,Receive,File,Sleep,NativeElf}
 impl Program{
-    pub fn name(self)->&'static str{match self{Self::Counter=>"Counter",Self::Fault=>"Fault probe",Self::Exit=>"Exit probe",Self::Send=>"IPC sender",Self::Receive=>"IPC receiver",Self::File=>"Hi5FS reader",Self::Sleep=>"Sleep probe"}}
-    fn code(self)->&'static[u8]{let(a,b)=match self{Self::Counter=>(h5_counter_start as usize,h5_counter_end as usize),Self::Fault=>(h5_fault_start as usize,h5_fault_end as usize),Self::Exit=>(h5_exit_start as usize,h5_exit_end as usize),Self::Send=>(h5_send_start as usize,h5_send_end as usize),Self::Receive=>(h5_recv_start as usize,h5_recv_end as usize),Self::File=>(h5_file_start as usize,h5_file_end as usize),Self::Sleep=>(h5_sleep_start as usize,h5_sleep_end as usize)};if b<=a||b-a>PAGE{return &[];}unsafe{core::slice::from_raw_parts(a as *const u8,b-a)}}
+    pub fn name(self)->&'static str{match self{Self::Counter=>"Counter",Self::Fault=>"Fault probe",Self::Exit=>"Exit probe",Self::Send=>"IPC sender",Self::Receive=>"IPC receiver",Self::File=>"Hi5FS reader",Self::Sleep=>"Sleep probe",Self::NativeElf=>"Native ELF ABI probe"}}
+    fn code(self)->&'static[u8]{let(a,b)=match self{Self::Counter=>(h5_counter_start as usize,h5_counter_end as usize),Self::Fault=>(h5_fault_start as usize,h5_fault_end as usize),Self::Exit=>(h5_exit_start as usize,h5_exit_end as usize),Self::Send=>(h5_send_start as usize,h5_send_end as usize),Self::Receive=>(h5_recv_start as usize,h5_recv_end as usize),Self::File=>(h5_file_start as usize,h5_file_end as usize),Self::Sleep=>(h5_sleep_start as usize,h5_sleep_end as usize),Self::NativeElf=>return &[]};if b<=a||b-a>PAGE{return &[];}unsafe{core::slice::from_raw_parts(a as *const u8,b-a)}}
 }
 struct Space{p:*mut u8}
 impl Space{
     fn new(program:Program)->Option<Self>{
-        let code=program.code();if code.is_empty(){return None;}
+        let image=if program==Program::NativeElf{Some(crate::native_elf::parse(crate::native_elf::FIXTURE)?)}else{None};let code=image.as_ref().map_or_else(||program.code(),|i|i.code);if code.is_empty(){return None;}
         let layout=Layout::from_size_align(PAGES*PAGE,PAGE).ok()?;let p=unsafe{alloc_zeroed(layout)};if p.is_null(){return None;}let s=Self{p};
         if p as usize>=0x1_0000_0000-PAGES*PAGE||!(0..PAGES).all(|i|cpu::writable_identity(s.addr(i))){return None;}
         unsafe{
@@ -266,6 +266,7 @@ impl Space{
             s.table(3).add(3).write(s.addr(6)|7|NX);
             s.table(3).add(5).write(s.addr(7)|7|NX);
             ptr::copy_nonoverlapping(code.as_ptr(),s.p.add(4*PAGE),code.len());
+            if let Some(i)=image{ptr::copy_nonoverlapping(i.data.as_ptr(),s.p.add(5*PAGE),i.data.len());}
         }Some(s)
     }
     fn addr(&self,n:usize)->u64{self.p as u64+(n*PAGE)as u64}
@@ -285,9 +286,9 @@ impl Runtime{
     pub fn spawn(&mut self,program:Program,arg:u64,file:&[u8])->Option<u32>{
         if !supported()||file.len()>PAGE||(!file.is_empty()&&program!=Program::File){return None;}
         let slot=self.slots.iter().position(|p|p.is_none())?;let pid=self.next;self.next=self.next.checked_add(1)?;
-        let space=Space::new(program)?;let mut payload=Vec::new();payload.try_reserve_exact(file.len()).ok()?;payload.extend_from_slice(file);
+        let space=Space::new(program)?;let mut initial=Thread::new(0,arg);if program==Program::NativeElf{initial.frame.r[15]=crate::native_elf::parse(crate::native_elf::FIXTURE)?.entry;}let mut payload=Vec::new();payload.try_reserve_exact(file.len()).ok()?;payload.extend_from_slice(file);
         let mut mail=Vec::new();mail.try_reserve_exact(8).ok()?;
-        self.slots[slot]=Some(Process{pid,program,space,threads:[Some(Thread::new(0,arg)),None],mail,file:payload});Some(pid)
+        self.slots[slot]=Some(Process{pid,program,space,threads:[Some(initial),None],mail,file:payload});Some(pid)
     }
     fn index(&self,pid:u32)->Option<usize>{self.slots.iter().position(|p|p.as_ref().is_some_and(|p|p.pid==pid))}
     pub fn thread(&mut self,pid:u32)->bool{let Some(i)=self.index(pid)else{return false;};let p=self.slots[i].as_mut().unwrap();if p.program!=Program::Counter||p.threads[1].is_some()||!p.threads[0].is_some_and(|t|matches!(t.state,State::Ready|State::Sleeping)){return false;}p.threads[1]=Some(Thread::new(1,0));true}
@@ -327,6 +328,8 @@ impl Runtime{
             5=>{let p=self.slots[i].as_mut().unwrap();if !p.mail.is_empty(){let(from,value)=p.mail.remove(0);result=value;p.threads[j].as_mut().unwrap().frame.r[3]=from as u64;}},
             6=>result=pid as u64,
             7=>{let p=self.slots[i].as_mut().unwrap();if r[2]==1&&p.program==Program::File&&r[3]<=PAGE as u64&&r[7]<=PAGE as u64&&r[3]+r[7]<=PAGE as u64{let off=r[3]as usize;let n=(r[7]as usize).min(p.file.len());p.space.data_mut()[off..off+n].copy_from_slice(&p.file[..n]);result=n as u64;}},
+            8=>result=platform::ticks(), // monotonic 100 Hz ticks
+            9=>result=1, // native ABI version
             _=>{}
         }
         self.slots[i].as_mut().unwrap().threads[j].as_mut().unwrap().frame.r[0]=result;
@@ -352,6 +355,10 @@ pub fn self_test()->bool{
         let infos=r.info();let find=|id|infos.iter().find(|v|v.pid==id);
         if find(fault)?.state!=State::Faulted||find(exit)?.code!=42||find(rx)?.code!=0x4835||find(tx)?.code!=0||find(file)?.code!=5||find(sleep)?.code!=17{return None;}
         if r.slots[r.index(file)?].as_ref()?.space.data()[..5]!=*b"Hi5FS"{return None;}
+        if !crate::native_elf::self_test(){return None;}
+        let elf=r.spawn(Program::NativeElf,0,&[])?;for _ in 0..30{if !r.run_one(){platform::wait_tick();}if r.info().iter().any(|v|v.pid==elf&&matches!(v.state,State::Exited|State::Faulted)){break;}}
+        let e=r.info().into_iter().find(|v|v.pid==elf)?;if e.state!=State::Exited||e.code!=73||e.value!=0x4835454c46{return None;}
+        serial::line("H5K: NATIVE_ELF_ABI_OK");
         serial::line("H5K: NATIVE_PREEMPTION_OK");serial::line("H5K: NATIVE_ADDRESS_SPACE_OK");serial::line("H5K: NATIVE_IPC_OK");serial::line("H5K: NATIVE_FAULT_ISOLATION_OK");serial::line("H5K: NATIVE_FILE_HANDLE_OK");serial::line("H5K: NATIVE_THREAD_LIFECYCLE_OK");Some(())
     };test().is_some()
 }

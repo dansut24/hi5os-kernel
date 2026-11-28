@@ -45,8 +45,9 @@ class MarkerTests(unittest.TestCase):
     def test_valid(self): validate(b'\r\n'.join(REQUIRED))
     def test_native_runtime_real_boot_order(self):
         # Independent of REQUIRED: this is the order emitted in the
-        # retained Build 107 256 MiB QEMU serial boot evidence.
+        # retained Build 107 boot evidence, plus Build 115 ELF gate.
         native = [
+            b'H5K: NATIVE_ELF_ABI_OK',
             b'H5K: NATIVE_PREEMPTION_OK',
             b'H5K: NATIVE_ADDRESS_SPACE_OK',
             b'H5K: NATIVE_IPC_OK',

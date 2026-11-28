@@ -33,6 +33,7 @@ mod winpanel;
 mod msi;
 mod procman;
 mod runtime;
+mod native_elf;
 mod pegraph;
 mod net;
 mod rmm_protocol;
