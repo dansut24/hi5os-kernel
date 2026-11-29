@@ -14,6 +14,7 @@ const FUEL_LARGE:u64=720_000_000;
 fn fuel_budget(heap:usize,ram_mib:u64)->u64{if heap>=768*1024*1024{8_000_000_000}else if heap>=512*1024*1024{6_000_000_000}else if heap>=256*1024*1024{3_000_000_000}else if heap>=128*1024*1024{1_600_000_000}else if ram_mib>=384{FUEL_LARGE}else{FUEL_SMALL}}
 fn fuel_refill(window:u64,granted:u64,used:u64,ceiling:u64)->u64{window.saturating_sub(granted.saturating_sub(used)).min(ceiling.saturating_sub(granted))}
 const CALL_TICKS:u64=1500;
+fn load_call_ticks(heap:usize)->u64{if heap>=768*1024*1024{3000}else{CALL_TICKS}}
 // Retained document sessions execute serially on the desktop thread.
 static CALL_DEADLINE:AtomicU64=AtomicU64::new(u64::MAX);
 fn cooperative_poll()->bool{crate::desktop::browser_poll()||crate::platform::ticks()>=CALL_DEADLINE.load(Ordering::Relaxed)}
@@ -32,7 +33,7 @@ impl Session{
         let engine=Engine::new(&config);
         let module=Module::new(&engine,WASM).map_err(|_|"invalid WASM module")?;
         let mut store=Store::new(&engine,Host{limits:StoreLimitsBuilder::new().memory_size(memory_limit).table_elements(8192).instances(1).memories(1).tables(1).trap_on_grow_failure(true).build(),modules:Vec::new(),bytes:0,deadline:u64::MAX,job_errors:0});
-        CALL_DEADLINE.store(crate::platform::ticks().saturating_add(CALL_TICKS),Ordering::Relaxed);store.set_hi5_fuel_poll(cooperative_poll);
+        let call_ticks=load_call_ticks(crate::heap::capacity());CALL_DEADLINE.store(crate::platform::ticks().saturating_add(call_ticks),Ordering::Relaxed);store.set_hi5_fuel_poll(cooperative_poll);
         store.limiter(|v|&mut v.limits);let fuel=fuel_budget(crate::heap::capacity(),ram_mib);crate::serial::metric("H5K: WEB_CORE_JS_FUEL_BUDGET=",fuel);store.add_fuel(fuel).map_err(|_|"fuel setup")?;
         let mut linker=Linker::<Host>::new(&engine);
         for import in module.imports(){
@@ -68,7 +69,7 @@ impl Session{
         instance.get_typed_func::<i32,()>(&store,"qjs_set_memory_limit").map_err(|_|"memory limit export")?.call(&mut store,js_limit).map_err(|_|"memory limit setup")?;
         instance.get_typed_func::<i32,()>(&store,"qjs_set_module_loader").map_err(|_|"module loader export")?.call(&mut store,1).map_err(|_|"module loader init")?;
         instance.get_typed_func::<i32,()>(&store,"qjs_set_interrupt_handler").map_err(|_|"interrupt handler export")?.call(&mut store,1).map_err(|_|"interrupt handler init")?;
-        Ok(Self{store,instance,memory,call_ticks:CALL_TICKS,fuel_window:fuel,fuel_granted:fuel,fuel_ceiling:if crate::heap::capacity()>=128*1024*1024{fuel*8}else{fuel}})
+        Ok(Self{store,instance,memory,call_ticks,fuel_window:fuel,fuel_granted:fuel,fuel_ceiling:if crate::heap::capacity()>=128*1024*1024{fuel*8}else{fuel}})
     }
     fn alloc(&mut self,n:usize)->Result<i32,&'static str>{
         if n==0||n>source_cap()+1{return Err("WASM input limit");}
@@ -77,7 +78,7 @@ impl Session{
     }
     fn free(&mut self,p:i32){if let Ok(f)=self.instance.get_typed_func::<i32,()>(&self.store,"wasm_free"){let _=f.call(&mut self.store,p);}}
     fn input(&mut self,b:&[u8])->Result<i32,&'static str>{let p=self.alloc(b.len()+1)?;self.memory.write(&mut self.store,p as usize,b).map_err(|_|"WASM write")?;self.memory.write(&mut self.store,p as usize+b.len(),&[0]).map_err(|_|"WASM write")?;Ok(p)}
-    pub fn short_calls(&mut self,on:bool){self.call_ticks=if on{100}else{CALL_TICKS};}
+    pub fn short_calls(&mut self,on:bool){self.call_ticks=if on{100}else{load_call_ticks(crate::heap::capacity())};}
     pub fn fuel_used(&self)->u64{self.store.fuel_consumed().unwrap_or(0)}
     fn begin_call(&mut self)->Result<(),&'static str>{let deadline=crate::platform::ticks().saturating_add(self.call_ticks);self.store.data_mut().deadline=deadline;CALL_DEADLINE.store(deadline,Ordering::Relaxed);self.check_call()?;
         let used=self.store.fuel_consumed().ok_or("fuel metering unavailable")?;let grant=fuel_refill(self.fuel_window,self.fuel_granted,used,self.fuel_ceiling);if grant>0{self.store.add_fuel(grant).map_err(|_|"fuel refill failed")?;self.fuel_granted+=grant;}Ok(())
@@ -154,7 +155,7 @@ fn module_host(c:&mut Caller<'_,Host>,kind:i32,params:&[Value])->Option<i32>{
         let p=guest_alloc(c,&copy)?;let m=c.get_export("memory")?.into_memory()?;m.write(&mut *c,ptr as usize,&len.to_le_bytes()).ok()?;Some(p)}
 }
 pub fn self_test()->bool{
-    const M:usize=1024*1024;if fuel_refill(100,100,20,800)!=20||fuel_refill(100,790,750,800)!=10||fuel_refill(100,100,20,100)!=0||fuel_refill(100,800,800,800)!=0{return false;}if fuel_budget(32*M,256)!=480_000_000||fuel_budget(128*M,512)!=1_600_000_000||fuel_budget(256*M,2048)!=3_000_000_000{return false;}if session_limit(32*M)!=1||session_limit(96*M)!=1||session_limit(128*M)!=2||session_limit(256*M)!=2{return false;}if memory_budget(32*M)!=(8*M,(3*M)as i32)||memory_budget(128*M)!=(32*M,(12*M)as i32)||memory_budget(256*M)!=(64*M,(24*M)as i32){return false;}
+    const M:usize=1024*1024;if load_call_ticks(128*M)!=1500||load_call_ticks(768*M)!=3000{return false;}if fuel_refill(100,100,20,800)!=20||fuel_refill(100,790,750,800)!=10||fuel_refill(100,100,20,100)!=0||fuel_refill(100,800,800,800)!=0{return false;}if fuel_budget(32*M,256)!=480_000_000||fuel_budget(128*M,512)!=1_600_000_000||fuel_budget(256*M,2048)!=3_000_000_000{return false;}if session_limit(32*M)!=1||session_limit(96*M)!=1||session_limit(128*M)!=2||session_limit(256*M)!=2{return false;}if memory_budget(32*M)!=(8*M,(3*M)as i32)||memory_budget(128*M)!=(32*M,(12*M)as i32)||memory_budget(256*M)!=(64*M,(24*M)as i32){return false;}
     if memory_budget(512*M)!=(128*M,(48*M)as i32)||memory_budget(768*M)!=(128*M,(64*M)as i32)||memory_budget(1024*M)!=(128*M,(80*M)as i32)||session_limit(768*M)!=3||session_limit(1024*M)!=4||fuel_budget(768*M,2048)!=8_000_000_000{return false;}
     for m in [32,128,256,512,768,1024]{let heap=m*M;if memory_budget(heap).0*session_limit(heap)>heap/2{return false;}}
     let mut s=match Session::new(256){Ok(s)=>s,Err(e)=>{crate::serial::line(e);return false;}};

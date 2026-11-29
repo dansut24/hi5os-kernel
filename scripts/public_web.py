@@ -7,7 +7,7 @@ def main():
     code,var=firmware()
     with tempfile.TemporaryDirectory(prefix="hi5-bbc-") as td:
         t=pathlib.Path(td);vars=t/"vars.fd";shutil.copyfile(var,vars);qmp=t/"qmp.sock";log=ROOT/"dist"/f"{name}-public.log";log.unlink(missing_ok=True)
-        cmd=["qemu-system-x86_64","-machine","q35,accel=tcg","-cpu","max,+rdrand","-m","512","-smp","1","-drive",f"if=pflash,format=raw,readonly=on,file={code}","-drive",f"if=pflash,format=raw,file={vars}","-drive",f"if=none,id=os,format=raw,readonly=on,file={ROOT/'dist/hi5os-v0.3.4.img'}","-device","qemu-xhci","-device","usb-storage,drive=os,bootindex=1","-netdev","user,id=n0","-device","e1000,netdev=n0,mac=52:54:00:12:34:56","-vga","std","-monitor","none","-no-reboot","-serial",f"file:{log}","-display","none","-qmp",f"unix:{qmp},server=on,wait=off"]
+        cmd=["qemu-system-x86_64","-machine","q35,accel=tcg","-cpu","max,+rdrand","-m","4096","-smp","1","-drive",f"if=pflash,format=raw,readonly=on,file={code}","-drive",f"if=pflash,format=raw,file={vars}","-drive",f"if=none,id=os,format=raw,readonly=on,file={ROOT/'dist/hi5os-v0.3.4.img'}","-device","qemu-xhci","-device","usb-storage,drive=os,bootindex=1","-netdev","user,id=n0","-device","e1000,netdev=n0,mac=52:54:00:12:34:56","-vga","std","-monitor","none","-no-reboot","-serial",f"file:{log}","-display","none","-qmp",f"unix:{qmp},server=on,wait=off"]
         p=subprocess.Popen(cmd)
         try:
             end=time.monotonic()+60
@@ -52,7 +52,16 @@ def main():
                     call("screendump",{"filename":str(ROOT/"dist"/"google-search-public.ppm")})
                     tail=b.rsplit(b"WEB_CORE_FORM_SUBMITTED",1)[-1]
                     assert b.count(b"BROWSER_PAGE_RENDERED")>prior,"Google search response not processed"
-                    assert b"WEB_CORE_JS_REQUIRED" not in tail,"Google returned a JavaScript interstitial, not search results"
+                    if b"WEB_CORE_JS_REQUIRED" in tail:
+                        # Exercise the genuine interstitial's script without declaring it a search result.
+                        key("ctrl-j");deadline=time.monotonic()+90
+                        while time.monotonic()<deadline:
+                            b=log.read_bytes()
+                            tail=b.rsplit(b"WEB_CORE_FORM_SUBMITTED",1)[-1]
+                            if b"WEB_CORE_JS_MODULE_ERRORS=" in tail or b"WEB_CORE_JS_FAILED" in tail or p.poll() is not None:break
+                            time.sleep(.2)
+                        call("screendump",{"filename":str(ROOT/"dist"/"google-search-script-public.ppm")})
+                        raise AssertionError("Google returned a JavaScript interstitial, not qualified search results")
                     assert b"WEB_CORE_EMPTY_DOCUMENT" not in tail,"Google search response had no visible content"
                     print("Google search document produced visible content; actual results require visual verification")
                 else:
