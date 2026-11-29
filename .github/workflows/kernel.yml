@@ -34,6 +34,10 @@ jobs:
         run: python3 scripts/smoke.py --memory 512 --display-test
       - name: Qualify 1024 MiB VM
         run: python3 scripts/smoke.py --memory 1024
+      - name: Qualify 2048 MiB VM and high-memory JavaScript (required)
+        run: python3 scripts/smoke.py --memory 2048 --timeout 120
+      - name: Qualify 4096 MiB VM and high-memory JavaScript (required)
+        run: python3 scripts/smoke.py --memory 4096 --timeout 120
       - name: Hi5Runtime boot with four presented vCPUs (BSP only, required)
         run: python3 scripts/smoke.py --memory 512 --smp 4
       - name: Firmware preferred-resolution selection (required)

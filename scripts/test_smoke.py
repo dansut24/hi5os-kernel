@@ -92,7 +92,7 @@ class HeapEvidenceTests(unittest.TestCase):
                 "HEAP_FREE_FRAME_PAGES":managed-heap*256 if free is None else free}
         return b"\\r\\n".join(f"H5K: {key}=0x{val:016x}".encode() for key,val in values.items())
     def test_adaptive_heap_tiers(self):
-        for ram,pages,heap in [(256,0x4534,32),(512,0x14534,128),(1024,0x34534,256)]:
+        for ram,pages,heap in [(256,0x4534,32),(512,0x14534,128),(1024,0x34534,256),(2048,0x74534,768),(4096,0xc0000,1024)]:
             with self.subTest(ram=ram):
                 self.assertEqual(validate_heap(self.evidence(pages,heap),ram),(heap*1048576,pages-heap*256))
     def test_missing_metric(self):
@@ -100,7 +100,7 @@ class HeapEvidenceTests(unittest.TestCase):
     def test_invalid_tier(self):
         with self.assertRaises(ValueError): validate_heap(self.evidence(0x14534,100),512)
     def test_below_minimum(self):
-        for ram,pages,heap in [(512,0x14534,96),(1024,0x34534,192)]:
+        for ram,pages,heap in [(512,0x14534,96),(1024,0x34534,192),(2048,0x74534,256),(4096,0xc0000,768)]:
             with self.subTest(ram=ram):
                 with self.assertRaises(ValueError): validate_heap(self.evidence(pages,heap),ram)
     def test_over_target(self):

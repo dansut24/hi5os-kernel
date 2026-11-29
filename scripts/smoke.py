@@ -35,9 +35,13 @@ def validate_heap(evidence, memory):
     heap=metric(b"HEAP_RUNTIME_BYTES")
     target=metric(b"HEAP_TARGET_BYTES")
     free=metric(b"HEAP_FREE_FRAME_PAGES")
-    tiers=[x*1024*1024 for x in (32,40,64,96,128,192,256)]
+    tiers=[x*1024*1024 for x in (32,40,64,96,128,192,256,512,768,1024)]
     if heap not in tiers or target not in tiers or heap>target or free+heap//4096>managed:
         raise ValueError("invalid heap tier or physical frame accounting")
+    if memory>=2048 and managed>=1024*256 and heap<512*1024*1024:
+        raise ValueError("High memory VM heap did not reach 512 MiB")
+    if memory>=4096 and managed>=2048*256 and heap<1024*1024*1024:
+        raise ValueError("4 GiB VM heap did not reach 1 GiB")
     if memory>=1024 and managed>=512*256 and heap<256*1024*1024:
         raise ValueError("1 GiB VM heap did not reach 256 MiB")
     if memory>=512 and managed>=256*256 and heap<128*1024*1024:
@@ -182,6 +186,7 @@ def main():
                     evidence=log.read_bytes()
                     validate(evidence)
                     heap,free=validate_heap(evidence,args.memory)
+                    if heap>=512*1024*1024 and b'H5K: WEB_CORE_JS_HIGH_MEMORY_OK' not in evidence:raise ValueError('High memory JS allocation missing')
                     print(f"PASS: adaptive heap {heap//1048576} MiB, {free//256} MiB free conventional frames",flush=True)
                     print(log.read_text(errors='replace'))
                     print(f'PASS: {args.memory} MiB UEFI post-handoff boot')

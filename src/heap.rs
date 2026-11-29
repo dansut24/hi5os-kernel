@@ -1,9 +1,9 @@
-//! Adaptive runtime-reserved kernel heap (32–256 MiB), single CPU. No interrupt-context allocation.
+//! Adaptive runtime-reserved kernel heap (32–1024 MiB), single CPU. No interrupt-context allocation.
 //! GlobalAlloc interface; sized for the bounded WASM interpreter and its linear memory.
 use core::{alloc::{GlobalAlloc,Layout},cell::UnsafeCell,ptr,sync::atomic::{AtomicBool,AtomicUsize,Ordering}};
 const MIB:usize=1024*1024;
-pub const CAP:usize=256*MIB;
-const TIERS:[usize;7]=[256,192,128,96,64,40,32];
+pub const CAP:usize=1024*MIB;
+const TIERS:[usize;10]=[1024,768,512,256,192,128,96,64,40,32];
 pub fn capacity()->usize{ACTIVE_CAP.load(Ordering::Acquire)}
 fn preferred(available_pages:u64)->usize{let half_mib=available_pages/512;TIERS.iter().copied().find(|&n|n as u64<=half_mib).unwrap_or(32)*MIB}
 const UNIT:usize=64;
@@ -63,7 +63,7 @@ unsafe impl GlobalAlloc for Heap{
 pub fn self_test()->bool{
     unsafe{
         let base=Heap::base()as u64;let cap=Heap::capacity();
-        if preferred(0x4534)!=32*MIB||preferred(0x14534)!=128*MIB||preferred(0x34534)!=256*MIB||!TIERS.contains(&(cap/MIB)){return false;}
+        if preferred(0x4534)!=32*MIB||preferred(0x14534)!=128*MIB||preferred(0x34534)!=256*MIB||preferred(0x74534)!=768*MIB||preferred(0xc0000)!=1024*MIB||!TIERS.contains(&(cap/MIB)){return false;}
         if base==0||cap<32*1024*1024||cap>CAP||base.checked_add(cap as u64).map_or(true,|e|e>1u64<<32)||!(0..cap).step_by(4096).all(|i|crate::cpu::writable_identity(base+i as u64)){return false;}
         let small=Layout::from_size_align(73,64).unwrap();let aligned=Layout::from_size_align(4096,4096).unwrap();
         let a=HEAP.alloc(small);let b=HEAP.alloc_zeroed(aligned);

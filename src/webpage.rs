@@ -4,14 +4,16 @@ use crate::http::{Link,EMPTY_LINK};
 use crate::hi5webcore::{self as coreweb,Form};
 const MAX:usize=4096;
 const IMAGE_LIMIT:usize=16;
-const CSS_LIMIT:usize=8;
+const CSS_LIMIT:usize=32;
+fn css_link_cap()->usize{if crate::heap::capacity()>=512*1024*1024{CSS_LIMIT}else{8}}
+fn rule_cap()->usize{let h=crate::heap::capacity();if h>=768*1024*1024{32768}else if h>=512*1024*1024{16384}else{RULE_CAP}}
 const PIX_W:usize=320;const PIX_H:usize=180;const PIX_CAP:usize=PIX_W*PIX_H*3;
 #[derive(Clone,Copy)]struct Photo{w:usize,h:usize,bytes:[u8;PIX_CAP]}
 const NO_PHOTO:Photo=Photo{w:0,h:0,bytes:[0;PIX_CAP]};
 static mut PHOTOS:[Photo;IMAGE_LIMIT]=[NO_PHOTO;IMAGE_LIMIT];
 #[link(name="hi5image",kind="static")]extern "C"{fn hi5_image_decode(data:*const u8,len:usize,out:*mut u8,cap:usize,w:*mut u32,h:*mut u32)->i32;}
-#[derive(Clone,Copy)]struct Rule{selector:[u8;96],len:usize,style:Block,spec:u16,important:bool}
-const EMPTY_RULE:Rule=Rule{selector:[0;96],len:0,style:EMPTY,spec:0,important:false};
+#[derive(Clone,Copy)]struct Rule{selector:[u8;96],len:usize,style:Block,spec:u16,important:bool,order:u32}
+const EMPTY_RULE:Rule=Rule{selector:[0;96],len:0,style:EMPTY,spec:0,important:false,order:0};
 const RULE_CAP:usize=3072;
 static mut RULES:[Rule;RULE_CAP]=[EMPTY_RULE;RULE_CAP];
 const TEXT:usize=192;
@@ -149,7 +151,7 @@ impl Page{
     pub fn parse(&mut self,src:&[u8]){self.parse_at(src,b"http://example.test/",&[]);}
     pub fn parse_at(&mut self,src:&[u8],base:&[u8],css:&[u8]){self.parse_at_width(src,base,css,1024);}
     pub fn parse_at_width(&mut self,src:&[u8],base:&[u8],css:&[u8],viewport:usize){
-        self.clear();self.requires_js=src.windows(b"/httpservice/retry/enablejs".len()).any(|v|v.eq_ignore_ascii_case(b"/httpservice/retry/enablejs"));let rules=unsafe{&mut *core::ptr::addr_of_mut!(RULES)};let mut nr=0;let cleaned=without_comments(css);css_rules(&cleaned,rules,&mut nr,viewport,0);drop(cleaned);
+        self.clear();self.requires_js=src.windows(b"/httpservice/retry/enablejs".len()).any(|v|v.eq_ignore_ascii_case(b"/httpservice/retry/enablejs"));let mut extra=alloc::vec::Vec::new();let cap=rule_cap();let rules:&mut[Rule]=if cap>RULE_CAP&&extra.try_reserve_exact(cap).is_ok(){extra.resize(cap,EMPTY_RULE);&mut extra[..]}else{unsafe{&mut *core::ptr::addr_of_mut!(RULES)}};let mut nr=0;let cleaned=without_comments(css);css_rules(&cleaned,rules,&mut nr,viewport,0);drop(cleaned);
         // Collect embedded stylesheet blocks and external stylesheet references.
         let mut scan=0;while scan<src.len(){crate::desktop::browser_poll();
             let Some(e)=src[scan..].iter().position(|v|*v==b'<')else{break;};scan+=e;if src[scan..].starts_with(b"<!--"){if let Some(end)=src[scan+4..].windows(3).position(|v|v==b"-->"){scan+=end+7;continue;}break;}
@@ -161,13 +163,13 @@ impl Page{
                 let Some(end)=src[scan..].windows(stop.len()).position(|v|v.eq_ignore_ascii_case(stop))else{break;};
                 if t.eq_ignore_ascii_case(b"style"){let cleaned=without_comments(&src[scan..scan+end]);css_rules(&cleaned,rules,&mut nr,viewport,0);}scan+=end;continue;
             }
-            if t.eq_ignore_ascii_case(b"link")&&self.stylesheet_count<CSS_LIMIT&&attr(a,b"rel").is_some_and(|v|v.eq_ignore_ascii_case(b"stylesheet")){
+            if t.eq_ignore_ascii_case(b"link")&&self.stylesheet_count<css_link_cap()&&attr(a,b"rel").is_some_and(|v|v.eq_ignore_ascii_case(b"stylesheet")){
                 if let Some(h)=attr(a,b"href"){if let Some(l)=url(base,h){self.stylesheets[self.stylesheet_count]=l;self.stylesheet_count+=1;}}
             }
         }
         self.css_rules=nr;
-        // Stable insertion sort: later equal-specificity rules retain source order.
-        for i in 1..nr{let rule=rules[i];let mut j=i;while j>0&&(rules[j-1].important,rules[j-1].spec)>(rule.important,rule.spec){rules[j]=rules[j-1];j-=1;}rules[j]=rule;}
+        // Source-order key makes the in-place O(n log n) sort stable in cascade semantics.
+        rules[..nr].sort_unstable_by_key(|r|(r.important,r.spec,r.order));
         let mut p=0;let mut b=EMPTY;let mut skip=0u8;let mut active=EMPTY_LINK;
         let dom=unsafe{&mut *core::ptr::addr_of_mut!(coreweb::DOM)};dom.clear();let mut parents=[0usize;coreweb::DEPTH];// Allocate the fixed-depth cascade scratch in the heap, not on the shared kernel stack.
         let mut computed=alloc::vec::Vec::new();if computed.try_reserve_exact(coreweb::DEPTH).is_err(){self.truncated=true;return;}computed.resize(coreweb::DEPTH,EMPTY);let mut tags=[(0usize,0usize);coreweb::DEPTH];let mut depth=1usize;let mut overflow=0usize;let mut in_form=false;let mut submit=false;let mut placeholders=0usize;
@@ -248,7 +250,7 @@ impl Page{
 
     pub fn run_js(&mut self,src:&[u8],base:&[u8],ram_mib:u64,mut fetch:impl FnMut(&Link)->Option<alloc::vec::Vec<u8>>)->Result<(JsReport,Option<LivePage>),&'static str>{
         use alloc::vec::Vec;
-        let mut snippets=[(0usize,0usize,EMPTY_LINK,false);96];let mut script_count=0usize;let mut pos=0usize;let mut report=JsReport::default();
+        let mut snippets=alloc::vec::Vec::new();let cap=crate::webjs::script_candidates();snippets.try_reserve_exact(cap).map_err(|_|"script list allocation")?;snippets.resize(cap,(0usize,0usize,EMPTY_LINK,false));let mut script_count=0usize;let mut pos=0usize;let mut report=JsReport::default();
         while pos<src.len()&&script_count<snippets.len(){
             let Some(i)=src[pos..].iter().position(|b|*b==b'<')else{break;};pos+=i;
             if src[pos..].starts_with(b"<!--"){if let Some(end)=src[pos+4..].windows(3).position(|v|v==b"-->"){pos+=end+7;continue;}break;}
@@ -264,7 +266,7 @@ impl Page{
                     // Integrity-bearing resources require an SRI verifier; credentials are never sent.
                     if attr(a,b"integrity").is_some()||attr(a,b"crossorigin").is_some_and(|v|v.eq_ignore_ascii_case(b"use-credentials")){report.skipped+=1;}
                     else if let Some(l)=url(base,href).filter(|l|coreweb::script_allowed(base,&l.url[..l.len])){snippets[script_count]=(0,0,l,module);script_count+=1;}else{report.skipped+=1;}
-                }else if end>0{if end>crate::webjs::SOURCE_CAP{report.skipped+=1;}else{snippets[script_count]=(pos,end,EMPTY_LINK,module);script_count+=1;}}
+                }else if end>0{if end>crate::webjs::source_cap(){report.skipped+=1;}else{snippets[script_count]=(pos,end,EMPTY_LINK,module);script_count+=1;}}
             }
             pos+=end;
         }
@@ -283,7 +285,7 @@ impl Page{
             let id=&b.id[..b.id_len];if !id.iter().all(|v|v.is_ascii_alphanumeric()||matches!(*v,b'-'|b'_'|b'.'|b':'))||targets[..target_count].iter().any(|&j|&self.blocks[j].id[..self.blocks[j].id_len]==id){continue;}
             targets[target_count]=i;target_count+=1;bootstrap.extend_from_slice(b"__h5nodes[");js_quote(&mut bootstrap,id);bootstrap.extend_from_slice(b"]=__h5make(");js_quote(&mut bootstrap,id);bootstrap.push(b',');js_quote(&mut bootstrap,&b.buf[..b.len]);bootstrap.extend_from_slice(b");");
         }
-        if bootstrap.len()>crate::webjs::SOURCE_CAP{return Err("DOM bootstrap exceeds budget");}
+        if bootstrap.len()>crate::webjs::source_cap(){return Err("DOM bootstrap exceeds budget");}
         session.exec(&bootstrap)?;
         session.exec(alloc::format!("__h5advance({})",crate::platform::ticks()).as_bytes())?;
         let mut total=0usize;let mut external=0usize;let mut module_keys:Vec<Vec<u8>>=Vec::new();
@@ -291,20 +293,20 @@ impl Page{
         for (ordinal,&(start,len,link,module)) in snippets[..script_count].iter().enumerate(){if crate::desktop::browser_poll(){return Err("JavaScript cancelled");}
             if !module{continue;}
             let mut key=Vec::new();let source=if link.len>0{
-                if external>=if ram_mib>=1024{32}else{16}{report.skipped+=1;continue;}external+=1;
+                if external>=crate::webjs::external_cap(ram_mib){report.skipped+=1;continue;}external+=1;
                 key.extend_from_slice(&link.url[..link.len]);match fetch(&link){Some(v)=>{report.external+=1;v},None=>{report.skipped+=1;continue;}}
-            }else{key.extend_from_slice(base.split(|v|*v==b'#').next().unwrap_or(base));key.extend_from_slice(b"#h5inline");key.push(b'0'+(ordinal/10)as u8);key.push(b'0'+(ordinal%10)as u8);src[start..start+len].to_vec()};
-            if source.len()>crate::webjs::SOURCE_CAP||source.len()>3*1024*1024-total{report.skipped+=1;continue;}total+=source.len();
+            }else{key.extend_from_slice(base.split(|v|*v==b'#').next().unwrap_or(base));key.extend_from_slice(b"#h5inline");key.extend_from_slice(alloc::format!("{:03}",ordinal).as_bytes());src[start..start+len].to_vec()};
+            if source.len()>crate::webjs::source_cap()||source.len()>crate::webjs::document_source_cap().saturating_sub(total){report.skipped+=1;continue;}total+=source.len();
             if session.add_module(&key,source){module_keys.push(key);}else{report.skipped+=1;}
         }
         for &(start,len,link,module) in &snippets[..script_count]{if crate::desktop::browser_poll(){return Err("JavaScript cancelled");}
             if module{continue;}let downloaded;
             let source=if link.len>0{
-                if external>=if ram_mib>=1024{32}else{16}{report.skipped+=1;continue;}external+=1;
+                if external>=crate::webjs::external_cap(ram_mib){report.skipped+=1;continue;}external+=1;
                 downloaded=match fetch(&link){Some(v)=>v,None=>{report.skipped+=1;continue;}};
                 report.external+=1;downloaded.as_slice()
             }else{&src[start..start+len]};
-            if source.len()>crate::webjs::SOURCE_CAP||source.len()>3*1024*1024-total||core::str::from_utf8(source).is_err(){report.skipped+=1;continue;}total+=source.len();
+            if source.len()>crate::webjs::source_cap()||source.len()>crate::webjs::document_source_cap().saturating_sub(total)||core::str::from_utf8(source).is_err(){report.skipped+=1;continue;}total+=source.len();
             crate::serial::metric("H5K: WEB_CORE_JS_SCRIPT_BYTES=",source.len() as u64);crate::serial::metric("H5K: WEB_CORE_JS_FUEL_USED=",session.fuel_used());
             match session.exec(source){Ok(())=>{report.executed+=1;session.drain_jobs()?;},Err("JavaScript exception - unsupported API or syntax")=>report.errors+=1,Err(e)=>return Err(e)}
         }
@@ -499,7 +501,7 @@ fn media_clause(s:&[u8],width:usize)->bool{
     for _ in 0..8{let Some(v)=q.strip_prefix(b"(")else{return false;};let Some(end)=v.iter().position(|b|*b==b')')else{return false;};if !media_feature(trim(&v[..end]),width){return false;}q=trim(&v[end+1..]);if q.is_empty(){return true;}let Some(v)=q.strip_prefix(b"and")else{return false;};q=trim(v);}false
 }
 fn media_applies(s:&[u8],width:usize)->bool{s.split(|b|*b==b',').take(8).any(|q|media_clause(q,width))}
-fn css_rules(mut css:&[u8],out:&mut[Rule;RULE_CAP],count:&mut usize,viewport:usize,level:usize){
+fn css_rules(mut css:&[u8],out:&mut[Rule],count:&mut usize,viewport:usize,level:usize){
     while !css.is_empty()&&*count<out.len(){crate::desktop::browser_poll();
         css=trim(css);if css.starts_with(b"/*"){let Some(e)=css[2..].windows(2).position(|v|v==b"*/")else{break;};css=&css[e+4..];continue;}
         let Some(i)=css_delimiter(css,b'{')else{break;};
@@ -511,7 +513,7 @@ fn css_rules(mut css:&[u8],out:&mut[Rule;RULE_CAP],count:&mut usize,viewport:usi
         let Some(j)=end else{break;};let sel=trim(&css[..i]);let body=&css[i+1..j];css=&css[j+1..];if sel.starts_with(b"@"){if level<4{if let Some(q)=sel.strip_prefix(b"@media"){if media_applies(q,viewport){css_rules(body,out,count,viewport,level+1);}}}continue;}
         for important in [false,true]{
             let mut b=EMPTY;style(&mut b,body,important);if b.declared==0{continue;}
-            for s in css_parts(sel,b','){let s=trim(s);if s.len()>96||*count>=out.len(){continue;}let Some(spec)=selector_spec(s)else{continue;};let mut r=EMPTY_RULE;r.selector[..s.len()].copy_from_slice(s);r.len=s.len();r.spec=spec;r.important=important;r.style=b;out[*count]=r;*count+=1;}
+            for s in css_parts(sel,b','){let s=trim(s);if s.len()>96||*count>=out.len(){continue;}let Some(spec)=selector_spec(s)else{continue;};let mut r=EMPTY_RULE;r.selector[..s.len()].copy_from_slice(s);r.len=s.len();r.spec=spec;r.important=important;r.style=b;r.order=*count as u32;out[*count]=r;*count+=1;}
         }
     }
 }

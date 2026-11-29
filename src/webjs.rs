@@ -4,20 +4,24 @@ use alloc::vec::Vec;
 use core::sync::atomic::{AtomicU64,Ordering};
 use wasmi::{Caller,Config, Engine, ExternType, Instance, Linker, Memory, Module, Store, StoreLimits, StoreLimitsBuilder, Value};
 const WASM:&[u8]=include_bytes!("../target/hi5-js/quickjs.wasm");
-pub const SOURCE_CAP:usize=512*1024;
+const BASE_SOURCE_CAP:usize=512*1024;
+pub fn source_cap()->usize{if crate::heap::capacity()>=512*1024*1024{2*1024*1024}else{BASE_SOURCE_CAP}}
+pub fn script_candidates()->usize{if crate::heap::capacity()>=768*1024*1024{512}else if crate::heap::capacity()>=512*1024*1024{256}else{96}}
+pub fn external_cap(ram_mib:u64)->usize{if crate::heap::capacity()>=768*1024*1024{128}else if crate::heap::capacity()>=512*1024*1024{64}else if ram_mib>=1024{32}else{16}}
+pub fn document_source_cap()->usize{if crate::heap::capacity()>=512*1024*1024{16*1024*1024}else{3*1024*1024}}
 const FUEL_SMALL:u64=480_000_000;
 const FUEL_LARGE:u64=720_000_000;
-fn fuel_budget(heap:usize,ram_mib:u64)->u64{if heap>=256*1024*1024{3_000_000_000}else if heap>=128*1024*1024{1_600_000_000}else if ram_mib>=384{FUEL_LARGE}else{FUEL_SMALL}}
+fn fuel_budget(heap:usize,ram_mib:u64)->u64{if heap>=768*1024*1024{8_000_000_000}else if heap>=512*1024*1024{6_000_000_000}else if heap>=256*1024*1024{3_000_000_000}else if heap>=128*1024*1024{1_600_000_000}else if ram_mib>=384{FUEL_LARGE}else{FUEL_SMALL}}
 fn fuel_refill(window:u64,granted:u64,used:u64,ceiling:u64)->u64{window.saturating_sub(granted.saturating_sub(used)).min(ceiling.saturating_sub(granted))}
 const CALL_TICKS:u64=1500;
 // Retained document sessions execute serially on the desktop thread.
 static CALL_DEADLINE:AtomicU64=AtomicU64::new(u64::MAX);
 fn cooperative_poll()->bool{crate::desktop::browser_poll()||crate::platform::ticks()>=CALL_DEADLINE.load(Ordering::Relaxed)}
-const MODULE_CAP:usize=2*1024*1024;
+fn module_cap()->usize{if crate::heap::capacity()>=512*1024*1024{8*1024*1024}else{2*1024*1024}}
 // Choose from the actually reserved heap, not the VM's configured RAM.
 // Keep spare capacity for Wasmi metadata, other native applications and allocation growth.
-fn memory_budget(heap:usize)->(usize,i32){const M:usize=1024*1024;let(wasm,js)=if heap>=256*M{(64,24)}else if heap>=192*M{(48,20)}else if heap>=128*M{(32,12)}else if heap>=96*M{(24,8)}else if heap>=40*M{(16,6)}else{(8,3)};(wasm*M,(js*M)as i32)}
-pub fn session_limit(heap:usize)->usize{if heap>=128*1024*1024{2}else{1}}
+fn memory_budget(heap:usize)->(usize,i32){const M:usize=1024*1024;let(wasm,js)=if heap>=1024*M{(128,80)}else if heap>=768*M{(128,64)}else if heap>=512*M{(128,48)}else if heap>=256*M{(64,24)}else if heap>=192*M{(48,20)}else if heap>=128*M{(32,12)}else if heap>=96*M{(24,8)}else if heap>=40*M{(16,6)}else{(8,3)};(wasm*M,(js*M)as i32)}
+pub fn session_limit(heap:usize)->usize{if heap>=1024*1024*1024{4}else if heap>=768*1024*1024{3}else if heap>=128*1024*1024{2}else{1}}
 struct Host{limits:StoreLimits,modules:Vec<(Vec<u8>,Vec<u8>)>,bytes:usize,deadline:u64,job_errors:usize}
 pub struct Session{store:Store<Host>,instance:Instance,memory:Memory,call_ticks:u64,fuel_window:u64,fuel_granted:u64,fuel_ceiling:u64}
 impl Session{
@@ -67,7 +71,7 @@ impl Session{
         Ok(Self{store,instance,memory,call_ticks:CALL_TICKS,fuel_window:fuel,fuel_granted:fuel,fuel_ceiling:if crate::heap::capacity()>=128*1024*1024{fuel*8}else{fuel}})
     }
     fn alloc(&mut self,n:usize)->Result<i32,&'static str>{
-        if n==0||n>SOURCE_CAP+1{return Err("WASM input limit");}
+        if n==0||n>source_cap()+1{return Err("WASM input limit");}
         let p=self.instance.get_typed_func::<i32,i32>(&self.store,"wasm_malloc").map_err(|_|"malloc export")?.call(&mut self.store,n as i32).map_err(|_|"WASM allocation trap")?;
         if p<=0{return Err("WASM allocation failed");}Ok(p)
     }
@@ -80,7 +84,7 @@ impl Session{
     }
     fn check_call(&self)->Result<(),&'static str>{if crate::desktop::browser_poll(){Err("JavaScript cancelled")}else if crate::platform::ticks()>=self.store.data().deadline{Err("JavaScript time slice exceeded")}else{Ok(())}}
     fn evaluate(&mut self,src:&[u8])->Result<i32,&'static str>{
-        if src.len()>SOURCE_CAP{return Err("JS size limit");}self.begin_call()?;self.check_call()?;
+        if src.len()>source_cap(){return Err("JS size limit");}self.begin_call()?;self.check_call()?;
         let p=self.input(src)?;let file=self.input(b"hi5web")?;
         let eval=self.instance.get_typed_func::<(i32,i32,i32,i32),i32>(&self.store,"qjs_eval").map_err(|_|"eval export")?;
         self.check_call()?;let v=eval.call(&mut self.store,(p,src.len()as i32,file,0)).map_err(|e|trap_message(&e))?;
@@ -91,7 +95,7 @@ impl Session{
     }
     fn release(&mut self,v:i32)->Result<(),&'static str>{self.instance.get_typed_func::<i32,()>(&self.store,"qjs_free_value").map_err(|_|"free value export")?.call(&mut self.store,v).map_err(|_|"free value trap")}
     pub fn add_module(&mut self,name:&[u8],source:Vec<u8>)->bool{
-        if name.len()>200||source.len()>SOURCE_CAP||source.len()>MODULE_CAP-self.store.data().bytes||self.store.data().modules.len()>=32||core::str::from_utf8(&source).is_err(){return false;}
+        if name.len()>200||source.len()>source_cap()||source.len()>module_cap().saturating_sub(self.store.data().bytes)||self.store.data().modules.len()>=if crate::heap::capacity()>=512*1024*1024{128}else{32}||core::str::from_utf8(&source).is_err(){return false;}
         if self.store.data().modules.iter().any(|(n,_)|n==name){return true;}let mut key=Vec::new();if key.try_reserve_exact(name.len()).is_err(){return false;}key.extend_from_slice(name);let h=self.store.data_mut();if h.modules.try_reserve(1).is_err(){return false;}h.bytes+=source.len();h.modules.push((key,source));true
     }
     pub fn job_errors(&self)->usize{self.store.data().job_errors}
@@ -151,10 +155,13 @@ fn module_host(c:&mut Caller<'_,Host>,kind:i32,params:&[Value])->Option<i32>{
 }
 pub fn self_test()->bool{
     const M:usize=1024*1024;if fuel_refill(100,100,20,800)!=20||fuel_refill(100,790,750,800)!=10||fuel_refill(100,100,20,100)!=0||fuel_refill(100,800,800,800)!=0{return false;}if fuel_budget(32*M,256)!=480_000_000||fuel_budget(128*M,512)!=1_600_000_000||fuel_budget(256*M,2048)!=3_000_000_000{return false;}if session_limit(32*M)!=1||session_limit(96*M)!=1||session_limit(128*M)!=2||session_limit(256*M)!=2{return false;}if memory_budget(32*M)!=(8*M,(3*M)as i32)||memory_budget(128*M)!=(32*M,(12*M)as i32)||memory_budget(256*M)!=(64*M,(24*M)as i32){return false;}
+    if memory_budget(512*M)!=(128*M,(48*M)as i32)||memory_budget(768*M)!=(128*M,(64*M)as i32)||memory_budget(1024*M)!=(128*M,(80*M)as i32)||session_limit(768*M)!=3||session_limit(1024*M)!=4||fuel_budget(768*M,2048)!=8_000_000_000{return false;}
+    for m in [32,128,256,512,768,1024]{let heap=m*M;if memory_budget(heap).0*session_limit(heap)>heap/2{return false;}}
     let Ok(mut s)=Session::new(256)else{return false;};
     let mut out=[0u8;64];
     let a=s.eval(b"let sum=0; for(let i=1;i<=7;i++){sum+=i}; String(sum)",&mut out);
     if a!=Ok(2)||&out[..2]!=b"28"{return false;}
+    if crate::heap::capacity()>=512*M{if s.eval(b"{let a=new Uint8Array(32*1024*1024);a[a.length-1]=73;String(a[a.length-1])}",&mut out)!=Ok(2)||&out[..2]!=b"73"{return false;}crate::serial::line("H5K: WEB_CORE_JS_HIGH_MEMORY_OK");}
     let b=s.eval(b"const f=(x)=>x*2; String(f(sum))",&mut out);
     b==Ok(2)&&&out[..2]==b"56"&&s.fuel_used()>0&&s.fuel_granted<=s.fuel_ceiling&&s.fuel_granted.saturating_sub(s.fuel_used())<=s.fuel_window&&s.exec(b"throw new Error('fixture')")==Err("JavaScript exception - unsupported API or syntax")&&s.eval(b"String(sum+1)",&mut out)==Ok(2)&&&out[..2]==b"29"
 }

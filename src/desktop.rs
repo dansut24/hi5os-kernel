@@ -803,7 +803,7 @@ impl Ui{
         let result=self.page.run_js(&self.web[..self.web_len],base,self.ram,|l|{
             if browser_poll(){return None;}let nic=nic.as_mut()?;let buffer=unsafe{&mut *ptr::addr_of_mut!(WEB_ASSET)};
             let n=nic.get_script(base,&l.url[..l.len],buffer).ok()?;
-            if n==0||n>crate::webjs::SOURCE_CAP{return None;}
+            if n==0||n>crate::webjs::source_cap(){return None;}
             let mut out=alloc::vec::Vec::new();out.try_reserve_exact(n).ok()?;out.extend_from_slice(&buffer[..n]);Some(out)
         });
         let cancelled=self.browser_busy_end();if cancelled{self.web_msg="JavaScript stopped - static page retained";self.draw();return;}
@@ -841,7 +841,7 @@ impl Ui{
     }
     fn load_graphics(&mut self){
         if !self.web_ok||!self.web_text||self.web_status!=200{return;}self.live_js[self.tab_index]=None;self.web_msg="Loading graphics - Esc to stop";self.draw();if self.nic.is_none(){return;}self.browser_busy_begin();let nic=self.nic.as_mut().unwrap();
-        let buffer=unsafe{&mut *ptr::addr_of_mut!(WEB_ASSET)};let css=unsafe{&mut *ptr::addr_of_mut!(WEB_CSS)};let mut used=0;let mut sheets=0;
+        let buffer=unsafe{&mut *ptr::addr_of_mut!(WEB_ASSET)};let mut extra=alloc::vec::Vec::new();let css:&mut[u8]=if crate::heap::capacity()>=512*1024*1024&&extra.try_reserve_exact(8*1024*1024).is_ok(){extra.resize(8*1024*1024,0u8);&mut extra[..]}else{unsafe{&mut *ptr::addr_of_mut!(WEB_CSS)}};let mut used=0;let mut sheets=0;
         self.web_msg="Loading bounded stylesheet and image resources";
         let list=self.page.stylesheets;for l in &list[..self.page.stylesheet_count]{if browser_poll(){break;}if let Ok((n,final_url,len,status))=nic.get_follow(&l.url[..l.len],buffer){if status==200&&(!self.source[..self.source_len].starts_with(b"https://")||final_url[..len].starts_with(b"https://"))&&n<css.len().saturating_sub(used+1)&&core::str::from_utf8(&buffer[..n]).is_ok(){css[used..used+n].copy_from_slice(&buffer[..n]);used+=n;css[used]=b'\n';used+=1;sheets+=1;}}}
         serial::metric("H5K: BROWSER_GRAPHICS_STACK_HEADROOM=",crate::cpu::stack_headroom()as u64);serial::line("H5K: BROWSER_EXTERNAL_CSS_PARSE_BEGIN");
