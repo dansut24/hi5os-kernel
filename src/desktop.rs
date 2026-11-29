@@ -767,7 +767,7 @@ impl Ui{
         self.net_auto_done=true;self.net_status="Connecting via DHCP - Esc to cancel";self.draw();
         self.browser_busy_begin();
         if self.nic.is_none(){self.nic=Nic::open();}
-        self.net_status=if let Some(n)=&mut self.nic{match n.configure(){Ok(())=>if n.link_up(){"IPv4 configured - link up"}else{"IPv4 configured - link down"},Err(e)=>{serial::line("H5K: DHCP_CONNECT_FAILED");serial::line(e);e}}}else{if crate::net::adapter_id()==Some(0x100e8086){"Intel E1000 initialisation failed"}else{"Unsupported or missing network adapter"}};
+        self.net_status=if let Some(n)=&mut self.nic{match n.configure(){Ok(())=>if n.link_up(){"IPv4 configured - link up"}else{"IPv4 configured - link down"},Err(e)=>{serial::line("H5K: DHCP_CONNECT_FAILED");serial::line(e);e}}}else{if crate::net::adapter_supported(){"Intel E1000 initialisation failed"}else{"Unsupported or missing network adapter"}};
         if self.browser_busy_end(){self.net_status="Network connection cancelled";}self.notify(self.net_status);self.draw();
     }
     fn reopen_web(&mut self){self.live_js[self.tab_index]=None;
@@ -876,7 +876,7 @@ impl Ui{
         }
         if !self.url[..self.url_len].starts_with(b"http://")&&!self.url[..self.url_len].starts_with(b"https://")&&self.url_len+8<=self.url.len(){self.url.copy_within(..self.url_len,8);self.url[..8].copy_from_slice(b"https://");self.url_len+=8;}
         self.browser_busy_begin();if self.nic.is_none(){self.nic=Nic::open();}
-        if let Some(nic)=&mut self.nic{match nic.get_follow(&self.url[..self.url_len],self.web){Ok((n,url,len,status))=>{self.web_len=n;self.web_ok=true;self.web_status=status;self.source=url;self.source_len=len;self.url=url;self.url_len=len;self.web_msg=if status!=200{"Server returned an HTTP error page"}else if url[..len].starts_with(b"https://"){"HTTPS - certificate validated"}else{"HTTP response complete - not authenticated"};},Err(e)=>{self.web_msg=e;if !browser_poll(){serial::line("H5K: HTTP_DOWNLOAD_FAILED");serial::line(e);}}}}else{self.web_msg="No supported E1000 network adapter";}
+        if let Some(nic)=&mut self.nic{match nic.get_follow(&self.url[..self.url_len],self.web){Ok((n,url,len,status))=>{self.web_len=n;self.web_ok=true;self.web_status=status;self.source=url;self.source_len=len;self.url=url;self.url_len=len;self.web_msg=if status!=200{"Server returned an HTTP error page"}else if url[..len].starts_with(b"https://"){"HTTPS - certificate validated"}else{"HTTP response complete - not authenticated"};},Err(e)=>{self.web_msg=e;if !browser_poll(){serial::line("H5K: HTTP_DOWNLOAD_FAILED");serial::line(e);}}}}else{self.web_msg=if crate::net::adapter_supported(){"Intel E1000 initialisation failed - check serial log"}else{"No supported E1000 network adapter"};}
         self.classify_web();let cancelled=self.browser_busy_end();self.remember_page();self.tab_save();if cancelled{self.web_msg="Navigation stopped";}self.draw();if cancelled{return;}if self.auto_graphics&&self.web_text&&(self.page.stylesheet_count>0||self.page.image_count>0){self.load_graphics();if self.web_msg=="Graphics stopped - partial page retained"{return;}}if self.auto_script&&self.web_text{self.dynamic_preview();}
     }
     fn previous_download(&mut self){if let Some(d)=self.store.load_previous_download(self.web){self.web_len=d.len;self.web_ok=true;self.web_status=200;self.source=d.url;self.source_len=d.url_len;self.url=d.url;self.url_len=d.url_len;self.web_msg="Previous saved download - not authenticated";self.classify_web();serial::line("H5K: BROWSER_PREVIOUS_DOWNLOAD");}else{self.web_msg="No previous valid download";}self.draw();}
@@ -1141,7 +1141,7 @@ pub fn run(fb:Framebuffer,ram:u64,nics:u32,files:Files,tasks:Tasks,mut store:Sto
         1=>{if ui.mode_preview.is_some_and(|v|p::ticks()>=v.2){ui.finish_mode(false);}
             if ui.drag.is_some(){ui.drag_frame(false);}else if ui.resize.is_none(){ui.motion_tick();}
             for _ in 0..32{let Some(e)=crate::pointer::next()else{break;};ui.pointer_event(e);}
-            if crate::boot::vmware()&&ui.auth.stage==0&&!ui.power_menu&&!ui.net_auto_done&&ui.mode_preview.is_none(){ui.net_auto_done=true;if crate::net::adapter_id()==Some(0x100e8086){ui.connect_net();}else{ui.net_status="No supported Intel E1000 adapter";ui.draw();}}
+            if crate::boot::vmware()&&ui.auth.stage==0&&!ui.power_menu&&!ui.net_auto_done&&ui.mode_preview.is_none(){ui.net_auto_done=true;if crate::net::adapter_supported(){ui.connect_net();}else{ui.net_status="No supported Intel E1000 adapter";ui.draw();}}
             if ui.auth.stage==0&&ui.drag.is_none()&&ui.resize.is_none()&&ui.app!=Some(App::WinLive)&&crate::security::now().is_some_and(|t|t/60!=ui.last_minute){ui.draw();}
             if ui.auth.stage==0&&!ui.power_menu&&!ui.rmm.entering&&ui.rmm.credentials.is_some()&&p::ticks()>=ui.rmm.next&&ui.drag.is_none()&&ui.resize.is_none()&&ui.mode_preview.is_none()&&ui.app!=Some(App::WinLive){ui.rmm_ping(false);}
             if ui.auth.stage==0&&!ui.power_menu{ui.runtime.run_one();if ui.app==Some(App::TaskManager)&&!ui.minimized&&ui.drag.is_none()&&ui.resize.is_none()&&ui.mode_preview.is_none()&&ui.context.is_none()&&!ui.menu&&!ui.notifications&&!ui.task_switch&&p::ticks().saturating_sub(ui.rt_refresh)>=50{ui.rt_refresh=p::ticks();ui.draw();}}

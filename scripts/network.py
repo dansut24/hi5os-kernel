@@ -2,7 +2,7 @@
 """Actual guest Ethernet/ARP/TCP/HTTP download over restricted QEMU SLIRP.
 Host fixture is loopback only. No public internet or executable execution.
 """
-import pathlib, tempfile, shutil, subprocess, time, socket, json, zlib, threading, http.server, struct, sys
+import pathlib, tempfile, shutil, subprocess, time, socket, json, zlib, threading, http.server, struct, sys, os
 from smoke import ROOT, firmware, validate
 def fixture():
     b=bytearray(1024)
@@ -11,6 +11,10 @@ def fixture():
     for off,val in [(104,4096),(144,8192),(148,512),(208,1),(212,4096),(216,512),(220,512)]:struct.pack_into("<I",b,off,val)
     b[512]=0xc3
     return bytes(b)
+NIC=os.environ.get("HI5_NIC_MODEL","e1000")
+assert NIC in ("e1000","e1000-82545em")
+NIC_ID=0x100f8086 if NIC=="e1000-82545em" else 0x100e8086
+SUFFIX="-82545em" if NIC=="e1000-82545em" else ""
 MODE=sys.argv[1] if len(sys.argv)>1 else "length"
 assert MODE in ("length","close","chunked","large","sevenzip","msi","browse")
 PAYLOAD=pathlib.Path(sys.argv[2]).read_bytes() if MODE in ("sevenzip","msi") else fixture()+ (bytes(range(256))*4092 if MODE=="large" else b"")
@@ -95,16 +99,16 @@ def main():
     with http.server.ThreadingHTTPServer(("127.0.0.1",0),Handler) as server,tempfile.TemporaryDirectory(prefix="hi5os-net-") as td:
         threading.Thread(target=server.serve_forever,daemon=True).start()
         tmp=pathlib.Path(td);data=tmp/"data.img";shutil.copyfile(ROOT/"dist/hi5os-data-v1.img",data)
-        vars=tmp/"vars.fd";shutil.copyfile(var,vars);log=ROOT/"dist"/f"network-{MODE}.log";log.unlink(missing_ok=True)
+        vars=tmp/"vars.fd";shutil.copyfile(var,vars);log=ROOT/"dist"/f"network-{MODE}{SUFFIX}.log";log.unlink(missing_ok=True)
         qmp=tmp/"qmp.sock";system=ROOT/"dist/hi5os-v0.3.4.img"
         # Close-delimited test uses real SLIRP host-loopback TCP, in CI network namespace.
         net="user,id=n0" if MODE in ("close","browse") else f"user,id=n0,restrict=on,guestfwd=tcp:10.0.2.200:8080-tcp:127.0.0.1:{server.server_port}"
-        capture=ROOT/"dist"/f"network-{MODE}.pcap"
+        capture=ROOT/"dist"/f"network-{MODE}{SUFFIX}.pcap"
         cmd=["qemu-system-x86_64","-machine","q35,accel=tcg","-cpu","qemu64","-m","512","-smp","1",
         "-drive",f"if=pflash,format=raw,readonly=on,file={code}","-drive",f"if=pflash,format=raw,file={vars}",
         "-drive",f"if=none,id=os,format=raw,readonly=on,file={system}","-device","qemu-xhci","-device","usb-storage,drive=os,bootindex=1",
         "-drive",f"if=none,id=data,format=raw,file={data}","-device","ide-hd,bus=ide.1,drive=data,bootindex=2",
-        "-netdev",net,"-device","e1000,netdev=n0,mac=52:54:00:12:34:56",*([] if MODE in ("sevenzip","msi") else ["-object",f"filter-dump,id=cap,netdev=n0,file={capture}"]),
+        "-netdev",net,"-device",f"{NIC},netdev=n0,mac=52:54:00:12:34:56",*([] if MODE in ("sevenzip","msi") else ["-object",f"filter-dump,id=cap,netdev=n0,file={capture}"]),
         "-vga","std","-monitor","none","-no-reboot","-serial",f"file:{log}","-display","none","-qmp",f"unix:{qmp},server=on,wait=off"]
         debug=ROOT/"dist"/f"network-{MODE}-cpu.log"
         if MODE=="browse":cmd.extend(["-d","int,cpu_reset","-D",str(debug)])
@@ -160,6 +164,7 @@ def main():
                     call("screendump",{"filename":str(ROOT/"dist"/"browser-page-512m.ppm")})
                     key("ctrl-1");wait(b"BROWSER_LINK_OPENED",5);wait(b"HTTP_REDIRECT_FOLLOWED",30)
                 else:key("ret")
+                wait(f"E1000_SELECTED_PCI_ID=0x{NIC_ID:016x}".encode(),5)
                 wait(b"DHCP_ACK_OK",20);wait(b"HTTP_DOWNLOAD_OK",240 if MODE in ("large","sevenzip","msi") else 20)
                 wait(f"HTTP_DOWNLOAD_BYTES=0x{len(PAYLOAD):016x}".encode(),2)
                 wait({"length":b"HTTP_LENGTH_OK","close":b"HTTP_CLOSE_OK","chunked":b"HTTP_CHUNKED_OK","large":b"HTTP_LENGTH_OK","sevenzip":b"HTTP_LENGTH_OK","msi":b"HTTP_LENGTH_OK","browse":b"HTTP_LENGTH_OK"}[MODE],2)

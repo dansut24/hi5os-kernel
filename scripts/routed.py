@@ -1,5 +1,8 @@
-import pathlib,tempfile,shutil,subprocess,time,socket,json,threading,struct
+import pathlib,tempfile,shutil,subprocess,time,socket,json,threading,struct,os
 from smoke import ROOT,firmware,validate
+NIC=os.environ.get("HI5_NIC_MODEL","e1000")
+assert NIC in ("e1000","e1000-82545em")
+NIC_ID=0x100f8086 if NIC=="e1000-82545em" else 0x100e8086
 MAC=bytes.fromhex("525400123456");GW=bytes.fromhex("525400aabb01");DM=bytes.fromhex("525400aabb03")
 IP=bytes([10,77,0,19]);G=bytes([10,77,0,1]);D=bytes([10,77,0,3]);R=bytes([192,0,2,77])
 def ck(b):
@@ -75,8 +78,8 @@ def main():
     with socket.socket() as listener,tempfile.TemporaryDirectory(prefix="hi5-route-") as td:
         listener.bind(("127.0.0.1",0));listener.listen(1);listener.settimeout(40)
         seen=set();errors=[];threading.Thread(target=peer,args=(listener,seen,errors),daemon=True).start()
-        t=pathlib.Path(td);vars=t/"vars.fd";shutil.copyfile(var,vars);qmp=t/"qmp.sock";log=ROOT/"dist"/"routed-network.log";log.unlink(missing_ok=True)
-        cmd=["qemu-system-x86_64","-machine","q35,accel=tcg","-cpu","qemu64","-m","512","-smp","1","-drive",f"if=pflash,format=raw,readonly=on,file={code}","-drive",f"if=pflash,format=raw,file={vars}","-drive",f"if=none,id=os,format=raw,readonly=on,file={ROOT/'dist/hi5os-v0.3.4.img'}","-device","qemu-xhci","-device","usb-storage,drive=os,bootindex=1","-netdev",f"socket,id=n0,connect=127.0.0.1:{listener.getsockname()[1]}","-device","e1000,netdev=n0,mac=52:54:00:12:34:56","-vga","std","-monitor","none","-no-reboot","-serial",f"file:{log}","-display","none","-qmp",f"unix:{qmp},server=on,wait=off"]
+        t=pathlib.Path(td);vars=t/"vars.fd";shutil.copyfile(var,vars);qmp=t/"qmp.sock";log=ROOT/"dist"/("routed-network-82545em.log" if NIC=="e1000-82545em" else "routed-network.log");log.unlink(missing_ok=True)
+        cmd=["qemu-system-x86_64","-machine","q35,accel=tcg","-cpu","qemu64","-m","512","-smp","1","-drive",f"if=pflash,format=raw,readonly=on,file={code}","-drive",f"if=pflash,format=raw,file={vars}","-drive",f"if=none,id=os,format=raw,readonly=on,file={ROOT/'dist/hi5os-v0.3.4.img'}","-device","qemu-xhci","-device","usb-storage,drive=os,bootindex=1","-netdev",f"socket,id=n0,connect=127.0.0.1:{listener.getsockname()[1]}","-device",f"{NIC},netdev=n0,mac=52:54:00:12:34:56","-vga","std","-monitor","none","-no-reboot","-serial",f"file:{log}","-display","none","-qmp",f"unix:{qmp},server=on,wait=off"]
         proc=subprocess.Popen(cmd)
         def wait(marker,seconds=30):
             end=time.monotonic()+seconds
@@ -100,9 +103,9 @@ def main():
                 def key(k):call("human-monitor-command",{"command-line":"sendkey "+k});time.sleep(.25)
                 key("6");wait(b"GUI_BROWSER_OPEN",5);key("ctrl-l")
                 for ch in "http://lab.test/":key({":":"shift-semicolon","/":"slash",".":"dot"}.get(ch,ch))
-                key("ret");wait(b"DHCP_ACK_OK",20);wait(b"DNS_A_OK",10);wait(b"HTTP_DOWNLOAD_OK",10);wait(b"HTTP_DOWNLOAD_BYTES=0x000000000000000f",3)
+                key("ret");wait(f"E1000_SELECTED_PCI_ID=0x{NIC_ID:016x}".encode(),5);wait(b"DHCP_ACK_OK",20);wait(b"DNS_A_OK",10);wait(b"HTTP_DOWNLOAD_OK",10);wait(b"HTTP_DOWNLOAD_BYTES=0x000000000000000f",3)
                 assert {"discover","request","dns-arp","dns","gateway-arp","routed-syn","routed-http"}<=seen
-                call("screendump",{"filename":str(ROOT/"dist"/"routed-browser.ppm")});call("quit")
+                call("screendump",{"filename":str(ROOT/"dist"/("routed-browser-82545em.ppm" if NIC=="e1000-82545em" else "routed-browser.ppm"))});call("quit")
             proc.wait(timeout=10);print("PASS: DHCP DNS and gateway-routed HTTP on alternate subnet")
         finally:
             if proc.poll() is None:

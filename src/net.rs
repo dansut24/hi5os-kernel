@@ -25,27 +25,41 @@ fn sum(b:&[u8])->u32{let mut s=0;let mut i=0;while i+1<b.len(){s+=be16(b,i)as u3
 fn fold(mut s:u32)->u16{while s>>16!=0{s=(s&65535)+(s>>16);}!(s as u16)}
 fn tcp_sum(src:[u8;4],dst:[u8;4],b:&[u8])->u16{fold(sum(&src)+sum(&dst)+6+b.len()as u32+sum(b))}
 fn before(deadline:u64)->bool{!crate::desktop::browser_poll()&&p::ticks()<deadline}
-pub fn adapter_id()->Option<u32>{let mut found=None;for d in 0..32u32{for f in 0..8u32{let b=0x80000000|(d<<11)|(f<<8);let id=pci(b,0);if id&0xffff==0xffff||pci(b,8)>>24!=2{continue;}if id==0x100e8086{return Some(id);}if found.is_none(){found=Some(id);}}}found}
-pub fn adapter_label()->&'static str{match adapter_id(){Some(0x100e8086)=>"Intel E1000 (supported)",Some(0x10d38086)=>"Intel E1000E (not supported yet)",Some(0x07b015ad)=>"VMXNET3 (not supported yet)",Some(_)=>"Other network adapter (unsupported)",None=>"No network adapter detected"}}
+const E1000_82540:u32=0x100e8086;
+const E1000_82545:u32=0x100f8086;
+pub fn supported_adapter(id:u32)->bool{matches!(id,E1000_82540|E1000_82545)}
+pub fn adapter_supported()->bool{adapter_id().is_some_and(supported_adapter)}
+pub fn adapter_id()->Option<u32>{let mut found=None;for d in 0..32u32{for f in 0..8u32{let b=0x80000000|(d<<11)|(f<<8);let id=pci(b,0);if id&0xffff==0xffff||pci(b,8)>>24!=2{continue;}if supported_adapter(id){return Some(id);}if found.is_none(){found=Some(id);}}}found}
+pub fn adapter_label()->&'static str{match adapter_id(){Some(E1000_82540)=>"Intel E1000 82540EM (supported)",Some(E1000_82545)=>"Intel E1000 82545EM (supported)",Some(0x10d38086)=>"Intel E1000E (not supported yet)",Some(0x07b015ad)=>"VMXNET3 (not supported yet)",Some(_)=>"Other network adapter (unsupported)",None=>"No network adapter detected"}}
 pub fn log_adapters(){for d in 0..32u32{for f in 0..8u32{let b=0x80000000|(d<<11)|(f<<8);let id=pci(b,0);if id&0xffff!=0xffff&&pci(b,8)>>24==2{serial::metric("H5K: NETWORK_PCI_ID=",id as u64);}}}serial::line(adapter_label());}
 fn valid_mac(mac:[u8;6])->bool{mac!=[0;6]&&mac!=[255;6]&&mac[0]&1==0}
+fn rar_mac(base:usize)->Option<[u8;6]>{let a=rd(base+0x5400).to_le_bytes();let b=rd(base+0x5404);let mac=[a[0],a[1],a[2],a[3],b as u8,(b>>8)as u8];(b&(1<<31)!=0&&valid_mac(mac)).then_some(mac)}
+// Only low, identity-mapped MMIO; accept a 64-bit BAR if its high word is zero.
+fn mmio_base(bar:u32,high:u32)->Option<usize>{let base=(bar&!15)as usize;if bar&1!=0||!matches!(bar&6,0|4)||(bar&6==4&&high!=0)||base<0x8000_0000||base>0xfffe_0000||base&0x1ffff!=0{return None;}Some(base)}
 pub struct Nic{base:usize,mac:[u8;6],rx:usize,tx:usize,seq:u32,port:u16,ip:[u8;4],mask:[u8;4],gateway:[u8;4],dns:[u8;4],until:u64}
 impl Nic{
     pub fn open()->Option<Self>{
         for d in 0..32u32{for f in 0..8u32{
             let b=0x80000000|(d<<11)|(f<<8);
-            if pci(b,0)!=0x100e8086{continue;}
-            let bar=pci(b,0x10);let base=(bar&!15)as usize;
-            if bar&7!=0||base<0x8000_0000||base>0xfffe_0000{continue;}
+            let id=pci(b,0);if !supported_adapter(id)||pci(b,8)>>24!=2{continue;}
+            let bar=pci(b,0x10);let high=if bar&6==4{pci(b,0x14)}else{0};
+            let Some(base)=mmio_base(bar,high)else{serial::line("H5K: E1000_BAR_UNSUPPORTED");continue;};
+            serial::metric("H5K: E1000_SELECTED_PCI_ID=",id as u64);
+            serial::metric("H5K: E1000_MMIO_BASE=",base as u64);
             let command=pci(b,4);pci_wr(b,4,(command&0xffff)|6);
+            let before_reset=if id==E1000_82545{rar_mac(base)}else{None};
             wr(base+0xd8,u32::MAX);let _=rd(base+0xc0);
             wr(base,rd(base)|(1<<26));let mut reset=false;
             for _ in 0..2_000_000{if rd(base)&(1<<26)==0{reset=true;break;}}
             if !reset{serial::line("H5K: E1000_RESET_TIMEOUT");return None;}
             wr(base+0xd8,u32::MAX);let _=rd(base+0xc0);
-            let mut mac=[0;6];let mut eeprom=true;
-            for i in 0..3{wr(base+0x14,1|((i as u32)<<8));let mut done=false;for _ in 0..100000{let v=rd(base+0x14);if v&16!=0{mac[i*2]=(v>>16)as u8;mac[i*2+1]=(v>>24)as u8;done=true;break;}}if !done{eeprom=false;break;}}
-            if !eeprom||!valid_mac(mac){let a=rd(base+0x5400).to_le_bytes();let b=rd(base+0x5404);if b&(1<<31)==0{serial::line("H5K: E1000_MAC_UNAVAILABLE");return None;}mac=[a[0],a[1],a[2],a[3],b as u8,(b>>8)as u8];if !valid_mac(mac){serial::line("H5K: E1000_MAC_INVALID");return None;}serial::line("H5K: E1000_MAC_FROM_RAR");}
+            // VMware 82545EM can expose its assigned MAC directly in RAR0.
+            // Prefer that source instead of assuming the 82540 EEPROM model.
+            let mac=if let Some(mac)=if id==E1000_82545{rar_mac(base).or(before_reset)}else{None}{serial::line("H5K: E1000_MAC_FROM_RAR");mac}else{
+                let mut mac=[0;6];let mut eeprom=true;
+                for i in 0..3{wr(base+0x14,1|((i as u32)<<8));let mut done=false;for _ in 0..100000{let v=rd(base+0x14);if v&16!=0{mac[i*2]=(v>>16)as u8;mac[i*2+1]=(v>>24)as u8;done=true;break;}}if !done{eeprom=false;break;}}
+                if eeprom&&valid_mac(mac){serial::line("H5K: E1000_MAC_FROM_EEPROM");mac}else if let Some(mac)=rar_mac(base){serial::line("H5K: E1000_MAC_FROM_RAR");mac}else{serial::line("H5K: E1000_MAC_UNAVAILABLE");return None;}
+            };
             wr(base+0x5400,u32::from_le_bytes([mac[0],mac[1],mac[2],mac[3]]));
             wr(base+0x5404,u16::from_le_bytes([mac[4],mac[5]])as u32|(1<<31));
             unsafe{
@@ -365,6 +379,7 @@ fn dns_answer(b:&[u8],q:&[u8])->Option<[u8;4]>{
 }
 fn decimal(b:&[u8],max:usize)->Option<usize>{if b.is_empty(){return None;}let mut n=0usize;for x in b{if !x.is_ascii_digit(){return None;}n=n.checked_mul(10)?.checked_add((x-b'0')as usize)?;if n>max{return None;}}Some(n)}
 pub fn self_test()->bool{
+    if !supported_adapter(E1000_82540)||!supported_adapter(E1000_82545)||supported_adapter(0x10d38086)||supported_adapter(0x07b015ad)||mmio_base(0xfebc0000,0)!=Some(0xfebc0000)||mmio_base(0xfebc0004,0)!=Some(0xfebc0000)||mmio_base(0xfebc0004,1).is_some()||mmio_base(0xfebc0001,0).is_some()||mmio_base(0x1000,0).is_some(){return false;}
     if parse_url(b"http://10.0.2.100:8080/a")!=Some((b"10.0.2.100".as_slice(),8080,b"/a".as_slice()))||parse_url(b"https://example.com/")!=Some((b"example.com".as_slice(),443,b"/".as_slice()))||parse_url(b"http://127.0.0.1/").is_some()||parse_url(b"http://example.com/").is_none(){return false;}
     if !crate::http::self_test(){return false;}
     let q=b"\x12\x34\x01\x00\x00\x01\x00\x00\x00\x00\x00\x00\x03lab\x04test\x00\x00\x01\x00\x01";
