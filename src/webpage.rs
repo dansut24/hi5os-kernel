@@ -12,12 +12,12 @@ static mut PHOTOS:[Photo;IMAGE_LIMIT]=[NO_PHOTO;IMAGE_LIMIT];
 #[link(name="hi5image",kind="static")]extern "C"{fn hi5_image_decode(data:*const u8,len:usize,out:*mut u8,cap:usize,w:*mut u32,h:*mut u32)->i32;}
 #[derive(Clone,Copy)]struct Rule{selector:[u8;96],len:usize,style:Block,spec:u16,important:bool}
 const EMPTY_RULE:Rule=Rule{selector:[0;96],len:0,style:EMPTY,spec:0,important:false};
-const RULE_CAP:usize=1536;
+const RULE_CAP:usize=3072;
 static mut RULES:[Rule;RULE_CAP]=[EMPTY_RULE;RULE_CAP];
 const TEXT:usize=192;
 #[derive(Clone,Copy)]struct Block{buf:[u8;TEXT],len:usize,kind:u8,color:Option<Color>,bg:Option<Color>,id:[u8;32],id_len:usize,link:Link,image:u8,align:u8,padding:u8,margin:u8,hidden:bool,display:Option<bool>,align_set:bool,layout:u8,columns:u8,tracks:[u16;4],gap:u8,group:u16,item:u16,group_cols:u8,group_tracks:[u16;4],group_gap:u8,flow:u16,node:u16,width_px:u16,width_pct:u8,max_px:u16,min_h:u16,auto_margin:bool,list_none:bool,abs_pos:bool,clip_hidden:bool,button:bool,declared:u32,flex_column:bool}
 const EMPTY:Block=Block{buf:[0;TEXT],len:0,kind:0,color:None,bg:None,id:[0;32],id_len:0,link:EMPTY_LINK,image:0,align:0,padding:0,margin:0,hidden:false,display:None,align_set:false,layout:0,columns:0,tracks:[0;4],gap:0,group:0,item:0,group_cols:0,group_tracks:[0;4],group_gap:0,flow:0,node:0,width_px:0,width_pct:0,max_px:0,min_h:0,auto_margin:false,list_none:false,abs_pos:false,clip_hidden:false,button:false,declared:0,flex_column:false};
-#[derive(Clone,Copy)]pub struct Page{blocks:[Block;MAX],pub count:usize,pub styled:usize,pub images:usize,pub scripts:usize,pub stylesheets:[Link;CSS_LIMIT],pub stylesheet_count:usize,pub image_urls:[Link;IMAGE_LIMIT],pub image_count:usize,pub loaded_images:usize,pub dom_nodes:usize,pub requires_js:bool,pub empty_document:bool,pub truncated:bool,pub form:Form,pub form_focus:bool,title:[u8;96],title_len:usize}
+#[derive(Clone,Copy)]pub struct Page{blocks:[Block;MAX],pub count:usize,pub styled:usize,pub css_rules:usize,pub images:usize,pub scripts:usize,pub stylesheets:[Link;CSS_LIMIT],pub stylesheet_count:usize,pub image_urls:[Link;IMAGE_LIMIT],pub image_count:usize,pub loaded_images:usize,pub dom_nodes:usize,pub requires_js:bool,pub empty_document:bool,pub truncated:bool,pub form:Form,pub form_focus:bool,title:[u8;96],title_len:usize}
 pub static mut PAGE:Page=Page::new();
 static mut TAB_PAGES:[Page;4]=[Page::new();4];
 static mut TAB_PHOTOS:[[Photo;IMAGE_LIMIT];4]=[[NO_PHOTO;IMAGE_LIMIT];4];
@@ -35,8 +35,15 @@ fn rgb_function(s:&[u8])->Option<Color>{
     if let Some(a)=parts.next(){if !matches!(a,b"1"|b"1.0"|b"100%"){return None;}}if parts.next().is_some(){return None;}Some(c)
 }
 fn background(s:&[u8])->Option<Color>{if let Some(c)=rgb(s){return Some(c);}let s=trim(s);if s.starts_with(b"linear-gradient(")||s.starts_with(b"radial-gradient("){for token in s.split(|v|v.is_ascii_whitespace()||matches!(*v,b','|b'(' |b')')){if token.starts_with(b"#"){if let Some(c)=rgb(token){return Some(c);}}}}None}
-fn px(s:&[u8])->Option<u8>{let s=s.strip_suffix(b"px").unwrap_or(s);if s.is_empty()||s.len()>3||!s.iter().all(u8::is_ascii_digit){return None;}let mut n=0u16;for v in s{n=n*10+(v-48)as u16;}Some(n.min(40)as u8)}
-fn dim(s:&[u8])->Option<u16>{let s=s.strip_suffix(b"px").unwrap_or(s);if s.is_empty()||s.len()>4||!s.iter().all(u8::is_ascii_digit){return None;}let mut n=0u16;for v in s{n=n*10+(v-48)as u16;}Some(n.min(2048))}
+// Decimal CSS lengths in px and rem/em (16px reference size in this renderer).
+fn length(s:&[u8])->Option<u16>{
+    let (v,scale)=if let Some(v)=s.strip_suffix(b"rem"){(v,16u32)}else if let Some(v)=s.strip_suffix(b"em"){(v,16)}else{(s.strip_suffix(b"px").unwrap_or(s),1)};
+    if v.is_empty()||v.len()>10{return None;}let(mut whole,mut frac,mut den,mut dot,mut digits)=(0u32,0u32,1u32,false,0);
+    for &b in v{if b==b'.'&&!dot{dot=true;continue;}if !b.is_ascii_digit(){return None;}digits+=1;if dot{if den<10000{frac=frac*10+(b-48)as u32;den*=10;}}else{whole=whole.checked_mul(10)?.checked_add((b-48)as u32)?;if whole>10000{return None;}}}
+    if digits==0{return None;}Some((whole*scale+(frac*scale+den/2)/den).min(2048)as u16)
+}
+fn px(s:&[u8])->Option<u8>{Some(length(s)?.min(40)as u8)}
+fn dim(s:&[u8])->Option<u16>{length(s)}
 // Bounded explicit grid tracks: integer px/fr, auto and repeat(n, track).
 // Unsupported syntax is rejected atomically rather than partially applied.
 const FIXED_TRACK:u16=0x8000;
@@ -77,7 +84,7 @@ fn style(b:&mut Block,s:&[u8],important:bool){
         let bit=if k.eq_ignore_ascii_case(b"color"){if let Some(c)=rgb(v){b.color=Some(c);COLOR}else{0}}
         else if k.eq_ignore_ascii_case(b"background-color")||k.eq_ignore_ascii_case(b"background"){if v==b"transparent"||v==b"none"{b.bg=None;BG}else if let Some(c)=background(v){b.bg=Some(c);BG}else{0}}
         else if k.eq_ignore_ascii_case(b"font-weight"){if matches!(v,b"bold"|b"700"){b.kind=1;FONT}else if matches!(v,b"normal"|b"400"){b.kind=0;FONT}else{0}}
-        else if k.eq_ignore_ascii_case(b"font-size"){if matches!(v,b"24px"|b"28px"|b"32px"){b.kind=1;FONT}else{0}}
+        else if k.eq_ignore_ascii_case(b"font-size"){if let Some(n)=length(v){b.kind=if n>=24{1}else{0};FONT}else{0}}
         else if k.eq_ignore_ascii_case(b"text-align"){if matches!(v,b"left"|b"start"|b"center"|b"right"|b"end"){b.align_set=true;b.align=if v==b"center"{1}else if matches!(v,b"right"|b"end"){2}else{0};ALIGN}else{0}}
         else if k.eq_ignore_ascii_case(b"position"){if matches!(v,b"static"|b"relative"|b"absolute"|b"fixed"|b"sticky"){b.abs_pos=matches!(v,b"absolute"|b"fixed");POSITION}else{0}}
         else if k.eq_ignore_ascii_case(b"clip")||k.eq_ignore_ascii_case(b"clip-path"){if v.starts_with(b"rect(0")||v.starts_with(b"inset(50%"){b.clip_hidden=true;CLIP}else if matches!(v,b"auto"|b"none"){b.clip_hidden=false;CLIP}else{0}}
@@ -109,8 +116,8 @@ struct LayoutRow{cells:[Cell;4],len:usize,h:usize}
 pub struct LivePage{session:crate::webjs::Session,targets:alloc::vec::Vec<usize>,added:[Option<usize>;8],next_timer:Option<u64>,api_pending:bool}
 impl LivePage{pub fn timer_due(&self,now:u64)->bool{self.next_timer.is_some_and(|t|now>=t)}pub fn api_pending(&self)->bool{self.api_pending}}
 impl Page{
-    pub const fn new()->Self{Self{blocks:[EMPTY;MAX],count:0,styled:0,images:0,scripts:0,stylesheets:[EMPTY_LINK;CSS_LIMIT],stylesheet_count:0,image_urls:[EMPTY_LINK;IMAGE_LIMIT],image_count:0,loaded_images:0,dom_nodes:0,requires_js:false,empty_document:false,truncated:false,form:Form::new(),form_focus:false,title:[0;96],title_len:0}}
-    pub fn clear(&mut self){self.count=0;self.styled=0;self.images=0;self.scripts=0;self.title_len=0;self.stylesheet_count=0;self.image_count=0;self.loaded_images=0;self.dom_nodes=0;self.requires_js=false;self.empty_document=false;self.truncated=false;self.form=Form::new();self.form_focus=false;unsafe{for p in (&mut *core::ptr::addr_of_mut!(PHOTOS)).iter_mut(){p.w=0;p.h=0;}}}
+    pub const fn new()->Self{Self{blocks:[EMPTY;MAX],count:0,styled:0,css_rules:0,images:0,scripts:0,stylesheets:[EMPTY_LINK;CSS_LIMIT],stylesheet_count:0,image_urls:[EMPTY_LINK;IMAGE_LIMIT],image_count:0,loaded_images:0,dom_nodes:0,requires_js:false,empty_document:false,truncated:false,form:Form::new(),form_focus:false,title:[0;96],title_len:0}}
+    pub fn clear(&mut self){self.count=0;self.styled=0;self.css_rules=0;self.images=0;self.scripts=0;self.title_len=0;self.stylesheet_count=0;self.image_count=0;self.loaded_images=0;self.dom_nodes=0;self.requires_js=false;self.empty_document=false;self.truncated=false;self.form=Form::new();self.form_focus=false;unsafe{for p in (&mut *core::ptr::addr_of_mut!(PHOTOS)).iter_mut(){p.w=0;p.h=0;}}}
     pub fn cache_save(&self,slot:usize){if slot>=4{return;}unsafe{core::ptr::copy_nonoverlapping(self,core::ptr::addr_of_mut!(TAB_PAGES).cast::<Page>().add(slot),1);core::ptr::copy_nonoverlapping(core::ptr::addr_of!(PHOTOS),core::ptr::addr_of_mut!(TAB_PHOTOS).cast::<[Photo;IMAGE_LIMIT]>().add(slot),1);}}
     pub fn cache_load(&mut self,slot:usize){if slot>=4{return;}unsafe{core::ptr::copy_nonoverlapping(core::ptr::addr_of!(TAB_PAGES).cast::<Page>().add(slot),self,1);core::ptr::copy_nonoverlapping(core::ptr::addr_of!(TAB_PHOTOS).cast::<[Photo;IMAGE_LIMIT]>().add(slot),core::ptr::addr_of_mut!(PHOTOS),1);}}
     pub fn cache_move(from:usize,to:usize){if from>=4||to>=4||from==to{return;}unsafe{core::ptr::copy_nonoverlapping(core::ptr::addr_of!(TAB_PAGES).cast::<Page>().add(from),core::ptr::addr_of_mut!(TAB_PAGES).cast::<Page>().add(to),1);core::ptr::copy_nonoverlapping(core::ptr::addr_of!(TAB_PHOTOS).cast::<[Photo;IMAGE_LIMIT]>().add(from),core::ptr::addr_of_mut!(TAB_PHOTOS).cast::<[Photo;IMAGE_LIMIT]>().add(to),1);}}
@@ -142,6 +149,7 @@ impl Page{
                 if let Some(h)=attr(a,b"href"){if let Some(l)=url(base,h){self.stylesheets[self.stylesheet_count]=l;self.stylesheet_count+=1;}}
             }
         }
+        self.css_rules=nr;
         // Stable insertion sort: later equal-specificity rules retain source order.
         for i in 1..nr{let rule=rules[i];let mut j=i;while j>0&&(rules[j-1].important,rules[j-1].spec)>(rule.important,rule.spec){rules[j]=rules[j-1];j-=1;}rules[j]=rule;}
         let mut p=0;let mut b=EMPTY;let mut skip=0u8;let mut active=EMPTY_LINK;
@@ -224,7 +232,7 @@ impl Page{
 
     pub fn run_js(&mut self,src:&[u8],base:&[u8],ram_mib:u64,mut fetch:impl FnMut(&Link)->Option<alloc::vec::Vec<u8>>)->Result<(JsReport,Option<LivePage>),&'static str>{
         use alloc::vec::Vec;
-        let mut snippets=[(0usize,0usize,EMPTY_LINK,false);48];let mut script_count=0usize;let mut pos=0usize;let mut report=JsReport::default();
+        let mut snippets=[(0usize,0usize,EMPTY_LINK,false);96];let mut script_count=0usize;let mut pos=0usize;let mut report=JsReport::default();
         while pos<src.len()&&script_count<snippets.len(){
             let Some(i)=src[pos..].iter().position(|b|*b==b'<')else{break;};pos+=i;
             if src[pos..].starts_with(b"<!--"){if let Some(end)=src[pos+4..].windows(3).position(|v|v==b"-->"){pos+=end+7;continue;}break;}
@@ -267,7 +275,7 @@ impl Page{
         for (ordinal,&(start,len,link,module)) in snippets[..script_count].iter().enumerate(){if crate::desktop::browser_poll(){return Err("JavaScript cancelled");}
             if !module{continue;}
             let mut key=Vec::new();let source=if link.len>0{
-                if external>=16{report.skipped+=1;continue;}external+=1;
+                if external>=if ram_mib>=1024{32}else{16}{report.skipped+=1;continue;}external+=1;
                 key.extend_from_slice(&link.url[..link.len]);match fetch(&link){Some(v)=>{report.external+=1;v},None=>{report.skipped+=1;continue;}}
             }else{key.extend_from_slice(base.split(|v|*v==b'#').next().unwrap_or(base));key.extend_from_slice(b"#h5inline");key.push(b'0'+(ordinal/10)as u8);key.push(b'0'+(ordinal%10)as u8);src[start..start+len].to_vec()};
             if source.len()>crate::webjs::SOURCE_CAP||source.len()>3*1024*1024-total{report.skipped+=1;continue;}total+=source.len();
@@ -276,7 +284,7 @@ impl Page{
         for &(start,len,link,module) in &snippets[..script_count]{if crate::desktop::browser_poll(){return Err("JavaScript cancelled");}
             if module{continue;}let downloaded;
             let source=if link.len>0{
-                if external>=16{report.skipped+=1;continue;}external+=1;
+                if external>=if ram_mib>=1024{32}else{16}{report.skipped+=1;continue;}external+=1;
                 downloaded=match fetch(&link){Some(v)=>v,None=>{report.skipped+=1;continue;}};
                 report.external+=1;downloaded.as_slice()
             }else{&src[start..start+len]};
@@ -423,24 +431,34 @@ fn url(base:&[u8],href:&[u8])->Option<Link>{let mut decoded=[0u8;128];let(mut i,
 fn tag_end(s:&[u8])->Option<usize>{let mut q=0;for(i,b)in s.iter().enumerate().skip(1){if q!=0{if *b==q{q=0;}}else if *b==b'\''||*b==b'"'{q=*b;}else if *b==b'>'{return Some(i);}}None}
 // Bounded compound and descendant selectors; unsupported syntax is rejected rather than partially matched.
 fn ident(b:u8)->bool{b.is_ascii_alphanumeric()||matches!(b,b'-'|b'_')}
-fn compound(s:&[u8],tag:&[u8],attrs:&[u8])->bool{
-    let mut i=0;if s.first()==Some(&b'*'){i=1;}else if s.first().is_some_and(|b|ident(*b)){i=s.iter().position(|b|!ident(*b)).unwrap_or(s.len());if !tag.eq_ignore_ascii_case(&s[..i]){return false;}}
-    while i<s.len(){let k=s[i];if !matches!(k,b'.'|b'#'){return false;}i+=1;let e=s[i..].iter().position(|b|!ident(*b)).map_or(s.len(),|n|i+n);if e==i{return false;}let v=&s[i..e];if k==b'.'{if !attr(attrs,b"class").is_some_and(|a|a.split(|b|b.is_ascii_whitespace()).any(|x|x==v)){return false;}}else if attr(attrs,b"id")!=Some(v){return false;}i=e;}!s.is_empty()
+// A bounded compound selector matcher with presence/equality attributes and
+// :root/:link. Reject unknown pseudo classes rather than applying them globally.
+fn selector_attribute(s:&[u8])->Option<(&[u8],Option<&[u8]>)>{
+    let s=trim(s);let n=s.iter().position(|b|!ident(*b)).unwrap_or(s.len());if n==0{return None;}let name=&s[..n];let rest=trim(&s[n..]);if rest.is_empty(){return Some((name,None));}
+    let val=trim(rest.strip_prefix(b"=")?);let v=if let Some(q)=val.first().filter(|&&q|matches!(q,b'\''|b'"')){if val.len()<2||val.last()!=Some(q){return None;}&val[1..val.len()-1]}else{if val.is_empty()||!val.iter().all(|b|ident(*b)){return None;}val};Some((name,Some(v)))
 }
+fn compound_spec(s:&[u8],element:Option<(&[u8],&[u8])>)->Option<u16>{
+    let mut score=0u16;let mut i=0;if s.first()==Some(&b'*'){i=1;}else if s.first().is_some_and(|b|ident(*b)){i=s.iter().position(|b|!ident(*b)).unwrap_or(s.len());if element.is_some_and(|(tag,_)|!tag.eq_ignore_ascii_case(&s[..i])){return None;}score+=1;}
+    while i<s.len(){let k=s[i];i+=1;
+        if k==b'['{let e=i+s[i..].iter().position(|b|*b==b']')?;let (name,value)=selector_attribute(&s[i..e])?;if let Some((_,attrs))=element{let actual=attr(attrs,name)?;if value.is_some_and(|v|v!=actual){return None;}}i=e+1;score=score.saturating_add(16);continue;}
+        if !matches!(k,b'.'|b'#'|b':'){return None;}let e=s[i..].iter().position(|b|!ident(*b)).map_or(s.len(),|n|i+n);if e==i{return None;}let v=&s[i..e];
+        if k==b':'{if !matches!(v,b"root"|b"link"|b"any-link"){return None;}if let Some((tag,attrs))=element{if v==b"root"{if !tag.eq_ignore_ascii_case(b"html"){return None;}}else if !tag.eq_ignore_ascii_case(b"a")||attr(attrs,b"href").is_none(){return None;}}}
+        else if let Some((_,attrs))=element{if k==b'.'{if !attr(attrs,b"class").is_some_and(|a|a.split(|b|b.is_ascii_whitespace()).any(|x|x==v)){return None;}}else if attr(attrs,b"id")!=Some(v){return None;}}
+        score=score.saturating_add(if k==b'#'{256}else{16});i=e;
+    }(!s.is_empty()).then_some(score)
+}
+fn compound(s:&[u8],tag:&[u8],attrs:&[u8])->bool{compound_spec(s,Some((tag,attrs))).is_some()}
 fn selector_parts(s:&[u8])->Option<([&[u8];8],[bool;8],usize)>{
     let mut parts=[b"".as_slice();8];let mut direct=[false;8];let mut n=0;let mut p=0;let mut child=false;
     while p<s.len(){while p<s.len()&&s[p].is_ascii_whitespace(){p+=1;}if p==s.len(){break;}
         if s[p]==b'>'{if n==0||child{return None;}child=true;p+=1;continue;}
-        if n==parts.len(){return None;}let start=p;while p<s.len()&&!s[p].is_ascii_whitespace()&&s[p]!=b'>'{p+=1;}
-        parts[n]=&s[start..p];direct[n]=child;n+=1;child=false;
+        if n==parts.len(){return None;}let start=p;let(mut bracket,mut quote)=(false,0u8);
+        while p<s.len(){let v=s[p];if quote!=0{if v==quote{quote=0;}}else if bracket{if matches!(v,b'\''|b'"'){quote=v;}else if v==b']'{bracket=false;}}else if v==b'['{bracket=true;}else if v.is_ascii_whitespace()||v==b'>'{break;}p+=1;}
+        if bracket||quote!=0||p==start{return None;}parts[n]=&s[start..p];direct[n]=child;n+=1;child=false;
     }if n==0||child{None}else{Some((parts,direct,n))}
 }
 fn selector_spec(s:&[u8])->Option<u16>{
-    let (parts,_,n)=selector_parts(s)?;let mut score=0u16;
-    for part in &parts[..n]{let mut i=0;
-        if part.first()==Some(&b'*'){i=1;}else if part.first().is_some_and(|b|ident(*b)){i=part.iter().position(|b|!ident(*b)).unwrap_or(part.len());score+=1;}
-        while i<part.len(){let k=part[i];if !matches!(k,b'.'|b'#'){return None;}score+=if k==b'#'{256}else{16};i+=1;let e=part[i..].iter().position(|b|!ident(*b)).map_or(part.len(),|n|i+n);if e==i{return None;}i=e;}
-    }Some(score)
+    let (parts,_,n)=selector_parts(s)?;let mut score=0u16;for part in &parts[..n]{score=score.saturating_add(compound_spec(part,None)?);}Some(score)
 }
 fn selector_match(s:&[u8],tag:&[u8],attrs:&[u8],src:&[u8],dom:&coreweb::Tree,mut parent:usize)->bool{
     let Some((parts,direct,n))=selector_parts(s)else{return false;};if !compound(parts[n-1],tag,attrs){return false;}
@@ -451,8 +469,7 @@ fn selector_match(s:&[u8],tag:&[u8],attrs:&[u8],src:&[u8],dom:&coreweb::Tree,mut
 }
 fn inline_tag(t:&[u8])->bool{[b"a".as_slice(),b"span",b"em",b"strong",b"b",b"i",b"small",b"label",b"abbr",b"code",b"u",b"time"].iter().any(|v|t.eq_ignore_ascii_case(v))}
 fn media_feature(s:&[u8],width:usize)->bool{
-    let Some(i)=s.iter().position(|b|*b==b':')else{return false;};let key=trim(&s[..i]);let Some(v)=trim(&s[i+1..]).strip_suffix(b"px")else{return false;};
-    if v.is_empty()||v.len()>5||!v.iter().all(u8::is_ascii_digit){return false;}let mut n=0usize;for b in v{n=n*10+(b-b'0')as usize;}
+    let Some(i)=s.iter().position(|b|*b==b':')else{return false;};let key=trim(&s[..i]);let v=trim(&s[i+1..]);if !(v.ends_with(b"px")||v.ends_with(b"em")){return false;}let Some(n)=length(v).map(usize::from)else{return false;};
     match key{b"min-width"=>width>=n,b"max-width"=>width<=n,b"width"=>width==n,_=>false}
 }
 fn media_clause(s:&[u8],width:usize)->bool{
@@ -469,6 +486,8 @@ fn css_rules(mut css:&[u8],out:&mut[Rule;RULE_CAP],count:&mut usize,viewport:usi
     while !css.is_empty()&&*count<out.len(){crate::desktop::browser_poll();
         css=trim(css);if css.starts_with(b"/*"){let Some(e)=css[2..].windows(2).position(|v|v==b"*/")else{break;};css=&css[e+4..];continue;}
         let Some(i)=css.iter().position(|v|*v==b'{')else{break;};
+        // Statement at-rules such as @charset/import must not swallow the next rule.
+        if css.starts_with(b"@") {if let Some(end)=css[..i].iter().position(|v|*v==b';'){css=&css[end+1..];continue;}}
         // Skip balanced nested rules (@media/@supports etc.) rather than treating inner selectors as global.
         let mut depth=1usize;let mut end=None;let mut quote=0u8;let mut escaped=false;
         for (j,&v) in css[i+1..].iter().enumerate(){if quote!=0{if escaped{escaped=false;}else if v==b'\\'{escaped=true;}else if v==quote{quote=0;}continue;}if matches!(v,b'\''|b'"'){quote=v;continue;}if v==b'{'{depth+=1;}else if v==b'}'{depth-=1;if depth==0{end=Some(i+1+j);break;}}}
@@ -515,5 +534,7 @@ pub fn self_test()->bool{
     let inline_ok=p.blocks[0].color==Some([51,68,85]);
     p.parse(b"<div style='flex-direction:column;display:flex'><p>A</p><p>B</p></div><div style='display:flex;flex-direction:row'><p>C</p><p>D</p></div>");
     let flex_ok=p.count==4&&p.rows(600)==3&&p.blocks[0].group==0&&p.blocks[2].group!=0;
-    p.clear();cascade_ok&&inline_ok&&flex_ok&&mixed_grid_ok&&media_ok&&tracks_ok&&ok&&css_ok&&form_ok&&result_ok&&interstitial_ok&&empty_ok&&layout_ok&&script_ok&&responsive_ok&&wide_ok&&box_ok&&child_ok&&grid_ok&&entity_ok&&rgb_ok&&coreweb::self_test()&&Bitmap::parse(b"BM").is_none()
+    p.parse_at_width(b"<html><body><p data-mode='news card'>News</p><p data-mode='other'>Other</p></body></html>",b"https://example.test/",b"@charset \"UTF-8\"; :root {color:#112233} @media(min-width:30em){p[data-mode='news card']{color:#123456;padding:0.5rem}}",600);
+    let modern_ok=p.count==2&&p.blocks[0].color==Some([18,52,86])&&p.blocks[0].padding==8&&p.blocks[1].color==Some([17,34,51])&&length(b"1.5rem")==Some(24)&&selector_spec(b"a:hover").is_none();
+    p.clear();modern_ok&&cascade_ok&&inline_ok&&flex_ok&&mixed_grid_ok&&media_ok&&tracks_ok&&ok&&css_ok&&form_ok&&result_ok&&interstitial_ok&&empty_ok&&layout_ok&&script_ok&&responsive_ok&&wide_ok&&box_ok&&child_ok&&grid_ok&&entity_ok&&rgb_ok&&coreweb::self_test()&&Bitmap::parse(b"BM").is_none()
 }

@@ -1,0 +1,7 @@
+# Build 127 — real website rendering and script capacity
+
+Build 126 fully green; user manually confirmed VMware networking and BBC HTML loading. Screenshot shows unstyled navigation and JavaScript fuel exhausted. Build 126 public BBC diagnostic also recorded 63 script tags, 16 loaded images, zero loaded external stylesheets and failed script execution. No claim of full BBC compatibility.
+
+Raise cumulative JS interpreter fuel from 720M to 1.6B for 128 MiB+ heaps and 3B for 256 MiB heaps, retain 480M/720M for smaller configurations, per-call timeouts, cancellation and memory limits. Increase script candidates 48 to 96, external script cap 16 to 32 on >=1024 MiB managed RAM, retain source and module byte limits. Native CSS: double accepted rule capacity 1536 to 3072, support basic attribute presence/equality selectors, :root/:link/:any-link, decimal px and approximate em/rem (fixed 16px reference), media em/rem breakpoints and skip statement at-rules without swallowing subsequent selectors. Unsupported pseudo selectors still rejected. Add CSS boot fixture and diagnostic counts for discovered/loaded stylesheet links, bytes, accepted rules. Existing all CI gates retained.
+
+Limitations: not full CSS box model, DOM, JS APIs, fonts, cookies, auth or full modern website compatibility. Real BBC/Google diagnostic nonblocking; must manually test on VMware. Larger fuel does not fix unsupported APIs. No changes to production or network driver.

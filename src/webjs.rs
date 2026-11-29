@@ -7,6 +7,7 @@ const WASM:&[u8]=include_bytes!("../target/hi5-js/quickjs.wasm");
 pub const SOURCE_CAP:usize=512*1024;
 const FUEL_SMALL:u64=480_000_000;
 const FUEL_LARGE:u64=720_000_000;
+fn fuel_budget(heap:usize,ram_mib:u64)->u64{if heap>=256*1024*1024{3_000_000_000}else if heap>=128*1024*1024{1_600_000_000}else if ram_mib>=384{FUEL_LARGE}else{FUEL_SMALL}}
 const CALL_TICKS:u64=1500;
 // Retained document sessions execute serially on the desktop thread.
 static CALL_DEADLINE:AtomicU64=AtomicU64::new(u64::MAX);
@@ -27,7 +28,7 @@ impl Session{
         let module=Module::new(&engine,WASM).map_err(|_|"invalid WASM module")?;
         let mut store=Store::new(&engine,Host{limits:StoreLimitsBuilder::new().memory_size(memory_limit).table_elements(8192).instances(1).memories(1).tables(1).trap_on_grow_failure(true).build(),modules:Vec::new(),bytes:0,deadline:u64::MAX,job_errors:0});
         CALL_DEADLINE.store(crate::platform::ticks().saturating_add(CALL_TICKS),Ordering::Relaxed);store.set_hi5_fuel_poll(cooperative_poll);
-        store.limiter(|v|&mut v.limits);store.add_fuel(if ram_mib>=384{FUEL_LARGE}else{FUEL_SMALL}).map_err(|_|"fuel setup")?;
+        store.limiter(|v|&mut v.limits);let fuel=fuel_budget(crate::heap::capacity(),ram_mib);crate::serial::metric("H5K: WEB_CORE_JS_FUEL_BUDGET=",fuel);store.add_fuel(fuel).map_err(|_|"fuel setup")?;
         let mut linker=Linker::<Host>::new(&engine);
         for import in module.imports(){
             let ExternType::Func(ty)=import.ty() else{return Err("non-function import");};
@@ -145,7 +146,7 @@ fn module_host(c:&mut Caller<'_,Host>,kind:i32,params:&[Value])->Option<i32>{
         let p=guest_alloc(c,&copy)?;let m=c.get_export("memory")?.into_memory()?;m.write(&mut *c,ptr as usize,&len.to_le_bytes()).ok()?;Some(p)}
 }
 pub fn self_test()->bool{
-    const M:usize=1024*1024;if session_limit(32*M)!=1||session_limit(96*M)!=1||session_limit(128*M)!=2||session_limit(256*M)!=2{return false;}if memory_budget(32*M)!=(8*M,(3*M)as i32)||memory_budget(128*M)!=(32*M,(12*M)as i32)||memory_budget(256*M)!=(64*M,(24*M)as i32){return false;}
+    const M:usize=1024*1024;if fuel_budget(32*M,256)!=480_000_000||fuel_budget(128*M,512)!=1_600_000_000||fuel_budget(256*M,2048)!=3_000_000_000{return false;}if session_limit(32*M)!=1||session_limit(96*M)!=1||session_limit(128*M)!=2||session_limit(256*M)!=2{return false;}if memory_budget(32*M)!=(8*M,(3*M)as i32)||memory_budget(128*M)!=(32*M,(12*M)as i32)||memory_budget(256*M)!=(64*M,(24*M)as i32){return false;}
     let Ok(mut s)=Session::new(256)else{return false;};
     let mut out=[0u8;64];
     let a=s.eval(b"let sum=0; for(let i=1;i<=7;i++){sum+=i}; String(sum)",&mut out);
