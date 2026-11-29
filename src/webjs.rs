@@ -88,7 +88,7 @@ impl Session{
         if src.len()>source_cap(){return Err("JS size limit");}self.begin_call()?;self.check_call()?;
         let p=self.input(src)?;let file=self.input(b"hi5web")?;
         let eval=self.instance.get_typed_func::<(i32,i32,i32,i32),i32>(&self.store,"qjs_eval").map_err(|_|"eval export")?;
-        self.check_call()?;let v=eval.call(&mut self.store,(p,src.len()as i32,file,0)).map_err(|e|trap_message(&e))?;
+        self.check_call()?;let v=match eval.call(&mut self.store,(p,src.len()as i32,file,0)){Ok(v)=>v,Err(e)=>{crate::serial::metric("H5K: WEB_CORE_JS_TRAP_SOURCE_BYTES=",src.len() as u64);crate::serial::metric("H5K: WEB_CORE_JS_TRAP_FUEL_USED=",self.fuel_used());crate::serial::line("H5K: WEB_CORE_JS_TRAP_EVALUATE");return Err(trap_message(&e));}};
         self.free(p);self.free(file);
         if v<=0{return Err("JavaScript result allocation");}
         self.check_call()?;let exception=self.instance.get_typed_func::<i32,i32>(&self.store,"qjs_is_exception").map_err(|_|"exception export")?.call(&mut self.store,v).map_err(|_|"exception check trap")?;
@@ -104,7 +104,7 @@ impl Session{
         self.begin_call()?;
         let pending=self.instance.get_typed_func::<(),i32>(&self.store,"qjs_is_job_pending").map_err(|_|"promise pending export")?;
         let execute=self.instance.get_typed_func::<(),i32>(&self.store,"qjs_execute_pending_job").map_err(|_|"promise job export")?;
-        for _ in 0..64{self.check_call()?;if pending.call(&mut self.store,()).map_err(|e|trap_message(&e))?==0{return Ok(());}if execute.call(&mut self.store,()).map_err(|e|trap_message(&e))?<0{self.check_call()?;let e=self.instance.get_typed_func::<(),i32>(&self.store,"qjs_get_exception").map_err(|_|"exception retrieval export")?.call(&mut self.store,()).map_err(|e|trap_message(&e))?;if e<=0{return Err("Promise exception allocation failed");}self.release(e)?;self.store.data_mut().job_errors+=1;}}
+        for _ in 0..64{self.check_call()?;if pending.call(&mut self.store,()).map_err(|e|trap_message(&e))?==0{return Ok(());}if match execute.call(&mut self.store,()){Ok(v)=>v,Err(e)=>{crate::serial::metric("H5K: WEB_CORE_JS_TRAP_FUEL_USED=",self.fuel_used());crate::serial::line("H5K: WEB_CORE_JS_TRAP_PROMISE_JOB");return Err(trap_message(&e));}}<0{self.check_call()?;let e=self.instance.get_typed_func::<(),i32>(&self.store,"qjs_get_exception").map_err(|_|"exception retrieval export")?.call(&mut self.store,()).map_err(|e|trap_message(&e))?;if e<=0{return Err("Promise exception allocation failed");}self.release(e)?;self.store.data_mut().job_errors+=1;}}
         self.check_call()?;if pending.call(&mut self.store,()).map_err(|e|trap_message(&e))?!=0{Err("Promise job budget exhausted")}else{Ok(())}
     }
     pub fn exec_module(&mut self,name:&[u8])->Result<(),&'static str>{
