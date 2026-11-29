@@ -8,6 +8,7 @@ pub const SOURCE_CAP:usize=512*1024;
 const FUEL_SMALL:u64=480_000_000;
 const FUEL_LARGE:u64=720_000_000;
 fn fuel_budget(heap:usize,ram_mib:u64)->u64{if heap>=256*1024*1024{3_000_000_000}else if heap>=128*1024*1024{1_600_000_000}else if ram_mib>=384{FUEL_LARGE}else{FUEL_SMALL}}
+fn fuel_refill(window:u64,granted:u64,used:u64,ceiling:u64)->u64{window.saturating_sub(granted.saturating_sub(used)).min(ceiling.saturating_sub(granted))}
 const CALL_TICKS:u64=1500;
 // Retained document sessions execute serially on the desktop thread.
 static CALL_DEADLINE:AtomicU64=AtomicU64::new(u64::MAX);
@@ -18,7 +19,7 @@ const MODULE_CAP:usize=2*1024*1024;
 fn memory_budget(heap:usize)->(usize,i32){const M:usize=1024*1024;let(wasm,js)=if heap>=256*M{(64,24)}else if heap>=192*M{(48,20)}else if heap>=128*M{(32,12)}else if heap>=96*M{(24,8)}else if heap>=40*M{(16,6)}else{(8,3)};(wasm*M,(js*M)as i32)}
 pub fn session_limit(heap:usize)->usize{if heap>=128*1024*1024{2}else{1}}
 struct Host{limits:StoreLimits,modules:Vec<(Vec<u8>,Vec<u8>)>,bytes:usize,deadline:u64,job_errors:usize}
-pub struct Session{store:Store<Host>,instance:Instance,memory:Memory,call_ticks:u64}
+pub struct Session{store:Store<Host>,instance:Instance,memory:Memory,call_ticks:u64,fuel_window:u64,fuel_granted:u64,fuel_ceiling:u64}
 impl Session{
     pub fn new(ram_mib:u64)->Result<Self,&'static str>{
         let (memory_limit,js_limit)=memory_budget(crate::heap::capacity());
@@ -63,7 +64,7 @@ impl Session{
         instance.get_typed_func::<i32,()>(&store,"qjs_set_memory_limit").map_err(|_|"memory limit export")?.call(&mut store,js_limit).map_err(|_|"memory limit setup")?;
         instance.get_typed_func::<i32,()>(&store,"qjs_set_module_loader").map_err(|_|"module loader export")?.call(&mut store,1).map_err(|_|"module loader init")?;
         instance.get_typed_func::<i32,()>(&store,"qjs_set_interrupt_handler").map_err(|_|"interrupt handler export")?.call(&mut store,1).map_err(|_|"interrupt handler init")?;
-        Ok(Self{store,instance,memory,call_ticks:CALL_TICKS})
+        Ok(Self{store,instance,memory,call_ticks:CALL_TICKS,fuel_window:fuel,fuel_granted:fuel,fuel_ceiling:if crate::heap::capacity()>=128*1024*1024{fuel*8}else{fuel}})
     }
     fn alloc(&mut self,n:usize)->Result<i32,&'static str>{
         if n==0||n>SOURCE_CAP+1{return Err("WASM input limit");}
@@ -73,10 +74,13 @@ impl Session{
     fn free(&mut self,p:i32){if let Ok(f)=self.instance.get_typed_func::<i32,()>(&self.store,"wasm_free"){let _=f.call(&mut self.store,p);}}
     fn input(&mut self,b:&[u8])->Result<i32,&'static str>{let p=self.alloc(b.len()+1)?;self.memory.write(&mut self.store,p as usize,b).map_err(|_|"WASM write")?;self.memory.write(&mut self.store,p as usize+b.len(),&[0]).map_err(|_|"WASM write")?;Ok(p)}
     pub fn short_calls(&mut self,on:bool){self.call_ticks=if on{100}else{CALL_TICKS};}
-    fn begin_call(&mut self){let deadline=crate::platform::ticks().saturating_add(self.call_ticks);self.store.data_mut().deadline=deadline;CALL_DEADLINE.store(deadline,Ordering::Relaxed);}
+    pub fn fuel_used(&self)->u64{self.store.fuel_consumed().unwrap_or(0)}
+    fn begin_call(&mut self)->Result<(),&'static str>{let deadline=crate::platform::ticks().saturating_add(self.call_ticks);self.store.data_mut().deadline=deadline;CALL_DEADLINE.store(deadline,Ordering::Relaxed);self.check_call()?;
+        let used=self.store.fuel_consumed().ok_or("fuel metering unavailable")?;let grant=fuel_refill(self.fuel_window,self.fuel_granted,used,self.fuel_ceiling);if grant>0{self.store.add_fuel(grant).map_err(|_|"fuel refill failed")?;self.fuel_granted+=grant;}Ok(())
+    }
     fn check_call(&self)->Result<(),&'static str>{if crate::desktop::browser_poll(){Err("JavaScript cancelled")}else if crate::platform::ticks()>=self.store.data().deadline{Err("JavaScript time slice exceeded")}else{Ok(())}}
     fn evaluate(&mut self,src:&[u8])->Result<i32,&'static str>{
-        if src.len()>SOURCE_CAP{return Err("JS size limit");}self.begin_call();self.check_call()?;
+        if src.len()>SOURCE_CAP{return Err("JS size limit");}self.begin_call()?;self.check_call()?;
         let p=self.input(src)?;let file=self.input(b"hi5web")?;
         let eval=self.instance.get_typed_func::<(i32,i32,i32,i32),i32>(&self.store,"qjs_eval").map_err(|_|"eval export")?;
         self.check_call()?;let v=eval.call(&mut self.store,(p,src.len()as i32,file,0)).map_err(|e|trap_message(&e))?;
@@ -92,7 +96,7 @@ impl Session{
     }
     pub fn job_errors(&self)->usize{self.store.data().job_errors}
     pub fn drain_jobs(&mut self)->Result<(),&'static str>{
-        self.begin_call();
+        self.begin_call()?;
         let pending=self.instance.get_typed_func::<(),i32>(&self.store,"qjs_is_job_pending").map_err(|_|"promise pending export")?;
         let execute=self.instance.get_typed_func::<(),i32>(&self.store,"qjs_execute_pending_job").map_err(|_|"promise job export")?;
         for _ in 0..64{self.check_call()?;if pending.call(&mut self.store,()).map_err(|e|trap_message(&e))?==0{return Ok(());}if execute.call(&mut self.store,()).map_err(|e|trap_message(&e))?<0{self.check_call()?;let e=self.instance.get_typed_func::<(),i32>(&self.store,"qjs_get_exception").map_err(|_|"exception retrieval export")?.call(&mut self.store,()).map_err(|e|trap_message(&e))?;if e<=0{return Err("Promise exception allocation failed");}self.release(e)?;self.store.data_mut().job_errors+=1;}}
@@ -146,11 +150,11 @@ fn module_host(c:&mut Caller<'_,Host>,kind:i32,params:&[Value])->Option<i32>{
         let p=guest_alloc(c,&copy)?;let m=c.get_export("memory")?.into_memory()?;m.write(&mut *c,ptr as usize,&len.to_le_bytes()).ok()?;Some(p)}
 }
 pub fn self_test()->bool{
-    const M:usize=1024*1024;if fuel_budget(32*M,256)!=480_000_000||fuel_budget(128*M,512)!=1_600_000_000||fuel_budget(256*M,2048)!=3_000_000_000{return false;}if session_limit(32*M)!=1||session_limit(96*M)!=1||session_limit(128*M)!=2||session_limit(256*M)!=2{return false;}if memory_budget(32*M)!=(8*M,(3*M)as i32)||memory_budget(128*M)!=(32*M,(12*M)as i32)||memory_budget(256*M)!=(64*M,(24*M)as i32){return false;}
+    const M:usize=1024*1024;if fuel_refill(100,100,20,800)!=20||fuel_refill(100,790,750,800)!=10||fuel_refill(100,100,20,100)!=0||fuel_refill(100,800,800,800)!=0{return false;}if fuel_budget(32*M,256)!=480_000_000||fuel_budget(128*M,512)!=1_600_000_000||fuel_budget(256*M,2048)!=3_000_000_000{return false;}if session_limit(32*M)!=1||session_limit(96*M)!=1||session_limit(128*M)!=2||session_limit(256*M)!=2{return false;}if memory_budget(32*M)!=(8*M,(3*M)as i32)||memory_budget(128*M)!=(32*M,(12*M)as i32)||memory_budget(256*M)!=(64*M,(24*M)as i32){return false;}
     let Ok(mut s)=Session::new(256)else{return false;};
     let mut out=[0u8;64];
     let a=s.eval(b"let sum=0; for(let i=1;i<=7;i++){sum+=i}; String(sum)",&mut out);
     if a!=Ok(2)||&out[..2]!=b"28"{return false;}
     let b=s.eval(b"const f=(x)=>x*2; String(f(sum))",&mut out);
-    b==Ok(2)&&&out[..2]==b"56"&&s.exec(b"throw new Error('fixture')")==Err("JavaScript exception - unsupported API or syntax")&&s.eval(b"String(sum+1)",&mut out)==Ok(2)&&&out[..2]==b"29"
+    b==Ok(2)&&&out[..2]==b"56"&&s.fuel_used()>0&&s.fuel_granted<=s.fuel_ceiling&&s.fuel_granted.saturating_sub(s.fuel_used())<=s.fuel_window&&s.exec(b"throw new Error('fixture')")==Err("JavaScript exception - unsupported API or syntax")&&s.eval(b"String(sum+1)",&mut out)==Ok(2)&&&out[..2]==b"29"
 }
