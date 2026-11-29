@@ -1,0 +1,5 @@
+# Build 131 — adaptive image capacity
+
+Build 130 green: 2 and 4 GiB guests both reserved 768 MiB heap and passed actual 32 MiB JS allocation. Existing below-4-GiB physical allocator limits available memory; 1 GiB heap ceiling not demonstrated by these guests. Public BBC and Google diagnostics still failed despite green required gates.
+
+Keep 16 static image slots on low-memory configurations; allow 64 on >=512 MiB heaps and 128 on >=768 MiB heaps. Additional decoded PNG/JPEG pixels allocated on demand, exact decoded byte count, bounded existing 320x180 size and shared immutable reference-counted storage across current/cached tab documents. Clear dynamic resources on document clear, invalid cache, navigation, tab close and cache move. Keep fixed native decode scratch and existing transport limits. High-memory guest fixture decodes 64/128 actual PNGs, verifies pixels, cache save/move/restore, releases references, requires allocation count in CI. No claim of real-world site success, WebP/SVG or full-resolution image support. No production changes.

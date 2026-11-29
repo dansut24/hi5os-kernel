@@ -3,14 +3,24 @@ use crate::ui::{Canvas,Color};
 use crate::http::{Link,EMPTY_LINK};
 use crate::hi5webcore::{self as coreweb,Form};
 const MAX:usize=4096;
-const IMAGE_LIMIT:usize=16;
+const BASE_IMAGES:usize=16;
+const IMAGE_LIMIT:usize=128;
+const EXTRA_IMAGES:usize=IMAGE_LIMIT-BASE_IMAGES;
+fn image_cap()->usize{let h=crate::heap::capacity();if h>=768*1024*1024{IMAGE_LIMIT}else if h>=512*1024*1024{64}else{BASE_IMAGES}}
+struct ExtraPhoto{w:usize,h:usize,bytes:alloc::vec::Vec<u8>}
+type ExtraSlots=[Option<alloc::rc::Rc<ExtraPhoto>>;EXTRA_IMAGES];
+const fn empty_extras()->ExtraSlots{[const {None};EXTRA_IMAGES]}
+static mut EXTRA_PHOTOS:ExtraSlots=empty_extras();
+static mut TAB_EXTRA_PHOTOS:[ExtraSlots;4]=[const {empty_extras()};4];
+static mut IMAGE_SCRATCH:[u8;PIX_CAP]=[0;PIX_CAP];
+struct PhotoView<'a>{w:usize,h:usize,bytes:&'a[u8]}
 const CSS_LIMIT:usize=32;
 fn css_link_cap()->usize{if crate::heap::capacity()>=512*1024*1024{CSS_LIMIT}else{8}}
 fn rule_cap()->usize{let h=crate::heap::capacity();if h>=768*1024*1024{32768}else if h>=512*1024*1024{16384}else{RULE_CAP}}
 const PIX_W:usize=320;const PIX_H:usize=180;const PIX_CAP:usize=PIX_W*PIX_H*3;
 #[derive(Clone,Copy)]struct Photo{w:usize,h:usize,bytes:[u8;PIX_CAP]}
 const NO_PHOTO:Photo=Photo{w:0,h:0,bytes:[0;PIX_CAP]};
-static mut PHOTOS:[Photo;IMAGE_LIMIT]=[NO_PHOTO;IMAGE_LIMIT];
+static mut PHOTOS:[Photo;BASE_IMAGES]=[NO_PHOTO;BASE_IMAGES];
 #[link(name="hi5image",kind="static")]extern "C"{fn hi5_image_decode(data:*const u8,len:usize,out:*mut u8,cap:usize,w:*mut u32,h:*mut u32)->i32;}
 #[derive(Clone,Copy)]struct Rule{selector:[u8;96],len:usize,style:Block,spec:u16,important:bool,order:u32}
 const EMPTY_RULE:Rule=Rule{selector:[0;96],len:0,style:EMPTY,spec:0,important:false,order:0};
@@ -22,7 +32,7 @@ const EMPTY:Block=Block{buf:[0;TEXT],len:0,kind:0,color:None,bg:None,id:[0;32],i
 #[derive(Clone,Copy)]pub struct Page{blocks:[Block;MAX],pub count:usize,pub styled:usize,pub css_rules:usize,pub images:usize,pub scripts:usize,pub stylesheets:[Link;CSS_LIMIT],pub stylesheet_count:usize,pub image_urls:[Link;IMAGE_LIMIT],pub image_count:usize,pub loaded_images:usize,pub dom_nodes:usize,pub requires_js:bool,pub empty_document:bool,pub truncated:bool,pub form:Form,pub form_focus:bool,title:[u8;96],title_len:usize}
 pub static mut PAGE:Page=Page::new();
 static mut TAB_PAGES:[Page;4]=[Page::new();4];
-static mut TAB_PHOTOS:[[Photo;IMAGE_LIMIT];4]=[[NO_PHOTO;IMAGE_LIMIT];4];
+static mut TAB_PHOTOS:[[Photo;BASE_IMAGES];4]=[[NO_PHOTO;BASE_IMAGES];4];
 fn trim(b:&[u8])->&[u8]{let mut a=0;let mut z=b.len();while a<z&&b[a].is_ascii_whitespace(){a+=1;}while z>a&&b[z-1].is_ascii_whitespace(){z-=1;}&b[a..z]}
 fn attr<'a>(mut a:&'a[u8],want:&[u8])->Option<&'a[u8]>{
     while !a.is_empty(){a=trim(a);if a.is_empty(){break;}let n=a.iter().position(|b|b.is_ascii_whitespace()||*b==b'=').unwrap_or(a.len());if n==0{return None;}let k=&a[..n];a=trim(&a[n..]);if a.first()!=Some(&b'='){if k.eq_ignore_ascii_case(want){return Some(&[]);}continue;}a=trim(&a[1..]);let q=*a.first()?;let(v,rest)=if q==b'\''||q==b'"'{let e=a[1..].iter().position(|b|*b==q)?+1;(&a[1..e],&a[e+1..])}else{let e=a.iter().position(|b|b.is_ascii_whitespace()).unwrap_or(a.len());(&a[..e],&a[e..])};if k.eq_ignore_ascii_case(want){return Some(v);}a=rest;
@@ -135,10 +145,11 @@ pub struct LivePage{session:crate::webjs::Session,targets:alloc::vec::Vec<usize>
 impl LivePage{pub fn timer_due(&self,now:u64)->bool{self.next_timer.is_some_and(|t|now>=t)}pub fn api_pending(&self)->bool{self.api_pending}}
 impl Page{
     pub const fn new()->Self{Self{blocks:[EMPTY;MAX],count:0,styled:0,css_rules:0,images:0,scripts:0,stylesheets:[EMPTY_LINK;CSS_LIMIT],stylesheet_count:0,image_urls:[EMPTY_LINK;IMAGE_LIMIT],image_count:0,loaded_images:0,dom_nodes:0,requires_js:false,empty_document:false,truncated:false,form:Form::new(),form_focus:false,title:[0;96],title_len:0}}
-    pub fn clear(&mut self){self.count=0;self.styled=0;self.css_rules=0;self.images=0;self.scripts=0;self.title_len=0;self.stylesheet_count=0;self.image_count=0;self.loaded_images=0;self.dom_nodes=0;self.requires_js=false;self.empty_document=false;self.truncated=false;self.form=Form::new();self.form_focus=false;unsafe{for p in (&mut *core::ptr::addr_of_mut!(PHOTOS)).iter_mut(){p.w=0;p.h=0;}}}
-    pub fn cache_save(&self,slot:usize){if slot>=4{return;}unsafe{core::ptr::copy_nonoverlapping(self,core::ptr::addr_of_mut!(TAB_PAGES).cast::<Page>().add(slot),1);core::ptr::copy_nonoverlapping(core::ptr::addr_of!(PHOTOS),core::ptr::addr_of_mut!(TAB_PHOTOS).cast::<[Photo;IMAGE_LIMIT]>().add(slot),1);}}
-    pub fn cache_load(&mut self,slot:usize){if slot>=4{return;}unsafe{core::ptr::copy_nonoverlapping(core::ptr::addr_of!(TAB_PAGES).cast::<Page>().add(slot),self,1);core::ptr::copy_nonoverlapping(core::ptr::addr_of!(TAB_PHOTOS).cast::<[Photo;IMAGE_LIMIT]>().add(slot),core::ptr::addr_of_mut!(PHOTOS),1);}}
-    pub fn cache_move(from:usize,to:usize){if from>=4||to>=4||from==to{return;}unsafe{core::ptr::copy_nonoverlapping(core::ptr::addr_of!(TAB_PAGES).cast::<Page>().add(from),core::ptr::addr_of_mut!(TAB_PAGES).cast::<Page>().add(to),1);core::ptr::copy_nonoverlapping(core::ptr::addr_of!(TAB_PHOTOS).cast::<[Photo;IMAGE_LIMIT]>().add(from),core::ptr::addr_of_mut!(TAB_PHOTOS).cast::<[Photo;IMAGE_LIMIT]>().add(to),1);}}
+    pub fn clear(&mut self){self.count=0;self.styled=0;self.css_rules=0;self.images=0;self.scripts=0;self.title_len=0;self.stylesheet_count=0;self.image_count=0;self.loaded_images=0;self.dom_nodes=0;self.requires_js=false;self.empty_document=false;self.truncated=false;self.form=Form::new();self.form_focus=false;unsafe{for p in (&mut *core::ptr::addr_of_mut!(PHOTOS)).iter_mut(){p.w=0;p.h=0;}*core::ptr::addr_of_mut!(EXTRA_PHOTOS)=empty_extras();}}
+    pub fn cache_save(&self,slot:usize){if slot>=4{return;}unsafe{core::ptr::copy_nonoverlapping(self,core::ptr::addr_of_mut!(TAB_PAGES).cast::<Page>().add(slot),1);core::ptr::copy_nonoverlapping(core::ptr::addr_of!(PHOTOS),core::ptr::addr_of_mut!(TAB_PHOTOS).cast::<[Photo;BASE_IMAGES]>().add(slot),1);(*core::ptr::addr_of_mut!(TAB_EXTRA_PHOTOS))[slot]=(*core::ptr::addr_of!(EXTRA_PHOTOS)).clone();}}
+    pub fn cache_load(&mut self,slot:usize){if slot>=4{return;}unsafe{core::ptr::copy_nonoverlapping(core::ptr::addr_of!(TAB_PAGES).cast::<Page>().add(slot),self,1);core::ptr::copy_nonoverlapping(core::ptr::addr_of!(TAB_PHOTOS).cast::<[Photo;BASE_IMAGES]>().add(slot),core::ptr::addr_of_mut!(PHOTOS),1);*core::ptr::addr_of_mut!(EXTRA_PHOTOS)=(*core::ptr::addr_of!(TAB_EXTRA_PHOTOS))[slot].clone();}}
+    pub fn cache_move(from:usize,to:usize){if from>=4||to>=4||from==to{return;}unsafe{core::ptr::copy_nonoverlapping(core::ptr::addr_of!(TAB_PAGES).cast::<Page>().add(from),core::ptr::addr_of_mut!(TAB_PAGES).cast::<Page>().add(to),1);core::ptr::copy_nonoverlapping(core::ptr::addr_of!(TAB_PHOTOS).cast::<[Photo;BASE_IMAGES]>().add(from),core::ptr::addr_of_mut!(TAB_PHOTOS).cast::<[Photo;BASE_IMAGES]>().add(to),1);let slots=&mut *core::ptr::addr_of_mut!(TAB_EXTRA_PHOTOS);let moved=core::mem::replace(&mut slots[from],empty_extras());slots[to]=moved;}}
+    pub fn cache_discard(slot:usize){if slot<4{unsafe{(*core::ptr::addr_of_mut!(TAB_EXTRA_PHOTOS))[slot]=empty_extras();}}}
     pub fn title(&self)->&str{core::str::from_utf8(&self.title[..self.title_len]).unwrap_or("")}
     fn push(&mut self,b:&mut Block){if b.len>0&&trim(&b.buf[..b.len]).len()>0&&!b.hidden&&self.count<MAX{if b.color.is_some()||b.bg.is_some(){self.styled+=1;}self.blocks[self.count]=*b;self.count+=1;}*b=EMPTY;}
     fn text(&mut self,b:&mut Block,t:&[u8]){
@@ -221,7 +232,7 @@ impl Page{
             if tag.eq_ignore_ascii_case(b"textarea"){if let Some(e)=src[p..].windows(10).position(|v|v.eq_ignore_ascii_case(b"</textarea")){let at=p+e;if let Some(end)=tag_end(&src[at..]){p=at+end+1;}}b=computed[depth-1];active=b.link;continue;}
             if tag.eq_ignore_ascii_case(b"button")&&in_form&&self.form.ready&&!submit&&!next.hidden&&attr(a,b"type").map_or(true,|v|v.eq_ignore_ascii_case(b"submit")){next.kind=4;submit=true;}
             if tag.eq_ignore_ascii_case(b"img"){
-                let mut pic=next;pic.kind=2;if pic.width_px==0&&pic.width_pct==0{pic.width_px=attr(a,b"width").and_then(dim).unwrap_or(0); }if !pic.hidden{self.images+=1;if self.image_count<IMAGE_LIMIT{if let Some(l)=attr(a,b"src").or_else(||attr(a,b"data-src")).and_then(|v|url(base,v)){self.image_urls[self.image_count]=l;self.image_count+=1;pic.image=self.image_count as u8;}}self.text(&mut pic,b"[Image] ");if let Some(v)=attr(a,b"alt"){self.text(&mut pic,v);}self.push(&mut pic);}
+                let mut pic=next;pic.kind=2;if pic.width_px==0&&pic.width_pct==0{pic.width_px=attr(a,b"width").and_then(dim).unwrap_or(0); }if !pic.hidden{self.images+=1;if self.image_count<image_cap(){if let Some(l)=attr(a,b"src").or_else(||attr(a,b"data-src")).and_then(|v|url(base,v)){self.image_urls[self.image_count]=l;self.image_count+=1;pic.image=self.image_count as u8;}}self.text(&mut pic,b"[Image] ");if let Some(v)=attr(a,b"alt"){self.text(&mut pic,v);}self.push(&mut pic);}
             }
             if !void{
                 tags[depth]=(tag.as_ptr() as usize-src.as_ptr() as usize,tag.len());parents[depth]=node;computed[depth]=next;depth+=1;b=next;active=b.link;
@@ -362,16 +373,20 @@ impl Page{
     }
 
     pub fn load_image(&mut self,i:usize,bytes:&[u8])->bool{
-        if i>=self.image_count{return false;}let photo=unsafe{&mut (*core::ptr::addr_of_mut!(PHOTOS))[i]};let mut w=0u32;let mut h=0u32;
-        if unsafe{hi5_image_decode(bytes.as_ptr(),bytes.len(),photo.bytes.as_mut_ptr(),PIX_CAP,&mut w,&mut h)}!=1||w==0||h==0||w as usize>PIX_W||h as usize>PIX_H{return false;}
-        if photo.w==0{self.loaded_images+=1;}photo.w=w as usize;photo.h=h as usize;true
+        if i>=self.image_count||i>=image_cap(){return false;}
+        let scratch=unsafe{&mut *core::ptr::addr_of_mut!(IMAGE_SCRATCH)};let mut w=0u32;let mut h=0u32;
+        if unsafe{hi5_image_decode(bytes.as_ptr(),bytes.len(),scratch.as_mut_ptr(),PIX_CAP,&mut w,&mut h)}!=1||w==0||h==0||w as usize>PIX_W||h as usize>PIX_H{return false;}
+        let(w,h)=(w as usize,h as usize);let len=w*h*3;
+        if i<BASE_IMAGES{let photo=unsafe{&mut (*core::ptr::addr_of_mut!(PHOTOS))[i]};if photo.w==0{self.loaded_images+=1;}photo.bytes[..len].copy_from_slice(&scratch[..len]);photo.w=w;photo.h=h;}
+        else{let mut data=alloc::vec::Vec::new();if data.try_reserve_exact(len).is_err(){return false;}data.extend_from_slice(&scratch[..len]);let slot=unsafe{&mut (*core::ptr::addr_of_mut!(EXTRA_PHOTOS))[i-BASE_IMAGES]};if slot.is_none(){self.loaded_images+=1;}*slot=Some(alloc::rc::Rc::new(ExtraPhoto{w,h,bytes:data}));}
+        true
     }
     fn cols(b:&Block,width:usize)->usize{if matches!(b.kind,3|4){return TEXT;}(width.saturating_sub((b.padding as usize+b.margin as usize)*2)/if b.kind==1{14}else{9}).clamp(8,TEXT)}
     fn height(b:&Block)->usize{(if b.kind==1{30}else if matches!(b.kind,3|4){38}else{22})+2*(b.padding as usize+b.margin as usize)}
     fn box_width(b:&Block,w:usize)->usize{let mut n=w;if b.width_px>0{n=n.min(b.width_px as usize);}else if b.width_pct>0{n=n.min(w*b.width_pct as usize/100);}if b.max_px>0{n=n.min(b.max_px as usize);}n.max(1)}
-    fn photo(b:&Block)->Option<&'static Photo>{if b.image==0{return None;}let p=unsafe{&(*core::ptr::addr_of!(PHOTOS))[b.image as usize-1]};(p.w>0&&p.h>0).then_some(p)}
-    fn image_size(p:&Photo,width:usize)->(usize,usize){let w=p.w.min(width.saturating_sub(8)).max(1);(w,(w*p.h/p.w).max(1))}
-    fn cell_height(b:&Block,width:usize)->usize{Self::photo(b).map_or(Self::height(b),|p|Self::image_size(p,width).1+8)}
+    fn photo(b:&Block)->Option<PhotoView<'static>>{let i=(b.image as usize).checked_sub(1)?;if i<BASE_IMAGES{let p=unsafe{&(*core::ptr::addr_of!(PHOTOS))[i]};(p.w>0&&p.h>0).then_some(PhotoView{w:p.w,h:p.h,bytes:&p.bytes})}else{let p=unsafe{(&*core::ptr::addr_of!(EXTRA_PHOTOS)).get(i-BASE_IMAGES)?.as_deref()?};Some(PhotoView{w:p.w,h:p.h,bytes:&p.bytes})}}
+    fn image_size(p:&PhotoView<'_>,width:usize)->(usize,usize){let w=p.w.min(width.saturating_sub(8)).max(1);(w,(w*p.h/p.w).max(1))}
+    fn cell_height(b:&Block,width:usize)->usize{Self::photo(b).map_or(Self::height(b),|p|Self::image_size(&p,width).1+8)}
     fn line_end(b:&Block,width:usize,off:usize)->usize{
         if Self::photo(b).is_some()||matches!(b.kind,3|4){return b.len;}
         let avail=width.saturating_sub(2*(b.padding as usize+b.margin as usize+3));let mut end=off;
@@ -417,7 +432,7 @@ impl Page{
     }
     fn draw_line(&self,c:&Canvas,b:&Block,x:usize,y:usize,width:usize,start:usize,end:usize,floor:usize,ink:Color,sub:Color){
         if y>=floor{return;}let right=x+width;let height=Self::cell_height(b,width);let visible=height.min(floor-y);
-        if let Some(p)=Self::photo(b){let(w,h)=Self::image_size(p,width);let ox=if b.align==1{x+(width-w)/2}else if b.align==2{x+width-w}else{x+3};for j in 0..h.min(floor-y){for k in 0..w{let at=((j*p.h/h)*p.w+k*p.w/w)*3;c.pixel(ox+k,y+j,[p.bytes[at],p.bytes[at+1],p.bytes[at+2]]);}}return;}
+        if let Some(p)=Self::photo(b){let(w,h)=Self::image_size(&p,width);let ox=if b.align==1{x+(width-w)/2}else if b.align==2{x+width-w}else{x+3};for j in 0..h.min(floor-y){for k in 0..w{let at=((j*p.h/h)*p.w+k*p.w/w)*3;c.pixel(ox+k,y+j,[p.bytes[at],p.bytes[at+1],p.bytes[at+2]]);}}return;}
         if let Some(bg)=b.bg{c.rect(x,y,width,visible,bg);}else if b.kind==2{c.rect(x,y,width,visible,sub);}else if b.button{c.rect(x,y,width.min(180),visible,[227,231,237]);}
         if y+height>floor{return;}
         if let Ok(t)=core::str::from_utf8(trim(&b.buf[start..end])){let big=b.kind==1;let mut color=b.color.unwrap_or(if b.link.len>0{[31,97,185]}else{ink});let bg=b.bg.unwrap_or(if b.kind==2{sub}else{[255,255,255]});let lum=|c:Color| (299*c[0]as i32+587*c[1]as i32+114*c[2]as i32)/1000;if (lum(color)-lum(bg)).abs()<45{color=if lum(bg)>128{[30,34,40]}else{[240,243,247]};}let inset=b.padding as usize+b.margin as usize+3;let tw=Canvas::measure_text(t.as_bytes(),big);let tx=if b.align==1{x+width.saturating_sub(tw)/2}else if b.align==2{right.saturating_sub(tw+inset).max(x)}else{x+inset};
@@ -557,5 +572,16 @@ pub fn self_test()->bool{
     let modern_ok=p.count==2&&p.blocks[0].color==Some([18,52,86])&&p.blocks[0].padding==8&&p.blocks[1].color==Some([17,34,51])&&length(b"1.5rem")==Some(24)&&selector_spec(b"a:hover").is_none();
     p.parse_at(b"<div><a class='nav' href='/one'>One</a><a class='nav' href='/two'>Two</a><p data-label='a,b'>Three</p></div>",b"https://example.test/",b"/* before */ .nav {display:inline; background-image:url('a;b'); /* color */ color:#123456} p[data-label='a,b']{color:#223344;padding:2px 8px}");
     let lexical_ok=p.count==3&&p.blocks[0].color==Some([18,52,86])&&p.blocks[1].color==Some([18,52,86])&&p.blocks[2].color==Some([34,51,68])&&p.blocks[2].padding==8&&p.rows(600)==2;
-    p.clear();lexical_ok&&modern_ok&&cascade_ok&&inline_ok&&flex_ok&&mixed_grid_ok&&media_ok&&tracks_ok&&ok&&css_ok&&form_ok&&result_ok&&interstitial_ok&&empty_ok&&layout_ok&&script_ok&&responsive_ok&&wide_ok&&box_ok&&child_ok&&grid_ok&&entity_ok&&rgb_ok&&coreweb::self_test()&&Bitmap::parse(b"BM").is_none()
+    let images_ok=if image_cap()>BASE_IMAGES{
+        const PNG:&[u8]=&[137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,2,0,0,0,2,8,2,0,0,0,253,212,154,115,0,0,0,22,73,68,65,84,120,156,99,20,50,9,99,96,96,96,98,96,96,96,96,96,0,0,7,54,0,160,178,172,219,124,0,0,0,0,73,69,78,68,174,66,96,130];
+        let mut html=alloc::vec::Vec::new();for i in 0..IMAGE_LIMIT+1{html.extend_from_slice(alloc::format!("<img src='/p{}.png' alt='Photo'>",i).as_bytes());}
+        p.parse_at(&html,b"https://example.test/",&[]);let cap=image_cap();
+        let decoded=p.image_count==cap&&(0..cap).all(|i|p.load_image(i,PNG))&&p.loaded_images==cap;
+        let last=p.blocks[..p.count].iter().find(|b|b.image as usize==cap).copied();
+        let pixel=|b:&Block|Page::photo(b).is_some_and(|v|v.w==2&&v.h==2&&v.bytes[..3]==[18,52,86]);
+        let before=last.as_ref().is_some_and(pixel);
+        p.cache_save(3);p.clear();let cleared=last.as_ref().is_some_and(|b|Page::photo(b).is_none());Page::cache_move(3,2);p.cache_load(2);let restored=p.loaded_images==cap&&last.as_ref().is_some_and(pixel);p.clear();Page::cache_discard(2);Page::cache_discard(3);
+        let ok=decoded&&before&&cleared&&restored;if ok{crate::serial::metric("H5K: WEB_CORE_HIGH_IMAGE_TEST_COUNT=",cap as u64);}ok
+    }else{true};
+    p.clear();images_ok&&lexical_ok&&modern_ok&&cascade_ok&&inline_ok&&flex_ok&&mixed_grid_ok&&media_ok&&tracks_ok&&ok&&css_ok&&form_ok&&result_ok&&interstitial_ok&&empty_ok&&layout_ok&&script_ok&&responsive_ok&&wide_ok&&box_ok&&child_ok&&grid_ok&&entity_ok&&rgb_ok&&coreweb::self_test()&&Bitmap::parse(b"BM").is_none()
 }

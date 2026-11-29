@@ -111,7 +111,7 @@ class HeapEvidenceTests(unittest.TestCase):
         self.assertEqual(validate_heap(self.evidence(0x4534,32,target=40),256)[0],32*1048576)
 
 class HighMemoryJsTests(unittest.TestCase):
-    markers=[b'H5K: WEB_CORE_JS_HIGH_MEMORY_BEGIN',b'H5K: WEB_CORE_JS_TEST_ALLOC_BYTES=0x0000000002000000',b'H5K: WEB_CORE_JS_HIGH_MEMORY_OK',b'H5K: KERNEL_READY']
+    markers=[b'H5K: WEB_CORE_HIGH_IMAGE_TEST_COUNT=0x0000000000000040',b'H5K: WEB_CORE_JS_HIGH_MEMORY_BEGIN',b'H5K: WEB_CORE_JS_TEST_ALLOC_BYTES=0x0000000002000000',b'H5K: WEB_CORE_JS_HIGH_MEMORY_OK',b'H5K: KERNEL_READY']
     def test_actual_allocation_required(self):
         validate_high_memory_js(b'\n'.join(self.markers),512*1048576)
         for marker in self.markers:
@@ -120,7 +120,7 @@ class HighMemoryJsTests(unittest.TestCase):
                     validate_high_memory_js(b'\n'.join(m for m in self.markers if m!=marker),512*1048576)
     def test_marker_order_required(self):
         with self.assertRaises(ValueError):
-            validate_high_memory_js(b'\n'.join(reversed(self.markers)),1024*1048576)
+            validate_high_memory_js(b'\n'.join(reversed(self.markers)).replace(b'0000000000000040',b'0000000000000080'),1024*1048576)
     def test_low_memory_not_required(self):
         validate_high_memory_js(b'H5K: KERNEL_READY',256*1048576)
     def test_high_memory_boot_invokes_selftest(self):

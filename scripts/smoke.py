@@ -51,6 +51,9 @@ def validate_heap(evidence, memory):
 def validate_high_memory_js(evidence, heap):
     if heap < 512*1024*1024:
         return
+    expected=128 if heap>=768*1024*1024 else 64
+    if f'H5K: WEB_CORE_HIGH_IMAGE_TEST_COUNT=0x{expected:016x}'.encode() not in evidence:
+        raise ValueError('High memory image decode/cache test missing')
     start=evidence.find(b'H5K: WEB_CORE_JS_HIGH_MEMORY_BEGIN')
     allocated=evidence.find(b'H5K: WEB_CORE_JS_TEST_ALLOC_BYTES=0x0000000002000000',max(0,start))
     done=evidence.find(b'H5K: WEB_CORE_JS_HIGH_MEMORY_OK',max(0,allocated))
