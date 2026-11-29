@@ -157,11 +157,17 @@ pub fn self_test()->bool{
     const M:usize=1024*1024;if fuel_refill(100,100,20,800)!=20||fuel_refill(100,790,750,800)!=10||fuel_refill(100,100,20,100)!=0||fuel_refill(100,800,800,800)!=0{return false;}if fuel_budget(32*M,256)!=480_000_000||fuel_budget(128*M,512)!=1_600_000_000||fuel_budget(256*M,2048)!=3_000_000_000{return false;}if session_limit(32*M)!=1||session_limit(96*M)!=1||session_limit(128*M)!=2||session_limit(256*M)!=2{return false;}if memory_budget(32*M)!=(8*M,(3*M)as i32)||memory_budget(128*M)!=(32*M,(12*M)as i32)||memory_budget(256*M)!=(64*M,(24*M)as i32){return false;}
     if memory_budget(512*M)!=(128*M,(48*M)as i32)||memory_budget(768*M)!=(128*M,(64*M)as i32)||memory_budget(1024*M)!=(128*M,(80*M)as i32)||session_limit(768*M)!=3||session_limit(1024*M)!=4||fuel_budget(768*M,2048)!=8_000_000_000{return false;}
     for m in [32,128,256,512,768,1024]{let heap=m*M;if memory_budget(heap).0*session_limit(heap)>heap/2{return false;}}
-    let Ok(mut s)=Session::new(256)else{return false;};
+    let mut s=match Session::new(256){Ok(s)=>s,Err(e)=>{crate::serial::line(e);return false;}};
     let mut out=[0u8;64];
     let a=s.eval(b"let sum=0; for(let i=1;i<=7;i++){sum+=i}; String(sum)",&mut out);
     if a!=Ok(2)||&out[..2]!=b"28"{return false;}
-    if crate::heap::capacity()>=512*M{if s.eval(b"{let a=new Uint8Array(32*1024*1024);a[a.length-1]=73;String(a[a.length-1])}",&mut out)!=Ok(2)||&out[..2]!=b"73"{return false;}crate::serial::line("H5K: WEB_CORE_JS_HIGH_MEMORY_OK");}
+    if crate::heap::capacity()>=512*M{
+        match s.eval(b"{let a=new Uint8Array(32*1024*1024);a[0]=19;a[a.length-1]=73;String(a[0]===19&&a[a.length-1]===73&&a[16777216]===0)}",&mut out){
+            Ok(4) if &out[..4]==b"true"=>crate::serial::metric("H5K: WEB_CORE_JS_TEST_ALLOC_BYTES=",32*M as u64),
+            Err(e)=>{crate::serial::line(e);return false;},
+            _=>{crate::serial::line("H5K: WEB_CORE_JS_TEST_ALLOCATION_MISMATCH");return false;}
+        }
+    }
     let b=s.eval(b"const f=(x)=>x*2; String(f(sum))",&mut out);
     b==Ok(2)&&&out[..2]==b"56"&&s.fuel_used()>0&&s.fuel_granted<=s.fuel_ceiling&&s.fuel_granted.saturating_sub(s.fuel_used())<=s.fuel_window&&s.exec(b"throw new Error('fixture')")==Err("JavaScript exception - unsupported API or syntax")&&s.eval(b"String(sum+1)",&mut out)==Ok(2)&&&out[..2]==b"29"
 }

@@ -48,6 +48,16 @@ def validate_heap(evidence, memory):
         raise ValueError("512 MiB VM heap did not reach 128 MiB")
     return heap,free
 
+def validate_high_memory_js(evidence, heap):
+    if heap < 512*1024*1024:
+        return
+    start=evidence.find(b'H5K: WEB_CORE_JS_HIGH_MEMORY_BEGIN')
+    allocated=evidence.find(b'H5K: WEB_CORE_JS_TEST_ALLOC_BYTES=0x0000000002000000',max(0,start))
+    done=evidence.find(b'H5K: WEB_CORE_JS_HIGH_MEMORY_OK',max(0,allocated))
+    ready=evidence.find(b'H5K: KERNEL_READY',max(0,done))
+    if not 0<=start<allocated<done<ready:
+        raise ValueError('High memory JS allocation missing or out of order')
+
 def firmware():
     for code, var in [('/usr/share/OVMF/OVMF_CODE_4M.fd','/usr/share/OVMF/OVMF_VARS_4M.fd'),('/usr/share/OVMF/OVMF_CODE.fd','/usr/share/OVMF/OVMF_VARS.fd')]:
         if pathlib.Path(code).is_file() and pathlib.Path(var).is_file():
@@ -186,7 +196,10 @@ def main():
                     evidence=log.read_bytes()
                     validate(evidence)
                     heap,free=validate_heap(evidence,args.memory)
-                    if heap>=512*1024*1024 and b'H5K: WEB_CORE_JS_HIGH_MEMORY_OK' not in evidence:raise ValueError('High memory JS allocation missing')
+                    try: validate_high_memory_js(evidence,heap)
+                    except ValueError:
+                        print(evidence.decode('utf-8','replace')[-8000:],flush=True)
+                        raise
                     print(f"PASS: adaptive heap {heap//1048576} MiB, {free//256} MiB free conventional frames",flush=True)
                     print(log.read_text(errors='replace'))
                     print(f'PASS: {args.memory} MiB UEFI post-handoff boot')
