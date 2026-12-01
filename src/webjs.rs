@@ -14,6 +14,17 @@ const FUEL_LARGE:u64=720_000_000;
 fn fuel_budget(heap:usize,ram_mib:u64)->u64{if heap>=768*1024*1024{8_000_000_000}else if heap>=512*1024*1024{6_000_000_000}else if heap>=256*1024*1024{3_000_000_000}else if heap>=128*1024*1024{1_600_000_000}else if ram_mib>=384{FUEL_LARGE}else{FUEL_SMALL}}
 fn fuel_refill(window:u64,granted:u64,used:u64,ceiling:u64)->u64{window.saturating_sub(granted.saturating_sub(used)).min(ceiling.saturating_sub(granted))}
 const CALL_TICKS:u64=1500;
+// A checkpoint can complete more short jobs but is still bounded by one
+// deadline, an unchanged per-job fuel window and the lifetime ceiling.
+const PROMISE_JOBS_PER_CHECKPOINT:usize=256;
+fn clock_ns(id:i32)->Option<u64>{
+    let ticks=crate::platform::ticks();
+    match id{
+        0=>crate::security::now()?.checked_mul(1_000_000_000)?.checked_add((ticks%100)*10_000_000),
+        1=>ticks.checked_mul(10_000_000),
+        _=>None,
+    }
+}
 fn load_call_ticks(heap:usize)->u64{if heap>=512*1024*1024{6000}else if heap>=128*1024*1024{3000}else{CALL_TICKS}}
 // Wasmi stack heights are in value slots, not native CPU stack bytes.
 // Preserve low-memory defaults; bound growth of both value and call stacks.
@@ -60,11 +71,15 @@ impl Session{
                 _=>return Err("unknown WASM import"),
             };
             linker.func_new(import.module(),import.name(),ty.clone(),move |mut caller,params,results|{
-                // Host clock is deliberately synthetic; no filesystem or random API.
+                // Supply only guest UTC/monotonic time, not host filesystem or entropy.
                 if kind==1{
-                    let success=params.get(2).and_then(Value::i32).filter(|v|*v>=0)
-                        .and_then(|at|caller.get_export("memory").and_then(|v|v.into_memory()).map(|m|m.write(&mut caller,at as usize,&0u64.to_le_bytes()).is_ok())).unwrap_or(false);
-                    if let Some(out)=results.first_mut(){*out=Value::I32(if success{0}else{21});}
+                    let stamp=params.first().and_then(Value::i32).and_then(clock_ns);
+                    let errno=if let Some(ns)=stamp{
+                        let success=params.get(2).and_then(Value::i32).filter(|v|*v>=0)
+                            .and_then(|at|caller.get_export("memory").and_then(|v|v.into_memory()).map(|m|m.write(&mut caller,at as usize,&ns.to_le_bytes()).is_ok())).unwrap_or(false);
+                        if success{0}else{21}
+                    }else{52};
+                    if let Some(out)=results.first_mut(){*out=Value::I32(errno);}
                 }else if kind==2{if let Some(out)=results.first_mut(){*out=Value::I32(52);}}else if kind==5{if let Some(out)=results.first_mut(){*out=Value::I32((crate::desktop::browser_poll()||crate::platform::ticks()>=caller.data().deadline) as i32);}}else if kind==3||kind==4{let p=module_host(&mut caller,kind,params).unwrap_or(0);if let Some(out)=results.first_mut(){*out=Value::I32(p);}}
                 // The env shims deliberately return typed zero/null defaults.
                 Ok(())
@@ -90,8 +105,12 @@ impl Session{
     fn input(&mut self,b:&[u8])->Result<i32,&'static str>{let p=self.alloc(b.len()+1)?;self.memory.write(&mut self.store,p as usize,b).map_err(|_|"WASM write")?;self.memory.write(&mut self.store,p as usize+b.len(),&[0]).map_err(|_|"WASM write")?;Ok(p)}
     pub fn short_calls(&mut self,on:bool){self.call_ticks=if on{100}else{load_call_ticks(crate::heap::capacity())};}
     pub fn fuel_used(&self)->u64{self.store.fuel_consumed().unwrap_or(0)}
-    fn begin_call(&mut self)->Result<(),&'static str>{let deadline=crate::platform::ticks().saturating_add(self.call_ticks);self.store.data_mut().deadline=deadline;CALL_DEADLINE.store(deadline,Ordering::Relaxed);self.check_call()?;
-        let used=self.store.fuel_consumed().ok_or("fuel metering unavailable")?;let grant=fuel_refill(self.fuel_window,self.fuel_granted,used,self.fuel_ceiling);if grant>0{self.store.add_fuel(grant).map_err(|_|"fuel refill failed")?;self.fuel_granted+=grant;}Ok(())
+    fn begin_call(&mut self)->Result<(),&'static str>{let deadline=crate::platform::ticks().saturating_add(self.call_ticks);self.store.data_mut().deadline=deadline;CALL_DEADLINE.store(deadline,Ordering::Relaxed);self.refill_call()
+    }
+    // Refill between completed jobs only. Do not extend the wall-clock deadline,
+    // increase the window or replenish beyond the original session ceiling.
+    fn refill_call(&mut self)->Result<(),&'static str>{
+        self.check_call()?;let used=self.store.fuel_consumed().ok_or("fuel metering unavailable")?;let grant=fuel_refill(self.fuel_window,self.fuel_granted,used,self.fuel_ceiling);if grant>0{self.store.add_fuel(grant).map_err(|_|"fuel refill failed")?;self.fuel_granted+=grant;}Ok(())
     }
     fn check_call(&self)->Result<(),&'static str>{if crate::desktop::browser_poll(){Err("JavaScript cancelled")}else if crate::platform::ticks()>=self.store.data().deadline{Err("JavaScript time slice exceeded")}else{Ok(())}}
     fn evaluate(&mut self,src:&[u8])->Result<i32,&'static str>{
@@ -114,7 +133,27 @@ impl Session{
         self.begin_call()?;
         let pending=self.instance.get_typed_func::<(),i32>(&self.store,"qjs_is_job_pending").map_err(|_|"promise pending export")?;
         let execute=self.instance.get_typed_func::<(),i32>(&self.store,"qjs_execute_pending_job").map_err(|_|"promise job export")?;
-        for _ in 0..64{self.check_call()?;if pending.call(&mut self.store,()).map_err(|e|trap_message(&e))?==0{return Ok(());}if match execute.call(&mut self.store,()){Ok(v)=>v,Err(e)=>{crate::serial::metric("H5K: WEB_CORE_JS_TRAP_FUEL_USED=",self.fuel_used());crate::serial::line("H5K: WEB_CORE_JS_TRAP_PROMISE_JOB");return Err(trap_message(&e));}}<0{self.check_call()?;let e=self.instance.get_typed_func::<(),i32>(&self.store,"qjs_get_exception").map_err(|_|"exception retrieval export")?.call(&mut self.store,()).map_err(|e|trap_message(&e))?;if e<=0{return Err("Promise exception allocation failed");}self.release(e)?;self.store.data_mut().job_errors+=1;}}
+        let mut completed=0usize;let mut max_job_fuel=0u64;
+        for ordinal in 0..PROMISE_JOBS_PER_CHECKPOINT{
+            self.check_call()?;
+            if pending.call(&mut self.store,()).map_err(|e|trap_message(&e))?==0{
+                if completed>0{crate::serial::metric("H5K: WEB_CORE_JS_PROMISE_JOBS=",completed as u64);crate::serial::metric("H5K: WEB_CORE_JS_PROMISE_MAX_JOB_FUEL=",max_job_fuel);}
+                return Ok(());
+            }
+            self.refill_call()?;let before=self.fuel_used();
+            let result=match execute.call(&mut self.store,()){
+                Ok(v)=>v,
+                Err(e)=>{
+                    crate::serial::metric("H5K: WEB_CORE_JS_PROMISE_JOB_ORDINAL=",ordinal as u64);
+                    crate::serial::metric("H5K: WEB_CORE_JS_PROMISE_JOB_FUEL=",self.fuel_used().saturating_sub(before));
+                    crate::serial::metric("H5K: WEB_CORE_JS_TRAP_FUEL_USED=",self.fuel_used());
+                    crate::serial::line("H5K: WEB_CORE_JS_TRAP_PROMISE_JOB");return Err(trap_message(&e));
+                }
+            };
+            max_job_fuel=max_job_fuel.max(self.fuel_used().saturating_sub(before));completed+=1;
+            if result<0{self.check_call()?;let e=self.instance.get_typed_func::<(),i32>(&self.store,"qjs_get_exception").map_err(|_|"exception retrieval export")?.call(&mut self.store,()).map_err(|e|trap_message(&e))?;if e<=0{return Err("Promise exception allocation failed");}self.release(e)?;self.store.data_mut().job_errors+=1;}
+        }
+        crate::serial::metric("H5K: WEB_CORE_JS_PROMISE_JOBS=",completed as u64);crate::serial::metric("H5K: WEB_CORE_JS_PROMISE_MAX_JOB_FUEL=",max_job_fuel);
         self.check_call()?;if pending.call(&mut self.store,()).map_err(|e|trap_message(&e))?!=0{Err("Promise job budget exhausted")}else{Ok(())}
     }
     pub fn exec_module(&mut self,name:&[u8])->Result<(),&'static str>{
@@ -179,6 +218,9 @@ pub fn self_test()->bool{
             _=>{crate::serial::line("H5K: WEB_CORE_JS_TEST_ALLOCATION_MISMATCH");return false;}
         }
     }
+    // Actual chained Promise callbacks exceed the former 64-job cap.
+    if s.exec(b"let h5Chain=0;let h5Promise=Promise.resolve();for(let i=0;i<128;i++)h5Promise=h5Promise.then(()=>{h5Chain++});").is_err()||s.drain_jobs().is_err()||s.eval(b"String(h5Chain)",&mut out)!=Ok(3)||&out[..3]!=b"128"{return false;}
+    crate::serial::metric("H5K: WEB_CORE_JS_PROMISE_CHAIN_TEST=",128);
     let b=s.eval(b"const f=(x)=>x*2; String(f(sum))",&mut out);
     b==Ok(2)&&&out[..2]==b"56"&&s.fuel_used()>0&&s.fuel_granted<=s.fuel_ceiling&&s.fuel_granted.saturating_sub(s.fuel_used())<=s.fuel_window&&s.exec(b"throw new Error('fixture')")==Err("JavaScript exception - unsupported API or syntax")&&s.eval(b"String(sum+1)",&mut out)==Ok(2)&&&out[..2]==b"29"
 }

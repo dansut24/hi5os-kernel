@@ -294,6 +294,8 @@ const __h5off=(target,t,f)=>{const i=__h5events.findIndex(e=>e.target===target&&
 const __h5fire=(t)=>{for(const e of __h5events.slice()){if(e.t!==t)continue;try{e.f.call(e.target,{type:t,target:document,currentTarget:e.target})}catch(err){}}};
 globalThis.document={readyState:'loading',getElementById:id=>__h5nodes[String(id)]||null,querySelector:s=>typeof s==='string'&&s[0]==='#'&&__h5nodes[s.slice(1)]?__h5nodes[s.slice(1)]:(__h5all(s)[0]||null),querySelectorAll:__h5all,getElementsByClassName:s=>__h5all('*').filter(n=>String(s).trim().split(/\s+/).every(c=>n.className.split(/\s+/).includes(c))),getElementsByTagName:s=>__h5all('*').filter(n=>s==='*'||n.tagName===String(s).toUpperCase()),createElement:t=>__h5make('','',String(t)),createTextNode:t=>({nodeType:3,textContent:String(t)}),body:{appendChild(n){if(n&&__h5added.length<8&&!__h5added.includes(n))__h5added.push(n);return n}},addEventListener(t,f){__h5on(this,t,f)},removeEventListener(t,f){__h5off(this,t,f)}};
 globalThis.addEventListener=(t,f)=>__h5on(window,t,f);globalThis.removeEventListener=(t,f)=>__h5off(window,t,f);globalThis.console={log(){},warn(){},error(){}};
+// Bounded by the native Promise checkpoint; no independent execution thread.
+globalThis.queueMicrotask=f=>{if(typeof f!=='function')throw new TypeError('Microtask callback required');Promise.resolve().then(f);};
 "#);
         // Timer deadlines use the kernel's 100 Hz monotonic tick counter.
         // At most 16 queued callbacks; interval ticks coalesce, no catch-up bursts.
