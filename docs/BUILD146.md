@@ -1,0 +1,14 @@
+# Hi5Office milestone — workbook foundation and Android roadmap
+
+Baseline: independently green CI run 145, fe61d88eacd95fc96b612bbe2dd9b55eff566d81. Keep browser/native JS work intact and switch near-term focus to Hi5Office.
+
+- Hi5Android added to the product roadmap: AOSP guest, APK installation, app integration, optional ARM translation, Google Play subject to certification/licensing. No implementation or runtime changes for Android.
+- Hi5Sheet: 16 columns (A–P), 64 rows, 1,024 cells. Preserve original A1:D4 tile order and use arrow/page navigation across tiles. Text, checked signed integers, references, parentheses, exact integer arithmetic, SUM/COUNT/MIN/MAX ranges, cached recalculation and transactional rollback on cycles, invalid formulas, overflow and excessive dependency work. Formula input cap 96 ASCII bytes. Unsupported decimal values and non-exact division are rejected; no promise of Excel calculation equivalence.
+- Versioned H5SHT002 native format with CRC, bounded decoder and recomputation. Hi5Explorer commands savesheet and exportsheet create named files; Ctrl+S saves an existing workbook, or opens Explorer for a named save; Ctrl+E opens Explorer for XLSX export; Ctrl+N starts another clean workbook. Existing files not overwritten by named export. New .h5sheet opens through Hi5Explorer.
+- XLSX single-worksheet OOXML export with real formula expressions and cached integer values, inline text and XML escaping, bounded ZIP writer. No XLSX import, multiple sheets, decimal/date engine, styles or full Office fidelity yet.
+- Hi5Word: Ctrl+F searches ASCII case-insensitively, Enter selects the next match, F3 repeats with wrap, type/paste to replace selected text, existing undo restores replaced text. Existing native format and DOCX export unchanged.
+- Mandatory kernel self-tests cover model, cycles, overflow, checked arithmetic, text, far-end cell, CRC failure, export and Word search/undo. Existing AHCI guest test now exercises editing A1/B1/C1, saves native workbook, exports genuine XLSX, independently parses ZIP/XML, and reopens the saved workbook on both cold boots including recovery. Existing regression gates remain required.
+
+Manual acceptance after green: F11, enter 12, Tab, 30, Tab, =a1+b1 (42), navigate using arrows and PageDown, save via Ctrl+S and savesheet budget.h5sheet in mounted Hi5FS, export via exportsheet budget.xlsx, reboot and open budget.h5sheet. Test XLSX in Microsoft Excel/LibreOffice independently. In Hi5Word use Ctrl+F, search, Enter, F3, type replacement and Ctrl+Z.
+
+No production infrastructure changes. CI and manual qualification pending at submission. Next: decimal/date types and Excel-compatible error semantics, multiple worksheets, larger viewport, XLSX import and round trips, richer Word document model, then genuine Hi5Slides and PPTX.
