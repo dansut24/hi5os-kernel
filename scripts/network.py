@@ -22,6 +22,8 @@ assert len(PAYLOAD)<=4*1024*1024
 class Handler(http.server.BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     def do_GET(self):
+        if MODE=="browse":
+            self.server.browser_paths=getattr(self.server,"browser_paths",[])+[self.path]
         if MODE=="browse" and self.path=="/long.html":
             body=b"<html><body><p>Static page survives a stopped script</p><script>let n=0;while(true){n++;}</script></body></html>"
             self.send_response(200);self.send_header("Content-Type","text/html");self.send_header("Content-Length",str(len(body)));self.send_header("Connection","close");self.end_headers();self.wfile.write(body);self.close_connection=True;return
@@ -142,7 +144,13 @@ def main():
                         if "error" in reply:raise RuntimeError(reply["error"])
                         if "return" in reply:return reply["return"]
                 call("qmp_capabilities")
-                def key(k):call("human-monitor-command",{"command-line":"sendkey "+k});time.sleep(.3)
+                def key(k):
+                    # HMP uses named keys; a literal '-' is a key-combination separator.
+                    k={"-":"minus","_":"shift-minus"}.get(k,k)
+                    result=call("human-monitor-command",{"command-line":"sendkey "+k})
+                    if result and ("invalid" in result.lower() or "unknown" in result.lower() or "error" in result.lower()):
+                        raise RuntimeError(f"QEMU sendkey {k!r} failed: {result}")
+                    time.sleep(.3)
                 key("6");wait(b"GUI_BROWSER_OPEN",5)
                 if MODE=="close":
                     key("ctrl-l")
@@ -305,12 +313,15 @@ def main():
                         assert marker in log.read_bytes()[prior:],"Tab switch failed"
                         return log.read_bytes()[prior:]
                     def event_load(path):
+                        requests_before=len(getattr(server,"browser_paths",[]))
                         key("ctrl-l")
                         for ch in f"http://10.0.2.2:{server.server_port}/{path}":key({":":"shift-semicolon","/":"slash",".":"dot"}.get(ch,ch))
                         prior=log.read_bytes().count(b"BROWSER_PAGE_RENDERED");key("ret")
                         deadline=time.monotonic()+30
                         while log.read_bytes().count(b"BROWSER_PAGE_RENDERED")<=prior and time.monotonic()<deadline:time.sleep(.1)
                         assert log.read_bytes().count(b"BROWSER_PAGE_RENDERED")>prior,"Event document did not load"
+                        actual=getattr(server,"browser_paths",[])[requests_before:]
+                        assert "/"+path in actual,f"Requested /{path}, server received {actual!r}"
                         prior=len(log.read_bytes());key("ctrl-j");deadline=time.monotonic()+90
                         while b"WEB_CORE_JS_EXECUTED=" not in log.read_bytes()[prior:] and time.monotonic()<deadline:time.sleep(.1)
                         assert b"WEB_CORE_JS_EXECUTED=0x0000000000000001" in log.read_bytes()[prior:],"Event document did not initialise"
@@ -354,9 +365,13 @@ def main():
                     call("screendump",{"filename":str(ROOT/"dist"/"browser-api-512m.ppm")})
                     prior=len(log.read_bytes());event_load("js-nav.html")
                     deadline=time.monotonic()+30
-                    while (not getattr(server,"js_nav_received",False) or b"BROWSER_PAGE_RENDERED" not in log.read_bytes()[prior:].split(b"WEB_CORE_JS_NAVIGATION",1)[-1]) and time.monotonic()<deadline:time.sleep(.1)
+                    nav_marker=b"H5K: WEB_CORE_JS_NAVIGATION\r\n"
+                    def nav_complete(tail):
+                        return nav_marker in tail and b"BROWSER_PAGE_RENDERED" in tail.split(nav_marker,1)[1] and getattr(server,"js_nav_received",False)
+                    while not nav_complete(log.read_bytes()[prior:]) and time.monotonic()<deadline:time.sleep(.1)
                     tail=log.read_bytes()[prior:]
-                    assert getattr(server,"js_nav_received",False) and b"WEB_CORE_JS_NAVIGATION\n" in tail and b"BROWSER_PAGE_RENDERED" in tail.split(b"WEB_CORE_JS_NAVIGATION",1)[1],"Script navigation did not load target"
+                    assert nav_complete(tail),"Script navigation did not load target"
+                    assert b"HTTP_STATUS=0x00000000000000c8" in tail.split(nav_marker,1)[1],"Script navigation destination HTTP status was not 200"
                     prior=len(log.read_bytes());event_load("js-nav-blocked.html")
                     deadline=time.monotonic()+5
                     while b"WEB_CORE_JS_NAVIGATION_BLOCKED" not in log.read_bytes()[prior:] and time.monotonic()<deadline:time.sleep(.1)

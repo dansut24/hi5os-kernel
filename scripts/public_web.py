@@ -62,15 +62,16 @@ def main():
                             time.sleep(.2)
                         call("screendump",{"filename":str(ROOT/"dist"/"google-search-script-public.ppm")})
                         # A successful standard navigation may render a new document after the JS pass.
+                        nav_marker=b"H5K: WEB_CORE_JS_NAVIGATION\r\n"
                         nav_deadline=time.monotonic()+30
                         while time.monotonic()<nav_deadline:
                             b=log.read_bytes()
                             tail=b.rsplit(b"WEB_CORE_FORM_SUBMITTED",1)[-1]
-                            if b"WEB_CORE_JS_NAVIGATION" not in tail or b"BROWSER_PAGE_RENDERED" in tail.rsplit(b"WEB_CORE_JS_NAVIGATION",1)[-1]:break
+                            if b"WEB_CORE_JS_FAILED" in tail or (nav_marker in tail and b"BROWSER_PAGE_RENDERED" in tail.rsplit(nav_marker,1)[-1]):break
                             time.sleep(.2)
-                        if b"WEB_CORE_JS_NAVIGATION\n" not in tail:
+                        if nav_marker not in tail:
                             raise AssertionError("Google returned a JavaScript interstitial, not qualified search results")
-                        last=tail.rsplit(b"WEB_CORE_JS_NAVIGATION\n",1)[-1]
+                        last=tail.rsplit(nav_marker,1)[-1]
                         assert b"BROWSER_PAGE_RENDERED" in last and b"WEB_CORE_JS_REQUIRED" not in last and b"WEB_CORE_EMPTY_DOCUMENT" not in last,"Google navigation did not yield a visible non-interstitial document"
                         tail=last
                         call("screendump",{"filename":str(ROOT/"dist"/"google-search-final-public.ppm")})
