@@ -17,9 +17,12 @@ const CALL_TICKS:u64=1500;
 fn load_call_ticks(heap:usize)->u64{if heap>=512*1024*1024{6000}else if heap>=128*1024*1024{3000}else{CALL_TICKS}}
 // Wasmi stack heights are in value slots, not native CPU stack bytes.
 // Preserve low-memory defaults; bound growth of both value and call stacks.
-fn interpreter_stack_limits(heap:usize)->StackLimits{
-    let defaults=StackLimits::default();let factor=if heap>=512*1024*1024{4}else if heap>=128*1024*1024{2}else{1};
-    StackLimits::new(defaults.initial_value_stack_height,defaults.maximum_value_stack_height*factor,defaults.maximum_recursion_depth*factor).expect("valid bounded Wasmi stack configuration")
+// Wasmi 0.31.2 keeps StackLimits fields private. Compute the explicit
+// budget locally, then pass it through the public constructor.
+fn interpreter_stack_budget(heap:usize)->(usize,usize,usize){
+    let factor=if heap>=512*1024*1024{4}else if heap>=128*1024*1024{2}else{1};
+    let slot=core::mem::size_of::<wasmi::core::UntypedValue>();
+    (1024/slot,1024*1024/slot*factor,1024*factor)
 }
 // Retained document sessions execute serially on the desktop thread.
 static CALL_DEADLINE:AtomicU64=AtomicU64::new(u64::MAX);
@@ -36,7 +39,7 @@ impl Session{
         let (memory_limit,js_limit)=memory_budget(crate::heap::capacity());
         crate::serial::metric("H5K: WEB_CORE_JS_LINEAR_LIMIT=",memory_limit as u64);crate::serial::metric("H5K: WEB_CORE_JS_HEAP_LIMIT=",js_limit as u64);
         let mut config=Config::default();config.consume_fuel(true);
-        let stack=interpreter_stack_limits(crate::heap::capacity());crate::serial::metric("H5K: WEB_CORE_JS_STACK_SLOTS=",stack.maximum_value_stack_height as u64);crate::serial::metric("H5K: WEB_CORE_JS_STACK_DEPTH=",stack.maximum_recursion_depth as u64);config.set_stack_limits(stack);config.set_cached_stacks(1);
+        let (initial,maximum,depth)=interpreter_stack_budget(crate::heap::capacity());let stack=StackLimits::new(initial,maximum,depth).map_err(|_|"Invalid Wasmi stack budget")?;crate::serial::metric("H5K: WEB_CORE_JS_STACK_SLOTS=",maximum as u64);crate::serial::metric("H5K: WEB_CORE_JS_STACK_DEPTH=",depth as u64);config.set_stack_limits(stack);config.set_cached_stacks(1);
         let engine=Engine::new(&config);
         let module=Module::new(&engine,WASM).map_err(|_|"invalid WASM module")?;
         let mut store=Store::new(&engine,Host{limits:StoreLimitsBuilder::new().memory_size(memory_limit).table_elements(8192).instances(1).memories(1).tables(1).trap_on_grow_failure(true).build(),modules:Vec::new(),bytes:0,deadline:u64::MAX,job_errors:0});
@@ -162,7 +165,7 @@ fn module_host(c:&mut Caller<'_,Host>,kind:i32,params:&[Value])->Option<i32>{
         let p=guest_alloc(c,&copy)?;let m=c.get_export("memory")?.into_memory()?;m.write(&mut *c,ptr as usize,&len.to_le_bytes()).ok()?;Some(p)}
 }
 pub fn self_test()->bool{
-    const M:usize=1024*1024;if load_call_ticks(32*M)!=1500||load_call_ticks(128*M)!=3000||load_call_ticks(768*M)!=6000{return false;}let default=StackLimits::default();let medium=interpreter_stack_limits(128*M);let high=interpreter_stack_limits(768*M);if medium.maximum_recursion_depth!=default.maximum_recursion_depth*2||high.maximum_value_stack_height!=default.maximum_value_stack_height*4||high.maximum_recursion_depth!=default.maximum_recursion_depth*4{return false;}if fuel_refill(100,100,20,800)!=20||fuel_refill(100,790,750,800)!=10||fuel_refill(100,100,20,100)!=0||fuel_refill(100,800,800,800)!=0{return false;}if fuel_budget(32*M,256)!=480_000_000||fuel_budget(128*M,512)!=1_600_000_000||fuel_budget(256*M,2048)!=3_000_000_000{return false;}if session_limit(32*M)!=1||session_limit(96*M)!=1||session_limit(128*M)!=2||session_limit(256*M)!=2{return false;}if memory_budget(32*M)!=(8*M,(3*M)as i32)||memory_budget(128*M)!=(32*M,(12*M)as i32)||memory_budget(256*M)!=(64*M,(24*M)as i32){return false;}
+    const M:usize=1024*1024;if load_call_ticks(32*M)!=1500||load_call_ticks(128*M)!=3000||load_call_ticks(768*M)!=6000{return false;}let low=interpreter_stack_budget(32*M);let medium=interpreter_stack_budget(128*M);let high=interpreter_stack_budget(768*M);if low.2!=1024||medium!=(low.0,low.1*2,2048)||high!=(low.0,low.1*4,4096){return false;}for (initial,maximum,depth) in [low,medium,high]{if StackLimits::new(initial,maximum,depth).is_err(){return false;}}if fuel_refill(100,100,20,800)!=20||fuel_refill(100,790,750,800)!=10||fuel_refill(100,100,20,100)!=0||fuel_refill(100,800,800,800)!=0{return false;}if fuel_budget(32*M,256)!=480_000_000||fuel_budget(128*M,512)!=1_600_000_000||fuel_budget(256*M,2048)!=3_000_000_000{return false;}if session_limit(32*M)!=1||session_limit(96*M)!=1||session_limit(128*M)!=2||session_limit(256*M)!=2{return false;}if memory_budget(32*M)!=(8*M,(3*M)as i32)||memory_budget(128*M)!=(32*M,(12*M)as i32)||memory_budget(256*M)!=(64*M,(24*M)as i32){return false;}
     if memory_budget(512*M)!=(128*M,(48*M)as i32)||memory_budget(768*M)!=(128*M,(64*M)as i32)||memory_budget(1024*M)!=(128*M,(80*M)as i32)||session_limit(768*M)!=3||session_limit(1024*M)!=4||fuel_budget(768*M,2048)!=8_000_000_000{return false;}
     for m in [32,128,256,512,768,1024]{let heap=m*M;if memory_budget(heap).0*session_limit(heap)>heap/2{return false;}}
     let mut s=match Session::new(256){Ok(s)=>s,Err(e)=>{crate::serial::line(e);return false;}};
