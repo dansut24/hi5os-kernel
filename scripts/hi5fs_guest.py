@@ -70,7 +70,7 @@ def main():
                     call("qmp_capabilities")
                     def key(k):call("human-monitor-command",{"command-line":"sendkey "+k});time.sleep(.23)
                     def typed(t):
-                        for c in t:key({" ":"spc",".":"dot","/":"slash",";":"semicolon","-":"minus"}.get(c,c))
+                        for c in t:key({" ":"spc",".":"dot","/":"slash",";":"semicolon","-":"minus","=":"equal","+":"shift-equal"}.get(c,c))
                     def command(t,marker=None):
                         prior=len(log.read_bytes());typed(t);key("ret")
                         if marker:wait(marker,90,prior)
@@ -91,6 +91,13 @@ def main():
                         prior=len(log.read_bytes());key("ctrl-e");wait(b"HI5FS_DOCX_SAVED",90,prior)
                         key("ctrl-shift-s");wait(b"HI5FS_EXPLORER",90,prior)
                         command("saveword copy.h5doc",b"HI5FS_WORD_SAVED")
+                        prior=len(log.read_bytes());key("f11");wait(b"GUI_SHEET_OPEN",10,prior)
+                        typed("12");prior=len(log.read_bytes());key("ret");wait(b"GUI_SHEET_VALUE=0x000000000000000c",10,prior)
+                        key("tab");typed("30");prior=len(log.read_bytes());key("ret");wait(b"GUI_SHEET_VALUE=0x000000000000001e",10,prior)
+                        key("tab");typed("=a1+b1");prior=len(log.read_bytes());key("ret");wait(b"GUI_SHEET_VALUE=0x000000000000002a",10,prior)
+                        prior=len(log.read_bytes());key("ctrl-s");wait(b"HI5FS_EXPLORER",10,prior)
+                        command("savesheet budget.h5sheet",b"OFFICE_SHEET_SAVED")
+                        command("exportsheet budget.xlsx",b"OFFICE_XLSX_SAVED")
                         command("import",b"HI5FS_LEGACY_IMPORTED")
                         command("mkdir verified",b"HI5FS_TRANSACTION_OK")
                         command("check",b"HI5FS_CHECK_OK")
@@ -107,6 +114,10 @@ def main():
                         wait(b"HI5FS_RECOVERED" if boot==3 else b"HI5FS_MOUNTED")
                         command("cd documents/work",b"HI5FS_DIRECTORY_OPEN")
                         command("check",b"HI5FS_CHECK_OK")
+                        command("open budget.h5sheet",b"OFFICE_SHEET_LOADED")
+                        call("screendump",{"filename":str(ROOT/"dist"/f"hi5fs-sheet-{boot}.ppm")})
+                        key("f2")
+                        # F2 returns to the existing mounted Explorer.
                         command("open draft.h5doc",b"HI5FS_WORD_OPEN")
                         call("screendump",{"filename":str(ROOT/"dist"/f"hi5fs-word-{boot}.ppm")})
                     call("quit")
@@ -122,6 +133,16 @@ def main():
                 import io,zipfile
                 with zipfile.ZipFile(io.BytesIO(paths[root+"/work/draft.docx"][1])) as z:
                     assert z.testzip() is None and b"hello" in z.read("word/document.xml")
+                workbook=paths[root+"/work/budget.h5sheet"][1]
+                assert workbook[:8]==b"H5SHT002" and crc(workbook[:-4])==u32(workbook,len(workbook)-4)
+                assert workbook[10:26]==b"\x01\x0212\x01\x0230\x03\x06=a1+b1"
+                from xml.etree import ElementTree as ET
+                with zipfile.ZipFile(io.BytesIO(paths[root+"/work/budget.xlsx"][1])) as z:
+                    assert z.testzip() is None
+                    ns={"s":"http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
+                    cells={e.attrib["r"]:e for e in ET.fromstring(z.read("xl/worksheets/sheet1.xml")).findall(".//s:c",ns)}
+                    assert cells["A1"].findtext("s:v",namespaces=ns)=="12" and cells["B1"].findtext("s:v",namespaces=ns)=="30"
+                    assert cells["C1"].findtext("s:f",namespaces=ns)=="a1+b1" and cells["C1"].findtext("s:v",namespaces=ns)=="42"
                 assert paths[root+"/Legacy/notes.txt"]==(2,b"legacy note")
                 assert paths[root+"/Legacy/Document 1.h5doc"][1][16:-4:2]==b"legacy"
                 if boot==2:
@@ -129,5 +150,5 @@ def main():
             finally:
                 if proc.poll() is None:proc.terminate();proc.wait(timeout=10)
                 if log.exists():print(log.read_text(errors="replace"))
-    print("PASS: Hi5FS AHCI native operations, Word/DOCX, legacy migration, cold mount, corrupt-generation fallback and untouched legacy sectors")
+    print("PASS: Hi5FS AHCI native operations, Word/DOCX, Sheet/XLSX, legacy migration, cold mount, corrupt-generation fallback and untouched legacy sectors")
 if __name__=="__main__":main()
