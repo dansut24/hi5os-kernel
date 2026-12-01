@@ -64,6 +64,15 @@ class Handler(http.server.BaseHTTPRequestHandler):
             body=b"let externalValue=7; document.getElementById('external').textContent='External script OK';"
             self.server.script_received=True
             self.send_response(200);self.send_header("Content-Type","application/javascript");self.send_header("Content-Length",str(len(body)));self.send_header("Connection","close");self.end_headers();self.wfile.write(body);self.close_connection=True;return
+        if MODE=="browse" and self.path in ("/js-nav.html","/js-nav-target.html","/js-nav-blocked.html"):
+            if self.path=="/js-nav-target.html":
+                self.server.js_nav_received=True
+                body=b"<html><body><p>Navigation destination verified</p></body></html>"
+            elif self.path=="/js-nav-blocked.html":
+                body=b"<html><body><p>Cross origin must stay blocked</p><script>location.assign('http://10.0.2.2:1/blocked');</script></body></html>"
+            else:
+                body=b"<html><body><p>Navigation start</p><script>document.location.href='/js-nav-target.html';</script></body></html>"
+            self.send_response(200);self.send_header("Content-Type","text/html");self.send_header("Content-Length",str(len(body)));self.send_header("Connection","close");self.end_headers();self.wfile.write(body);self.close_connection=True;return
         if MODE=="browse" and self.path=="/dynamic.html":
             body=(b"<html><body><p id='demo' class='result'>Before</p><div id='empty'></div><p id='external'>Before external</p><p class='anonymous'>Before anonymous</p><script>/*"+b"x"*(513*1024)+b"*/</script><script>throw new Error('fixture');</script><script src='/dynamic.js'></script><script src='https://example.invalid/no.js'></script><script>/*"+b"x"*(40*1024)+b"*/let buffer=new Uint8Array(7*1024*1024);buffer[buffer.length-1]=9;if(buffer[buffer.length-1]!==9)throw new Error('heap fixture');let n=[1,2,3,4].reduce((a,b)=>a+b,0)+externalValue;document.addEventListener('DOMContentLoaded',e=>{const d=document.querySelector('p.result');if(e.type!=='DOMContentLoaded'||e.currentTarget!==document||document.readyState!=='interactive'||!d||document.querySelectorAll('.result').length!==1||d.getAttribute('class')!=='result'||location.pathname!=='/dynamic.html'||navigator.userAgent.indexOf('Hi5Browser')!==0)throw new Error('DOM API fixture');d.textContent='Calculated '+n;const anon=document.querySelector('p.anonymous');if(!anon||anon.id!==''||document.getElementsByClassName('anonymous').length!==1)throw new Error('Anonymous DOM fixture');anon.textContent='Anonymous updated';document.getElementById('empty').textContent='Empty node updated';let p=document.createElement('p');p.textContent='Generated content';document.body.appendChild(p);});</script></body></html>")
             self.send_response(200);self.send_header("Content-Type","text/html");self.send_header("Content-Length",str(len(body)));self.send_header("Connection","close");self.end_headers();self.wfile.write(body);self.close_connection=True;return
@@ -343,6 +352,15 @@ def main():
                     assert getattr(server,"api_paths",[])==["/api-data","/api-missing","/api-redirect"],"Unexpected API requests"
                     event_click(1)
                     call("screendump",{"filename":str(ROOT/"dist"/"browser-api-512m.ppm")})
+                    prior=len(log.read_bytes());event_load("js-nav.html")
+                    deadline=time.monotonic()+30
+                    while (not getattr(server,"js_nav_received",False) or b"BROWSER_PAGE_RENDERED" not in log.read_bytes()[prior:].split(b"WEB_CORE_JS_NAVIGATION",1)[-1]) and time.monotonic()<deadline:time.sleep(.1)
+                    tail=log.read_bytes()[prior:]
+                    assert getattr(server,"js_nav_received",False) and b"WEB_CORE_JS_NAVIGATION\n" in tail and b"BROWSER_PAGE_RENDERED" in tail.split(b"WEB_CORE_JS_NAVIGATION",1)[1],"Script navigation did not load target"
+                    prior=len(log.read_bytes());event_load("js-nav-blocked.html")
+                    deadline=time.monotonic()+5
+                    while b"WEB_CORE_JS_NAVIGATION_BLOCKED" not in log.read_bytes()[prior:] and time.monotonic()<deadline:time.sleep(.1)
+                    assert b"WEB_CORE_JS_NAVIGATION_BLOCKED" in log.read_bytes()[prior:],"Cross-origin script navigation not blocked"
                     key("ctrl-l")
                     for ch in f"http://10.0.2.2:{server.server_port}/long.html":key({":":"shift-semicolon","/":"slash",".":"dot"}.get(ch,ch))
                     prior=log.read_bytes().count(b"BROWSER_PAGE_RENDERED");key("ret")

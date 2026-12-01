@@ -61,7 +61,19 @@ def main():
                             if b"WEB_CORE_JS_MODULE_ERRORS=" in tail or b"WEB_CORE_JS_FAILED" in tail or p.poll() is not None:break
                             time.sleep(.2)
                         call("screendump",{"filename":str(ROOT/"dist"/"google-search-script-public.ppm")})
-                        raise AssertionError("Google returned a JavaScript interstitial, not qualified search results")
+                        # A successful standard navigation may render a new document after the JS pass.
+                        nav_deadline=time.monotonic()+30
+                        while time.monotonic()<nav_deadline:
+                            b=log.read_bytes()
+                            tail=b.rsplit(b"WEB_CORE_FORM_SUBMITTED",1)[-1]
+                            if b"WEB_CORE_JS_NAVIGATION" not in tail or b"BROWSER_PAGE_RENDERED" in tail.rsplit(b"WEB_CORE_JS_NAVIGATION",1)[-1]:break
+                            time.sleep(.2)
+                        if b"WEB_CORE_JS_NAVIGATION\n" not in tail:
+                            raise AssertionError("Google returned a JavaScript interstitial, not qualified search results")
+                        last=tail.rsplit(b"WEB_CORE_JS_NAVIGATION\n",1)[-1]
+                        assert b"BROWSER_PAGE_RENDERED" in last and b"WEB_CORE_JS_REQUIRED" not in last and b"WEB_CORE_EMPTY_DOCUMENT" not in last,"Google navigation did not yield a visible non-interstitial document"
+                        tail=last
+                        call("screendump",{"filename":str(ROOT/"dist"/"google-search-final-public.ppm")})
                     assert b"WEB_CORE_EMPTY_DOCUMENT" not in tail,"Google search response had no visible content"
                     print("Google search document produced visible content; actual results require visual verification")
                 else:
