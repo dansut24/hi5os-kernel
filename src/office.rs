@@ -55,7 +55,7 @@ impl Word{
 pub fn crc(b:&[u8])->u32{let mut c=!0u32;for v in b{c^=*v as u32;for _ in 0..8{c=(c>>1)^(0xedb88320u32&0u32.wrapping_sub(c&1));}}!c}
 fn u16le(o:&mut Vec<u8>,v:u16){o.extend_from_slice(&v.to_le_bytes());}
 fn u32le(o:&mut Vec<u8>,v:u32){o.extend_from_slice(&v.to_le_bytes());}
-fn zip_store(files:&[(&[u8],&[u8])])->Option<Vec<u8>>{
+pub(crate) fn zip_store(files:&[(&[u8],&[u8])])->Option<Vec<u8>>{
     let mut out=Vec::new();let mut central=Vec::new();
     for &(name,data) in files{let start=out.len()as u32;let len=data.len()as u32;let sum=crc(data);
         u32le(&mut out,0x04034b50);for v in [20,0,0,0,0x21]{u16le(&mut out,v);}for v in [sum,len,len]{u32le(&mut out,v);}u16le(&mut out,name.len()as u16);u16le(&mut out,0);out.extend_from_slice(name);out.extend_from_slice(data);
