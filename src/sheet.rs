@@ -22,6 +22,9 @@ impl Sheet{
         if s.starts_with('='){return Some(Cell::Formula(s.into()));}
         if let Ok(n)=s.parse::<i64>(){return Some(Cell::Number(n));}
         // Numeric-looking overflow must not silently become text.
+        // Decimal-looking values are not yet supported: reject rather than silently
+        // storing an apparent financial number as text.
+        if s.contains('.')&&s.bytes().all(|b|b.is_ascii_digit()||matches!(b,b'.'|b'+'|b'-')){return None;}
         let digits=s.strip_prefix('-').or_else(||s.strip_prefix('+')).unwrap_or(s);
         if !digits.is_empty()&&digits.bytes().all(|b|b.is_ascii_digit()){return None;}
         Some(Cell::Text(s.strip_prefix('\'').unwrap_or(s).into()))
@@ -96,7 +99,7 @@ impl Parser<'_,'_>{
             let mut n=0i64;let mut count=0i64;let mut lo=None::<i64>;let mut hi=None::<i64>;
             for row in r..=rz{for col in c..=cz{let i=at(row,col);let v=self.sheet.eval(i,self.states,self.vals,self.depth,self.budget)?;
                 if matches!(&self.sheet.cells[i],Cell::Empty|Cell::Text(_)){continue;}
-                if func==b"SUM"{n=n.checked_add(v)?;}count+=1;lo=Some(lo.map_or(v,|x|x.min(v)));hi=Some(hi.map_or(v,|x|x.max(v)));
+                if func.as_slice()==b"SUM"{n=n.checked_add(v)?;}count+=1;lo=Some(lo.map_or(v,|x|x.min(v)));hi=Some(hi.map_or(v,|x|x.max(v)));
             }}
             return match func.as_slice(){b"SUM"=>Some(n),b"COUNT"=>Some(count),b"MIN"=>Some(lo.unwrap_or(0)),b"MAX"=>Some(hi.unwrap_or(0)),_=>None};
         }
@@ -106,7 +109,7 @@ impl Parser<'_,'_>{
 pub fn self_test()->bool{
     let mut s=Sheet::new();
     if !(s.set(b"a1",b"12")&&s.set(b"a2",b"30")&&s.set(b"b1",b"=sum(a1:a2)")&&s.get(b"b1")==Some(42)&&s.set(b"a1",b"-2")&&s.get(b"b1")==Some(28)&&!s.set(b"a1",b"=sum(b1:b1)")&&s.get(b"a1")==Some(-2)&&!s.set(b"a2",b"-9223372036854775808")&&s.get(b"a2")==Some(30)&&s.command(b"get b1")==Some(28)&&s.expression(1)=="=SUM(A1:A2)"&&s.expression(0)=="-2"&&s.expression(15).is_empty()){return false;}
-    if !(s.set(b"p64",b"=2*(a2+5)")&&s.get(b"p64")==Some(70)&&s.set(b"c1",b"Costs & <Revenue>")&&s.display(2)=="Costs & <Revenue>"&&s.set(b"d1",b"=MAX(a1:a2)")&&s.get(b"d1")==Some(30)&&s.set(b"d2",b"=COUNT(a1:c2)")&&s.get(b"d2")==Some(3)&&!s.set(b"p64",b"=1/2")&&s.get(b"p64")==Some(70)&&!s.set(b"a2",b"=p64")){return false;}
+    if !(s.set(b"p64",b"=2*(a2+5)")&&s.get(b"p64")==Some(70)&&s.set(b"c1",b"Costs & <Revenue>")&&s.display(2)=="Costs & <Revenue>"&&s.set(b"d1",b"=MAX(a1:a2)")&&s.get(b"d1")==Some(30)&&s.set(b"d2",b"=COUNT(a1:c2)")&&s.get(b"d2")==Some(3)&&!s.set(b"p64",b"1.5")&&!s.set(b"p64",b"=1/2")&&s.get(b"p64")==Some(70)&&!s.set(b"a2",b"=p64")){return false;}
     let bytes=s.encode();let Some(r)=Sheet::decode(&bytes)else{return false;};if r.encode()!=bytes||r.get(b"p64")!=Some(70){return false;}let mut bad=bytes;bad[12]^=1;if Sheet::decode(&bad).is_some(){return false;}
     let Some(x)=r.xlsx()else{return false;};if !x.starts_with(b"PK\x03\x04")||!x.windows(5).any(|b|b==b"&amp;"){return false;}
     crate::serial::line("H5K: OFFICE_SHEET_WORKBOOK_OK");true
