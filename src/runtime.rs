@@ -237,8 +237,64 @@ h5_sleep_start:
     int 0x82
     ud2
 h5_sleep_end:
+
+// Native arena qualification only. Runs at CPL3 under the existing scheduler.
+// Touch both sides of a 2 MiB page-table boundary, unmap, reallocate, verify zero.
+.global h5_arena_start
+.global h5_arena_end
+h5_arena_start:
+    mov eax,12
+    mov ecx,513
+    int 0x82
+    mov rbx,0x100200000
+    cmp rax,rbx
+    jne h5_arena_fail
+    cmp qword ptr [rbx],0
+    jne h5_arena_fail
+    cmp qword ptr [rbx+0x200000],0
+    jne h5_arena_fail
+    mov qword ptr [rbx],0x1234
+    mov qword ptr [rbx+0x1ffff8],0x5678
+    mov qword ptr [rbx+0x200000],0x1357
+    cmp qword ptr [rbx],0x1234
+    jne h5_arena_fail
+    cmp qword ptr [rbx+0x1ffff8],0x5678
+    jne h5_arena_fail
+    cmp qword ptr [rbx+0x200000],0x1357
+    jne h5_arena_fail
+    mov eax,13
+    mov rcx,rbx
+    int 0x82
+    test rax,rax
+    jne h5_arena_fail
+    mov eax,12
+    mov ecx,513
+    int 0x82
+    cmp rax,rbx
+    jne h5_arena_fail
+    cmp qword ptr [rbx],0
+    jne h5_arena_fail
+    cmp qword ptr [rbx+0x1ffff8],0
+    jne h5_arena_fail
+    cmp qword ptr [rbx+0x200000],0
+    jne h5_arena_fail
+    mov eax,13
+    mov rcx,rbx
+    int 0x82
+    test rax,rax
+    jne h5_arena_fail
+    mov eax,1
+    mov ecx,74
+    int 0x82
+    ud2
+h5_arena_fail:
+    mov eax,1
+    mov ecx,255
+    int 0x82
+    ud2
+h5_arena_end:
 "#);
-extern "efiapi"{fn h5_native_enter(root:u64);fn h5_native_syscall();fn h5_counter_start();fn h5_counter_end();fn h5_fault_start();fn h5_fault_end();fn h5_exit_start();fn h5_exit_end();fn h5_send_start();fn h5_send_end();fn h5_recv_start();fn h5_recv_end();fn h5_file_start();fn h5_file_end();fn h5_sleep_start();fn h5_sleep_end();}
+extern "efiapi"{fn h5_native_enter(root:u64);fn h5_native_syscall();fn h5_counter_start();fn h5_counter_end();fn h5_fault_start();fn h5_fault_end();fn h5_exit_start();fn h5_exit_end();fn h5_send_start();fn h5_send_end();fn h5_recv_start();fn h5_recv_end();fn h5_file_start();fn h5_file_end();fn h5_sleep_start();fn h5_sleep_end();fn h5_arena_start();fn h5_arena_end();}
 pub unsafe fn install_gate(){platform::gate(130,h5_native_syscall as usize,0xee);}
 fn supported()->bool{unsafe{__cpuid(0x80000000).eax>=0x80000001&&__cpuid(0x80000001).edx&(1<<20)!=0&&__cpuid(1).edx&(1<<24)!=0}}
 unsafe fn msr(n:u32)->u64{let a:u32;let d:u32;asm!("rdmsr",in("ecx")n,out("eax")a,out("edx")d,options(nostack));(d as u64)<<32|a as u64}
@@ -249,11 +305,36 @@ impl Program{
     fn code(self)->&'static[u8]{let(a,b)=match self{Self::Counter=>(h5_counter_start as usize,h5_counter_end as usize),Self::Fault=>(h5_fault_start as usize,h5_fault_end as usize),Self::Exit=>(h5_exit_start as usize,h5_exit_end as usize),Self::Send=>(h5_send_start as usize,h5_send_end as usize),Self::Receive=>(h5_recv_start as usize,h5_recv_end as usize),Self::File=>(h5_file_start as usize,h5_file_end as usize),Self::Sleep=>(h5_sleep_start as usize,h5_sleep_end as usize),Self::NativeElf=>return &[]};if b<=a||b-a>PAGE{return &[];}unsafe{core::slice::from_raw_parts(a as *const u8,b-a)}}
 }
 const ELF_PAGES:usize=68;const ELF_DATA:usize=20;const ELF_STACK:usize=36;const ELF_HEAP:usize=52;
-struct Space{p:*mut u8,pages:usize,data_page:usize,heap_pages:usize}
+// Separate, opt-in native arena. Legacy ELF address layout and syscalls 10/11
+// are untouched. Four private page tables permit at most 8 MiB of RW/NX pages.
+// No host pointers or kernel mappings are returned to CPL3.
+const ARENA_BASE:u64=BASE+0x200000;
+const ARENA_MAX_PAGES:usize=2048;
+struct Arena{p:*mut u8,pages:usize,tables:usize}
+impl Arena{
+    fn new(n:usize)->Option<Self>{
+        if !(1..=ARENA_MAX_PAGES).contains(&n){return None;}
+        let tables=n.div_ceil(512);let pages=n.checked_add(tables)?;
+        let layout=Layout::from_size_align(pages.checked_mul(PAGE)?,PAGE).ok()?;
+        // Leave the existing desktop/kernel allocation headroom on low-memory VMs.
+        if layout.size()>crate::heap::capacity()/4{return None;}
+        let p=unsafe{alloc_zeroed(layout)};if p.is_null(){return None;}
+        let a=Self{p,pages,tables};
+        if (p as u64).checked_add(layout.size()as u64)?>0x1_0000_0000||!(0..pages).all(|i|cpu::writable_identity(a.addr(i))){return None;}
+        unsafe{for i in 0..n{
+            let pt=a.p.add((i/512)*PAGE).cast::<u64>();
+            pt.add(i%512).write(a.addr(tables+i)|7|NX);
+        }}
+        Some(a)
+    }
+    fn addr(&self,n:usize)->u64{self.p as u64+(n*PAGE)as u64}
+}
+impl Drop for Arena{fn drop(&mut self){unsafe{ptr::write_bytes(self.p,0,self.pages*PAGE);dealloc(self.p,Layout::from_size_align_unchecked(self.pages*PAGE,PAGE));}}}
+struct Space{p:*mut u8,pages:usize,data_page:usize,heap_pages:usize,arena:Option<Arena>}
 impl Space{
     fn new(program:Program)->Option<Self>{
         let image=if program==Program::NativeElf{Some(crate::native_elf::parse(crate::native_elf::FIXTURE)?)}else{None};let code=image.as_ref().map_or_else(||program.code(),|i|i.code);if code.is_empty(){return None;}
-        let pages=if image.is_some(){ELF_PAGES}else{PAGES};let layout=Layout::from_size_align(pages*PAGE,PAGE).ok()?;let p=unsafe{alloc_zeroed(layout)};if p.is_null(){return None;}let s=Self{p,pages,data_page:if image.is_some(){ELF_DATA}else{5},heap_pages:0};
+        let pages=if image.is_some(){ELF_PAGES}else{PAGES};let layout=Layout::from_size_align(pages*PAGE,PAGE).ok()?;let p=unsafe{alloc_zeroed(layout)};if p.is_null(){return None;}let s=Self{p,pages,data_page:if image.is_some(){ELF_DATA}else{5},heap_pages:0,arena:None};
         if p as usize>=0x1_0000_0000-pages*PAGE||!(0..pages).all(|i|cpu::writable_identity(s.addr(i))){return None;}
         unsafe{
             // PML4, PDPT, PD, PT, read-only code, writable NX data,
@@ -283,6 +364,22 @@ impl Space{
     fn data(&self)->&[u8]{unsafe{core::slice::from_raw_parts(self.p.add(self.data_page*PAGE),PAGE)}}
     fn data_mut(&mut self)->&mut[u8]{unsafe{core::slice::from_raw_parts_mut(self.p.add(self.data_page*PAGE),PAGE)}}
     fn map_heap(&mut self,n:u64)->u64{if self.pages!=ELF_PAGES||self.heap_pages!=0||!(1..=16).contains(&n){return ERR;}let n=n as usize;unsafe{ptr::write_bytes(self.p.add(ELF_HEAP*PAGE),0,n*PAGE);for k in 0..n{self.table(3).add(64+k).write(self.addr(ELF_HEAP+k)|7|NX);}}self.heap_pages=n;crate::native_elf::HEAP}
+    fn map_arena(&mut self,n:u64)->u64{
+        if self.pages!=ELF_PAGES||self.arena.is_some(){return ERR;}
+        let Ok(n)=usize::try_from(n)else{return ERR;};
+        let Some(a)=Arena::new(n)else{return ERR;};
+        // The old heap and stack remain in PD entry zero; arena starts at entry one.
+        unsafe{for k in 0..a.tables{self.table(2).add(1+k).write(a.addr(k)|7);}}
+        self.arena=Some(a);ARENA_BASE
+    }
+    fn unmap_arena(&mut self,addr:u64)->u64{
+        if addr!=ARENA_BASE{return ERR;}
+        let Some(a)=self.arena.take()else{return ERR;};
+        // Scheduler has already restored the kernel CR3 on syscall return.
+        // Remove all PDEs before zeroing/freeing; next user entry reloads CR3.
+        unsafe{for k in 0..a.tables{self.table(2).add(1+k).write(0);}}
+        drop(a);0
+    }
     fn unmap_heap(&mut self,addr:u64)->u64{if self.heap_pages==0||addr!=crate::native_elf::HEAP{return ERR;}unsafe{for k in 0..self.heap_pages{self.table(3).add(64+k).write(0);}ptr::write_bytes(self.p.add(ELF_HEAP*PAGE),0,self.heap_pages*PAGE);}self.heap_pages=0;0}
 }
 impl Drop for Space{fn drop(&mut self){unsafe{ptr::write_bytes(self.p,0,self.pages*PAGE);dealloc(self.p,Layout::from_size_align_unchecked(self.pages*PAGE,PAGE));}}}
@@ -307,7 +404,7 @@ impl Runtime{
     pub fn resume(&mut self,pid:u32)->bool{let Some(i)=self.index(pid)else{return false;};let mut ok=false;for t in self.slots[i].as_mut().unwrap().threads.iter_mut().flatten(){if t.state==State::Suspended{t.state=t.prior;ok=true;}}ok}
     pub fn terminate(&mut self,pid:u32)->bool{let Some(i)=self.index(pid)else{return false;};self.slots[i]=None;for p in self.slots.iter_mut().flatten(){p.mail.retain(|(from,_)|*from!=pid);}true}
     pub fn clear(&mut self){for slot in &mut self.slots{*slot=None;}}
-    pub fn info(&self)->Vec<Info>{self.slots.iter().flatten().map(|p|{let t=p.threads[0].unwrap();let state=if p.threads.iter().flatten().any(|t|t.state==State::Ready){State::Ready}else if p.threads.iter().flatten().any(|t|t.state==State::Sleeping){State::Sleeping}else if p.threads.iter().flatten().any(|t|t.state==State::Suspended){State::Suspended}else if p.threads.iter().flatten().any(|t|t.state==State::Faulted){State::Faulted}else{State::Exited};Info{pid:p.pid,name:p.program.name(),threads:p.threads.iter().flatten().count(),state,ticks:p.threads.iter().flatten().map(|t|t.ticks).sum(),slices:p.threads.iter().flatten().map(|t|t.slices).sum(),preemptions:p.threads.iter().flatten().map(|t|t.preemptions).sum(),value:u64::from_le_bytes(p.space.data()[..8].try_into().unwrap()),code:t.code,bytes:p.space.pages*PAGE+p.file.capacity()}}).collect()}
+    pub fn info(&self)->Vec<Info>{self.slots.iter().flatten().map(|p|{let t=p.threads[0].unwrap();let state=if p.threads.iter().flatten().any(|t|t.state==State::Ready){State::Ready}else if p.threads.iter().flatten().any(|t|t.state==State::Sleeping){State::Sleeping}else if p.threads.iter().flatten().any(|t|t.state==State::Suspended){State::Suspended}else if p.threads.iter().flatten().any(|t|t.state==State::Faulted){State::Faulted}else{State::Exited};Info{pid:p.pid,name:p.program.name(),threads:p.threads.iter().flatten().count(),state,ticks:p.threads.iter().flatten().map(|t|t.ticks).sum(),slices:p.threads.iter().flatten().map(|t|t.slices).sum(),preemptions:p.threads.iter().flatten().map(|t|t.preemptions).sum(),value:u64::from_le_bytes(p.space.data()[..8].try_into().unwrap()),code:t.code,bytes:(p.space.pages+p.space.arena.as_ref().map_or(0,|a|a.pages))*PAGE+p.file.capacity()}}).collect()}
     pub fn run_one(&mut self)->bool{
         let now=platform::ticks();
         for p in self.slots.iter_mut().flatten(){for t in p.threads.iter_mut().flatten(){if t.state==State::Sleeping&&now>=t.due{t.state=State::Ready;}}}
@@ -343,6 +440,8 @@ impl Runtime{
             9=>result=2, // native ABI version
             10=>result=self.slots[i].as_mut().unwrap().space.map_heap(r[2]),
             11=>result=self.slots[i].as_mut().unwrap().space.unmap_heap(r[2]),
+            12=>result=self.slots[i].as_mut().unwrap().space.map_arena(r[2]),
+            13=>result=self.slots[i].as_mut().unwrap().space.unmap_arena(r[2]),
             _=>{}
         }
         self.slots[i].as_mut().unwrap().threads[j].as_mut().unwrap().frame.r[0]=result;
@@ -373,6 +472,23 @@ pub fn self_test()->bool{
         let e=r.info().into_iter().find(|v|v.pid==elf)?;if e.state!=State::Exited||e.code!=73||e.value!=0x4835454c46{serial::metric("H5K: NATIVE_ELF_FAILURE_CODE=",e.code);return None;}
         serial::line("H5K: NATIVE_ELF_MEMORY_OK");
         serial::line("H5K: NATIVE_ELF_ABI_OK");
+        // Keep the pinned legacy fixture unchanged. Install a small trusted
+        // in-tree assembly probe into a fresh, private RX image before entry.
+        let probe=r.spawn(Program::NativeElf,0,&[])?;
+        {
+            let p=r.slots[r.index(probe)?].as_mut()?;
+            let a=h5_arena_start as usize;let b=h5_arena_end as usize;
+            if b<=a||b-a>PAGE{return None;}
+            unsafe{ptr::copy_nonoverlapping(a as *const u8,p.space.p.add(4*PAGE),b-a);}
+            p.threads[0].as_mut()?.frame.r[15]=BASE;
+            if p.space.map_arena(0)!=ERR||p.space.map_arena((ARENA_MAX_PAGES+1)as u64)!=ERR{return None;}
+        }
+        for _ in 0..50{if !r.run_one(){platform::wait_tick();}if r.info().iter().any(|v|v.pid==probe&&matches!(v.state,State::Exited|State::Faulted)){break;}}
+        let info=r.info().into_iter().find(|v|v.pid==probe)?;
+        if info.state!=State::Exited||info.code!=74{return None;}
+        if r.slots[r.index(probe)?].as_ref()?.space.arena.is_some(){return None;}
+        serial::metric("H5K: NATIVE_ARENA_TEST_BYTES=",513*PAGE as u64);
+        serial::line("H5K: NATIVE_ARENA_CPL3_OK");
         serial::line("H5K: NATIVE_PREEMPTION_OK");serial::line("H5K: NATIVE_ADDRESS_SPACE_OK");serial::line("H5K: NATIVE_IPC_OK");serial::line("H5K: NATIVE_FAULT_ISOLATION_OK");serial::line("H5K: NATIVE_FILE_HANDLE_OK");serial::line("H5K: NATIVE_THREAD_LIFECYCLE_OK");Some(())
     };test().is_some()
 }
