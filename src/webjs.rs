@@ -133,27 +133,30 @@ impl Session{
         self.begin_call()?;
         let pending=self.instance.get_typed_func::<(),i32>(&self.store,"qjs_is_job_pending").map_err(|_|"promise pending export")?;
         let execute=self.instance.get_typed_func::<(),i32>(&self.store,"qjs_execute_pending_job").map_err(|_|"promise job export")?;
-        let mut completed=0usize;let mut max_job_fuel=0u64;
+        let mut completed=0usize;let mut max_job_fuel=0u64;let mut max_job_ticks=0u64;
+        let checkpoint_start=crate::platform::ticks();
         for ordinal in 0..PROMISE_JOBS_PER_CHECKPOINT{
             self.check_call()?;
             if pending.call(&mut self.store,()).map_err(|e|trap_message(&e))?==0{
-                if completed>0{crate::serial::metric("H5K: WEB_CORE_JS_PROMISE_JOBS=",completed as u64);crate::serial::metric("H5K: WEB_CORE_JS_PROMISE_MAX_JOB_FUEL=",max_job_fuel);}
+                if completed>0{crate::serial::metric("H5K: WEB_CORE_JS_PROMISE_JOBS=",completed as u64);crate::serial::metric("H5K: WEB_CORE_JS_PROMISE_MAX_JOB_FUEL=",max_job_fuel);crate::serial::metric("H5K: WEB_CORE_JS_PROMISE_MAX_JOB_TICKS=",max_job_ticks);crate::serial::metric("H5K: WEB_CORE_JS_PROMISE_CHECKPOINT_TICKS=",crate::platform::ticks().saturating_sub(checkpoint_start));}
                 return Ok(());
             }
-            self.refill_call()?;let before=self.fuel_used();
+            self.refill_call()?;let before=self.fuel_used();let job_start=crate::platform::ticks();
             let result=match execute.call(&mut self.store,()){
                 Ok(v)=>v,
                 Err(e)=>{
                     crate::serial::metric("H5K: WEB_CORE_JS_PROMISE_JOB_ORDINAL=",ordinal as u64);
                     crate::serial::metric("H5K: WEB_CORE_JS_PROMISE_JOB_FUEL=",self.fuel_used().saturating_sub(before));
+                    crate::serial::metric("H5K: WEB_CORE_JS_PROMISE_JOB_TICKS=",crate::platform::ticks().saturating_sub(job_start));
+                    crate::serial::metric("H5K: WEB_CORE_JS_PROMISE_COMPLETED_BEFORE_TRAP=",completed as u64);
                     crate::serial::metric("H5K: WEB_CORE_JS_TRAP_FUEL_USED=",self.fuel_used());
                     crate::serial::line("H5K: WEB_CORE_JS_TRAP_PROMISE_JOB");return Err(trap_message(&e));
                 }
             };
-            max_job_fuel=max_job_fuel.max(self.fuel_used().saturating_sub(before));completed+=1;
+            max_job_fuel=max_job_fuel.max(self.fuel_used().saturating_sub(before));max_job_ticks=max_job_ticks.max(crate::platform::ticks().saturating_sub(job_start));completed+=1;
             if result<0{self.check_call()?;let e=self.instance.get_typed_func::<(),i32>(&self.store,"qjs_get_exception").map_err(|_|"exception retrieval export")?.call(&mut self.store,()).map_err(|e|trap_message(&e))?;if e<=0{return Err("Promise exception allocation failed");}self.release(e)?;self.store.data_mut().job_errors+=1;}
         }
-        crate::serial::metric("H5K: WEB_CORE_JS_PROMISE_JOBS=",completed as u64);crate::serial::metric("H5K: WEB_CORE_JS_PROMISE_MAX_JOB_FUEL=",max_job_fuel);
+        crate::serial::metric("H5K: WEB_CORE_JS_PROMISE_JOBS=",completed as u64);crate::serial::metric("H5K: WEB_CORE_JS_PROMISE_MAX_JOB_FUEL=",max_job_fuel);crate::serial::metric("H5K: WEB_CORE_JS_PROMISE_MAX_JOB_TICKS=",max_job_ticks);crate::serial::metric("H5K: WEB_CORE_JS_PROMISE_CHECKPOINT_TICKS=",crate::platform::ticks().saturating_sub(checkpoint_start));
         self.check_call()?;if pending.call(&mut self.store,()).map_err(|e|trap_message(&e))?!=0{Err("Promise job budget exhausted")}else{Ok(())}
     }
     pub fn exec_module(&mut self,name:&[u8])->Result<(),&'static str>{
@@ -221,6 +224,17 @@ pub fn self_test()->bool{
     // Actual chained Promise callbacks exceed the former 64-job cap.
     if s.exec(b"let h5Chain=0;let h5Promise=Promise.resolve();for(let i=0;i<128;i++)h5Promise=h5Promise.then(()=>{h5Chain++});").is_err()||s.drain_jobs().is_err()||s.eval(b"String(h5Chain)",&mut out)!=Ok(3)||&out[..3]!=b"128"{return false;}
     crate::serial::metric("H5K: WEB_CORE_JS_PROMISE_CHAIN_TEST=",128);
+    // One compute-heavy Promise, not many tiny callbacks. Report interpreter cost
+    // separately from scheduling and compare this exact workload with a future CPL3 engine.
+    // 10,000 integer updates fit the existing minimum fuel and time limits.
+    if s.exec(b"let h5Work=0;Promise.resolve().then(()=>{let x=0;for(let i=0;i<10000;i++)x=(x+i)%65521;h5Work=x;});").is_err(){return false;}
+    let start=crate::platform::ticks();let before=s.fuel_used();
+    if s.drain_jobs().is_err(){return false;}
+    crate::serial::metric("H5K: WEB_CORE_JS_SINGLE_JOB_TICKS=",crate::platform::ticks().saturating_sub(start));
+    crate::serial::metric("H5K: WEB_CORE_JS_SINGLE_JOB_FUEL=",s.fuel_used().saturating_sub(before));
+    if s.eval(b"String(h5Work)",&mut out)!=Ok(4)||&out[..4]!=b"2477"{return false;}
+    crate::serial::line("H5K: WEB_CORE_JS_SINGLE_JOB_TEST_OK");
+
     let b=s.eval(b"const f=(x)=>x*2; String(f(sum))",&mut out);
     b==Ok(2)&&&out[..2]==b"56"&&s.fuel_used()>0&&s.fuel_granted<=s.fuel_ceiling&&s.fuel_granted.saturating_sub(s.fuel_used())<=s.fuel_window&&s.exec(b"throw new Error('fixture')")==Err("JavaScript exception - unsupported API or syntax")&&s.eval(b"String(sum+1)",&mut out)==Ok(2)&&&out[..2]==b"29"
 }
