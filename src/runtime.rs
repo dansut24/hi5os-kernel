@@ -476,7 +476,7 @@ pub fn self_test()->bool{
         // in-tree assembly probe into a fresh, private RX image before entry.
         let probe=r.spawn(Program::NativeElf,0,&[])?;
         {
-            let p=r.slots[r.index(probe)?].as_mut()?;
+            let index=r.index(probe)?;let p=r.slots[index].as_mut()?;
             let a=h5_arena_start as usize;let b=h5_arena_end as usize;
             if b<=a||b-a>PAGE{return None;}
             unsafe{ptr::copy_nonoverlapping(a as *const u8,p.space.p.add(4*PAGE),b-a);}
