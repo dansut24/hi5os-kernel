@@ -158,6 +158,19 @@ impl Canvas{
             x+=width;
         }
     }
+    pub fn office_advance(b:u8,style:u8,zoom:usize)->usize{let width=Self::measure_text(&[b],style&crate::office::LARGE!=0)+usize::from(style&crate::office::BOLD!=0);(width*zoom/100).max(1)}
+    pub fn office_text_zoom(&self,mut x:usize,y:usize,text:&str,style:u8,color:Color,right:usize,floor:usize,zoom:usize){
+        for b in text.bytes(){let adv=Self::office_advance(b,style,zoom);if x.saturating_add(adv)>right{break;}self.office_glyph_zoom(x,y,b,style,color,right,floor,zoom);x+=adv;}
+    }
+    pub fn office_glyph_zoom(&self,x:usize,y:usize,b:u8,style:u8,c:Color,right:usize,floor:usize,zoom:usize){
+        if zoom==100{self.office_glyph(x,y,b,style,c,right,floor);return;}
+        let zoom=zoom.clamp(50,200);let size=32*zoom/100;let big=style&crate::office::LARGE!=0;let(atlas,adv)=if big{(BIG,BIG_ADV)}else{(REG,REG_ADV)};let idx=if (32..127).contains(&b){(b-32)as usize}else{31};
+        for yy in 0..size{if y+yy>=floor||y+yy>=self.fb.height{break;}let sy=yy*100/zoom;let slant=if style&crate::office::ITALIC!=0{((31-sy)/8)*zoom/100}else{0};
+            for xx in 0..size{let px=x+xx+slant;if px>=right||px>=self.fb.width{break;}let sx=xx*100/zoom;let a=atlas[idx*1024+sy*32+sx]as u32;if a==0{continue;}
+                let paint=|px:usize|{let old=unsafe{ptr::read_volatile(self.target(px,y+yy))};let bg=self.unpack(old);let mix=|i:usize|((c[i]as u32*a+bg[i]as u32*(255-a)+127)/255)as u8;self.pixel(px,y+yy,[mix(0),mix(1),mix(2)]);};paint(px);if style&crate::office::BOLD!=0&&px+1<right&&px+1<self.fb.width{paint(px+1);}
+            }}
+        let baseline=(if big{29}else{19})*zoom/100;if style&crate::office::UNDER!=0&&y+baseline<floor&&x<right{self.rect(x,y+baseline,(adv[idx]as usize*zoom/100).min(right-x),1,c);}
+    }
     pub fn office_glyph(&self,x:usize,y:usize,b:u8,style:u8,c:Color,right:usize,floor:usize){
         let big=style&crate::office::LARGE!=0;let(atlas,adv)=if big{(BIG,BIG_ADV)}else{(REG,REG_ADV)};let idx=if (32..127).contains(&b){(b-32)as usize}else{31};
         for yy in 0..32{if y+yy>=floor||y+yy>=self.fb.height{break;}let slant=if style&crate::office::ITALIC!=0{(31-yy)/8}else{0};
