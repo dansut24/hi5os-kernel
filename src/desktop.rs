@@ -79,7 +79,7 @@ static mut WEB_CACHE_BYTES:[[u8;CACHE_CAP];4]=[[0;CACHE_CAP];4];
 #[derive(Clone,Copy,PartialEq,Eq)]enum OfficeFile{Word,Sheet,Docx,Xlsx,OpenWord,OpenSheet,Slides,Pptx,SlidesPdf,Pdf,OpenSlides,OpenPdf}
 impl OfficeFile{
     fn ext(self)->&'static str{match self{Self::Word|Self::OpenWord=>".h5doc",Self::Sheet|Self::OpenSheet=>".h5sheet",Self::Docx=>".docx",Self::Xlsx=>".xlsx",Self::Slides|Self::OpenSlides=>".h5slide",Self::Pptx=>".pptx",Self::SlidesPdf|Self::Pdf|Self::OpenPdf=>".pdf"}}
-    fn accepts(self,name:&str)->bool{let n=name.to_ascii_lowercase();n.ends_with(self.ext())||(self==Self::OpenSheet&&n.ends_with(".xlsx"))}
+    fn accepts(self,name:&str)->bool{let n=name.to_ascii_lowercase();n.ends_with(self.ext())||(self==Self::OpenSheet&&n.ends_with(".xlsx"))||(self==Self::OpenSlides&&n.ends_with(".pptx"))}
     fn opening(self)->bool{matches!(self,Self::OpenWord|Self::OpenSheet|Self::OpenSlides|Self::OpenPdf)}
     fn title(self)->&'static str{match self{Self::Word|Self::Sheet|Self::Slides|Self::Pdf=>"Save As",Self::Pptx=>"Export PowerPoint",Self::SlidesPdf=>"Export presentation PDF",Self::Docx=>"Export Word document",Self::Xlsx=>"Export Excel workbook",_=>"Open file"}}
 }
@@ -421,7 +421,7 @@ impl Ui{
                 if self.slides.dirty{self.fs_msg="Save current presentation first";return;}if let Some(p)=crate::office_pages::Pages::decode(&v){self.slides=p;self.slides_native=Some(id);self.pages_msg="Presentation opened";serial::line("H5K: OFFICE_SLIDES_LOADED");self.select(App::Slides);return;}self.fs_msg="Invalid presentation";
             }else if e.name().to_ascii_lowercase().ends_with(".pdf"){
                 if self.pdf.dirty{self.fs_msg="Save current PDF first";return;}if let Some(p)=crate::office_pages::Pages::from_pdf(&v){self.pdf=p;self.pdf_native=Some(id);self.pages_msg="PDF opened";serial::line("H5K: OFFICE_PDF_LOADED");self.select(App::Pdf);return;}self.fs_msg="Unsupported PDF - only Hi5PDF generated files";
-            }else if e.name().to_ascii_lowercase().ends_with(".pptx"){self.fs_msg="PowerPoint import not yet supported";
+            }else if e.name().to_ascii_lowercase().ends_with(".pptx"){if self.slides.dirty{self.fs_msg="Save current presentation first";return;}if let Some(p)=crate::office_pages::Pages::from_pptx(&v){self.slides=p;self.slides_native=None;self.pages_msg="PPTX opened - Save As native presentation";serial::line("H5K: OFFICE_PPTX_LOADED");self.select(App::Slides);return;}self.fs_msg="Unsupported or damaged PPTX - Hi5Slides exports only";
             }else if e.name().to_ascii_lowercase().ends_with(".xlsx"){
                 if self.sheet_changed||self.sheet_len>0{self.fs_msg="Save current workbook first";return;}
                 match crate::sheet::Sheet::from_xlsx(&v){Ok(sheet)=>{self.sheet=sheet;self.sheet_native=None;self.sheet_cell=0;self.sheet_len=0;self.sheet_changed=false;self.sheet_msg="XLSX opened - Save As native workbook";serial::line("H5K: OFFICE_XLSX_OPENED");let encoded=self.sheet.encode();serial::metric("H5K: OFFICE_XLSX_IMPORT_CRC=",crate::office::crc(&encoded[..encoded.len()-4])as u64);self.select(App::Sheet);return;},Err(e)=>self.fs_msg=e}
@@ -745,7 +745,7 @@ impl Ui{
             let existing=fs.child(d.folder,&name);
             if d.mode.opening(){let id=existing.ok_or("File not found")?;let bytes=fs.read(&mut disk,id)?;
                 if d.mode==OfficeFile::OpenWord{let word=crate::office::Word::decode(&bytes).ok_or("Invalid native document")?;self.word=word;self.word_loaded=true;self.word_native=Some(id);self.word_scroll=0;self.word_msg="Document opened";serial::line("H5K: HI5FS_WORD_OPEN");}
-                else if d.mode==OfficeFile::OpenSlides{self.slides=crate::office_pages::Pages::decode(&bytes).ok_or("Invalid presentation")?;self.slides_native=Some(id);self.pages_msg="Presentation opened";serial::line("H5K: OFFICE_SLIDES_LOADED");}
+                else if d.mode==OfficeFile::OpenSlides{let pptx=name.to_ascii_lowercase().ends_with(".pptx");self.slides=if pptx{crate::office_pages::Pages::from_pptx(&bytes).ok_or("Unsupported or damaged PPTX - Hi5Slides exports only")?}else{crate::office_pages::Pages::decode(&bytes).ok_or("Invalid presentation")?};self.slides_native=if pptx{None}else{Some(id)};self.pages_msg=if pptx{"PPTX opened - Save As native presentation"}else{"Presentation opened"};serial::line(if pptx{"H5K: OFFICE_PPTX_LOADED"}else{"H5K: OFFICE_SLIDES_LOADED"});}
                 else if d.mode==OfficeFile::OpenPdf{self.pdf=crate::office_pages::Pages::from_pdf(&bytes).ok_or("Unsupported PDF - only Hi5PDF generated files")?;self.pdf_native=Some(id);self.pages_msg="PDF opened";serial::line("H5K: OFFICE_PDF_LOADED");}
                 else{let xlsx=name.to_ascii_lowercase().ends_with(".xlsx");let sheet=if xlsx{crate::sheet::Sheet::from_xlsx(&bytes)?}else{crate::sheet::Sheet::decode(&bytes).ok_or("Invalid native workbook")?};self.sheet=sheet;self.sheet_native=if xlsx{None}else{Some(id)};self.sheet_changed=false;self.sheet_cell=0;self.sheet_len=0;self.sheet_msg=if xlsx{"XLSX opened - Save As native workbook"}else{"Workbook opened"};serial::line(if xlsx{"H5K: OFFICE_XLSX_OPENED"}else{"H5K: OFFICE_SHEET_LOADED"});if xlsx{let encoded=self.sheet.encode();serial::metric("H5K: OFFICE_XLSX_IMPORT_CRC=",crate::office::crc(&encoded[..encoded.len()-4])as u64);}}
                 return Ok(());
@@ -900,7 +900,7 @@ impl Ui{
     }
     fn pages_key(&mut self,key:u8,pdf:bool){
         if !pdf&&self.slides_present{match key{1=>self.slides_present=false,0x39|0x1c=>self.slides.step(true),_=>{}}self.draw();return;}
-        if self.ctrl{match key{0x31=>self.pages_action(0,pdf),0x1f=>self.pages_save(pdf,self.term.shift),0x18=>self.pages_action(3,pdf),0x12 if !pdf=>self.picker_open(if self.term.shift{OfficeFile::SlidesPdf}else{OfficeFile::Pptx}),_=>{}}return;}
+        if self.ctrl{match key{0x31 if self.term.shift=>{if self.pages_model(pdf).dirty{self.pages_msg="Save current work first";}else{*self.pages_model_mut(pdf)=crate::office_pages::Pages::new();if pdf{self.pdf_native=None;self.pdf_title=true;}else{self.slides_native=None;self.slides_title=true;}}self.draw();},0x31=>self.pages_action(0,pdf),0x1f=>self.pages_save(pdf,self.term.shift),0x18=>self.pages_action(3,pdf),0x12 if !pdf=>self.picker_open(if self.term.shift{OfficeFile::SlidesPdf}else{OfficeFile::Pptx}),_=>{}}return;}
         if key==0x3f&&!pdf{self.slides_present=true;self.draw();return;}
         if key==0x0f{if pdf{self.pdf_title=!self.pdf_title;}else{self.slides_title=!self.slides_title;}self.draw();return;}
         let title=if pdf{self.pdf_title}else{self.slides_title};if key==0x0e{self.pages_model_mut(pdf).edit(title,None);}else if key==0x1c{self.pages_model_mut(pdf).edit(title,Some(10));}else if let Some(b)=ascii(key,self.term.shift){self.pages_model_mut(pdf).edit(title,Some(b));}self.draw();
