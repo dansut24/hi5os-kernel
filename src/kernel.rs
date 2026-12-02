@@ -41,6 +41,7 @@ pub fn on_stack(info:BootInfo)->! {
     if !crate::security::init(info.clock){fail(&mut screen,"SECURITY_FOUNDATIONS_TEST");}
     if !crate::sheet::self_test(){fail(&mut screen,"SHEET_TEST");}
     serial::line("H5K: SHEET_FORMULAS_OK");
+    if !crate::office_pages::self_test(){fail(&mut screen,"OFFICE_PAGES_TEST");}
     if !crate::office::self_test(){fail(&mut screen,"OFFICE_FORMAT_TEST");}
     serial::line("H5K: OFFICE_FORMATS_OK");
     if !crate::ui::self_test(){fail(&mut screen,"HI5UI_TEST");}
