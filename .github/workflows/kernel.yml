@@ -107,6 +107,19 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
 
+      - name: Prepare standalone FAT32 transfer test image
+        run: |
+          mkdir -p target/transfer-media
+          truncate -s 64M target/transfer-media/hi5transfer-fat32.img
+          mkfs.fat -F 32 -s 1 -n HI5TRANSFER target/transfer-media/hi5transfer-fat32.img
+          printf '12.5,2,25\r\n' > target/transfer-media/SAMPLE.CSV
+          mcopy -i target/transfer-media/hi5transfer-fat32.img target/transfer-media/SAMPLE.CSV ::SAMPLE.CSV
+      - name: Retain standalone transfer media
+        uses: actions/upload-artifact@v4
+        with:
+          name: Hi5OS-Build${{ github.run_number }}-FAT32-Transfer
+          path: target/transfer-media/
+          if-no-files-found: error
       - name: Retain UTM system image separately
         if: success()
         uses: actions/upload-artifact@v4
