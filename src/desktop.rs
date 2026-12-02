@@ -21,9 +21,30 @@ fn date_text(t:u64)->[u8;10]{let mut days=t/86400;let mut year=1970u64;let leap=
 fn app_label_matches(label:&str,q:&[u8])->bool{q.is_empty()||label.as_bytes().windows(q.len()).any(|w|w.eq_ignore_ascii_case(q))}
 fn card_rect(w:usize,by:usize,i:usize)->Rect{let top=56;let avail=by.saturating_sub(top+8);let wide=w>=900&&by>=540;let width=if wide{310}else{(w/3).clamp(206,282)};let (start,end)=if wide{let boundaries=[0,3,7,10,12];(avail*boundaries[i]/12,avail*boundaries[i+1]/12)}else{(avail*i/4,avail*(i+1)/4)};Rect{x:w-width-12,y:top+start,w:width,h:end.saturating_sub(start+7)}}
 fn cards_fit(w:usize,by:usize)->bool{w>=640&&by>=360}
-pub fn shell_test()->bool{workspace_layout_test()&&[640usize,800,1024,1280,1920].iter().all(|&w|[420usize,480,606,660,966].iter().all(|&by|{let a=card_rect(w,by,0);let b=card_rect(w,by,3);a.x>=120&&a.x+a.w<=w&&b.y+b.h<=by&&(0..3).all(|i|{let a=card_rect(w,by,i);let b=card_rect(w,by,i+1);a.y+a.h<=b.y})}))&&[480usize,600,720,768,1080].iter().all(|&h|dock_top(h)+60+footer_height(h)==h)&&date_text(0)==*b"1970-01-01"&&date_text(951782400)==*b"2000-02-29"&&app_label_matches("Hi5Word",b"word")&&!app_label_matches("Hi5Word",b"slides")}
+pub fn shell_test()->bool{ribbon_layout_test()&&workspace_layout_test()&&[640usize,800,1024,1280,1920].iter().all(|&w|[420usize,480,606,660,966].iter().all(|&by|{let a=card_rect(w,by,0);let b=card_rect(w,by,3);a.x>=120&&a.x+a.w<=w&&b.y+b.h<=by&&(0..3).all(|i|{let a=card_rect(w,by,i);let b=card_rect(w,by,i+1);a.y+a.h<=b.y})}))&&[480usize,600,720,768,1080].iter().all(|&h|dock_top(h)+60+footer_height(h)==h)&&date_text(0)==*b"1970-01-01"&&date_text(951782400)==*b"2000-02-29"&&app_label_matches("Hi5Word",b"word")&&!app_label_matches("Hi5Word",b"slides")}
 
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]struct Rect{x:usize,y:usize,w:usize,h:usize}
+// Shared geometry for painting and hit testing at every supported width.
+fn ribbon_command_rect(r:Rect,n:usize,i:usize)->Rect{
+    let w=(r.w.saturating_sub(44)/n.max(1)).min(108);
+    Rect{x:r.x+22+i*w,y:r.y+110,w:w.saturating_sub(2),h:62}
+}
+fn ribbon_layout_test()->bool{
+    [532usize,560,640,800,1024,1440,1920].iter().all(|&w|{
+        let r=Rect{x:10,y:20,w,h:365};
+        [App::Word,App::Sheet,App::Slides,App::Pdf].iter().all(|&a|{
+            Ui::ribbon_tabs(a).iter().enumerate().all(|(t,_)|{
+                let cmds=Ui::ribbon_commands(a,t);
+                !cmds.is_empty()&&cmds.iter().enumerate().all(|(i,(_,_,id))|{
+                    let b=ribbon_command_rect(r,cmds.len(),i);
+                    b.w>=45&&b.x>=r.x&&b.x+b.w<=r.x+r.w-14&&b.y+b.h<=r.y+172&&
+                    (i==0||{let p=ribbon_command_rect(r,cmds.len(),i-1);p.x+p.w<=b.x})&&
+                    !cmds[..i].iter().any(|c|c.2==*id)
+                })
+            })
+        })
+    })
+}
 #[derive(Clone,Copy)]struct Resize{old:Rect,x:usize,y:usize,edges:u8}
 #[derive(Clone,Copy)]struct Motion{from:Rect,to:Rect,start:u64,last:Option<Rect>}
 fn interpolate_rect(a:Rect,b:Rect,n:usize)->Rect{
@@ -86,7 +107,7 @@ impl OfficeFile{
     fn title(self)->&'static str{match self{Self::Word|Self::Sheet|Self::Slides|Self::Pdf=>"Save As",Self::Pptx=>"Export PowerPoint",Self::SlidesPdf=>"Export presentation PDF",Self::Docx=>"Export Word document",Self::Xlsx=>"Export Excel workbook",Self::Csv=>"Export CSV values",_=>"Open file"}}
 }
 struct OfficePicker{mode:OfficeFile,folder:u32,name:alloc::string::String,replace_name:bool,scroll:usize,selected:Option<u32>,overwrite:Option<u32>,msg:&'static str}
-struct Ui{picker:Option<OfficePicker>,office_zoom:[usize;4],slides:crate::office_pages::Pages,pdf:crate::office_pages::Pages,slides_native:Option<u32>,pdf_native:Option<u32>,slides_title:bool,pdf_title:bool,slides_present:bool,pages_msg:&'static str,rmm:crate::rmm_agent::Agent,power_menu:bool,power_pending:Option<crate::power::Action>,power_msg:&'static str,sheet_changed:bool,sheet_native:Option<u32>,update_info:Option<(crate::update_format::Payload,Option<crate::update_format::State>)>,update_hash:[u8;64],update_len:usize,update_msg:&'static str,update_rollback_pending:bool,runtime:crate::runtime::Runtime,rt_selected:Option<u32>,rt_scroll:usize,rt_msg:&'static str,rt_refresh:u64,hi5fs:Option<crate::hi5fs::Fs>,fs_view:bool,fs_cwd:u32,fs_selected:Option<u32>,fs_scroll:usize,fs_line:[u8;192],fs_len:usize,fs_msg:&'static str,fs_preview:alloc::vec::Vec<u8>,fs_confirm:Option<u32>,word_native:Option<u32>,word_find:bool,word_query:[u8;64],word_query_len:usize,motion:Option<Motion>,explorer_grid:bool,file_search:[u8;32],file_search_len:usize,file_search_focus:bool,resize:Option<Resize>,outline:Option<Rect>,context:Option<(Rect,bool)>,notifications:bool,notices:[Option<&'static str>;6],task_switch:bool,alt:bool,alt_apps:[Option<App>;12],alt_index:usize,drag_layer:Option<crate::compositor::DragLayer>,drag_target:Option<(usize,usize)>,mode_preview:Option<(usize,usize,u64)>,net_status:&'static str,net_auto_done:bool,damage:Option<Rect>,alternate_wall:bool,settings_tab:usize,explorer_tab:usize,search:[u8;32],search_len:usize,search_focus:bool,shell_notice:Option<&'static str>,last_minute:u64,word_clip:alloc::vec::Vec<(u8,u8)>,word:crate::office::Word,word_slot:usize,word_loaded:bool,word_msg:&'static str,word_scroll:usize,auth:Auth,auto_graphics:bool,auto_script:bool,script_nav_depth:u8,browser_settings:bool,browser_diagnostics:bool,tabs:[crate::http::Link;4],tab_count:usize,tab_index:usize,page:&'static mut crate::webpage::Page,live_js:[Option<crate::webpage::LivePage>;4],live_used:[u64;4],live_clock:u64,history:[crate::http::Link;16],history_len:usize,history_pos:usize,history_replay:bool,web_status:u16,web_links:[crate::http::Link;8],web_link_count:usize,web_scroll:usize,web_text:bool,background:[Option<WindowSlot>;11],display_msg:&'static str,package_installed:bool,store_msg:&'static str,c:Canvas,app:Option<App>,minimized:bool,menu:bool,dark:bool,ram:u64,nics:u32,files:Files,tasks:Tasks,mx:usize,my:usize,mouse:bool,saved:[u32;256],saved_valid:bool,win:Rect,restore:Rect,maximized:bool,drag:Option<(usize,usize)>,term:Terminal,sheet:crate::sheet::Sheet,sheet_result:i64,sheet_cell:usize,sheet_edit:[u8;crate::sheet::INPUT],sheet_len:usize,sheet_msg:&'static str,pe_report:crate::imports::Report,rebase:crate::relocate::Report,store:Store,note:[u8;CAP],note_len:usize,dirty:bool,save_status:u8,ctrl:bool,file:usize,cache:[FileSlot;FILE_COUNT],nic:Option<Nic>,url:[u8;128],url_len:usize,web:&'static mut [u8;MAX_RESPONSE],source:[u8;128],source_len:usize,web_len:usize,web_ok:bool,web_msg:&'static str}
+struct Ui{picker:Option<OfficePicker>,office_zoom:[usize;4],ribbon_tab:[usize;4],slides:crate::office_pages::Pages,pdf:crate::office_pages::Pages,slides_native:Option<u32>,pdf_native:Option<u32>,slides_title:bool,pdf_title:bool,slides_present:bool,pages_msg:&'static str,rmm:crate::rmm_agent::Agent,power_menu:bool,power_pending:Option<crate::power::Action>,power_msg:&'static str,sheet_changed:bool,sheet_native:Option<u32>,update_info:Option<(crate::update_format::Payload,Option<crate::update_format::State>)>,update_hash:[u8;64],update_len:usize,update_msg:&'static str,update_rollback_pending:bool,runtime:crate::runtime::Runtime,rt_selected:Option<u32>,rt_scroll:usize,rt_msg:&'static str,rt_refresh:u64,hi5fs:Option<crate::hi5fs::Fs>,fs_view:bool,fs_cwd:u32,fs_selected:Option<u32>,fs_scroll:usize,fs_line:[u8;192],fs_len:usize,fs_msg:&'static str,fs_preview:alloc::vec::Vec<u8>,fs_confirm:Option<u32>,word_native:Option<u32>,word_find:bool,word_query:[u8;64],word_query_len:usize,motion:Option<Motion>,explorer_grid:bool,file_search:[u8;32],file_search_len:usize,file_search_focus:bool,resize:Option<Resize>,outline:Option<Rect>,context:Option<(Rect,bool)>,notifications:bool,notices:[Option<&'static str>;6],task_switch:bool,alt:bool,alt_apps:[Option<App>;12],alt_index:usize,drag_layer:Option<crate::compositor::DragLayer>,drag_target:Option<(usize,usize)>,mode_preview:Option<(usize,usize,u64)>,net_status:&'static str,net_auto_done:bool,damage:Option<Rect>,alternate_wall:bool,settings_tab:usize,explorer_tab:usize,search:[u8;32],search_len:usize,search_focus:bool,shell_notice:Option<&'static str>,last_minute:u64,word_clip:alloc::vec::Vec<(u8,u8)>,word:crate::office::Word,word_slot:usize,word_loaded:bool,word_msg:&'static str,word_scroll:usize,auth:Auth,auto_graphics:bool,auto_script:bool,script_nav_depth:u8,browser_settings:bool,browser_diagnostics:bool,tabs:[crate::http::Link;4],tab_count:usize,tab_index:usize,page:&'static mut crate::webpage::Page,live_js:[Option<crate::webpage::LivePage>;4],live_used:[u64;4],live_clock:u64,history:[crate::http::Link;16],history_len:usize,history_pos:usize,history_replay:bool,web_status:u16,web_links:[crate::http::Link;8],web_link_count:usize,web_scroll:usize,web_text:bool,background:[Option<WindowSlot>;11],display_msg:&'static str,package_installed:bool,store_msg:&'static str,c:Canvas,app:Option<App>,minimized:bool,menu:bool,dark:bool,ram:u64,nics:u32,files:Files,tasks:Tasks,mx:usize,my:usize,mouse:bool,saved:[u32;256],saved_valid:bool,win:Rect,restore:Rect,maximized:bool,drag:Option<(usize,usize)>,term:Terminal,sheet:crate::sheet::Sheet,sheet_result:i64,sheet_cell:usize,sheet_edit:[u8;crate::sheet::INPUT],sheet_len:usize,sheet_msg:&'static str,pe_report:crate::imports::Report,rebase:crate::relocate::Report,store:Store,note:[u8;CAP],note_len:usize,dirty:bool,save_status:u8,ctrl:bool,file:usize,cache:[FileSlot;FILE_COUNT],nic:Option<Nic>,url:[u8;128],url_len:usize,web:&'static mut [u8;MAX_RESPONSE],source:[u8;128],source_len:usize,web_len:usize,web_ok:bool,web_msg:&'static str}
 // Single-CPU cooperative input pump. Only called from the desktop or its
 // synchronous browser work, never from interrupt context. No nested UI actions.
 struct PointerPacket{bytes:[u8;3],pos:usize,down:bool,right:bool}
@@ -834,28 +855,130 @@ impl Ui{
     // and real local state rather than illustrative mockup data.
     fn zoom_index(a:App)->Option<usize>{match a{App::Word=>Some(0),App::Sheet=>Some(1),App::Slides=>Some(2),App::Pdf=>Some(3),_=>None}}
     fn zoom(&self,a:App)->usize{Self::zoom_index(a).map_or(100,|i|self.office_zoom[i])}
-    fn ribbon_button(&self,r:Rect,label:&str,on:bool){
-        let c=&self.c;let ink=if on{HI5_NAVY}else{HI5_PALE};let bg=if on{HI5_MINT}else{HI5_SURFACE};c.round(r.x,r.y,r.w,r.h,5,bg);
-        let icon=match label{"Add"|"New"=>1,"Remove"=>2,"Save"|"Save As"=>3,"Open"=>4,"Copy"=>5,"Earlier"=>6,"Later"=>7,"Present"=>8,"Find"=>9,"Theme"=>10,"Office"=>11,"DOCX"|"XLSX"|"PPTX"|"CSV"|"To PDF"=>12,_=>0};
-        if icon==0||r.w<23{c.text_limit(r.x+2,r.y+2,label,ink,false,r.x+r.w.saturating_sub(2));return;}
-        let show=r.w>=Canvas::measure_text(label.as_bytes(),false)+25;
-        let x=if show{r.x+4}else{r.x+(r.w-16)/2};let y=r.y+r.h.saturating_sub(16)/2;
-        match icon{
-            1=>{c.rect(x+7,y+2,2,12,ink);c.rect(x+2,y+7,12,2,ink);},
-            2=>{c.rect(x+3,y+4,10,11,ink);c.rect(x+5,y+6,6,7,bg);c.rect(x+1,y+2,14,2,ink);c.rect(x+5,y,6,2,ink);},
-            3=>{c.rect(x+1,y+1,14,14,ink);c.rect(x+4,y+2,8,5,bg);c.rect(x+4,y+9,8,5,bg);if label=="Save As"{c.rect(x+10,y+2,2,4,ink);}},
-            4=>{c.rect(x+1,y+3,7,3,ink);c.rect(x+1,y+6,14,8,ink);c.rect(x+3,y+8,10,4,bg);},
-            5=>{c.rect(x+1,y+1,10,10,ink);c.rect(x+3,y+3,6,6,bg);c.rect(x+5,y+5,10,10,ink);c.rect(x+7,y+7,6,6,bg);},
-            6|7=>{let up=icon==6;for i in 0..6{let yy=if up{y+2+i}else{y+13-i};c.rect(x+7-i,yy,2+i*2,1,ink);}c.rect(x+7,y+5,2,6,ink);},
-            8=>{for i in 0..7{c.rect(x+3+i,y+1+i,1,14-i*2,ink);}},
-            9=>{c.round(x+1,y+1,11,11,5,ink);c.round(x+3,y+3,7,7,3,bg);for i in 0..5{c.rect(x+9+i,y+9+i,2,2,ink);}},
-            10=>{c.round(x+1,y+2,14,12,6,ink);for(i,col)in [[255,135,118],[55,229,208],[112,169,245]].iter().enumerate(){c.round(x+3+i*4,y+5,3,3,1,*col);}},
-            11=>{for i in 0..4{c.rect(x+1+(i%2)*7,y+1+(i/2)*7,6,6,ink);}},
-            _=>{c.rect(x+2,y+1,11,14,ink);c.rect(x+4,y+3,7,10,bg);c.rect(x+5,y+6,5,1,ink);c.rect(x+5,y+9,5,1,ink);}
+    // A command has one label, group and stable application-local dispatch ID.
+    fn ribbon_tabs(a:App)->&'static [&'static str]{match a{
+        App::Word=>&["File","Home","Edit","View"],App::Sheet=>&["File","Home","Formulas","View"],
+        App::Slides=>&["File","Home","Design","Present","View"],App::Pdf=>&["File","Home","View"],_=>&[]}}
+    fn ribbon_commands(a:App,t:usize)->&'static [(&'static str,&'static str,u8)]{match (a,t){
+        (App::Word,0)=>&[("New","Document",0),("Open","Document",3),("Save","Document",1),("Save As","Document",4),("DOCX","Export",2),("Office","Suite",6)],
+        (App::Word,1)=>&[("Bold","Font",10),("Italic","Font",11),("Underline","Font",12),("18pt","Font",13),("Left","Paragraph",14),("Center","Paragraph",15),("Right","Paragraph",16),("Find","Editing",5)],
+        (App::Word,2)=>&[("Cut","Clipboard",20),("Copy","Clipboard",21),("Paste","Clipboard",22),("Select all","Selection",23),("Undo","History",17),("Redo","History",18)],
+        (App::Sheet,0)=>&[("New","Workbook",0),("Open","Workbook",3),("Save","Workbook",1),("Save As","Workbook",4),("XLSX","Export",2),("CSV","Export",5),("Office","Suite",6)],
+        (App::Sheet,1)=>&[("Save","Workbook",1),("Apply","Editing",10),("Cancel","Editing",11),("Previous","Navigate",12),("Next","Navigate",13)],
+        (App::Sheet,2)=>&[("AutoSum","Functions",20),("Average","Functions",21),("Count","Functions",22),("Minimum","Functions",23),("Maximum","Functions",24)],
+        (App::Slides,0)=>&[("Open","File",3),("Save","File",2),("Save As","File",11),("PPTX","Export",5),("To PDF","Export",7)],
+        (App::Slides,1)=>&[("Add","Slides",0),("Remove","Slides",1),("Copy","Slides",8),("Earlier","Arrange",9),("Later","Arrange",10)],
+        (App::Slides,2)=>&[("Theme","Appearance",4)],
+        (App::Slides,3)=>&[("Present","Slideshow",6)],
+        (App::Pdf,0)=>&[("New","Document",6),("Open","Document",3),("Save","Document",2),("Save As","Document",4),("Office","Suite",5)],
+        (App::Pdf,1)=>&[("Add","Pages",0),("Remove","Pages",1),("Copy","Pages",7),("Earlier","Arrange",8),("Later","Arrange",9)],
+        _=>&[("Zoom out","Zoom",90),("100%","Zoom",91),("Zoom in","Zoom",92)]}}
+    fn ribbon_current(&self,a:App)->usize{Self::zoom_index(a).map_or(0,|i|self.ribbon_tab[i])}
+    fn ribbon_tab_rect(&self,a:App,i:usize)->Rect{let r=self.win;let w=(r.w.saturating_sub(44)/Self::ribbon_tabs(a).len().max(1)).min(98);Rect{x:r.x+22+i*w,y:r.y+83,w:w.saturating_sub(2),h:25}}
+    fn ribbon_accent(a:App)->Color{match a{App::Word=>[42,97,174],App::Sheet=>[23,119,86],App::Slides=>[181,79,50],_=>[147,65,150]}}
+    fn ribbon_icon(&self,label:&str,x:usize,y:usize,ink:Color,bg:Color){
+        let c=&self.c;
+        match label{
+            "Add"|"New"|"Zoom in"=>{c.rect(x+7,y+1,3,16,ink);c.rect(x+1,y+7,16,3,ink);},
+            "Remove"=>{c.rect(x+4,y+5,12,13,ink);c.rect(x+6,y+7,8,9,bg);c.rect(x+2,y+2,16,2,ink);c.rect(x+7,y,6,2,ink);},
+            "Save"|"Save As"=>{c.rect(x+1,y+1,18,18,ink);c.rect(x+5,y+2,10,6,bg);c.rect(x+5,y+11,10,7,bg);if label=="Save As"{c.rect(x+13,y+2,2,5,ink);}},
+            "Open"=>{c.rect(x+1,y+3,9,4,ink);c.rect(x+1,y+7,18,11,ink);c.rect(x+3,y+9,14,7,bg);},
+            "Copy"=>{c.rect(x+1,y+1,12,12,ink);c.rect(x+3,y+3,8,8,bg);c.rect(x+7,y+7,12,12,ink);c.rect(x+9,y+9,8,8,bg);},
+            "Paste"=>{c.rect(x+3,y+3,14,16,ink);c.rect(x+5,y+6,10,11,bg);c.rect(x+6,y,8,5,ink);},
+            "Cut"=>{for i in 0..10{c.rect(x+4+i,y+1+i,2,2,ink);c.rect(x+14-i,y+1+i,2,2,ink);}c.round(x+1,y+11,8,8,4,ink);c.round(x+3,y+13,4,4,2,bg);c.round(x+11,y+11,8,8,4,ink);c.round(x+13,y+13,4,4,2,bg);},
+            "Earlier"|"Later"|"Previous"|"Next"=>{let up=label=="Earlier"||label=="Previous";for i in 0..7{let yy=if up{y+2+i}else{y+16-i};c.rect(x+9-i,yy,2+i*2,1,ink);}c.rect(x+8,y+6,4,8,ink);},
+            "Present"=>{c.rect(x,y+1,20,14,ink);c.rect(x+2,y+3,16,10,bg);c.rect(x+9,y+15,2,5,ink);c.rect(x+5,y+18,10,2,ink);},
+            "Find"=>{c.round(x+1,y+1,13,13,6,ink);c.round(x+3,y+3,9,9,4,bg);for i in 0..6{c.rect(x+11+i,y+11+i,2,2,ink);}},
+            "Theme"=>{c.round(x,y+2,20,15,7,ink);for(i,col)in [[255,135,118],[55,229,208],[112,169,245]].iter().enumerate(){c.round(x+3+i*5,y+6,4,4,2,*col);}},
+            "Office"=>{for i in 0..4{c.rect(x+1+(i%2)*10,y+1+(i/2)*10,8,8,ink);}},
+            "Left"|"Center"|"Right"=>{for i in 0..4{let w=if i%2==0{18}else{10};let xx=match label{"Center"=>x+(18-w)/2,"Right"=>x+18-w,_=>x};c.rect(xx,y+2+i*5,w,2,ink);}},
+            "Undo"|"Redo"=>{let left=label=="Undo";c.rect(x+5,y+5,10,3,ink);c.rect(if left{x+14}else{x+3},y+7,3,8,ink);c.rect(x+5,y+14,10,3,ink);for i in 0..5{let xx=if left{x+i}else{x+18-i};c.rect(xx,y+6-i,2,2,ink);c.rect(xx,y+6+i,2,2,ink);}},
+            "Zoom out"=>c.rect(x+1,y+8,17,3,ink),
+            "Bold"|"Italic"|"Underline"|"18pt"=>{let glyph=match label{"Bold"=>"B","Italic"=>"I","Underline"=>"U",_=>"A+"};c.text_limit(x+2,y,glyph,ink,true,x+21);if label=="Underline"{c.rect(x+2,y+18,14,2,ink);}},
+            "Apply"=>{for i in 0..5{c.rect(x+1+i,y+9+i,2,2,ink);}for i in 0..11{c.rect(x+6+i,y+13-i,2,2,ink);}},
+            "Cancel"=>{for i in 0..16{c.rect(x+2+i,y+2+i,2,2,ink);c.rect(x+17-i,y+2+i,2,2,ink);}},
+            "AutoSum"|"Average"|"Count"|"Minimum"|"Maximum"=>{c.text_limit(x+1,y,"fx",ink,true,x+22);},
+            "Select all"=>{c.rect(x+1,y+1,18,18,ink);c.rect(x+3,y+3,14,14,bg);c.rect(x+6,y+6,8,8,ink);},
+            "100%"=>{c.round(x+1,y+1,13,13,6,ink);c.round(x+3,y+3,9,9,4,bg);c.rect(x+12,y+12,7,3,ink);},
+            _=>{c.rect(x+3,y+1,14,18,ink);c.rect(x+5,y+3,10,14,bg);c.rect(x+7,y+7,6,2,ink);c.rect(x+7,y+12,6,2,ink);}
         }
-        if show{c.text_limit(x+19,r.y+2,label,ink,false,r.x+r.w-2);}
-        // Keep export formats distinguishable at compact sizes.
-        else if matches!(label,"DOCX"|"XLSX"|"PPTX"|"CSV"|"To PDF"|"Save As"){c.rect(r.x+1,r.y+1,r.w.saturating_sub(2),r.h.saturating_sub(2),bg);c.text_limit(r.x+2,r.y+2,label,ink,false,r.x+r.w-2);}
+    }
+    fn ribbon_draw(&self,a:App){
+        let c=&self.c;let r=self.win;let accent=Self::ribbon_accent(a);let current=self.ribbon_current(a);
+        let paper:Color=[248,250,252];let ink:Color=[35,53,67];let edge:Color=[203,215,224];
+        c.round(r.x+14,r.y+81,r.w.saturating_sub(28),94,7,paper);
+        for(i,label)in Self::ribbon_tabs(a).iter().enumerate(){let b=self.ribbon_tab_rect(a,i);let active=i==current;
+            if active{c.rect(b.x,b.y,b.w,b.h,[230,238,244]);c.rect(b.x,b.y+b.h-3,b.w,3,accent);}
+            c.text_limit(b.x+6,b.y+3,label,if active{accent}else{ink},false,b.x+b.w-2);
+        }
+        let cmds=Self::ribbon_commands(a,current);
+        for(i,(label,group,id))in cmds.iter().enumerate(){
+            let b=ribbon_command_rect(r,cmds.len(),i);
+            let active=a==App::Word&&match *id{10..=13=>self.word.style&(1<<(*id-10))!=0,14..=16=>self.word.align==*id-14,_=>false};
+            let bg=if active{[220,235,250]}else{paper};let fg=if active{accent}else{ink};
+            c.round(b.x,b.y,b.w,43,4,bg);
+            if active{c.rect(b.x,b.y,b.w,2,accent);}
+            self.ribbon_icon(label,b.x+b.w.saturating_sub(20)/2,b.y+2,fg,bg);
+            let short=if b.w<75{match *label{"Underline"=>"Under","Previous"=>"Prev","Select all"=>"Select","Zoom out"=>"Out","Zoom in"=>"In","Minimum"=>"Min","Maximum"=>"Max",_=>*label}}else{*label};
+            let tw=Canvas::measure_text(short.as_bytes(),false);
+            c.text_limit(b.x+b.w.saturating_sub(tw)/2,b.y+22,short,fg,false,b.x+b.w);
+            if i==0||cmds[i-1].1!=*group{
+                let n=cmds[i..].iter().take_while(|v|v.1==*group).count();
+                let end=ribbon_command_rect(r,cmds.len(),i+n-1);let gw=end.x+end.w-b.x;
+                let tw=Canvas::measure_text(group.as_bytes(),false);
+                c.text_limit(b.x+gw.saturating_sub(tw)/2,b.y+44,group,[96,111,124],false,end.x+end.w);
+                if i>0{c.rect(b.x-2,b.y+3,1,55,edge);}
+            }
+        }
+    }
+    fn ribbon_click(&mut self,a:App,x:usize,y:usize)->bool{
+        for i in 0..Self::ribbon_tabs(a).len(){if self.ribbon_tab_rect(a,i).hit(x,y){
+            if let Some(j)=Self::zoom_index(a){self.ribbon_tab[j]=i;}
+            serial::metric("H5K: OFFICE_RIBBON_TAB=",i as u64);self.draw();return true;
+        }}
+        let cmds=Self::ribbon_commands(a,self.ribbon_current(a));
+        for(i,(_,_,id))in cmds.iter().enumerate(){let b=ribbon_command_rect(self.win,cmds.len(),i);
+            if b.hit(x,y){serial::metric("H5K: OFFICE_RIBBON_COMMAND=",*id as u64);self.ribbon_action(a,*id);return true;}
+        }
+        false
+    }
+    fn ribbon_action(&mut self,a:App,id:u8){
+        if id>=90{self.zoom_change(a,match id{90=>-1,92=>1,_=>0});return;}
+        match a{
+            App::Word=>{
+                match id{
+                    0=>self.word.clear(),1=>self.word_save(),2=>self.word_export(),3=>self.picker_open(OfficeFile::OpenWord),4=>self.picker_open(OfficeFile::Word),
+                    5=>{self.word_find=true;self.word_query_len=0;self.word_msg="Find text: Enter to search";},6=>{self.select(App::Office);return;},
+                    10..=13=>self.word.toggle_style(1<<(id-10)),14..=16=>self.word.alignment(id-14),17=>self.word.undo(),18=>self.word.redo(),
+                    20=>{if let Some(v)=self.word.cut(){self.word_clip=v;self.word_msg="Selection cut";}},
+                    21=>{if let Some(v)=self.word.copy(){self.word_clip=v;self.word_msg="Selection copied";}},
+                    22=>{if self.word.paste(&self.word_clip){self.word_msg="Selection pasted";}},
+                    23=>self.word.select_all(),_=>{}
+                }self.word_follow();self.draw();
+            },
+            App::Sheet=>{
+                match id{
+                    3=>{self.picker_open(OfficeFile::OpenSheet);return;},4=>{self.picker_open(OfficeFile::Sheet);return;},5=>{self.picker_open(OfficeFile::Csv);return;},
+                    6=>{self.select(App::Office);return;},
+                    0|1|2|10=>{let ctrl=self.ctrl;let shift=self.term.shift;self.ctrl=id!=10;self.term.shift=false;
+                        self.sheet_key(match id{0=>0x31,1=>0x1f,2=>0x12,_=>0x1c});self.ctrl=ctrl;self.term.shift=shift;return;},
+                    11=>{self.sheet_len=0;self.sheet_msg="Pending edit cancelled";},
+                    12|13=>{if self.sheet_len>0{self.sheet_msg="Apply pending edit first";}else{self.sheet_cell=if id==12{(self.sheet_cell+crate::sheet::CELLS-1)%crate::sheet::CELLS}else{(self.sheet_cell+1)%crate::sheet::CELLS};}},
+                    20..=24=>{
+                        if self.sheet_len>0{self.sheet_msg="Apply pending edit first";}else{
+                            let(row,col)=crate::sheet::coords(self.sheet_cell);
+                            let range=if row>0{Some((crate::sheet::at(0,col),crate::sheet::at(row-1,col)))}else if col>0{Some((crate::sheet::at(0,0),crate::sheet::at(0,col-1)))}else{None};
+                            if let Some((first,last))=range{
+                                let func=["SUM","AVERAGE","COUNT","MIN","MAX"][(id-20)as usize];
+                                let expr=alloc::format!("={}({}:{})",func,crate::sheet::Sheet::cell_name(first),crate::sheet::Sheet::cell_name(last));
+                                if expr.len()<=self.sheet_edit.len(){self.sheet_edit[..expr.len()].copy_from_slice(expr.as_bytes());self.sheet_len=expr.len();self.sheet_msg="Review formula, then Apply or Enter";}
+                            }else{self.sheet_msg="Select a cell below or beside your values";}
+                        }
+                    },_=>{}
+                }self.draw();
+            },
+            App::Slides=>self.pages_action(id as usize,false),App::Pdf=>self.pages_action(id as usize,true),_=>{}
+        }
     }
     fn zoom_draw(&self,a:App){let z=self.zoom(a);let r=self.win;let x=r.x+r.w.saturating_sub(174);let y=r.y+r.h-27;self.button(Rect{x,y,w:39,h:24},"-",HI5_SURFACE,WHITE);self.button(Rect{x:x+42,y,w:74,h:24},&alloc::format!("{}%",z),HI5_SURFACE,WHITE);self.button(Rect{x:x+119,y,w:39,h:24},"+",HI5_SURFACE,WHITE);}
     fn zoom_change(&mut self,a:App,change:i8){if let Some(i)=Self::zoom_index(a){let z=self.office_zoom[i];self.office_zoom[i]=if change==0{100}else if change<0{z.saturating_sub(25).max(50)}else{(z+25).min(200)};if a==App::Word{self.word_follow();}serial::metric("H5K: OFFICE_ZOOM=",self.office_zoom[i]as u64);self.draw();}}
@@ -889,9 +1012,7 @@ impl Ui{
     }
     fn pages_model(&self,pdf:bool)->&crate::office_pages::Pages{if pdf{&self.pdf}else{&self.slides}}
     fn pages_model_mut(&mut self,pdf:bool)->&mut crate::office_pages::Pages{if pdf{&mut self.pdf}else{&mut self.slides}}
-    fn pages_labels(pdf:bool)->&'static [&'static str]{if pdf{&["Add","Remove","Save","Open","Save As","Office","New","Copy","Earlier","Later"]}else{&["Add","Remove","Save","Open","Theme","PPTX","Present","To PDF","Copy","Earlier","Later","Save As"]}}
-    fn pages_toolbar(&self,pdf:bool,i:usize)->Rect{let r=self.win;let available=r.w.saturating_sub(44);let cols=(available/76).clamp(1,Self::pages_labels(pdf).len());let w=available/cols;Rect{x:r.x+22+(i%cols)*w,y:r.y+90+(i/cols)*32,w:w.saturating_sub(4),h:28}}
-    fn pages_top(&self,pdf:bool)->usize{let last=self.pages_toolbar(pdf,Self::pages_labels(pdf).len()-1);last.y+last.h+11-self.win.y}
+    fn pages_top(&self,_pdf:bool)->usize{184}
     fn pages_count(&self,pdf:bool)->usize{self.win.h.saturating_sub(self.pages_top(pdf)+52).checked_div(46).unwrap_or(0)}
     fn pages_area(&self,pdf:bool)->Rect{let r=self.win;let presenting=!pdf&&self.slides_present&&self.app==Some(App::Slides);let side=if presenting{0}else{108};let top=if presenting{54}else{self.pages_top(pdf)};let avail_w=r.w.saturating_sub(44+side);let avail_h=r.h.saturating_sub(top+51);let w=avail_w.min(avail_h.saturating_mul(if pdf{792}else{16})/if pdf{612}else{9});let h=w.saturating_mul(if pdf{612}else{9})/if pdf{792}else{16};Rect{x:r.x+22+side+(avail_w-w)/2,y:r.y+top+(avail_h-h)/2,w,h}}
     fn pages_draw(&self,pdf:bool){
@@ -900,7 +1021,7 @@ impl Ui{
             let id=if pdf{self.pdf_native}else{self.slides_native};
             let name=id.and_then(|id|self.hi5fs.as_ref().and_then(|f|f.entry(id))).map_or(if pdf{"Untitled PDF"}else{"Untitled presentation"},|e|e.name());
             c.text_limit(x,y,name,WHITE,true,right-110);if pages.dirty{c.text_limit(right-105,y,"Unsaved",HI5_CORAL,false,right);}
-            for(i,label)in Self::pages_labels(pdf).iter().enumerate(){let b=self.pages_toolbar(pdf,i);self.ribbon_button(b,label,i==2||(!pdf&&i==7));}
+            self.ribbon_draw(if pdf{App::Pdf}else{App::Slides});
             let count=self.pages_count(pdf);let start=(pages.current/count.max(1))*count.max(1);
             for(i,p)in pages.pages.iter().enumerate().skip(start).take(count){let yy=r.y+self.pages_top(pdf)+(i-start)*46;c.round(x,yy,96,40,6,if i==pages.current{[24,104,108]}else{HI5_SURFACE});c.text_limit(x+5,yy+2,&alloc::format!("{}",i+1),HI5_MINT,false,x+30);c.text_limit(x+27,yy+2,&p.title,WHITE,false,x+93);}
         }
@@ -940,7 +1061,7 @@ impl Ui{
         self.picker_open(if pdf{OfficeFile::Pdf}else{OfficeFile::Slides});
     }
     fn pages_click(&mut self,x:usize,y:usize,pdf:bool){if (pdf||!self.slides_present)&&self.zoom_click(if pdf{App::Pdf}else{App::Slides},x,y){return;}let r=self.win;let bx=r.x+22;if !pdf&&self.slides_present{self.slides.step(true);self.draw();return;}
-        for i in 0..Self::pages_labels(pdf).len(){if self.pages_toolbar(pdf,i).hit(x,y){self.pages_action(i,pdf);return;}}
+        if self.ribbon_click(if pdf{App::Pdf}else{App::Slides},x,y){return;}
         let count=self.pages_count(pdf);let a=self.pages_model(pdf);let start=(a.current/count.max(1))*count.max(1);let top=r.y+self.pages_top(pdf);
         if x>=bx&&x<bx+96&&y>=top{let i=start+(y-top)/46;if i<a.pages.len()&&i<start+count{self.pages_model_mut(pdf).current=i;self.draw();}return;}
         let area=self.pages_area(pdf);if area.hit(x,y){let z=self.zoom(if pdf{App::Pdf}else{App::Slides});let title=y<area.y+8+37*z/100;if pdf{self.pdf_title=title;}else{self.slides_title=title;}self.draw();}
@@ -953,22 +1074,22 @@ impl Ui{
         let title=if pdf{self.pdf_title}else{self.slides_title};if key==0x0e{self.pages_model_mut(pdf).edit(title,None);}else if key==0x1c{self.pages_model_mut(pdf).edit(title,Some(10));}else if let Some(b)=ascii(key,self.term.shift){self.pages_model_mut(pdf).edit(title,Some(b));}self.draw();
     }
     fn sheet_grid(&self)->(Rect,usize,usize,usize,usize){
-        let r=self.win;let side=if r.w>=1050{246}else{0};let w=r.w.saturating_sub(84+side);let h=r.h.saturating_sub(220);let z=self.zoom(App::Sheet);let rh=(27*z/100).max(16);
+        let r=self.win;let side=if r.w>=1050{246}else{0};let w=r.w.saturating_sub(84+side);let h=r.h.saturating_sub(282);let z=self.zoom(App::Sheet);let rh=(27*z/100).max(16);
         let cols=(w/(88*z/100).max(30)).clamp(1,crate::sheet::COLS);let rows=(h/rh).clamp(1,crate::sheet::ROWS);
         let(row,col)=crate::sheet::coords(self.sheet_cell);
         let row0=(row/rows)*rows;let col0=(col/cols)*cols;
-        (Rect{x:r.x+58,y:r.y+164,w:w/cols*cols,h:rows*rh},rows,cols,row0,col0)
+        (Rect{x:r.x+58,y:r.y+226,w:w/cols*cols,h:rows*rh},rows,cols,row0,col0)
     }
     fn sheet_draw(&self){
         self.office_background();let c=&self.c;let r=self.win;let x=r.x+22;let y=r.y+58;let right=r.x+r.w-22;
         let name=self.sheet_native.and_then(|id|self.hi5fs.as_ref().and_then(|fs|fs.entry(id))).map_or("Untitled workbook",|e|e.name());
         let title=if r.w>=1050{self.sheet_native.and_then(|id|self.hi5fs.as_ref().map(|fs|fs.path(id))).unwrap_or_else(||alloc::string::String::from(name))}else{alloc::string::String::from(name)};
         c.text_limit(x,y,&title,WHITE,true,right.saturating_sub(105));if self.sheet_changed||self.sheet_len>0{c.text_limit(right.saturating_sub(100),y,"Unsaved",HI5_CORAL,false,right);}
-        for(i,label)in ["New","Save","XLSX","Open","Save As","CSV","Office"].iter().enumerate(){let bw=((right-x)/7).min(79);let bx=x+i*bw;self.ribbon_button(Rect{x:bx,y:y+27,w:bw.saturating_sub(4),h:26},label,i==1);}
+        self.ribbon_draw(App::Sheet);
         let(g,rows,cols,row0,col0)=self.sheet_grid();let cw=g.w/cols;let rh=g.h/rows;let z=self.zoom(App::Sheet);
-        let cell=crate::sheet::Sheet::cell_name(self.sheet_cell).to_ascii_uppercase();c.text_limit(x,y+58,&cell,HI5_MINT,false,x+45);c.round(x+48,y+55,right-x-48,28,6,HI5_SURFACE);
+        let cell=crate::sheet::Sheet::cell_name(self.sheet_cell).to_ascii_uppercase();c.text_limit(x,y+125,&cell,HI5_MINT,false,x+45);c.round(x+48,y+122,right-x-48,28,6,HI5_SURFACE);
         let expr=if self.sheet_len==0{self.sheet.expression(self.sheet_cell)}else{alloc::string::String::from(core::str::from_utf8(&self.sheet_edit[..self.sheet_len]).unwrap_or(""))};
-        c.text_limit(x+55,y+58,&expr,WHITE,false,right-4);
+        c.text_limit(x+55,y+125,&expr,WHITE,false,right-4);
         let grid_line=[202,222,226];let grid_ink=[25,48,60];let soft=[237,248,249];
         for col in 0..cols{if col0+col>=crate::sheet::COLS{break;}let xx=g.x+col*cw;let b=[b'A'+(col0+col)as u8];c.rect(xx,g.y-19,cw-1,19,HI5_SURFACE);c.text_limit(xx+5,g.y-19,core::str::from_utf8(&b).unwrap_or(""),HI5_PALE,false,xx+cw-2);}
         for row in 0..rows{if row0+row>=crate::sheet::ROWS{break;}let yy=g.y+row*rh;let label=alloc::format!("{}",row0+row+1);c.text_limit(x,yy+2,&label,HI5_PALE,false,g.x-3);
@@ -984,8 +1105,8 @@ impl Ui{
         let sy=r.y+r.h-47;self.button(Rect{x,y:sy,w:90,h:24},"Sheet 1",HI5_MINT,HI5_NAVY);c.text_limit(x+100,sy+2,self.sheet_msg,HI5_PALE,false,right);c.text_limit(x,sy+24,"Arrows / Tab: navigate | Enter: apply",HI5_PALE,false,right.saturating_sub(164));self.zoom_draw(App::Sheet);
     }
     fn sheet_click(&mut self,x:usize,y:usize){
-        if self.zoom_click(App::Sheet,x,y){return;}let r=self.win;let bx=r.x+22;let yy=r.y+58;let right=r.x+r.w-22;
-        if y>=yy+27&&y<yy+53&&x>=bx{let bw=((right-bx)/7).min(79).max(1);let i=(x-bx)/bw;if i<7&&(x-bx)%bw<bw.saturating_sub(4){match i{3=>self.picker_open(OfficeFile::OpenSheet),4=>self.picker_open(OfficeFile::Sheet),5=>self.picker_open(OfficeFile::Csv),6=>self.select(App::Office),_=>{let ctrl=self.ctrl;self.ctrl=true;self.sheet_key([0x31,0x1f,0x12][i]);self.ctrl=ctrl;}}return;}}
+        if self.zoom_click(App::Sheet,x,y){return;}
+        if self.ribbon_click(App::Sheet,x,y){return;}
         let(g,rows,cols,row0,col0)=self.sheet_grid();if g.hit(x,y){let row=(y-g.y)/(g.h/rows).max(1);let col=(x-g.x)/(g.w/cols).max(1);if row<rows&&col<cols&&row0+row<crate::sheet::ROWS&&col0+col<crate::sheet::COLS{if self.sheet_len>0{self.sheet_msg="Apply pending edit first";}else{self.sheet_cell=crate::sheet::at(row0+row,col0+col);}self.draw();}}
     }
     fn word_panels(&self)->(Rect,Rect){
@@ -998,7 +1119,7 @@ impl Ui{
         else if i<7{let w=p.w.saturating_sub(24)/3;Rect{x:p.x+8+(i-4)*(w+4),y:p.y+122,w,h:28}}
         else{Rect{x:p.x+8,y:p.y+165,w:p.w.saturating_sub(16),h:28}}
     }
-    fn word_paper(&self)->Rect{let r=self.win;let wide=r.w>=1000;let w=(r.w.saturating_sub(if wide{410}else{64})).min(820);Rect{x:r.x+if wide{(r.w-w-62)/2}else{(r.w-w)/2},y:r.y+153,w,h:r.h.saturating_sub(186)}}
+    fn word_paper(&self)->Rect{let r=self.win;let wide=r.w>=1000;let w=(r.w.saturating_sub(if wide{410}else{64})).min(820);Rect{x:r.x+if wide{(r.w-w-62)/2}else{(r.w-w)/2},y:r.y+184,w,h:r.h.saturating_sub(217)}}
     fn word_advance(&self,i:usize)->usize{let(b,s)=self.word.at(i);Canvas::office_advance(b,s,self.zoom(App::Word))}
     fn word_rows(&self)->alloc::vec::Vec<(usize,usize,usize)>{let width=self.word_paper().w.saturating_sub(32).max(1);let mut rows=alloc::vec::Vec::new();let mut start=0;let mut i=0;let mut used=0;while i<self.word.len(){if self.word.at(i).0==10{rows.push((start,i,used));i+=1;start=i;used=0;continue;}let adv=self.word_advance(i);if i>start&&used+adv>width{let split=(start..i).rev().find(|&j|self.word.at(j).0==b' ').map(|j|j+1).filter(|&j|j>start&&j<i).unwrap_or(i);let left=(start..split).map(|j|self.word_advance(j)).sum();rows.push((start,split,left));start=split;used=(start..i).map(|j|self.word_advance(j)).sum();}used+=adv;i+=1;}rows.push((start,i,used));rows}
     fn word_row_index(&self,rows:&[(usize,usize,usize)])->usize{rows.iter().rposition(|r|r.0<=self.word.cursor).unwrap_or(0)}
@@ -1006,9 +1127,9 @@ impl Ui{
     fn word_follow(&mut self){let rows=self.word_rows();let row=self.word_row_index(&rows);let visible=(self.word_paper().h.saturating_sub(20)/self.word_line_height()).max(1);if row<self.word_scroll{self.word_scroll=row;}else if row>=self.word_scroll+visible{self.word_scroll=row+1-visible;}self.word_scroll=self.word_scroll.min(rows.len()-1);}
     fn word_row_x(&self,p:Rect,width:usize)->usize{let usable=p.w.saturating_sub(32);p.x+16+match self.word.align{1=>usable.saturating_sub(width)/2,2=>usable.saturating_sub(width),_=>0}}
     fn word_draw(&self,q:Palette){self.office_background();let c=&self.c;let r=self.win;let x=r.x+22;let y=r.y+58;let right=r.x+r.w-14;
-        c.round(x-8,y-8,r.w-28,96,10,HI5_NAVY);c.text_limit(x,y,self.word_native.and_then(|id|self.hi5fs.as_ref().and_then(|f|f.entry(id))).map_or(crate::office::NAMES[self.word_slot],|e|e.name()),WHITE,false,right);if self.word.dirty{c.text_limit(x+180,y,"Unsaved",HI5_CORAL,false,right);}c.round(x-6,y+18,r.w-32,68,9,HI5_SURFACE);c.rect(x+182,y+25,1,22,q.edge);c.rect(x+190,y+55,1,24,q.edge);c.rect(x+334,y+55,1,24,q.edge);if r.w>=850{c.rect(x+445,y+26,1,52,q.edge);self.button(Rect{x:x+462,y:y+22,w:112,h:27},"Hi5Sheet",HI5_SURFACE,HI5_MINT);self.button(Rect{x:x+580,y:y+22,w:112,h:27},"Office",HI5_SURFACE,HI5_MINT);c.text_limit(x+462,y+54,"Local editing | DOCX export",HI5_PALE,false,right);}
-        for(i,label)in ["New","Save","DOCX","Open","Save As","Find","Office"].iter().enumerate(){let bx=x+i*62;if bx+59<=right{self.ribbon_button(Rect{x:bx,y:y+22,w:59,h:27},label,i==1);}}
-        for(i,label)in ["B","I","U","18pt","Left","Center","Right","Undo","Redo"].iter().enumerate(){let bx=x+i*48;if bx+46<=right{let on=if i<4{self.word.style&(1<<i)!=0}else if i<7{self.word.align as usize==i-4}else{false};self.button(Rect{x:bx,y:y+53,w:46,h:28},label,if on{HI5_MINT}else{HI5_NAVY},if on{HI5_NAVY}else{HI5_PALE});}}
+        c.text_limit(x,y,self.word_native.and_then(|id|self.hi5fs.as_ref().and_then(|f|f.entry(id))).map_or(crate::office::NAMES[self.word_slot],|e|e.name()),WHITE,false,right.saturating_sub(105));
+        if self.word.dirty{c.text_limit(right.saturating_sub(100),y,"Unsaved",HI5_CORAL,false,right);}
+        self.ribbon_draw(App::Word);
         let paper=self.word_paper();c.round(x-7,paper.y-7,r.w-30,paper.h+14,8,HI5_SURFACE);c.rect(paper.x+3,paper.y+4,paper.w,paper.h,q.edge);c.rect(paper.x,paper.y,paper.w,paper.h,WHITE);
         if r.w>=1000&&paper.h>=120{
             let (left,props)=self.word_panels();c.round(left.x,left.y,left.w,left.h,8,HI5_NAVY);c.round(props.x,props.y,props.w,props.h,8,HI5_NAVY);
@@ -1030,7 +1151,7 @@ impl Ui{
         let rows=self.word_rows();let cursor_row=self.word_row_index(&rows);let floor=paper.y+paper.h;let zh=self.word_line_height();let z=self.zoom(App::Word);for (ri,&(start,end,width))in rows.iter().enumerate().skip(self.word_scroll){let py=paper.y+10+(ri-self.word_scroll)*zh;if py+zh>floor{break;}let mut px=self.word_row_x(paper,width);for i in start..end{if self.word.selection().is_some_and(|(a,b)|a<=i&&i<b){c.rect(px,py+1,self.word_advance(i).max(1),zh.saturating_sub(2),[192,218,247]);}if ri==cursor_row&&i==self.word.cursor{c.rect(px,py+3,1,zh.saturating_sub(6),BLUE);}let(b,s)=self.word.at(i);c.office_glyph_zoom(px,py,b,s,[27,43,61],paper.x+paper.w-10,floor,z);px+=self.word_advance(i);}if ri==cursor_row&&self.word.cursor==end{c.rect(px,py+3,1,zh.saturating_sub(6),BLUE);}}
         let sy=r.y+r.h-27;c.rect(x,sy-5,r.w-44,1,HI5_SURFACE);if self.word_find{let query=core::str::from_utf8(&self.word_query[..self.word_query_len]).unwrap_or("");let label=alloc::format!("Find: {} | Enter",query);c.text_limit(x,sy,&label,WHITE,false,right.saturating_sub(275));}else{c.text_limit(x,sy,self.word_msg,HI5_PALE,false,right.saturating_sub(275));}c.text_limit(right.saturating_sub(270),sy,&alloc::format!("{} words",self.word.word_count()),HI5_PALE,false,right.saturating_sub(165));self.zoom_draw(App::Word);
     }
-    fn word_click(&mut self,x:usize,y:usize){if self.zoom_click(App::Word,x,y){return;}let r=self.win;let bx=r.x+22;let yy=r.y+58;if r.w>=1000&&self.word_paper().h>=120{let(l,p)=self.word_panels();if l.hit(x,y)&&y>=l.y+35{let i=(y-l.y-35)/35;let rows=self.word_rows();if i<rows.len()&&i<l.h.saturating_sub(42)/35{self.word.move_to(rows[i].0,false);self.word_follow();self.draw();}return;}if p.hit(x,y){if p.h>=172{for i in 0..7{if self.word_property(i).hit(x,y){if i<4{self.word.toggle_style(1<<i);}else{self.word.alignment((i-4)as u8);}self.word_follow();self.draw();return;}}}if p.h>=252&&self.word_property(7).hit(x,y){self.word_find=true;self.word_query_len=0;self.word_msg="Find text: Enter to search";self.draw();}return;}}if r.w>=850&&y>=yy+22&&y<yy+49{if x>=bx+462&&x<bx+574{self.select(App::Sheet);return;}if x>=bx+580&&x<bx+692{self.select(App::Office);return;}}if x>=bx&&y>=yy+22&&y<yy+49{match(x-bx)/62{0=>self.word.clear(),1=>self.word_save(),2=>self.word_export(),3=>self.picker_open(OfficeFile::OpenWord),4=>self.picker_open(OfficeFile::Word),5=>{self.word_find=true;self.word_query_len=0;self.word_msg="Find text: Enter to search";},6=>self.select(App::Office),_=>{}}}else if x>=bx&&y>=yy+53&&y<yy+81{match(x-bx)/48{0..=3=>self.word.toggle_style(1<<((x-bx)/48)),4..=6=>self.word.alignment(((x-bx)/48-4)as u8),7=>self.word.undo(),8=>self.word.redo(),_=>{}}}else{let p=self.word_paper();if p.hit(x,y){let rows=self.word_rows();let ri=(self.word_scroll+y.saturating_sub(p.y+10)/self.word_line_height()).min(rows.len()-1);let(start,end,width)=rows[ri];let mut px=self.word_row_x(p,width);let mut pos=end;for i in start..end{let adv=self.word_advance(i);if x<px+adv/2{pos=i;break;}px+=adv;}self.word.move_to(pos,self.term.shift);}}self.word_follow();self.draw();}
+    fn word_click(&mut self,x:usize,y:usize){if self.zoom_click(App::Word,x,y){return;}let r=self.win;if r.w>=1000&&self.word_paper().h>=120{let(l,p)=self.word_panels();if l.hit(x,y)&&y>=l.y+35{let i=(y-l.y-35)/35;let rows=self.word_rows();if i<rows.len()&&i<l.h.saturating_sub(42)/35{self.word.move_to(rows[i].0,false);self.word_follow();self.draw();}return;}if p.hit(x,y){if p.h>=172{for i in 0..7{if self.word_property(i).hit(x,y){if i<4{self.word.toggle_style(1<<i);}else{self.word.alignment((i-4)as u8);}self.word_follow();self.draw();return;}}}if p.h>=252&&self.word_property(7).hit(x,y){self.word_find=true;self.word_query_len=0;self.word_msg="Find text: Enter to search";self.draw();}return;}}if self.ribbon_click(App::Word,x,y){return;}let p=self.word_paper();if p.hit(x,y){let rows=self.word_rows();let ri=(self.word_scroll+y.saturating_sub(p.y+10)/self.word_line_height()).min(rows.len()-1);let(start,end,width)=rows[ri];let mut px=self.word_row_x(p,width);let mut pos=end;for i in start..end{let adv=self.word_advance(i);if x<px+adv/2{pos=i;break;}px+=adv;}self.word.move_to(pos,self.term.shift);}}self.word_follow();self.draw();}
 
     fn load_note(&mut self){self.note.fill(0);self.note_len=0;if let Some(b)=self.files.read(){self.note[..b.len()].copy_from_slice(b);self.note_len=b.len();}}
     fn save_note(&mut self){if self.files.write(&self.note[..self.note_len]){
@@ -1497,7 +1618,7 @@ pub fn run(fb:Framebuffer,ram:u64,nics:u32,files:Files,tasks:Tasks,mut store:Sto
     for i in 1..FILE_COUNT{if let Some((present,data,len))=store.load(i){cache[i]=FileSlot{data,len,present};}}
     let _=store.load(0);
     let mut url=[0;128];let default=b"http://10.0.2.200:8080/hello.exe";url[..default.len()].copy_from_slice(default);
-    let auth=Auth::new(&store);let prefs=store.browser_settings();let appearance=store.appearance();let mut auth=auth;if let Some(flags)=appearance{auth.dark=flags&1!=0;}let mut ui=Ui{picker:None,office_zoom:[100;4],slides:crate::office_pages::Pages::new(),pdf:crate::office_pages::Pages::new(),slides_native:None,pdf_native:None,slides_title:true,pdf_title:true,slides_present:false,pages_msg:"Type title or body; Tab switches field",rmm:crate::rmm_agent::Agent::new(),power_menu:false,power_pending:None,power_msg:"Choose a power action",sheet_changed:false,sheet_native:None,update_info:None,update_hash:[0;64],update_len:0,update_msg:"Attach optional Hi5Update media while powered off",update_rollback_pending:false,runtime:crate::runtime::Runtime::new(),rt_selected:None,rt_scroll:0,rt_msg:"Launch a native sample to test the runtime",rt_refresh:0,hi5fs:None,fs_view:false,fs_cwd:crate::hi5fs::DOCUMENTS,fs_selected:None,fs_scroll:0,fs_line:[0;192],fs_len:0,fs_msg:"Mount or initialise the native volume",fs_preview:alloc::vec::Vec::new(),fs_confirm:None,word_native:None,word_find:false,word_query:[0;64],word_query_len:0,motion:None,explorer_grid:false,file_search:[0;32],file_search_len:0,file_search_focus:false,resize:None,outline:None,context:None,notifications:false,notices:[None;6],task_switch:false,alt:false,alt_apps:[None;12],alt_index:0,drag_layer:None,drag_target:None,mode_preview:None,net_status:"Network not configured",net_auto_done:false,damage:None,alternate_wall:appearance.is_some_and(|f|f&2!=0),settings_tab:0,explorer_tab:0,search:[0;32],search_len:0,search_focus:false,shell_notice:None,last_minute:u64::MAX,word_clip:alloc::vec::Vec::new(),word:crate::office::Word::new(),word_slot:0,word_loaded:false,word_msg:"New document",word_scroll:0,auth,auto_graphics:prefs&1!=0,auto_script:false,script_nav_depth:0,browser_settings:false,browser_diagnostics:prefs&2!=0,tabs:[crate::http::EMPTY_LINK;4],tab_count:1,tab_index:0,page:unsafe{&mut *ptr::addr_of_mut!(crate::webpage::PAGE)},live_js:core::array::from_fn(|_|None),live_used:[0;4],live_clock:0,history:[crate::http::EMPTY_LINK;16],history_len:0,history_pos:0,history_replay:false,web_status:0,web_links:[crate::http::EMPTY_LINK;8],web_link_count:0,web_scroll:0,web_text:false,background:[None;11],display_msg:"Select a supported display mode",package_installed:false,store_msg:"F12 opens Hi5Store",c:canvas,app:None,minimized:false,menu:false,dark:appearance.is_some_and(|f|f&1!=0),ram,nics,files,tasks,mx:fb.width/2,my:fb.height/2,mouse:false,saved:[0;256],saved_valid:false,win,restore:win,maximized:false,drag:None,term:Terminal::new(),sheet:crate::sheet::Sheet::new(),sheet_result:0,sheet_cell:0,sheet_edit:[0;crate::sheet::INPUT],sheet_len:0,sheet_msg:"Select cell and type value or formula",pe_report:crate::imports::Report::default(),rebase:crate::relocate::Report::default(),store,note:[0;CAP],note_len:0,dirty:false,save_status:0,ctrl:false,file:0,cache,nic:None,url,url_len:default.len(),web:unsafe{&mut *ptr::addr_of_mut!(WEB_BUFFER)},source:[0;128],source_len:0,web_len:0,web_ok:false,web_msg:"Offline until Go is pressed"};
+    let auth=Auth::new(&store);let prefs=store.browser_settings();let appearance=store.appearance();let mut auth=auth;if let Some(flags)=appearance{auth.dark=flags&1!=0;}let mut ui=Ui{picker:None,office_zoom:[100;4],ribbon_tab:[1;4],slides:crate::office_pages::Pages::new(),pdf:crate::office_pages::Pages::new(),slides_native:None,pdf_native:None,slides_title:true,pdf_title:true,slides_present:false,pages_msg:"Type title or body; Tab switches field",rmm:crate::rmm_agent::Agent::new(),power_menu:false,power_pending:None,power_msg:"Choose a power action",sheet_changed:false,sheet_native:None,update_info:None,update_hash:[0;64],update_len:0,update_msg:"Attach optional Hi5Update media while powered off",update_rollback_pending:false,runtime:crate::runtime::Runtime::new(),rt_selected:None,rt_scroll:0,rt_msg:"Launch a native sample to test the runtime",rt_refresh:0,hi5fs:None,fs_view:false,fs_cwd:crate::hi5fs::DOCUMENTS,fs_selected:None,fs_scroll:0,fs_line:[0;192],fs_len:0,fs_msg:"Mount or initialise the native volume",fs_preview:alloc::vec::Vec::new(),fs_confirm:None,word_native:None,word_find:false,word_query:[0;64],word_query_len:0,motion:None,explorer_grid:false,file_search:[0;32],file_search_len:0,file_search_focus:false,resize:None,outline:None,context:None,notifications:false,notices:[None;6],task_switch:false,alt:false,alt_apps:[None;12],alt_index:0,drag_layer:None,drag_target:None,mode_preview:None,net_status:"Network not configured",net_auto_done:false,damage:None,alternate_wall:appearance.is_some_and(|f|f&2!=0),settings_tab:0,explorer_tab:0,search:[0;32],search_len:0,search_focus:false,shell_notice:None,last_minute:u64::MAX,word_clip:alloc::vec::Vec::new(),word:crate::office::Word::new(),word_slot:0,word_loaded:false,word_msg:"New document",word_scroll:0,auth,auto_graphics:prefs&1!=0,auto_script:false,script_nav_depth:0,browser_settings:false,browser_diagnostics:prefs&2!=0,tabs:[crate::http::EMPTY_LINK;4],tab_count:1,tab_index:0,page:unsafe{&mut *ptr::addr_of_mut!(crate::webpage::PAGE)},live_js:core::array::from_fn(|_|None),live_used:[0;4],live_clock:0,history:[crate::http::EMPTY_LINK;16],history_len:0,history_pos:0,history_replay:false,web_status:0,web_links:[crate::http::EMPTY_LINK;8],web_link_count:0,web_scroll:0,web_text:false,background:[None;11],display_msg:"Select a supported display mode",package_installed:false,store_msg:"F12 opens Hi5Store",c:canvas,app:None,minimized:false,menu:false,dark:appearance.is_some_and(|f|f&1!=0),ram,nics,files,tasks,mx:fb.width/2,my:fb.height/2,mouse:false,saved:[0;256],saved_valid:false,win,restore:win,maximized:false,drag:None,term:Terminal::new(),sheet:crate::sheet::Sheet::new(),sheet_result:0,sheet_cell:0,sheet_edit:[0;crate::sheet::INPUT],sheet_len:0,sheet_msg:"Select cell and type value or formula",pe_report:crate::imports::Report::default(),rebase:crate::relocate::Report::default(),store,note:[0;CAP],note_len:0,dirty:false,save_status:0,ctrl:false,file:0,cache,nic:None,url,url_len:default.len(),web:unsafe{&mut *ptr::addr_of_mut!(WEB_BUFFER)},source:[0;128],source_len:0,web_len:0,web_ok:false,web_msg:"Offline until Go is pressed"};
     crate::display::log_adapter();crate::display::log_runtime(ui.c.physical);crate::net::log_adapters();if appearance.is_some(){serial::line("H5K: APPEARANCE_RESTORED");}
     ui.mouse=init_input();serial::line(if ui.mouse{"H5K: PS2_MOUSE_ACK"}else{"H5K: PS2_MOUSE_UNAVAILABLE"});
     if crate::pointer::init(){ui.mouse=true;serial::line("H5K: ABS_POINTER_READY");}else{serial::line("H5K: REL_POINTER_READY");}
