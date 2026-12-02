@@ -1,0 +1,14 @@
+# UTM/VMware file exchange and USB roadmap
+Baseline: Build 193 green and 17/17 manual passes. This branch incorporates the unqualified workspace/decimal/CSV branch at 5d27e9b90648681140382de7c80045f759ca9846.
+
+Implemented candidate:
+- PCI USB controller inventory (usbinfo in Hi5Explorer command field). Detect xHCI/EHCI/OHCI/UHCI, not attached USB devices.
+- Read-only FAT32 root file listing and file import from an explicitly labelled HI5TRANSFER disk on an additional supported VM AHCI SATA port. Separate DMA buffers, no ATA writes, no auto-format, skip recognised Hi5OS data port, stop transfer engine after use. On failed engine shutdown block reuse until reboot.
+- Independent FAT32 reader handles superfloppy or one primary FAT32 MBR partition, 512-byte sectors, up to 64 MiB, 8.3 short root filenames, 256 KiB per imported file, rejects malformed cluster chains and duplicate names. No LFN/directory recursion/exFAT/NTFS/writeback. File bytes verified by native Hi5FS transaction.
+- Required tests: real mkfs.fat/mtools fixture, read/corruption tests, real Q35 AHCI guest import, xHCI PCI detection, verify transfer SHA-256 unchanged and Hi5FS file contents after cold boot. Standalone FAT32 media artifact produced after required tests.
+
+UTM SE iOS: physical USB passthrough unavailable; USB-interface disk emulation and removable media controls supported (https://docs.getutm.app/guest-support/sharing/usb/ and https://docs.getutm.app/settings-qemu/input/). **The current transfer implementation needs SATA/AHCI, not USB.** Once this candidate is green, power off VM, retain existing system/data drives, back up VM, attach separate disposable hi5transfer-fat32.img as IDE/SATA on Q35 (additional AHCI port). Do not replace data disk. Leave PS/2 input configuration intact. Boot, launch Hi5Explorer (F2, Ctrl+H), navigate to Documents, click Transfer or type transfer; then enter getmedia SAMPLE.CSV; imported.csv. Open imported.csv in Hi5Sheet. usbinfo reports controller only when virtual USB controller enabled. Guest USB driver and hot-plug not implemented. If UTM interface does not expose AHCI for the extra disk, use VMware/QEMU or offline exchange utility instead.
+- Host-to-guest test image contains SAMPLE.CSV: 12.5,2,25. Offline host exchange from previous candidate can extract files from powered-off raw data-image copies for Windows tests, or import into a new copy. Do not expose private data to third parties.
+- Next: USB xHCI controller rings, device enumeration, USB mass-storage BOT/SCSI READ CAPACITY/READ(10); connect existing FAT reader, test QEMU emulated USB storage and detach/replug. Then safe write support and standard copy/eject operations, LFN and other filesystems.
+- Office ribbon tabs, image embedding, real third-party OOXML/PDF import, typography, multiple sheets remain outstanding. No production changes.
+CI pending; do not install before mandatory tests pass.
