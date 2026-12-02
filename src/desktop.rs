@@ -178,7 +178,7 @@ impl Ui{
     fn apply_scale(&mut self,scale:usize){if self.mode_preview.is_some(){return;}if !Canvas::supported(self.c.physical,scale){self.display_msg="Scale needs a larger resolution";self.draw();return;}self.cursor_hide();self.c=Canvas::scaled(self.c.physical,scale);self.reflow();self.save_display();self.display_msg="Interface scale applied";self.draw();serial::metric("H5K: DISPLAY_SCALE=",scale as u64);}
     fn park_window(&mut self){if let Some(a)=self.app{if a==App::WinLive{return;}let slot=WindowSlot{app:a,win:self.win,restore:self.restore,maximized:self.maximized,minimized:self.minimized};if let Some(i)=self.background.iter().position(|s|s.is_none()){self.background[i]=Some(slot);}}}
     fn take_window(&mut self,a:App)->Option<WindowSlot>{let i=self.background.iter().position(|s|s.is_some_and(|v|v.app==a))?;let out=self.background[i];for j in i..self.background.len()-1{self.background[j]=self.background[j+1];}self.background[self.background.len()-1]=None;out}
-    fn dock_apps(&self)->[App;6]{let mut p=self.pins;if let Some(a)=self.app{if !p.contains(&a){p[5]=a;}}p}
+    fn dock_apps(&self)->[App;6]{let mut p=self.pins;if let Some(a@App::Native(_))=self.app{if !p.contains(&a){p[5]=a;}}p}
     fn dock_x(&self)->usize{if self.c.fb.width>=960{self.c.fb.width/2-76}else{self.c.fb.width.saturating_sub(300)/2}}
     fn search_rect(&self)->Rect{let w=self.c.fb.width;Rect{x:70,y:self.bar_y()+11,w:if w>=960{self.dock_x().saturating_sub(86)}else{80},h:38}}
     fn rail_rect(&self,i:usize)->Rect{let step=((self.bar_y().saturating_sub(70))/7).min(78);Rect{x:14,y:58+i*step,w:102,h:step}}
@@ -869,13 +869,14 @@ impl Ui{
     fn zoom(&self,a:App)->usize{Self::zoom_index(a).map_or(100,|i|self.office_zoom[i])}
     // A command has one label, group and stable application-local dispatch ID.
     fn ribbon_tabs(a:App)->&'static [&'static str]{match a{
-        App::Word=>&["File","Home","Edit","Format","View"],App::Sheet=>&["File","Home","Formulas","View"],
+        App::Word=>&["File","Home","Edit","Format","Insert","View"],App::Sheet=>&["File","Home","Formulas","View"],
         App::Slides=>&["File","Home","Design","Present","View"],App::Pdf=>&["File","Home","View"],_=>&[]}}
     fn ribbon_commands(a:App,t:usize)->&'static [(&'static str,&'static str,u8)]{match (a,t){
         (App::Word,0)=>&[("New","Document",0),("Open","Document",3),("Save","Document",1),("Save As","Document",4),("DOCX","Export",2),("Office","Suite",6)],
         (App::Word,1)=>&[("Bold","Font",10),("Italic","Font",11),("Underline","Font",12),("18pt","Font",13),("Left","Paragraph",14),("Center","Paragraph",15),("Right","Paragraph",16),("Find","Editing",5)],
         (App::Word,2)=>&[("Cut","Clipboard",20),("Copy","Clipboard",21),("Paste","Clipboard",22),("Select all","Selection",23),("Undo","History",17),("Redo","History",18)],
         (App::Word,3)=>&[("Sans","Typeface",30),("Mono","Typeface",31),("12pt","Size",32),("18pt","Size",33),("Black","Colour",34),("Blue","Colour",35),("Red","Colour",36),("Green","Colour",37),("Highlight","Marker",38)],
+        (App::Word,4)=>&[("Picture","From Photos",40),("Remove","Picture",41)],
         (App::Sheet,0)=>&[("New","Workbook",0),("Open","Workbook",3),("Save","Workbook",1),("Save As","Workbook",4),("XLSX","Export",2),("CSV","Export",5),("Office","Suite",6)],
         (App::Sheet,1)=>&[("Save","Workbook",1),("Apply","Editing",10),("Cancel","Editing",11),("Previous","Navigate",12),("Next","Navigate",13)],
         (App::Sheet,2)=>&[("AutoSum","Functions",20),("Average","Functions",21),("Count","Functions",22),("Minimum","Functions",23),("Maximum","Functions",24)],
@@ -906,6 +907,7 @@ impl Ui{
             "Office"=>{for i in 0..4{c.rect(x+1+(i%2)*10,y+1+(i/2)*10,8,8,ink);}},
             "Left"|"Center"|"Right"=>{for i in 0..4{let w=if i%2==0{18}else{10};let xx=match label{"Center"=>x+(18-w)/2,"Right"=>x+18-w,_=>x};c.rect(xx,y+2+i*5,w,2,ink);}},
             "Undo"|"Redo"=>{let left=label=="Undo";c.rect(x+5,y+5,10,3,ink);c.rect(if left{x+14}else{x+3},y+7,3,8,ink);c.rect(x+5,y+14,10,3,ink);for i in 0..5{let xx=if left{x+i}else{x+18-i};c.rect(xx,y+6-i,2,2,ink);c.rect(xx,y+6+i,2,2,ink);}},
+            "Picture"=>{c.rect(x,y+1,20,18,ink);c.rect(x+2,y+3,16,14,bg);c.round(x+12,y+4,4,4,2,[234,178,66]);for i in 0..8{c.rect(x+2+i,y+16-i,2,i+1,ink);}},
             "Black"|"Blue"|"Red"|"Green"=>{let color=match label{"Blue"=>[24,90,189],"Red"=>[181,45,53],"Green"=>[19,117,79],_=>[27,43,61]};c.round(x+2,y+2,16,16,3,color);},
             "Highlight"=>{c.rect(x+2,y+14,16,5,[255,218,45]);for j in 0..12{c.rect(x+3+j,y+14-j,4,3,ink);}},
             "Sans"|"Mono"|"12pt"=>{c.text_limit(x+1,y,if label=="Mono"{"M"}else if label=="12pt"{"12"}else{"Aa"},ink,true,x+22);},
@@ -971,7 +973,9 @@ impl Ui{
                     22=>{if self.word.paste(&self.word_clip){self.word_msg="Selection pasted";}},
                     23=>self.word.select_all(),30|31=>self.word.set_style(crate::office::MONO,if id==31{crate::office::MONO}else{0}),
                     32|33=>self.word.set_style(crate::office::LARGE,if id==33{crate::office::LARGE}else{0}),
-                    34..=37=>self.word.set_style(crate::office::COLOR_MASK,(id-34)<<6),38=>self.word.toggle_style(crate::office::HIGHLIGHT),_=>{}
+                    34..=37=>self.word.set_style(crate::office::COLOR_MASK,(id-34)<<6),38=>self.word.toggle_style(crate::office::HIGHLIGHT),
+                    40=>{if let Some(p)=&self.native[0].image{let w=p.w.min(160).min((90*p.w/p.h).max(1));let h=(w*p.h/p.w).max(1).min(90);let b=p.map(w,h,|x,y|(x*p.w/w,y*p.h/h)).bmp();if self.word.set_image(b){self.word_msg="Picture embedded from Hi5Photos";serial::line("H5K: OFFICE_WORD_IMAGE_INSERTED");}}else{self.word_msg="Open an image in Hi5Photos first";}},
+                    41=>{self.word.set_image(alloc::vec::Vec::new());self.word_msg="Picture removed";},_=>{}
                 }self.word_follow();self.draw();
             },
             App::Sheet=>{
@@ -1138,11 +1142,12 @@ impl Ui{
         else{Rect{x:p.x+8,y:p.y+165,w:p.w.saturating_sub(16),h:28}}
     }
     fn word_paper(&self)->Rect{let r=self.win;let wide=r.w>=1000;let w=(r.w.saturating_sub(if wide{410}else{64})).min(820);Rect{x:r.x+if wide{(r.w-w-62)/2}else{(r.w-w)/2},y:r.y+184,w,h:r.h.saturating_sub(217)}}
+    fn word_text_area(&self)->Rect{let mut p=self.word_paper();if !self.word.image.is_empty(){let h=(p.h/3).min(115);p.y+=h;p.h-=h;}p}
     fn word_advance(&self,i:usize)->usize{let(b,s)=self.word.at(i);Canvas::office_advance(b,s,self.zoom(App::Word))}
     fn word_rows(&self)->alloc::vec::Vec<(usize,usize,usize)>{let width=self.word_paper().w.saturating_sub(32).max(1);let mut rows=alloc::vec::Vec::new();let mut start=0;let mut i=0;let mut used=0;while i<self.word.len(){if self.word.at(i).0==10{rows.push((start,i,used));i+=1;start=i;used=0;continue;}let adv=self.word_advance(i);if i>start&&used+adv>width{let split=(start..i).rev().find(|&j|self.word.at(j).0==b' ').map(|j|j+1).filter(|&j|j>start&&j<i).unwrap_or(i);let left=(start..split).map(|j|self.word_advance(j)).sum();rows.push((start,split,left));start=split;used=(start..i).map(|j|self.word_advance(j)).sum();}used+=adv;i+=1;}rows.push((start,i,used));rows}
     fn word_row_index(&self,rows:&[(usize,usize,usize)])->usize{rows.iter().rposition(|r|r.0<=self.word.cursor).unwrap_or(0)}
     fn word_line_height(&self)->usize{34*self.zoom(App::Word)/100}
-    fn word_follow(&mut self){let rows=self.word_rows();let row=self.word_row_index(&rows);let visible=(self.word_paper().h.saturating_sub(20)/self.word_line_height()).max(1);if row<self.word_scroll{self.word_scroll=row;}else if row>=self.word_scroll+visible{self.word_scroll=row+1-visible;}self.word_scroll=self.word_scroll.min(rows.len()-1);}
+    fn word_follow(&mut self){let rows=self.word_rows();let row=self.word_row_index(&rows);let visible=(self.word_text_area().h.saturating_sub(20)/self.word_line_height()).max(1);if row<self.word_scroll{self.word_scroll=row;}else if row>=self.word_scroll+visible{self.word_scroll=row+1-visible;}self.word_scroll=self.word_scroll.min(rows.len()-1);}
     fn word_row_x(&self,p:Rect,width:usize)->usize{let usable=p.w.saturating_sub(32);p.x+16+match self.word.align{1=>usable.saturating_sub(width)/2,2=>usable.saturating_sub(width),_=>0}}
     fn word_draw(&self,q:Palette){self.office_background();let c=&self.c;let r=self.win;let x=r.x+22;let y=r.y+58;let right=r.x+r.w-14;
         c.text_limit(x,y,self.word_native.and_then(|id|self.hi5fs.as_ref().and_then(|f|f.entry(id))).map_or(crate::office::NAMES[self.word_slot],|e|e.name()),WHITE,false,right.saturating_sub(105));
@@ -1166,10 +1171,11 @@ impl Ui{
             }
             if props.h>=252{let t=self.word_property(7);self.button(t,"Find text",HI5_SURFACE,HI5_PALE);c.text_limit(props.x+10,props.y+205,if self.word.dirty{"Unsaved changes"}else{"No unsaved edits"},if self.word.dirty{HI5_CORAL}else{HI5_PALE},false,props.x+props.w-5);}
         }
-        let rows=self.word_rows();let cursor_row=self.word_row_index(&rows);let floor=paper.y+paper.h;let zh=self.word_line_height();let z=self.zoom(App::Word);for (ri,&(start,end,width))in rows.iter().enumerate().skip(self.word_scroll){let py=paper.y+10+(ri-self.word_scroll)*zh;if py+zh>floor{break;}let mut px=self.word_row_x(paper,width);for i in start..end{if self.word.selection().is_some_and(|(a,b)|a<=i&&i<b){c.rect(px,py+1,self.word_advance(i).max(1),zh.saturating_sub(2),[192,218,247]);}if ri==cursor_row&&i==self.word.cursor{c.rect(px,py+3,1,zh.saturating_sub(6),BLUE);}let(b,s)=self.word.at(i);if s&crate::office::HIGHLIGHT!=0&&!self.word.selection().is_some_and(|(a,b)|a<=i&&i<b){c.rect(px,py+2,self.word_advance(i),zh.saturating_sub(4),[255,241,132]);}let ink=[[27,43,61],[24,90,189],[181,45,53],[19,117,79]][(s>>6)as usize];c.office_glyph_zoom(px,py,b,s,ink,paper.x+paper.w-10,floor,z);px+=self.word_advance(i);}if ri==cursor_row&&self.word.cursor==end{c.rect(px,py+3,1,zh.saturating_sub(6),BLUE);}}
+        let body=self.word_text_area();if let Some(pic)=crate::webpage::Bitmap::parse(&self.word.image){pic.draw(c,paper.x+16,paper.y+8,paper.w.saturating_sub(32),body.y.saturating_sub(paper.y+12));}
+        let paper=body;let rows=self.word_rows();let cursor_row=self.word_row_index(&rows);let floor=paper.y+paper.h;let zh=self.word_line_height();let z=self.zoom(App::Word);for (ri,&(start,end,width))in rows.iter().enumerate().skip(self.word_scroll){let py=paper.y+10+(ri-self.word_scroll)*zh;if py+zh>floor{break;}let mut px=self.word_row_x(paper,width);for i in start..end{if self.word.selection().is_some_and(|(a,b)|a<=i&&i<b){c.rect(px,py+1,self.word_advance(i).max(1),zh.saturating_sub(2),[192,218,247]);}if ri==cursor_row&&i==self.word.cursor{c.rect(px,py+3,1,zh.saturating_sub(6),BLUE);}let(b,s)=self.word.at(i);if s&crate::office::HIGHLIGHT!=0&&!self.word.selection().is_some_and(|(a,b)|a<=i&&i<b){c.rect(px,py+2,self.word_advance(i),zh.saturating_sub(4),[255,241,132]);}let ink=[[27,43,61],[24,90,189],[181,45,53],[19,117,79]][(s>>6)as usize];c.office_glyph_zoom(px,py,b,s,ink,paper.x+paper.w-10,floor,z);px+=self.word_advance(i);}if ri==cursor_row&&self.word.cursor==end{c.rect(px,py+3,1,zh.saturating_sub(6),BLUE);}}
         let sy=r.y+r.h-27;c.rect(x,sy-5,r.w-44,1,HI5_SURFACE);if self.word_find{let query=core::str::from_utf8(&self.word_query[..self.word_query_len]).unwrap_or("");let label=alloc::format!("Find: {} | Enter",query);c.text_limit(x,sy,&label,WHITE,false,right.saturating_sub(275));}else{c.text_limit(x,sy,self.word_msg,HI5_PALE,false,right.saturating_sub(275));}c.text_limit(right.saturating_sub(270),sy,&alloc::format!("{} words",self.word.word_count()),HI5_PALE,false,right.saturating_sub(165));self.zoom_draw(App::Word);
     }
-    fn word_click(&mut self,x:usize,y:usize){if self.zoom_click(App::Word,x,y){return;}let r=self.win;if r.w>=1000&&self.word_paper().h>=120{let(l,p)=self.word_panels();if l.hit(x,y)&&y>=l.y+35{let i=(y-l.y-35)/35;let rows=self.word_rows();if i<rows.len()&&i<l.h.saturating_sub(42)/35{self.word.move_to(rows[i].0,false);self.word_follow();self.draw();}return;}if p.hit(x,y){if p.h>=172{for i in 0..7{if self.word_property(i).hit(x,y){if i<4{self.word.toggle_style(1<<i);}else{self.word.alignment((i-4)as u8);}self.word_follow();self.draw();return;}}}if p.h>=252&&self.word_property(7).hit(x,y){self.word_find=true;self.word_query_len=0;self.word_msg="Find text: Enter to search";self.draw();}return;}}if self.ribbon_click(App::Word,x,y){return;}let p=self.word_paper();if p.hit(x,y){let rows=self.word_rows();let ri=(self.word_scroll+y.saturating_sub(p.y+10)/self.word_line_height()).min(rows.len()-1);let(start,end,width)=rows[ri];let mut px=self.word_row_x(p,width);let mut pos=end;for i in start..end{let adv=self.word_advance(i);if x<px+adv/2{pos=i;break;}px+=adv;}self.word.move_to(pos,self.term.shift);}self.word_follow();self.draw();}
+    fn word_click(&mut self,x:usize,y:usize){if self.zoom_click(App::Word,x,y){return;}let r=self.win;if r.w>=1000&&self.word_paper().h>=120{let(l,p)=self.word_panels();if l.hit(x,y)&&y>=l.y+35{let i=(y-l.y-35)/35;let rows=self.word_rows();if i<rows.len()&&i<l.h.saturating_sub(42)/35{self.word.move_to(rows[i].0,false);self.word_follow();self.draw();}return;}if p.hit(x,y){if p.h>=172{for i in 0..7{if self.word_property(i).hit(x,y){if i<4{self.word.toggle_style(1<<i);}else{self.word.alignment((i-4)as u8);}self.word_follow();self.draw();return;}}}if p.h>=252&&self.word_property(7).hit(x,y){self.word_find=true;self.word_query_len=0;self.word_msg="Find text: Enter to search";self.draw();}return;}}if self.ribbon_click(App::Word,x,y){return;}let p=self.word_text_area();if p.hit(x,y){let rows=self.word_rows();let ri=(self.word_scroll+y.saturating_sub(p.y+10)/self.word_line_height()).min(rows.len()-1);let(start,end,width)=rows[ri];let mut px=self.word_row_x(p,width);let mut pos=end;for i in start..end{let adv=self.word_advance(i);if x<px+adv/2{pos=i;break;}px+=adv;}self.word.move_to(pos,self.term.shift);}self.word_follow();self.draw();}
 
     fn load_note(&mut self){self.note.fill(0);self.note_len=0;if let Some(b)=self.files.read(){self.note[..b.len()].copy_from_slice(b);self.note_len=b.len();}}
     fn save_note(&mut self){if self.files.write(&self.note[..self.note_len]){

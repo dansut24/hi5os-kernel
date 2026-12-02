@@ -9,14 +9,14 @@ pub const DOCX_NAMES:[&str;4]=["Document 1.docx","Document 2.docx","Document 3.d
 pub const WORD_MAGIC:&[u8;8]=b"H5DOC001";
 pub const SHEET_MAGIC:&[u8;8]=b"H5SHT001";
 pub const SLIDE_MAGIC:&[u8;8]=b"H5SLD001";
-#[derive(Clone)]struct Snapshot{chars:Vec<(u8,u8)>,cursor:usize,align:u8,anchor:Option<usize>,style:u8}
-pub struct Word{chars:Vec<(u8,u8)>,pub cursor:usize,pub style:u8,pub align:u8,pub dirty:bool,pub anchor:Option<usize>,undo:Vec<Snapshot>,redo:Vec<Snapshot>}
+#[derive(Clone)]struct Snapshot{image:Vec<u8>,chars:Vec<(u8,u8)>,cursor:usize,align:u8,anchor:Option<usize>,style:u8}
+pub struct Word{pub image:Vec<u8>,chars:Vec<(u8,u8)>,pub cursor:usize,pub style:u8,pub align:u8,pub dirty:bool,pub anchor:Option<usize>,undo:Vec<Snapshot>,redo:Vec<Snapshot>}
 impl Word{
-    pub fn new()->Self{Self{chars:Vec::new(),cursor:0,style:0,align:0,dirty:false,anchor:None,undo:Vec::new(),redo:Vec::new()}}
+    pub fn new()->Self{Self{image:Vec::new(),chars:Vec::new(),cursor:0,style:0,align:0,dirty:false,anchor:None,undo:Vec::new(),redo:Vec::new()}}
     pub fn len(&self)->usize{self.chars.len()}
     pub fn at(&self,i:usize)->(u8,u8){self.chars[i]}
-    fn snapshot(&self)->Snapshot{Snapshot{chars:self.chars.clone(),cursor:self.cursor,align:self.align,anchor:self.anchor,style:self.style}}
-    fn restore(&mut self,s:Snapshot){self.chars=s.chars;self.cursor=s.cursor;self.align=s.align;self.anchor=s.anchor;self.style=s.style;self.dirty=true;}
+    fn snapshot(&self)->Snapshot{Snapshot{image:self.image.clone(),chars:self.chars.clone(),cursor:self.cursor,align:self.align,anchor:self.anchor,style:self.style}}
+    fn restore(&mut self,s:Snapshot){self.image=s.image;self.chars=s.chars;self.cursor=s.cursor;self.align=s.align;self.anchor=s.anchor;self.style=s.style;self.dirty=true;}
     fn push_history(v:&mut Vec<Snapshot>,s:Snapshot){if v.len()>=32{v.remove(0);}v.push(s);}
     fn edit(&mut self){let s=self.snapshot();Self::push_history(&mut self.undo,s);self.redo.clear();self.dirty=true;}
     pub fn undo(&mut self){if let Some(s)=self.undo.pop(){let now=self.snapshot();Self::push_history(&mut self.redo,now);self.restore(s);}}
@@ -33,7 +33,8 @@ impl Word{
     pub fn insert(&mut self,b:u8)->bool{self.paste(&[(b,self.style)])}
     pub fn backspace(&mut self){if self.selection().is_some(){self.edit();self.remove_selection();}else if self.cursor>0{self.edit();self.cursor-=1;self.chars.remove(self.cursor);self.anchor=None;}}
     pub fn delete(&mut self){if self.selection().is_some(){self.edit();self.remove_selection();}else if self.cursor<self.len(){self.edit();self.chars.remove(self.cursor);self.anchor=None;}}
-    pub fn clear(&mut self){if self.len()>0{self.edit();self.chars.clear();self.cursor=0;self.anchor=None;}}
+    pub fn clear(&mut self){if self.len()>0||!self.image.is_empty(){self.edit();self.image.clear();self.chars.clear();self.cursor=0;self.anchor=None;}}
+    pub fn set_image(&mut self,image:Vec<u8>)->bool{if !image.is_empty()&&!valid_picture(&image){return false;}self.edit();self.image=image;true}
     pub fn alignment(&mut self,a:u8){if a<3&&a!=self.align{self.edit();self.align=a;}}
     // ASCII case-insensitive search, wrapping once. Select matches so typing
     // or paste replaces the match using the existing undoable edit path.
@@ -45,11 +46,21 @@ impl Word{
         if let Some(i)=hit{self.anchor=Some(i);self.cursor=i+query.len();true}else{false}
     }
     pub fn word_count(&self)->usize{let mut n=0;let mut word=false;for &(b,_) in &self.chars{if b.is_ascii_whitespace(){word=false;}else if !word{n+=1;word=true;}}n}
-    pub fn encode(&self)->Vec<u8>{let mut out=Vec::with_capacity(20+self.len()*2);out.extend_from_slice(if self.chars.iter().any(|v|v.1&!15!=0){b"H5DOC002"}else{WORD_MAGIC});out.extend_from_slice(&(self.len()as u32).to_le_bytes());out.push(self.align);out.extend_from_slice(&[0;3]);for &(b,s) in &self.chars{out.push(b);out.push(s);}let c=crc(&out);out.extend_from_slice(&c.to_le_bytes());out}
-    pub fn decode(b:&[u8])->Option<Self>{if b.len()<20||(&b[..8]!=WORD_MAGIC&&&b[..8]!=b"H5DOC002")||b[12]>2||b[13..16]!=[0;3]{return None;}let n=u32::from_le_bytes(b[8..12].try_into().ok()?)as usize;if n>MAX||b.len()!=20+2*n||crc(&b[..b.len()-4])!=u32::from_le_bytes(b[b.len()-4..].try_into().ok()?){return None;}let mut w=Self::new();for p in b[16..16+2*n].chunks_exact(2){if !(p[0]==10||(32..127).contains(&p[0]))||(&b[..8]==WORD_MAGIC&&p[1]&!15!=0){return None;}w.chars.push((p[0],p[1]));}w.align=b[12];w.cursor=n;Some(w)}
+    pub fn encode(&self)->Vec<u8>{let mut out=Vec::with_capacity(20+self.len()*2);out.extend_from_slice(if !self.image.is_empty()||self.chars.iter().any(|v|v.1&!15!=0){b"H5DOC002"}else{WORD_MAGIC});out.extend_from_slice(&(self.len()as u32).to_le_bytes());out.push(self.align);out.extend_from_slice(&[u8::from(!self.image.is_empty()),0,0]);for &(b,s) in &self.chars{out.push(b);out.push(s);}if !self.image.is_empty(){out.extend_from_slice(&(self.image.len()as u32).to_le_bytes());out.extend_from_slice(&self.image);}let c=crc(&out);out.extend_from_slice(&c.to_le_bytes());out}
+    pub fn decode(b:&[u8])->Option<Self>{
+        if b.len()<20||(&b[..8]!=WORD_MAGIC&&&b[..8]!=b"H5DOC002")||b[12]>2||b[13]>1||b[14..16]!=[0;2]||(&b[..8]==WORD_MAGIC&&b[13]!=0){return None;}
+        let n=u32::from_le_bytes(b[8..12].try_into().ok()?)as usize;if n>MAX||b.len()<20+2*n||crc(&b[..b.len()-4])!=u32::from_le_bytes(b[b.len()-4..].try_into().ok()?){return None;}
+        let end=16+2*n;let mut w=Self::new();
+        if b[13]==1{let len=u32::from_le_bytes(b.get(end..end+4)?.try_into().ok()?)as usize;if len>50000||end+8+len!=b.len(){return None;}let image=b.get(end+4..end+4+len)?;if !valid_picture(image){return None;}w.image=image.to_vec();}else if b.len()!=end+4{return None;}
+        for p in b[16..end].chunks_exact(2){if !(p[0]==10||(32..127).contains(&p[0]))||(&b[..8]==WORD_MAGIC&&p[1]&!15!=0){return None;}w.chars.push((p[0],p[1]));}w.align=b[12];w.cursor=n;Some(w)
+    }
     pub fn text_import(b:&[u8])->Option<Self>{let mut w=Self::new();let mut cr=false;for &v in b{if v==13{if w.len()>=MAX{return None;}w.chars.push((10,0));cr=true;continue;}if v==10&&cr{cr=false;continue;}cr=false;let v=if v==9{b' '}else{v};if !(v==10||(32..127).contains(&v))||w.len()>=MAX{return None;}w.chars.push((v,0));}w.cursor=w.len();w.dirty=true;Some(w)}
     pub fn docx(&self)->Option<Vec<u8>>{
-        let mut xml=String::from("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><w:document xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><w:body>");
+        let mut xml=String::from("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><w:document xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\" xmlns:wp=\"http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing\" xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\" xmlns:pic=\"http://schemas.openxmlformats.org/drawingml/2006/picture\"><w:body>");
+        if let Some(p)=crate::webpage::Bitmap::parse(&self.image){
+            let(cx,cy)=(p.w*19050,p.h*19050);
+            write!(xml,r#"<w:p><w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="{}" cy="{}"/><wp:docPr id="1" name="Hi5 picture"/><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic><pic:nvPicPr><pic:cNvPr id="0" name="picture.bmp"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="rId1"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="{}" cy="{}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>"#,cx,cy,cx,cy).ok()?;
+        }
         let a=["left","center","right"][self.align as usize];let mut i=0;
         loop{write!(xml,"<w:p><w:pPr><w:jc w:val=\"{}\"/></w:pPr>",a).ok()?;
             while i<self.len()&&self.at(i).0!=10{let s=self.at(i).1;xml.push_str("<w:r><w:rPr>");if s&BOLD!=0{xml.push_str("<w:b/>");}if s&ITALIC!=0{xml.push_str("<w:i/>");}if s&UNDER!=0{xml.push_str("<w:u w:val=\"single\"/>");}if s&MONO!=0{xml.push_str("<w:rFonts w:ascii=\"DejaVu Sans Mono\" w:hAnsi=\"DejaVu Sans Mono\"/>");}if s&HIGHLIGHT!=0{xml.push_str("<w:highlight w:val=\"yellow\"/>");}let col=["1B2B3D","185ABD","B52D35","13754F"][(s>>6)as usize];write!(xml,"<w:color w:val=\"{}\"/>",col).ok()?;xml.push_str(if s&LARGE!=0{"<w:sz w:val=\"36\"/>"}else{"<w:sz w:val=\"24\"/>"});xml.push_str("</w:rPr><w:t xml:space=\"preserve\">");
@@ -59,9 +70,14 @@ impl Word{
         xml.push_str("<w:sectPr><w:pgSz w:w=\"11906\" w:h=\"16838\"/><w:pgMar w:top=\"1440\" w:right=\"1440\" w:bottom=\"1440\" w:left=\"1440\" w:header=\"720\" w:footer=\"720\" w:gutter=\"0\"/></w:sectPr></w:body></w:document>");
         let types=br#"<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>"#;
         let rels=br#"<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>"#;
-        zip_store(&[(b"[Content_Types].xml",types),(b"_rels/.rels",rels),(b"word/document.xml",xml.as_bytes())])
+        if self.image.is_empty(){zip_store(&[(b"[Content_Types].xml",types),(b"_rels/.rels",rels),(b"word/document.xml",xml.as_bytes())])}
+        else{let types=core::str::from_utf8(types).ok()?.replace("</Types>",r#"<Default Extension="bmp" ContentType="image/bmp"/></Types>"#);
+            let image_rel=br#"<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/picture.bmp"/></Relationships>"#;
+            zip_store(&[(b"[Content_Types].xml",types.as_bytes()),(b"_rels/.rels",rels),(b"word/document.xml",xml.as_bytes()),(b"word/_rels/document.xml.rels",image_rel),(b"word/media/picture.bmp",&self.image)])
+        }
     }
 }
+fn valid_picture(b:&[u8])->bool{b.len()<=50000&&crate::webpage::Bitmap::parse(b).is_some_and(|p|p.w<=160&&p.h<=90)}
 pub fn crc(b:&[u8])->u32{let mut c=!0u32;for v in b{c^=*v as u32;for _ in 0..8{c=(c>>1)^(0xedb88320u32&0u32.wrapping_sub(c&1));}}!c}
 fn u16le(o:&mut Vec<u8>,v:u16){o.extend_from_slice(&v.to_le_bytes());}
 fn u32le(o:&mut Vec<u8>,v:u32){o.extend_from_slice(&v.to_le_bytes());}
