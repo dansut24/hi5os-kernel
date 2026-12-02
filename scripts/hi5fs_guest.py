@@ -106,6 +106,15 @@ def main():
                         call("screendump",{"filename":str(ROOT/"dist"/"office-xlsx-reopened.ppm")})
                         key("f2")
                         command("open budget.xlsx",b"OFFICE_XLSX_OPENED")
+                        key("ctrl-n")
+                        typed("12.50");prior=len(log.read_bytes());key("ret");wait(b"GUI_SHEET_DISPLAY=12.5",10,prior)
+                        key("tab");typed("0.25");prior=len(log.read_bytes());key("ret");wait(b"GUI_SHEET_DISPLAY=0.25",10,prior)
+                        key("tab");typed("=a1/2");prior=len(log.read_bytes());key("ret");wait(b"GUI_SHEET_DISPLAY=6.25",10,prior)
+                        prior=len(log.read_bytes());key("ctrl-s");wait(b"OFFICE_FILE_DIALOG_OPEN",10,prior);typed("decimal");key("ret");wait(b"OFFICE_SHEET_SAVED",90,prior)
+                        prior=len(log.read_bytes());key("ctrl-e");wait(b"OFFICE_FILE_DIALOG_OPEN",10,prior);key("ret");wait(b"OFFICE_XLSX_SAVED",90,prior)
+                        prior=len(log.read_bytes());key("ctrl-shift-e");wait(b"OFFICE_FILE_DIALOG_OPEN",10,prior);key("ret");wait(b"OFFICE_CSV_SAVED",90,prior)
+                        prior=len(log.read_bytes());key("ctrl-o");wait(b"OFFICE_FILE_DIALOG_OPEN",10,prior);typed("decimal.csv");key("ret");wait(b"OFFICE_CSV_OPENED",30,prior)
+                        call("screendump",{"filename":str(ROOT/"dist"/"hi5sheet-csv.ppm")})
                         prior=len(log.read_bytes());key("ctrl-alt-o");key("3");wait(b"GUI_SLIDES_OPEN",10,prior)
                         typed("first slide");key("tab");typed("hello office");key("ctrl-n");key("tab");typed("second slide");key("tab");typed("second body")
                         prior=len(log.read_bytes());key("ctrl-d");wait(b"OFFICE_PAGE_DUPLICATED",10,prior)
@@ -146,6 +155,10 @@ def main():
                         # F2 returns to the existing mounted Explorer.
                         command("open budget.xlsx",b"OFFICE_XLSX_OPENED")
                         call("screendump",{"filename":str(ROOT/"dist"/f"hi5fs-xlsx-{boot}.ppm")})
+                        key("f2")
+                        command("open ../decimal.xlsx",b"OFFICE_XLSX_OPENED")
+                        key("f2")
+                        command("open ../decimal.csv",b"OFFICE_CSV_OPENED")
                         key("f2")
                         command("open ../deck.h5slide",b"OFFICE_SLIDES_LOADED")
                         key("f2")
@@ -189,6 +202,14 @@ def main():
                 entries=pdf[xref:].splitlines()
                 for obj,line in enumerate(entries[3:3+int(entries[1].split()[1])-1],1):
                     off=int(line.split()[0]);assert pdf[off:].startswith(f"{obj} 0 obj".encode())
+                dec=paths[root+"/decimal.h5sheet"][1]
+                assert dec[:8]==b"H5SHT002" and crc(dec[:-4])==u32(dec,len(dec)-4)
+                assert dec[10:29]==b"\x01\x0412.5\x01\x040.25\x03\x05=a1/2"
+                assert paths[root+"/decimal.csv"][1]==b"12.5,0.25,6.25\r\n"
+                with zipfile.ZipFile(io.BytesIO(paths[root+"/decimal.xlsx"][1])) as z:
+                    assert z.testzip() is None
+                    xml=z.read("xl/worksheets/sheet1.xml")
+                    assert b'<c r="A1"><v>12.5</v></c>' in xml and b'<c r="C1"><f>a1/2</f><v>6.25</v></c>' in xml
                 workbook=paths[root+"/work/budget.h5sheet"][1]
                 assert workbook[:8]==b"H5SHT002" and crc(workbook[:-4])==u32(workbook,len(workbook)-4)
                 imported=f"H5K: OFFICE_XLSX_IMPORT_CRC=0x{crc(workbook[:-4]):016x}".encode()
