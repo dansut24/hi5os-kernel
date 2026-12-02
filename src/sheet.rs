@@ -1,11 +1,36 @@
 //! Bounded 16-column, 64-row workbook; tile order preserves the original A1:D4 UI.
-//! Checked integer arithmetic, text, dependency validation and native persistence.
+//! Checked fixed-point decimal arithmetic, text, dependency validation and native persistence.
 use alloc::{string::String,vec::Vec};
 pub const COLS:usize=16;pub const ROWS:usize=64;pub const CELLS:usize=COLS*ROWS;
 pub const INPUT:usize=96;
 const MAGIC:&[u8;8]=b"H5SHT002";
-#[derive(Clone)]enum Cell{Empty,Number(i64),Text(String),Formula(String)}
-pub struct Sheet{cells:Vec<Cell>,values:Vec<i64>}
+#[derive(Clone)]enum Cell{Empty,Number(i128),Text(String),Formula(String)}
+pub struct Sheet{cells:Vec<Cell>,values:Vec<i128>}
+// Six decimal places, exact results only. Preserve the legacy signed-i64
+// whole-number range and legacy on-disk numeric strings.
+pub const SCALE:i128=1_000_000;
+fn bounded(n:i128)->Option<i128>{if n>=i64::MIN as i128*SCALE&&n<=i64::MAX as i128*SCALE{Some(n)}else{None}}
+fn decimal(s:&str)->Option<i128>{
+    let neg=s.starts_with('-');let s=s.strip_prefix('-').or_else(||s.strip_prefix('+')).unwrap_or(s);
+    let (whole,frac)=s.split_once('.').unwrap_or((s,""));
+    if whole.is_empty()&&frac.is_empty()||frac.len()>6||!whole.bytes().all(|b|b.is_ascii_digit())||!frac.bytes().all(|b|b.is_ascii_digit()){return None;}
+    let w=if whole.is_empty(){0}else{whole.parse::<i128>().ok()?};
+    let f=if frac.is_empty(){0}else{frac.parse::<i128>().ok()?.checked_mul(10i128.pow((6-frac.len())as u32))?};
+    let n=w.checked_mul(SCALE)?.checked_add(f)?;bounded(if neg{n.checked_neg()?}else{n})
+}
+pub fn format_decimal(n:i128)->String{
+    let sign=if n<0{"-"}else{""};let n=n.unsigned_abs();let w=n/SCALE as u128;let f=n%SCALE as u128;
+    if f==0{return alloc::format!("{}{}",sign,w);}
+    let frac=alloc::format!("{:06}",f);alloc::format!("{}{}.{}",sign,w,frac.trim_end_matches('0'))
+}
+fn exact_div(n:i128,d:i128)->Option<i128>{if d==0||n.checked_rem(d)?!=0{return None;}bounded(n.checked_div(d)?)}
+fn mul(a:i128,b:i128)->Option<i128>{
+    // Reduce the scale before multiplication to avoid rejecting valid large integers.
+    let g=gcd(a.unsigned_abs(),SCALE as u128)as i128;let a=a/g;let d=SCALE/g;
+    let g=gcd(b.unsigned_abs(),d as u128)as i128;let b=b/g;let d=d/g;
+    exact_div(a.checked_mul(b)?,d)
+}
+fn gcd(mut a:u128,mut b:u128)->u128{while b!=0{let r=a%b;a=b;b=r;}a}
 fn trim(s:&[u8])->&[u8]{let a=s.iter().position(|b|!b.is_ascii_whitespace()).unwrap_or(s.len());let s=&s[a..];let z=s.iter().rposition(|b|!b.is_ascii_whitespace()).map_or(0,|n|n+1);&s[..z]}
 pub fn coords(i:usize)->(usize,usize){let tile=i/16;((tile/4)*4+(i%16)/4,(tile%4)*4+i%4)}
 pub fn at(row:usize,col:usize)->usize{((row/4)*4+col/4)*16+(row%4)*4+col%4}
@@ -20,10 +45,9 @@ impl Sheet{
         let s=core::str::from_utf8(value).ok()?;
         if s.is_empty()||s.eq_ignore_ascii_case("empty"){return Some(Cell::Empty);}
         if s.starts_with('='){return Some(Cell::Formula(s.into()));}
-        if let Ok(n)=s.parse::<i64>(){return Some(Cell::Number(n));}
+        if let Some(n)=decimal(s){return Some(Cell::Number(n));}
         // Numeric-looking overflow must not silently become text.
-        // Decimal-looking values are not yet supported: reject rather than silently
-        // storing an apparent financial number as text.
+        // Reject unrepresentable decimal-looking values instead of silently storing text.
         if s.contains('.')&&s.bytes().all(|b|b.is_ascii_digit()||matches!(b,b'.'|b'+'|b'-')){return None;}
         let digits=s.strip_prefix('-').or_else(||s.strip_prefix('+')).unwrap_or(s);
         if !digits.is_empty()&&digits.bytes().all(|b|b.is_ascii_digit()){return None;}
@@ -35,36 +59,36 @@ impl Sheet{
         if !self.recalc(){self.cells[i]=old;return false;}true
     }
     fn recalc(&mut self)->bool{
-        let mut states=alloc::vec![0u8;CELLS];let mut vals=alloc::vec![0i64;CELLS];
+        let mut states=alloc::vec![0u8;CELLS];let mut vals=alloc::vec![0i128;CELLS];
         let mut budget=200_000usize;
         for i in 0..CELLS{if self.eval(i,&mut states,&mut vals,0,&mut budget).is_none(){return false;}}
         self.values=vals;true
     }
-    fn eval(&self,i:usize,states:&mut[u8],vals:&mut[i64],depth:usize,budget:&mut usize)->Option<i64>{
+    fn eval(&self,i:usize,states:&mut[u8],vals:&mut[i128],depth:usize,budget:&mut usize)->Option<i128>{
         if depth>=48||*budget==0{return None;}*budget-=1;
         if states[i]==2{return Some(vals[i]);}if states[i]==1{return None;}states[i]=1;
         let v=match &self.cells[i]{Cell::Empty|Cell::Text(_)=>0,Cell::Number(v)=>*v,Cell::Formula(s)=>{
             let mut p=Parser{src:&s.as_bytes()[1..],pos:0,sheet:self,states,vals,budget,depth:depth+1};
             let n=p.expr(0)?;p.space();if p.pos!=p.src.len(){return None;}n
-        }};states[i]=2;vals[i]=v;Some(v)
+        }};let v=bounded(v)?;states[i]=2;vals[i]=v;Some(v)
     }
-    pub fn expression(&self,i:usize)->String{match self.cells.get(i){Some(Cell::Number(v))=>alloc::format!("{}",v),Some(Cell::Text(s))=>s.clone(),Some(Cell::Formula(s))=>s.to_ascii_uppercase().replace(" ", ""),_=>String::new()}}
+    pub fn expression(&self,i:usize)->String{match self.cells.get(i){Some(Cell::Number(v))=>format_decimal(*v),Some(Cell::Text(s))=>s.clone(),Some(Cell::Formula(s))=>s.to_ascii_uppercase().replace(" ", ""),_=>String::new()}}
     pub fn cell_name(i:usize)->String{let(r,c)=coords(i);alloc::format!("{}{}",(b'a'+c as u8)as char,r+1)}
-    pub fn display(&self,i:usize)->String{match self.cells.get(i){Some(Cell::Text(s))=>s.clone(),Some(Cell::Number(_)|Cell::Formula(_))=>alloc::format!("{}",self.values[i]),_=>String::new()}}
-    pub fn value(&self,i:usize)->Option<i64>{match self.cells.get(i)?{Cell::Number(_)|Cell::Formula(_)=>Some(self.values[i]),_=>None}}
-    pub fn get(&self,cell:&[u8])->Option<i64>{Some(self.values[index(cell)?])}
+    pub fn display(&self,i:usize)->String{match self.cells.get(i){Some(Cell::Text(s))=>s.clone(),Some(Cell::Number(_)|Cell::Formula(_))=>format_decimal(self.values[i]),_=>String::new()}}
+    pub fn value(&self,i:usize)->Option<i128>{match self.cells.get(i)?{Cell::Number(_)|Cell::Formula(_)=>Some(self.values[i]),_=>None}}
+    pub fn get(&self,cell:&[u8])->Option<i64>{let n=self.values[index(cell)?];if n%SCALE!=0{return None;}i64::try_from(n/SCALE).ok()}
     pub fn command(&mut self,cmd:&[u8])->Option<i64>{let mut p=cmd.splitn(3,|b|*b==b' ');let op=p.next()?;let cell=p.next()?;
         if op==b"set"{if !self.set(cell,p.next()?){return None;}self.get(cell)}else if op==b"get"&&p.next().is_none(){self.get(cell)}else{None}}
     pub fn encode(&self)->Vec<u8>{
         let mut out=Vec::new();out.extend_from_slice(MAGIC);out.extend_from_slice(&(CELLS as u16).to_le_bytes());
-        for c in &self.cells{let (tag,s)=match c{Cell::Empty=>(0,String::new()),Cell::Number(v)=>(1,alloc::format!("{}",v)),Cell::Text(v)=>(2,v.clone()),Cell::Formula(v)=>(3,v.clone())};out.push(tag);out.push(s.len()as u8);out.extend_from_slice(s.as_bytes());}
+        for c in &self.cells{let (tag,s)=match c{Cell::Empty=>(0,String::new()),Cell::Number(v)=>(1,format_decimal(*v)),Cell::Text(v)=>(2,v.clone()),Cell::Formula(v)=>(3,v.clone())};out.push(tag);out.push(s.len()as u8);out.extend_from_slice(s.as_bytes());}
         let crc=crate::office::crc(&out);out.extend_from_slice(&crc.to_le_bytes());out
     }
     pub fn decode(b:&[u8])->Option<Self>{
         if b.len()<14||b.len()>14+CELLS*(INPUT+2)||b.get(..8)?!=MAGIC||u16::from_le_bytes(b[8..10].try_into().ok()?)as usize!=CELLS||crate::office::crc(&b[..b.len()-4])!=u32::from_le_bytes(b[b.len()-4..].try_into().ok()?){return None;}
         let mut s=Self::new();let mut p=10;for i in 0..CELLS{let tag=*b.get(p)?;let n=*b.get(p+1)? as usize;p+=2;if n>INPUT||p+n>b.len()-4{return None;}let v=&b[p..p+n];p+=n;
             let text=core::str::from_utf8(v).ok()?;if v.iter().any(|v|!(32..127).contains(v)){return None;}
-            s.cells[i]=match tag{0 if n==0=>Cell::Empty,1=>Cell::Number(text.parse().ok()?),2=>Cell::Text(text.into()),3 if text.starts_with('=')=>Cell::Formula(text.into()),_=>return None};
+            s.cells[i]=match tag{0 if n==0=>Cell::Empty,1=>Cell::Number(decimal(text)?),2=>Cell::Text(text.into()),3 if text.starts_with('=')=>Cell::Formula(text.into()),_=>return None};
         }if p!=b.len()-4||!s.recalc(){return None;}Some(s)
     }
     /// First-stage XLSX import: lossless round trip of the canonical, uncompressed
@@ -96,10 +120,10 @@ impl Sheet{
                     " t=\"inlineStr\""=>{let text=body.strip_prefix("<is><t xml:space=\"preserve\">").and_then(|v|v.strip_suffix("</t></is>")).ok_or(ERR)?;Cell::Text(unescape(text).ok_or(ERR)?)},
                     ""=>{if let Some(formula)=body.strip_prefix("<f>"){
                         let (formula,cached)=formula.split_once("</f>").ok_or(ERR)?;
-                        let _=cached.strip_prefix("<v>").and_then(|v|v.strip_suffix("</v>")).ok_or(ERR)?.parse::<i64>().map_err(|_|ERR)?;
+                        let _=decimal(cached.strip_prefix("<v>").and_then(|v|v.strip_suffix("</v>")).ok_or(ERR)?).ok_or(ERR)?;
                         let mut expr=String::from("=");expr.push_str(&unescape(formula).ok_or(ERR)?);
                         if expr.len()>INPUT{return Err(ERR);}Cell::Formula(expr)
-                    }else{let v=body.strip_prefix("<v>").and_then(|v|v.strip_suffix("</v>")).ok_or(ERR)?;Cell::Number(v.parse::<i64>().map_err(|_|ERR)?)}},
+                    }else{let v=body.strip_prefix("<v>").and_then(|v|v.strip_suffix("</v>")).ok_or(ERR)?;Cell::Number(decimal(v).ok_or(ERR)?)}},
                     _=>return Err(ERR),
                 };
             }
@@ -114,9 +138,9 @@ impl Sheet{
         use core::fmt::Write;
         let mut xml=String::from(r#"<?xml version="1.0" encoding="UTF-8"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>"#);
         for row in 0..ROWS{write!(xml,"<row r=\"{}\">",row+1).ok()?;for col in 0..COLS{let i=at(row,col);let name=Self::cell_name(i).to_ascii_uppercase();match &self.cells[i]{
-            Cell::Empty=>{},Cell::Number(n)=>write!(xml,"<c r=\"{}\"><v>{}</v></c>",name,n).ok()?,
+            Cell::Empty=>{},Cell::Number(n)=>write!(xml,"<c r=\"{}\"><v>{}</v></c>",name,format_decimal(*n)).ok()?,
             Cell::Text(s)=>{write!(xml,"<c r=\"{}\" t=\"inlineStr\"><is><t xml:space=\"preserve\">",name).ok()?;escape(&mut xml,s);xml.push_str("</t></is></c>");},
-            Cell::Formula(s)=>{write!(xml,"<c r=\"{}\"><f>",name).ok()?;escape(&mut xml,&s[1..]);write!(xml,"</f><v>{}</v></c>",self.values[i]).ok()?;}
+            Cell::Formula(s)=>{write!(xml,"<c r=\"{}\"><f>",name).ok()?;escape(&mut xml,&s[1..]);write!(xml,"</f><v>{}</v></c>",format_decimal(self.values[i])).ok()?;}
         }if xml.len()>120*1024{return None;}}xml.push_str("</row>");}xml.push_str("</sheetData></worksheet>");
         let types=br#"<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>"#;
         let rels=br#"<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>"#;
@@ -148,25 +172,25 @@ fn unescape(mut s:&str)->Option<String>{
     }Some(out)
 }
 fn escape(out:&mut String,s:&str){for ch in s.chars(){match ch{'&'=>out.push_str("&amp;"),'<'=>out.push_str("&lt;"),'>'=>out.push_str("&gt;"),_=>out.push(ch)}}}
-struct Parser<'a,'b>{src:&'a[u8],pos:usize,sheet:&'a Sheet,states:&'b mut[u8],vals:&'b mut[i64],budget:&'b mut usize,depth:usize}
+struct Parser<'a,'b>{src:&'a[u8],pos:usize,sheet:&'a Sheet,states:&'b mut[u8],vals:&'b mut[i128],budget:&'b mut usize,depth:usize}
 impl Parser<'_,'_>{
     fn space(&mut self){while self.src.get(self.pos).is_some_and(|b|b.is_ascii_whitespace()){self.pos+=1;}}
     fn eat(&mut self,b:u8)->bool{self.space();if self.src.get(self.pos)==Some(&b){self.pos+=1;true}else{false}}
-    fn expr(&mut self,d:usize)->Option<i64>{if d>16{return None;}let mut n=self.term(d)?;loop{if self.eat(b'+'){n=n.checked_add(self.term(d)?)?;}else if self.eat(b'-'){n=n.checked_sub(self.term(d)?)?;}else{return Some(n);}}}
-    fn term(&mut self,d:usize)->Option<i64>{let mut n=self.atom(d)?;loop{if self.eat(b'*'){n=n.checked_mul(self.atom(d)?)?;}else if self.eat(b'/'){let rhs=self.atom(d)?;if rhs==0||n.checked_rem(rhs)?!=0{return None;}n=n.checked_div(rhs)?;}else{return Some(n);}}}
-    fn word(&mut self)->&[u8]{self.space();let start=self.pos;while self.src.get(self.pos).is_some_and(|b|b.is_ascii_alphanumeric()){self.pos+=1;}&self.src[start..self.pos]}
-    fn atom(&mut self,d:usize)->Option<i64>{
-        if d>16{return None;}if self.eat(b'-'){return self.atom(d+1)?.checked_neg();}if self.eat(b'+'){return self.atom(d+1);}if self.eat(b'('){let n=self.expr(d+1)?;return if self.eat(b')'){Some(n)}else{None};}
-        let token=self.word().to_vec();if token.is_empty(){return None;}if let Ok(v)=core::str::from_utf8(&token).ok()?.parse::<i64>(){return Some(v);}
+    fn expr(&mut self,d:usize)->Option<i128>{if d>16{return None;}let mut n=self.term(d)?;loop{if self.eat(b'+'){n=bounded(n.checked_add(self.term(d)?)?)?;}else if self.eat(b'-'){n=bounded(n.checked_sub(self.term(d)?)?)?;}else{return Some(n);}}}
+    fn term(&mut self,d:usize)->Option<i128>{let mut n=self.atom(d)?;loop{if self.eat(b'*'){n=mul(n,self.atom(d)?)?;}else if self.eat(b'/'){let rhs=self.atom(d)?;n=exact_div(n.checked_mul(SCALE)?,rhs)?;}else{return Some(n);}}}
+    fn word(&mut self)->&[u8]{self.space();let start=self.pos;while self.src.get(self.pos).is_some_and(|b|b.is_ascii_alphanumeric()||*b==b'.'){self.pos+=1;}&self.src[start..self.pos]}
+    fn atom(&mut self,d:usize)->Option<i128>{
+        if d>16{return None;}if self.eat(b'-'){return bounded(self.atom(d+1)?.checked_neg()?);}if self.eat(b'+'){return self.atom(d+1);}if self.eat(b'('){let n=self.expr(d+1)?;return if self.eat(b')'){Some(n)}else{None};}
+        let token=self.word().to_vec();if token.is_empty(){return None;}if let Some(v)=decimal(core::str::from_utf8(&token).ok()?){return Some(v);}
         if self.eat(b'('){
             let func=token.to_ascii_uppercase();let a=index(self.word())?;if !self.eat(b':'){return None;}let z=index(self.word())?;if !self.eat(b')'){return None;}
             let (r,c)=coords(a);let (rz,cz)=coords(z);if r>rz||c>cz{return None;}
-            let mut n=0i64;let mut count=0i64;let mut lo=None::<i64>;let mut hi=None::<i64>;
+            let mut n=0i128;let mut count=0i128;let mut lo=None::<i128>;let mut hi=None::<i128>;
             for row in r..=rz{for col in c..=cz{let i=at(row,col);let v=self.sheet.eval(i,self.states,self.vals,self.depth,self.budget)?;
                 if matches!(&self.sheet.cells[i],Cell::Empty|Cell::Text(_)){continue;}
-                if func.as_slice()==b"SUM"{n=n.checked_add(v)?;}count+=1;lo=Some(lo.map_or(v,|x|x.min(v)));hi=Some(hi.map_or(v,|x|x.max(v)));
+                if matches!(func.as_slice(),b"SUM"|b"AVERAGE"){n=bounded(n.checked_add(v)?)?;}count+=1;lo=Some(lo.map_or(v,|x|x.min(v)));hi=Some(hi.map_or(v,|x|x.max(v)));
             }}
-            return match func.as_slice(){b"SUM"=>Some(n),b"COUNT"=>Some(count),b"MIN"=>Some(lo.unwrap_or(0)),b"MAX"=>Some(hi.unwrap_or(0)),_=>None};
+            return match func.as_slice(){b"SUM"=>Some(n),b"COUNT"=>Some(count*SCALE),b"AVERAGE"=>exact_div(n,count),b"MIN"=>Some(lo.unwrap_or(0)),b"MAX"=>Some(hi.unwrap_or(0)),_=>None};
         }
         let i=index(&token)?;if matches!(&self.sheet.cells[i],Cell::Text(_)){return None;}self.sheet.eval(i,self.states,self.vals,self.depth,self.budget)
     }
@@ -174,7 +198,7 @@ impl Parser<'_,'_>{
 pub fn self_test()->bool{
     let mut s=Sheet::new();
     if !(s.set(b"a1",b"12")&&s.set(b"a2",b"30")&&s.set(b"b1",b"=sum(a1:a2)")&&s.get(b"b1")==Some(42)&&s.set(b"a1",b"-2")&&s.get(b"b1")==Some(28)&&!s.set(b"a1",b"=sum(b1:b1)")&&s.get(b"a1")==Some(-2)&&!s.set(b"a2",b"-9223372036854775808")&&s.get(b"a2")==Some(30)&&s.command(b"get b1")==Some(28)&&s.expression(1)=="=SUM(A1:A2)"&&s.expression(0)=="-2"&&s.expression(15).is_empty()){return false;}
-    if !(s.set(b"p64",b"=2*(a2+5)")&&s.get(b"p64")==Some(70)&&s.set(b"c1",b"Costs & <Revenue>")&&s.display(2)=="Costs & <Revenue>"&&s.set(b"d1",b"=MAX(a1:a2)")&&s.get(b"d1")==Some(30)&&s.set(b"d2",b"=COUNT(a1:c2)")&&s.get(b"d2")==Some(3)&&!s.set(b"p64",b"1.5")&&!s.set(b"p64",b"=1/2")&&s.get(b"p64")==Some(70)&&!s.set(b"a2",b"=p64")){return false;}
+    if !(s.set(b"p64",b"=2*(a2+5)")&&s.get(b"p64")==Some(70)&&s.set(b"c1",b"Costs & <Revenue>")&&s.display(2)=="Costs & <Revenue>"&&s.set(b"d1",b"=MAX(a1:a2)")&&s.get(b"d1")==Some(30)&&s.set(b"d2",b"=COUNT(a1:c2)")&&s.get(b"d2")==Some(3)&&!s.set(b"p64",b"1.1234567")&&!s.set(b"p64",b"=1/3")&&s.get(b"p64")==Some(70)&&!s.set(b"a2",b"=p64")){return false;}
     let bytes=s.encode();let Some(r)=Sheet::decode(&bytes)else{return false;};if r.encode()!=bytes||r.get(b"p64")!=Some(70){return false;}let mut bad=bytes;bad[12]^=1;if Sheet::decode(&bad).is_some(){return false;}
     let Some(x)=r.xlsx()else{return false;};if !x.starts_with(b"PK\x03\x04")||!x.windows(5).any(|b|b==b"&amp;"){return false;}
     let Ok(imported)=Sheet::from_xlsx(&x)else{return false;};
@@ -183,6 +207,10 @@ pub fn self_test()->bool{
     if Sheet::from_xlsx(&corrupt).is_ok()||Sheet::from_xlsx(&x[..x.len()/2]).is_ok()||Sheet::from_xlsx(b"not a zip").is_ok(){return false;}
     let mut empty=Sheet::new();if !empty.set(b"a1",b"'empty")||!empty.set(b"b1",b"'=literal")||!empty.set(b"c1",b"'12"){return false;}
     let Some(z)=empty.xlsx()else{return false;};if Sheet::from_xlsx(&z).ok().map(|s|s.encode())!=Some(empty.encode()){return false;}
+    let mut d=Sheet::new();
+    if !d.set(b"a1",b"12.50")||!d.set(b"b1",b"0.25")||!d.set(b"c1",b"=a1*b1")||d.display(2)!="3.125"||!d.set(b"d1",b"=AVERAGE(a1:b1)")||d.display(3)!="6.375"||!d.set(b"a2",b"=1/2")||d.display(4)!="0.5"||d.set(b"a2",b"=1/3")||d.display(4)!="0.5"{return false;}
+    let Some(z)=d.xlsx()else{return false;};if Sheet::from_xlsx(&z).ok().map(|s|s.encode())!=Some(d.encode())||Sheet::decode(&d.encode()).map(|s|s.encode())!=Some(d.encode()){return false;}
+    crate::serial::line("H5K: OFFICE_DECIMALS_OK");
     crate::serial::line("H5K: OFFICE_XLSX_ROUNDTRIP_OK");
     crate::serial::line("H5K: OFFICE_SHEET_WORKBOOK_OK");true
 }
