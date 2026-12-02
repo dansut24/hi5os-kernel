@@ -401,7 +401,7 @@ impl Ui{
     fn fs_rows(&self)->usize{self.win.h.saturating_sub(264).checked_div(27).unwrap_or(0).max(2).min(12)}
     fn fs_draw(&self,q:Palette){
         let c=&self.c;let r=self.win;let x=r.x+22;let y=r.y+58;let right=r.x+r.w-14;
-        c.title(x,y,"Hi5FS",q.ink);self.button(Rect{x:right-108,y,w:100,h:29},"Legacy",q.sub,q.ink);
+        c.title(x,y,"Hi5FS",q.ink);self.button(Rect{x:right-108,y,w:100,h:29},"Legacy",q.sub,q.ink);self.button(Rect{x:right-224,y,w:108,h:29},"Transfer",q.sub,q.ink);
         if let Some(fs)=&self.hi5fs{let path=fs.path(self.fs_cwd);c.text_limit(x,y+32,&path,q.ink,false,right);
             self.button(Rect{x,y:y+58,w:70,h:28},"Up",q.sub,q.ink);self.button(Rect{x:x+76,y:y+58,w:83,h:28},"Home",q.sub,q.ink);self.button(Rect{x:x+165,y:y+58,w:83,h:28},"Open",BLUE,WHITE);self.button(Rect{x:x+254,y:y+58,w:83,h:28},"Import",q.sub,q.ink);self.button(Rect{x:x+343,y:y+58,w:83,h:28},"Check",q.sub,q.ink);
             if self.fs_preview.is_empty(){let ids=self.fs_ids();for(row,id)in ids.iter().skip(self.fs_scroll).take(self.fs_rows()).enumerate(){let e=fs.entry(*id).unwrap();let yy=y+91+row*27;c.round(x,yy,r.w-44,25,5,if self.fs_selected==Some(*id){q.edge}else{q.sub});c.text_limit(x+7,yy+1,if e.dir{"[DIR]"}else{"[FILE]"},q.muted,false,x+65);c.text_limit(x+65,yy+1,e.name(),q.ink,false,right-104);if !e.dir{c.num(right-93,yy+1,e.len as u64,q.muted);}else{c.text_limit(right-93,yy+1,"Folder",q.muted,false,right);}}}
@@ -446,7 +446,9 @@ impl Ui{
         let line=line.trim();let (cmd,arg)=line.split_once(' ').unwrap_or((line,""));let arg=arg.trim();
         if cmd!="confirm"{self.fs_confirm=None;}
         match cmd{
-            "help"=>{self.fs_msg="mkdir/new/write/cd/open/copy/move/rename/delete/saveword/savesheet/check";self.fs_preview=b"mkdir path | new path | cd path | open path\nwrite path; text | copy path; destination\nmove path; destination | rename path; name\ndelete path then confirm | saveword path.h5doc\nsavesheet path.h5sheet | exportsheet path.xlsx\nimport | download name | run path | check | ls | up | home\ninit | mount | legacy | PgUp/PgDn".to_vec();return;},
+            "help"=>{self.fs_msg="mkdir/new/write/cd/open/copy/move/rename/delete/saveword/savesheet/check";self.fs_preview=b"mkdir path | new path | cd path | open path\nwrite path; text | copy path; destination\nmove path; destination | rename path; name\ndelete path then confirm | saveword path.h5doc\nsavesheet path.h5sheet | exportsheet path.xlsx\nimport | download name | run path | check | ls | up | home\ntransfer | getmedia FILE.EXT; destination\ninit | mount | legacy | PgUp/PgDn".to_vec();return;},
+            "transfer"=>{self.fs_preview.clear();match self.store.transfer_list(){Ok(files)=>{let mut lines=alloc::string::String::from("HI5TRANSFER (read-only SATA)\ngetmedia FILE.EXT; destination\n");for f in files.iter().take(256){use core::fmt::Write;let _=writeln!(lines,"{}  {} bytes",f.name,f.len);}self.fs_preview=lines.into_bytes();self.fs_msg="Transfer disk listed; use getmedia to copy a file";serial::line("H5K: TRANSFER_LIST_OK");},Err(e)=>self.fs_msg=e}self.fs_scroll=0;return;},
+            "getmedia"=>{let result=(||->Result<(),&'static str>{let(src,dst)=arg.split_once(';').ok_or("Usage: getmedia FILE.EXT; destination")?;let fs=self.hi5fs.as_mut().ok_or("Mount Hi5FS first")?;let(p,n)=fs.split_path(self.fs_cwd,dst.trim())?;if fs.child(p,&n).is_some(){return Err("Destination exists; choose another name");}let data=self.store.transfer_read(src.trim())?;let mut disk=self.store.hi5disk().ok_or("Data disk unavailable")?;fs.create(&mut disk,p,&n,&data,crate::security::now().unwrap_or(0))?;serial::line("H5K: TRANSFER_IMPORTED");Ok(())})();self.fs_msg=match result{Ok(())=>"Transfer imported and verified",Err(e)=>e};self.fs_preview.clear();self.fs_scroll=0;return;},
             "run"=>{self.runtime_file(arg);return;},"mount"=>{self.fs_mount(false);return;},"init"=>{self.fs_mount(true);return;},
             "legacy"=>{self.fs_view=false;self.fs_preview.clear();return;},
             "ls"=>{self.fs_preview.clear();self.fs_msg="Directory listing";return;},
@@ -482,7 +484,7 @@ impl Ui{
     }
     fn fs_click(&mut self,x:usize,y:usize){
         let r=self.win;let bx=r.x+22;let yy=r.y+58;let right=r.x+r.w-14;
-        if x>=right-108&&y>=yy&&y<yy+29{self.fs_view=false;self.draw();return;}
+        if x>=right-108&&y>=yy&&y<yy+29{self.fs_view=false;self.draw();return;}if x>=right-224&&x<right-116&&y>=yy&&y<yy+29{self.fs_run("transfer");self.draw();return;}
         if self.hi5fs.is_none(){if y>=yy+75&&y<yy+109{if x>=bx&&x<bx+140{self.fs_mount(false);}else if x>=bx+150&&x<bx+300{self.fs_mount(true);}}self.draw();return;}
         if y>=yy+58&&y<yy+86&&x>=bx{let a=x-bx;match a{0..=69=>self.fs_run("up"),76..=158=>self.fs_run("home"),165..=247=>self.fs_run("open"),254..=336=>self.fs_run("import"),343..=425=>self.fs_run("check"),_=>{}}self.draw();return;}
         if y>=yy+91&&y<yy+91+self.fs_rows()*27&&x>=bx&&x<right{let ids=self.fs_ids();if let Some(&id)=ids.get(self.fs_scroll+(y-yy-91)/27){self.fs_confirm=None;if self.fs_selected==Some(id){self.fs_open_id(id);}else{self.fs_selected=Some(id);self.fs_preview.clear();}}self.draw();}
