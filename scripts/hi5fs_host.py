@@ -8,3 +8,5 @@ with tempfile.TemporaryDirectory(prefix="hi5fs-host-") as td:
     main.write_text('extern crate alloc;\n#[path="'+str(ROOT/"src/hi5fs.rs")+'"]mod hi5fs;\nfn main(){assert!(hi5fs::self_test());println!("PASS: Hi5FS transaction, directory, checksum, corruption and write interruption model");}\n')
     subprocess.run(["rustc","--edition=2021","-O",str(main),"-o",str(d/"test")],check=True)
     subprocess.run([str(d/"test")],check=True)
+    subprocess.run(["rustc","--edition=2021","-O",str(ROOT/"scripts/hi5fs_exchange.rs"),"-o",str(d/"exchange")],check=True)
+    subprocess.run([str(d/"exchange"),"--self-test"],check=True)
