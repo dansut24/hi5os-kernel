@@ -108,12 +108,19 @@ def main():
                         command("open budget.xlsx",b"OFFICE_XLSX_OPENED")
                         prior=len(log.read_bytes());key("ctrl-alt-o");key("3");wait(b"GUI_SLIDES_OPEN",10,prior)
                         typed("first slide");key("tab");typed("hello office");key("ctrl-n");key("tab");typed("second slide");key("tab");typed("second body")
-                        key("f5");key("left");key("esc")
+                        prior=len(log.read_bytes());key("ctrl-d");wait(b"OFFICE_PAGE_DUPLICATED",10,prior)
+                        for _ in range(2):
+                            prior=len(log.read_bytes());key("ctrl-up");wait(b"OFFICE_PAGE_REORDERED",10,prior)
+                        key("f5");key("right");key("esc")
                         prior=len(log.read_bytes());key("ctrl-s");wait(b"OFFICE_FILE_DIALOG_OPEN",10,prior);typed("deck");key("ret");wait(b"OFFICE_SLIDES_SAVED",90,prior)
                         prior=len(log.read_bytes());key("ctrl-e");wait(b"OFFICE_FILE_DIALOG_OPEN",10,prior);key("ret");wait(b"OFFICE_PPTX_SAVED",90,prior)
                         call("screendump",{"filename":str(ROOT/"dist"/"hi5slides.ppm")})
+                        prior=len(log.read_bytes());key("ctrl-shift-e");wait(b"OFFICE_FILE_DIALOG_OPEN",10,prior);key("ret");wait(b"OFFICE_SLIDES_PDF_SAVED",90,prior)
                         prior=len(log.read_bytes());key("ctrl-alt-o");key("4");wait(b"GUI_PDF_OPEN",10,prior)
                         typed("pdf title");key("tab");typed("hello pdf");key("ctrl-n");key("tab");typed("second page");key("tab");typed("page body")
+                        prior=len(log.read_bytes());key("ctrl-d");wait(b"OFFICE_PAGE_DUPLICATED",10,prior)
+                        for _ in range(2):
+                            prior=len(log.read_bytes());key("ctrl-up");wait(b"OFFICE_PAGE_REORDERED",10,prior)
                         prior=len(log.read_bytes());key("ctrl-s");wait(b"OFFICE_FILE_DIALOG_OPEN",10,prior);typed("document");key("ret");wait(b"OFFICE_PDF_SAVED",90,prior)
                         call("screendump",{"filename":str(ROOT/"dist"/"hi5pdf.ppm")})
                         key("f2")
@@ -146,6 +153,8 @@ def main():
                         key("f2")
                         command("open ../document.pdf",b"OFFICE_PDF_LOADED")
                         key("f2")
+                        command("open ../deck.pdf",b"OFFICE_PDF_LOADED")
+                        key("f2")
                         command("open draft.h5doc",b"HI5FS_WORD_OPEN")
                         call("screendump",{"filename":str(ROOT/"dist"/f"hi5fs-word-{boot}.ppm")})
                     call("quit")
@@ -162,16 +171,19 @@ def main():
                 with zipfile.ZipFile(io.BytesIO(paths[root+"/work/draft.docx"][1])) as z:
                     assert z.testzip() is None and b"hello" in z.read("word/document.xml")
                 deck=paths[root+"/deck.h5slide"][1]
-                assert deck[:9]==b"H5SLD001\x02" and crc(deck[:-4])==u32(deck,len(deck)-4)
+                assert deck[:9]==b"H5SLD001\x03" and crc(deck[:-4])==u32(deck,len(deck)-4)
                 assert b"first slide" in deck and b"second slide" in deck and b"hello office" in deck
                 from xml.etree import ElementTree as ET
                 with zipfile.ZipFile(io.BytesIO(paths[root+"/deck.pptx"][1])) as z:
                     assert z.testzip() is None
                     for part in z.namelist():ET.fromstring(z.read(part))
-                    assert b"first slide" in z.read("ppt/slides/slide1.xml") and b"second slide" in z.read("ppt/slides/slide2.xml")
-                    assert b"hello office" in z.read("ppt/slides/slide1.xml")
+                    assert b"second slide" in z.read("ppt/slides/slide1.xml") and b"first slide" in z.read("ppt/slides/slide2.xml") and b"second slide" in z.read("ppt/slides/slide3.xml")
+                    assert b"hello office" in z.read("ppt/slides/slide2.xml")
                 pdf=paths[root+"/document.pdf"][1]
-                assert pdf.startswith(b"%PDF-1.4") and b"/Count 2" in pdf and b"(pdf title)" in pdf and b"(second page)" in pdf and b"(hello pdf)" in pdf
+                assert pdf.startswith(b"%PDF-1.4") and b"/Count 3" in pdf and b"(pdf title)" in pdf and b"(second page)" in pdf and b"(hello pdf)" in pdf
+                assert pdf.index(b"(second page)")<pdf.index(b"(pdf title)")<pdf.rindex(b"(second page)")
+                exported=paths[root+"/deck.pdf"][1]
+                assert exported.startswith(b"%PDF-1.4") and b"/Count 3" in exported and exported.index(b"(second slide)")<exported.index(b"(first slide)")<exported.rindex(b"(second slide)")
                 xref=int(pdf.rsplit(b"startxref\n",1)[1].splitlines()[0])
                 assert pdf[xref:xref+4]==b"xref"
                 entries=pdf[xref:].splitlines()
