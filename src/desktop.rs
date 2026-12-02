@@ -689,7 +689,7 @@ impl Ui{
         let folder=entry.map_or(crate::hi5fs::DOCUMENTS,|e|e.parent);
         let mut name=String::new();
         if !mode.opening(){let stem=entry.map_or(if matches!(mode,OfficeFile::Word|OfficeFile::Docx){"Document"}else{"Workbook"},|e|e.name().rsplit_once('.').map_or(e.name(),|(a,_)|a));name.push_str(stem);name.push_str(mode.ext());}
-        self.picker=Some(OfficePicker{mode,folder,name,replace_name:true,scroll:0,selected:None,overwrite:None,msg:status.err().unwrap_or("Choose folder and filename")});
+        self.picker=Some(OfficePicker{mode,folder,name,replace_name:true,scroll:0,selected:None,overwrite:None,msg:status.err().unwrap_or("Choose folder and filename | Enter: save/open")});
         self.menu=false;self.context=None;self.notifications=false;self.task_switch=false;self.word_find=false;serial::line("H5K: OFFICE_FILE_DIALOG_OPEN");self.draw();
     }
     fn picker_rect(&self)->Rect{let w=self.c.fb.width.saturating_sub(32).min(640);let h=self.bar_y().saturating_sub(20).min(390);Rect{x:(self.c.fb.width-w)/2,y:(self.bar_y()-h)/2,w,h}}
@@ -715,7 +715,7 @@ impl Ui{
         if !d.mode.opening()&&self.hi5fs.is_some(){self.button(Rect{x,y:bottom-34,w:115,h:27},"New folder",HI5_SURFACE,HI5_PALE);}
         if self.hi5fs.is_some(){self.button(Rect{x:right-145,y:bottom-34,w:145,h:27},if d.overwrite.is_some(){"Replace"}else if d.mode.opening(){"Open"}else{"Save"},HI5_MINT,HI5_NAVY);}
     }
-    fn picker_folder(&mut self,id:u32){if let Some(d)=self.picker.as_mut(){if self.hi5fs.as_ref().is_some_and(|f|f.entry(id).is_some_and(|e|e.dir)&&(id==crate::hi5fs::HOME||f.path(id).starts_with(alloc::format!("{}/",f.path(crate::hi5fs::HOME)).as_str()))){d.folder=id;d.scroll=0;d.selected=None;d.overwrite=None;d.msg="Choose folder and filename";}}self.draw();}
+    fn picker_folder(&mut self,id:u32){if let Some(d)=self.picker.as_mut(){if self.hi5fs.as_ref().is_some_and(|f|f.entry(id).is_some_and(|e|e.dir)&&(id==crate::hi5fs::HOME||f.path(id).starts_with(alloc::format!("{}/",f.path(crate::hi5fs::HOME)).as_str()))){d.folder=id;d.scroll=0;d.selected=None;d.overwrite=None;d.msg="Choose folder and filename | Enter: save/open";}}self.draw();}
     fn picker_choose(&mut self,id:u32){let Some(e)=self.hi5fs.as_ref().and_then(|f|f.entry(id)).copied()else{return;};if e.dir{self.picker_folder(id);}else if let Some(d)=self.picker.as_mut(){d.name=alloc::string::String::from(e.name());d.selected=Some(id);d.replace_name=true;d.overwrite=None;self.draw();}}
     fn picker_mkdir(&mut self){
         let Some(d)=self.picker.as_mut()else{return;};let name=d.name.trim();
@@ -751,7 +751,7 @@ impl Ui{
         self.draw();
     }
     fn picker_key(&mut self,key:u8){
-        if key==1{self.picker=None;self.draw();return;}if key==0x1c{self.picker_commit();return;}
+        if key==1{self.picker=None;self.draw();return;}if key==0x1c{self.picker_commit();return;}if key==0x3c&&self.picker.as_ref().is_some_and(|d|!d.mode.opening()){self.picker_mkdir();return;}
         if key==0x0f{let id=self.picker.as_ref().and_then(|d|d.selected);if let Some(id)=id{self.picker_choose(id);}return;}
         let Some(d)=self.picker.as_mut()else{return;};
         if self.ctrl&&key==0x1e{d.replace_name=true;d.overwrite=None;}
@@ -848,7 +848,8 @@ impl Ui{
     fn sheet_draw(&self){
         self.office_background();let c=&self.c;let r=self.win;let x=r.x+22;let y=r.y+58;let right=r.x+r.w-22;
         let name=self.sheet_native.and_then(|id|self.hi5fs.as_ref().and_then(|fs|fs.entry(id))).map_or("Untitled workbook",|e|e.name());
-        c.text_limit(x,y,name,WHITE,true,right);if self.sheet_changed||self.sheet_len>0{c.text_limit(right.saturating_sub(100),y,"Unsaved",HI5_CORAL,false,right);}
+        let title=if r.w>=1050{self.sheet_native.and_then(|id|self.hi5fs.as_ref().map(|fs|fs.path(id))).unwrap_or_else(||alloc::string::String::from(name))}else{alloc::string::String::from(name)};
+        c.text_limit(x,y,&title,WHITE,true,right.saturating_sub(105));if self.sheet_changed||self.sheet_len>0{c.text_limit(right.saturating_sub(100),y,"Unsaved",HI5_CORAL,false,right);}
         for(i,label)in ["New","Save","XLSX","Open","Save As","Office","Word"].iter().enumerate(){let bx=x+i*79;if bx+73<=right{self.button(Rect{x:bx,y:y+27,w:73,h:26},label,if i==1{HI5_MINT}else{HI5_SURFACE},if i==1{HI5_NAVY}else{HI5_PALE});}}
         let(g,rows,cols,row0,col0)=self.sheet_grid();let cw=g.w/cols;
         let cell=crate::sheet::Sheet::cell_name(self.sheet_cell).to_ascii_uppercase();c.text_limit(x,y+58,&cell,HI5_MINT,false,x+45);c.round(x+48,y+55,right-x-48,28,6,HI5_SURFACE);
