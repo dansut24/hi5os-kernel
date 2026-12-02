@@ -853,24 +853,27 @@ impl Ui{
     }
     fn pages_model(&self,pdf:bool)->&crate::office_pages::Pages{if pdf{&self.pdf}else{&self.slides}}
     fn pages_model_mut(&mut self,pdf:bool)->&mut crate::office_pages::Pages{if pdf{&mut self.pdf}else{&mut self.slides}}
-    fn pages_area(&self,pdf:bool)->Rect{let r=self.win;let presenting=!pdf&&self.slides_present&&self.app==Some(App::Slides);let side=if presenting{0}else{108};let top=if presenting{54}else{129};let avail_w=r.w.saturating_sub(44+side);let avail_h=r.h.saturating_sub(top+51);let w=avail_w.min(avail_h.saturating_mul(if pdf{792}else{16})/if pdf{612}else{9});let h=w.saturating_mul(if pdf{612}else{9})/if pdf{792}else{16};Rect{x:r.x+22+side+(avail_w-w)/2,y:r.y+top+(avail_h-h)/2,w,h}}
+    fn pages_labels(pdf:bool)->&'static [&'static str]{if pdf{&["Add","Remove","Save","Open","Save As","Office","New","Copy","Earlier","Later"]}else{&["Add","Remove","Save","Open","Theme","PPTX","Present","To PDF","Copy","Earlier","Later","Save As"]}}
+    fn pages_toolbar(&self,pdf:bool,i:usize)->Rect{let r=self.win;let available=r.w.saturating_sub(44);let cols=(available/76).clamp(1,Self::pages_labels(pdf).len());let w=available/cols;Rect{x:r.x+22+(i%cols)*w,y:r.y+90+(i/cols)*32,w:w.saturating_sub(4),h:28}}
+    fn pages_top(&self,pdf:bool)->usize{let last=self.pages_toolbar(pdf,Self::pages_labels(pdf).len()-1);last.y+last.h+11-self.win.y}
+    fn pages_count(&self,pdf:bool)->usize{self.win.h.saturating_sub(self.pages_top(pdf)+52).checked_div(46).unwrap_or(0)}
+    fn pages_area(&self,pdf:bool)->Rect{let r=self.win;let presenting=!pdf&&self.slides_present&&self.app==Some(App::Slides);let side=if presenting{0}else{108};let top=if presenting{54}else{self.pages_top(pdf)};let avail_w=r.w.saturating_sub(44+side);let avail_h=r.h.saturating_sub(top+51);let w=avail_w.min(avail_h.saturating_mul(if pdf{792}else{16})/if pdf{612}else{9});let h=w.saturating_mul(if pdf{612}else{9})/if pdf{792}else{16};Rect{x:r.x+22+side+(avail_w-w)/2,y:r.y+top+(avail_h-h)/2,w,h}}
     fn pages_draw(&self,pdf:bool){
         self.office_background();let c=&self.c;let r=self.win;let right=r.x+r.w-22;let x=r.x+22;let y=r.y+58;let pages=self.pages_model(pdf);let p=&pages.pages[pages.current];let present=!pdf&&self.slides_present&&self.app==Some(App::Slides);
         if !present{
             let id=if pdf{self.pdf_native}else{self.slides_native};
             let name=id.and_then(|id|self.hi5fs.as_ref().and_then(|f|f.entry(id))).map_or(if pdf{"Untitled PDF"}else{"Untitled presentation"},|e|e.name());
             c.text_limit(x,y,name,WHITE,true,right-110);if pages.dirty{c.text_limit(right-105,y,"Unsaved",HI5_CORAL,false,right);}
-            let labels=if pdf{["Add","Remove","Save","Open","Save As","Office","New"]}else{["Add","Remove","Save","Open","Theme","PPTX","Present"]};
-            for(i,label)in labels.iter().enumerate(){let bx=x+i*69;if bx+65<=right{self.button(Rect{x:bx,y:y+32,w:65,h:28},label,if i==2{HI5_MINT}else{HI5_SURFACE},if i==2{HI5_NAVY}else{HI5_PALE});}}
-            let count=(r.h.saturating_sub(181)/46).max(1);let start=(pages.current/count)*count;
-            for(i,p)in pages.pages.iter().enumerate().skip(start).take(count){let yy=r.y+129+(i-start)*46;c.round(x,yy,96,40,6,if i==pages.current{[24,104,108]}else{HI5_SURFACE});c.text_limit(x+5,yy+2,&alloc::format!("{}",i+1),HI5_MINT,false,x+30);c.text_limit(x+27,yy+2,&p.title,WHITE,false,x+93);}
+            for(i,label)in Self::pages_labels(pdf).iter().enumerate(){let b=self.pages_toolbar(pdf,i);self.button(b,label,if i==2||(!pdf&&i==7){HI5_MINT}else{HI5_SURFACE},if i==2||(!pdf&&i==7){HI5_NAVY}else{HI5_PALE});}
+            let count=self.pages_count(pdf);let start=(pages.current/count.max(1))*count.max(1);
+            for(i,p)in pages.pages.iter().enumerate().skip(start).take(count){let yy=r.y+self.pages_top(pdf)+(i-start)*46;c.round(x,yy,96,40,6,if i==pages.current{[24,104,108]}else{HI5_SURFACE});c.text_limit(x+5,yy+2,&alloc::format!("{}",i+1),HI5_MINT,false,x+30);c.text_limit(x+27,yy+2,&p.title,WHITE,false,x+93);}
         }
         let a=self.pages_area(pdf);let bg=if pdf{WHITE}else{[[255,255,255],HI5_NAVY,[228,244,240]][p.theme as usize]};let fg=if !pdf&&p.theme==1{WHITE}else{HI5_NAVY};c.rect(a.x,a.y,a.w,a.h,bg);
         let title=if pdf{self.pdf_title}else{self.slides_title};let inset=12;let title_y=a.y+8;let body_y=a.y+45;
         if a.h>=45{if !present&&title{c.rect(a.x+3,title_y-2,3,24,HI5_MINT);}c.text_limit(a.x+inset,title_y,&p.title,fg,true,a.x+a.w-5);}
         if a.h>=70{if !present&&!title{c.rect(a.x+3,body_y,3,23,HI5_MINT);}let chars=(a.w.saturating_sub(26)/10).max(1);for(i,line)in crate::office_pages::wrap(&p.body,chars).iter().enumerate(){let yy=body_y+i*24;if yy+23>a.y+a.h{break;}c.text_limit(a.x+inset,yy,line,fg,false,a.x+a.w-6);}}
         let status=alloc::format!("{} {} / {} | {}",if pdf{"Page"}else{"Slide"},pages.current+1,pages.pages.len(),if present{"Left/Right: navigate | Esc: exit"}else{self.pages_msg});c.text_limit(x,r.y+r.h-43,&status,HI5_PALE,false,right);
-        if !present{c.text_limit(x,r.y+r.h-22,"Tab: title/body | Ctrl+N: add | Ctrl+S: save | Ctrl+O: open",HI5_PALE,false,right);}
+        if !present{c.text_limit(x,r.y+r.h-22,if pdf{"Tab: title/body | Ctrl+N: add | Ctrl+S: save"}else{"Tab: title/body | To PDF: export | F5: present"},HI5_PALE,false,right);}
     }
     fn pages_action(&mut self,i:usize,pdf:bool){
         match i{
@@ -881,6 +884,14 @@ impl Ui{
             4=>{if !pdf{self.slides.theme();self.pages_msg="Theme changed";}else{self.pages_save(true,true);return;}},
             5=>{if pdf{self.select(App::Office);}else{self.picker_open(OfficeFile::Pptx);}return;},
             6=>{if pdf{if self.pdf.dirty{self.pages_msg="Save PDF first";}else{self.pdf=crate::office_pages::Pages::new();self.pdf_native=None;}}else{self.slides_present=true;self.pages_msg="Presentation preview";}},
+            7 if !pdf=>{self.picker_open(OfficeFile::SlidesPdf);return;},
+            7 if pdf=>{self.pages_msg=if self.pdf.duplicate(){"Page duplicated"}else{"Maximum 12 pages"};},
+            8 if pdf=>{self.pages_msg=if self.pdf.move_page(false){"Page moved earlier"}else{"Already first page"};},
+            9 if pdf=>{self.pages_msg=if self.pdf.move_page(true){"Page moved later"}else{"Already last page"};},
+            8=>{self.pages_msg=if self.slides.duplicate(){"Slide duplicated"}else{"Maximum 12 slides"};},
+            9=>{self.pages_msg=if self.slides.move_page(false){"Slide moved earlier"}else{"Already first slide"};},
+            10=>{self.pages_msg=if self.slides.move_page(true){"Slide moved later"}else{"Already last slide"};},
+            11=>{self.pages_save(false,true);return;},
             _=>{}
         }self.draw();
     }
@@ -892,15 +903,15 @@ impl Ui{
         }}
         self.picker_open(if pdf{OfficeFile::Pdf}else{OfficeFile::Slides});
     }
-    fn pages_click(&mut self,x:usize,y:usize,pdf:bool){let r=self.win;let bx=r.x+22;let yy=r.y+58;if !pdf&&self.slides_present{self.slides.step(true);self.draw();return;}
-        if y>=yy+32&&y<yy+60&&x>=bx{let i=(x-bx)/69;if i<7&&(x-bx)%69<65&&bx+i*69+65<=r.x+r.w-22{self.pages_action(i,pdf);return;}}
-        let count=(r.h.saturating_sub(181)/46).max(1);let a=self.pages_model(pdf);let start=(a.current/count)*count;
-        if x>=bx&&x<bx+96&&y>=r.y+129{let i=start+(y-r.y-129)/46;if i<a.pages.len()&&i<start+count{self.pages_model_mut(pdf).current=i;self.draw();}return;}
+    fn pages_click(&mut self,x:usize,y:usize,pdf:bool){let r=self.win;let bx=r.x+22;if !pdf&&self.slides_present{self.slides.step(true);self.draw();return;}
+        for i in 0..Self::pages_labels(pdf).len(){if self.pages_toolbar(pdf,i).hit(x,y){self.pages_action(i,pdf);return;}}
+        let count=self.pages_count(pdf);let a=self.pages_model(pdf);let start=(a.current/count.max(1))*count.max(1);let top=r.y+self.pages_top(pdf);
+        if x>=bx&&x<bx+96&&y>=top{let i=start+(y-top)/46;if i<a.pages.len()&&i<start+count{self.pages_model_mut(pdf).current=i;self.draw();}return;}
         let area=self.pages_area(pdf);if area.hit(x,y){if pdf{self.pdf_title=y<area.y+45;}else{self.slides_title=y<area.y+45;}self.draw();}
     }
     fn pages_key(&mut self,key:u8,pdf:bool){
         if !pdf&&self.slides_present{match key{1=>self.slides_present=false,0x39|0x1c=>self.slides.step(true),_=>{}}self.draw();return;}
-        if self.ctrl{match key{0x31 if self.term.shift=>{if self.pages_model(pdf).dirty{self.pages_msg="Save current work first";}else{*self.pages_model_mut(pdf)=crate::office_pages::Pages::new();if pdf{self.pdf_native=None;self.pdf_title=true;}else{self.slides_native=None;self.slides_title=true;}}self.draw();},0x31=>self.pages_action(0,pdf),0x1f=>self.pages_save(pdf,self.term.shift),0x18=>self.pages_action(3,pdf),0x12 if !pdf=>self.picker_open(if self.term.shift{OfficeFile::SlidesPdf}else{OfficeFile::Pptx}),_=>{}}return;}
+        if self.ctrl{match key{0x31 if self.term.shift=>{if self.pages_model(pdf).dirty{self.pages_msg="Save current work first";}else{*self.pages_model_mut(pdf)=crate::office_pages::Pages::new();if pdf{self.pdf_native=None;self.pdf_title=true;}else{self.slides_native=None;self.slides_title=true;}}self.draw();},0x31=>self.pages_action(0,pdf),0x1f=>self.pages_save(pdf,self.term.shift),0x18=>self.pages_action(3,pdf),0x12 if !pdf=>self.picker_open(if self.term.shift{OfficeFile::SlidesPdf}else{OfficeFile::Pptx}),0x20=>self.pages_action(if pdf{7}else{8},pdf),_=>{}}return;}
         if key==0x3f&&!pdf{self.slides_present=true;self.draw();return;}
         if key==0x0f{if pdf{self.pdf_title=!self.pdf_title;}else{self.slides_title=!self.slides_title;}self.draw();return;}
         let title=if pdf{self.pdf_title}else{self.slides_title};if key==0x0e{self.pages_model_mut(pdf).edit(title,None);}else if key==0x1c{self.pages_model_mut(pdf).edit(title,Some(10));}else if let Some(b)=ascii(key,self.term.shift){self.pages_model_mut(pdf).edit(title,Some(b));}self.draw();
