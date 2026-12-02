@@ -142,6 +142,8 @@ def main():
                         key("f2")
                         command("open ../deck.h5slide",b"OFFICE_SLIDES_LOADED")
                         key("f2")
+                        command("open ../deck.pptx",b"OFFICE_PPTX_LOADED")
+                        key("f2")
                         command("open ../document.pdf",b"OFFICE_PDF_LOADED")
                         key("f2")
                         command("open draft.h5doc",b"HI5FS_WORD_OPEN")
