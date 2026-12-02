@@ -71,6 +71,9 @@ def main():
                     def key(k):call("human-monitor-command",{"command-line":"sendkey "+k});time.sleep(.23)
                     def typed(t):
                         for c in t:key({" ":"spc",".":"dot","/":"slash",";":"semicolon","-":"minus","=":"equal","+":"shift-equal"}.get(c,c))
+                    def zoom_test():
+                        for shortcut,value in [("ctrl-equal",125),("ctrl-equal",150),("ctrl-minus",125),("ctrl-0",100)]:
+                            prior=len(log.read_bytes());key(shortcut);wait(f"H5K: OFFICE_ZOOM=0x{value:016x}".encode(),10,prior)
                     def command(t,marker=None):
                         prior=len(log.read_bytes());typed(t);key("ret")
                         if marker:wait(marker,90,prior)
@@ -87,12 +90,14 @@ def main():
                         command("delete test.txt");command("confirm",b"HI5FS_TRANSACTION_OK")
                         command("new draft.h5doc",b"HI5FS_TRANSACTION_OK")
                         command("open draft.h5doc",b"HI5FS_WORD_OPEN")
+                        zoom_test()
                         typed("hello");prior=len(log.read_bytes());key("ctrl-s");wait(b"HI5FS_WORD_SAVED",90,prior)
                         prior=len(log.read_bytes());key("ctrl-e");wait(b"OFFICE_FILE_DIALOG_OPEN",10,prior);key("ret");wait(b"HI5FS_DOCX_SAVED",90,prior)
                         prior=len(log.read_bytes());key("ctrl-shift-s");wait(b"OFFICE_FILE_DIALOG_OPEN",10,prior);typed("copy");key("ret");wait(b"HI5FS_WORD_SAVED",90,prior)
                         prior=len(log.read_bytes());key("ctrl-alt-o");wait(b"GUI_OFFICE_OPEN",10,prior)
                         call("screendump",{"filename":str(ROOT/"dist"/"hi5office-launcher.ppm")})
                         prior=len(log.read_bytes());key("2");wait(b"GUI_SHEET_OPEN",10,prior)
+                        zoom_test()
                         call("screendump",{"filename":str(ROOT/"dist"/"hi5office-sheet.ppm")})
                         typed("12");prior=len(log.read_bytes());key("ret");wait(b"GUI_SHEET_VALUE=0x000000000000000c",10,prior)
                         key("tab");typed("30");prior=len(log.read_bytes());key("ret");wait(b"GUI_SHEET_VALUE=0x000000000000001e",10,prior)
@@ -116,6 +121,7 @@ def main():
                         prior=len(log.read_bytes());key("ctrl-o");wait(b"OFFICE_FILE_DIALOG_OPEN",10,prior);typed("decimal.csv");key("ret");wait(b"OFFICE_CSV_OPENED",30,prior)
                         call("screendump",{"filename":str(ROOT/"dist"/"hi5sheet-csv.ppm")})
                         prior=len(log.read_bytes());key("ctrl-alt-o");key("3");wait(b"GUI_SLIDES_OPEN",10,prior)
+                        zoom_test()
                         typed("first slide");key("tab");typed("hello office");key("ctrl-n");key("tab");typed("second slide");key("tab");typed("second body")
                         prior=len(log.read_bytes());key("ctrl-d");wait(b"OFFICE_PAGE_DUPLICATED",10,prior)
                         for _ in range(2):
@@ -126,6 +132,7 @@ def main():
                         call("screendump",{"filename":str(ROOT/"dist"/"hi5slides.ppm")})
                         prior=len(log.read_bytes());key("ctrl-shift-e");wait(b"OFFICE_FILE_DIALOG_OPEN",10,prior);key("ret");wait(b"OFFICE_SLIDES_PDF_SAVED",90,prior)
                         prior=len(log.read_bytes());key("ctrl-alt-o");key("4");wait(b"GUI_PDF_OPEN",10,prior)
+                        zoom_test()
                         typed("pdf title");key("tab");typed("hello pdf");key("ctrl-n");key("tab");typed("second page");key("tab");typed("page body")
                         prior=len(log.read_bytes());key("ctrl-d");wait(b"OFFICE_PAGE_DUPLICATED",10,prior)
                         for _ in range(2):
