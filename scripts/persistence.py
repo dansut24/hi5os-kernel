@@ -55,8 +55,12 @@ def main():
                         for k in "hello":key(k)
                         key("spc");key("ctrl-b")
                         for k in "office":key(k)
-                        key("ctrl-b");key("ctrl-a");key("ctrl-c");key("ctrl-x");key("ctrl-v");key("ctrl-z");key("ctrl-z");key("ctrl-y");key("ctrl-y");key("ctrl-right");key("ctrl-s");wait(b"OFFICE_WORD_SAVED",10)
-                        key("ctrl-e");wait(b"OFFICE_DOCX_SAVED",20)
+                        key("ctrl-b");key("ctrl-a");key("ctrl-c");key("ctrl-x");key("ctrl-v");key("ctrl-z");key("ctrl-z");key("ctrl-y");key("ctrl-y");key("ctrl-right");key("ctrl-alt-s");wait(b"OFFICE_WORD_SAVED",10)
+                        key("ctrl-alt-e");wait(b"OFFICE_DOCX_SAVED",20)
+                        key("ctrl-s");wait(b"OFFICE_STORAGE_INITIALISED",30);wait(b"OFFICE_FILE_DIALOG_OPEN",10)
+                        for k in "chosen":key(k)
+                        key("ret");wait(b"HI5FS_WORD_SAVED",30)
+                        call("screendump",{"filename":str(ROOT/"dist"/"hi5word-named-save.ppm")})
                         call("screendump",{"filename":str(ROOT/"dist"/"hi5word-512m.ppm")})
                         call("quit")
                     proc.wait(timeout=10)
@@ -71,6 +75,9 @@ def main():
                     native=read_slot(data,0,False)
                     assert native[:8]==b"H5DOC001" and native[16:-4:2]==b"hello office" and native[17:-4:2]==bytes([0]*6+[1]*6)
                     native_crc=zlib.crc32(native[:-4])
+                    from hi5fs_guest import bank,FIRST
+                    raw=data.read_bytes();valid=[v for base in (FIRST,FIRST+17) if (v:=bank(raw,base)) is not None]
+                    _,paths=max(valid,key=lambda v:v[0]);assert paths["/Users/Local/Documents/chosen.h5doc"][1]==native
                     with zipfile.ZipFile(io.BytesIO(read_slot(data,0,True))) as z:
                         assert z.testzip() is None
                         for name in z.namelist():ET.fromstring(z.read(name))
@@ -93,6 +100,11 @@ def main():
                         call("human-monitor-command",{"command-line":"sendkey ctrl-shift-w"})
                         wait(b"OFFICE_WORD_LOADED",10)
                         wait(f"H5K: OFFICE_WORD_CRC=0x{native_crc:016x}".encode(),5)
+                        def key(k):
+                            call("human-monitor-command",{"command-line":"sendkey "+k});time.sleep(.25)
+                        key("ctrl-o");wait(b"OFFICE_FILE_DIALOG_OPEN",15)
+                        for k in "chosen":key(k)
+                        key("ret");wait(b"HI5FS_WORD_OPEN",15)
                     print("PASS: notes, native styled Hi5Word document, DOCX export and display preferences survived cold restart")
             finally:
                 if proc.poll() is None:
