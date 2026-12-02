@@ -67,6 +67,49 @@ impl Sheet{
             s.cells[i]=match tag{0 if n==0=>Cell::Empty,1=>Cell::Number(text.parse().ok()?),2=>Cell::Text(text.into()),3 if text.starts_with('=')=>Cell::Formula(text.into()),_=>return None};
         }if p!=b.len()-4||!s.recalc(){return None;}Some(s)
     }
+    /// First-stage XLSX import: lossless round trip of the canonical, uncompressed
+    /// Hi5Sheet export. Reject anything not representable instead of losing content.
+    /// No XML DTDs, external links, decompression or macro execution.
+    pub fn from_xlsx(bytes:&[u8])->Result<Self,&'static str>{
+        const ERR:&str="Unsupported or damaged XLSX; only Hi5Sheet exports supported";
+        if bytes.len()>130560{return Err(ERR);}
+        let xml=stored_sheet(bytes).ok_or(ERR)?;
+        let xml=core::str::from_utf8(xml).map_err(|_|ERR)?;
+        let mut sheet=Self::new();let mut seen=alloc::vec![false;CELLS];
+        let (_,rest)=xml.split_once("<sheetData>").ok_or(ERR)?;
+        let (data,_)=rest.split_once("</sheetData>").ok_or(ERR)?;
+        let mut remaining=data;
+        while !remaining.is_empty(){
+            let after=remaining.strip_prefix("<row r=\"").ok_or(ERR)?;
+            let (row,after)=after.split_once("\">").ok_or(ERR)?;
+            let row=row.parse::<usize>().map_err(|_|ERR)?;
+            if !(1..=ROWS).contains(&row){return Err(ERR);}
+            let (mut cells,tail)=after.split_once("</row>").ok_or(ERR)?;remaining=tail;
+            while !cells.is_empty(){
+                let after=cells.strip_prefix("<c r=\"").ok_or(ERR)?;
+                let (address,after)=after.split_once('"').ok_or(ERR)?;
+                let i=index(address.as_bytes()).ok_or(ERR)?;
+                if coords(i).0+1!=row||seen[i]{return Err(ERR);}seen[i]=true;
+                let (attributes,after)=after.split_once('>').ok_or(ERR)?;
+                let (body,tail)=after.split_once("</c>").ok_or(ERR)?;cells=tail;
+                sheet.cells[i]=match attributes{
+                    " t=\"inlineStr\""=>{let text=body.strip_prefix("<is><t xml:space=\"preserve\">").and_then(|v|v.strip_suffix("</t></is>")).ok_or(ERR)?;Cell::Text(unescape(text).ok_or(ERR)?)},
+                    ""=>{if let Some(formula)=body.strip_prefix("<f>"){
+                        let (formula,cached)=formula.split_once("</f>").ok_or(ERR)?;
+                        let _=cached.strip_prefix("<v>").and_then(|v|v.strip_suffix("</v>")).ok_or(ERR)?.parse::<i64>().map_err(|_|ERR)?;
+                        let mut expr=String::from("=");expr.push_str(&unescape(formula).ok_or(ERR)?);
+                        if expr.len()>INPUT{return Err(ERR);}Cell::Formula(expr)
+                    }else{let v=body.strip_prefix("<v>").and_then(|v|v.strip_suffix("</v>")).ok_or(ERR)?;Cell::Number(v.parse::<i64>().map_err(|_|ERR)?)}},
+                    _=>return Err(ERR),
+                };
+            }
+        }
+        if !sheet.recalc(){return Err("XLSX contains unsupported or invalid formulas");}
+        // This exact canonical check validates the full ZIP directory, all parts,
+        // cached values and layout. It also rules out hidden, unsupported features.
+        if sheet.xlsx().as_deref()!=Some(bytes){return Err(ERR);}
+        Ok(sheet)
+    }
     pub fn xlsx(&self)->Option<Vec<u8>>{
         use core::fmt::Write;
         let mut xml=String::from(r#"<?xml version="1.0" encoding="UTF-8"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>"#);
@@ -81,6 +124,28 @@ impl Sheet{
         let bookrels=br#"<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>"#;
         crate::office::zip_store(&[(b"[Content_Types].xml",types),(b"_rels/.rels",rels),(b"xl/workbook.xml",book),(b"xl/_rels/workbook.xml.rels",bookrels),(b"xl/worksheets/sheet1.xml",xml.as_bytes())])
     }
+}
+fn stored_sheet(b:&[u8])->Option<&[u8]>{
+    fn u16at(b:&[u8],i:usize)->Option<u16>{Some(u16::from_le_bytes(b.get(i..i+2)?.try_into().ok()?))}
+    fn u32at(b:&[u8],i:usize)->Option<u32>{Some(u32::from_le_bytes(b.get(i..i+4)?.try_into().ok()?))}
+    let mut p=0usize;let mut sheet=None;
+    for _ in 0..5{
+        if u32at(b,p)?!=0x04034b50||u16at(b,p+6)?!=0||u16at(b,p+8)?!=0{return None;}
+        let n=u32at(b,p+18)? as usize;if n!=u32at(b,p+22)? as usize||n>130560{return None;}
+        let name_len=u16at(b,p+26)? as usize;let extra=u16at(b,p+28)? as usize;if extra!=0{return None;}
+        let name=b.get(p+30..p+30+name_len)?;let start=p+30+name_len;let end=start.checked_add(n)?;let data=b.get(start..end)?;
+        if crate::office::crc(data)!=u32at(b,p+14)?{return None;}
+        if name==b"xl/worksheets/sheet1.xml"{if sheet.is_some(){return None;}sheet=Some(data);}
+        p=end;
+    }
+    if u32at(b,p)?!=0x02014b50{return None;}sheet
+}
+fn unescape(mut s:&str)->Option<String>{
+    let mut out=String::new();while !s.is_empty(){
+        let b=s.as_bytes()[0];if b==b'&'{let (value,n)=if s.starts_with("&amp;"){('&',5)}else if s.starts_with("&lt;"){('<',4)}else if s.starts_with("&gt;"){('>',4)}else{return None;};out.push(value);s=&s[n..];}
+        else{if !(32..127).contains(&b)||b==b'<'||b==b'>'{return None;}out.push(b as char);s=&s[1..];}
+        if out.len()>INPUT{return None;}
+    }Some(out)
 }
 fn escape(out:&mut String,s:&str){for ch in s.chars(){match ch{'&'=>out.push_str("&amp;"),'<'=>out.push_str("&lt;"),'>'=>out.push_str("&gt;"),_=>out.push(ch)}}}
 struct Parser<'a,'b>{src:&'a[u8],pos:usize,sheet:&'a Sheet,states:&'b mut[u8],vals:&'b mut[i64],budget:&'b mut usize,depth:usize}
@@ -112,5 +177,12 @@ pub fn self_test()->bool{
     if !(s.set(b"p64",b"=2*(a2+5)")&&s.get(b"p64")==Some(70)&&s.set(b"c1",b"Costs & <Revenue>")&&s.display(2)=="Costs & <Revenue>"&&s.set(b"d1",b"=MAX(a1:a2)")&&s.get(b"d1")==Some(30)&&s.set(b"d2",b"=COUNT(a1:c2)")&&s.get(b"d2")==Some(3)&&!s.set(b"p64",b"1.5")&&!s.set(b"p64",b"=1/2")&&s.get(b"p64")==Some(70)&&!s.set(b"a2",b"=p64")){return false;}
     let bytes=s.encode();let Some(r)=Sheet::decode(&bytes)else{return false;};if r.encode()!=bytes||r.get(b"p64")!=Some(70){return false;}let mut bad=bytes;bad[12]^=1;if Sheet::decode(&bad).is_some(){return false;}
     let Some(x)=r.xlsx()else{return false;};if !x.starts_with(b"PK\x03\x04")||!x.windows(5).any(|b|b==b"&amp;"){return false;}
+    let Ok(imported)=Sheet::from_xlsx(&x)else{return false;};
+    if imported.encode()!=r.encode()||imported.get(b"p64")!=Some(70){return false;}
+    let mut corrupt=x.clone();let end=corrupt.len()-1;corrupt[end]^=1;
+    if Sheet::from_xlsx(&corrupt).is_ok()||Sheet::from_xlsx(&x[..x.len()/2]).is_ok()||Sheet::from_xlsx(b"not a zip").is_ok(){return false;}
+    let mut empty=Sheet::new();if !empty.set(b"a1",b"'empty")||!empty.set(b"b1",b"'=literal")||!empty.set(b"c1",b"'12"){return false;}
+    let Some(z)=empty.xlsx()else{return false;};if Sheet::from_xlsx(&z).ok().map(|s|s.encode())!=Some(empty.encode()){return false;}
+    crate::serial::line("H5K: OFFICE_XLSX_ROUNDTRIP_OK");
     crate::serial::line("H5K: OFFICE_SHEET_WORKBOOK_OK");true
 }
