@@ -89,6 +89,7 @@ def main():
                     if boot==1:
                         command("init",b"HI5FS_MOUNTED")
                         command("cd documents",b"HI5FS_DIRECTORY_OPEN")
+                        command("usbinfo",b"USB_XHCI_FOUND")
                         command("transfer",b"TRANSFER_LIST_OK")
                         command("getmedia sample.csv; imported.csv",b"TRANSFER_IMPORTED")
                         command("mkdir work",b"HI5FS_TRANSACTION_OK")
