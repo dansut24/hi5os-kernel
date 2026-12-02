@@ -188,6 +188,26 @@ def main():
                         key("f2")
                         command("open draft.h5doc",b"HI5FS_WORD_OPEN")
                         call("screendump",{"filename":str(ROOT/"dist"/f"hi5fs-word-{boot}.ppm")})
+                    def open_native(name):
+                        prior=len(log.read_bytes());key("ctrl-alt-a");typed(name.lower());key("ret")
+                        wait(("H5K: NATIVE_APP_OPEN="+name).encode(),15,prior)
+                    if boot==1:
+                        for name in ("Hi5Photos","Hi5Paint","Hi5Capture","Hi5Calculator","Hi5Media","Hi5Mail","Hi5Calendar","Hi5Contacts","Hi5Clock","Hi5Recorder","Hi5Camera","Hi5Archive","Hi5Backup","Hi5Security","Hi5Print","Hi5Notes"):
+                            open_native(name)
+                            call("screendump",{"filename":str(ROOT/"dist"/("native-"+name.lower()+".ppm"))})
+                            key("esc")
+                        open_native("Hi5Calculator")
+                        typed("12.5");key("shift-8");typed("2");prior=len(log.read_bytes());key("ret");wait(b"H5K: NATIVE_CALC=25",15,prior);key("esc")
+                        open_native("Hi5Notes");typed("native notes");prior=len(log.read_bytes());key("ctrl-s");wait(b"NATIVE_LOCAL_SAVED=Hi5Notes",30,prior);key("esc")
+                        open_native("Hi5Paint");prior=len(log.read_bytes());key("ctrl-s");wait(b"NATIVE_BMP_SAVED",30,prior);key("esc")
+                        open_native("Hi5Photos");typed("painting-1.bmp");prior=len(log.read_bytes());key("ret");wait(b"NATIVE_BMP_OPENED",30,prior);key("esc")
+                        open_native("Hi5Capture");prior=len(log.read_bytes());key("ret");wait(b"NATIVE_CAPTURE_READY",30,prior);prior=len(log.read_bytes());key("ctrl-s");wait(b"NATIVE_BMP_SAVED",30,prior);key("esc")
+                        open_native("Hi5Backup");typed("notes.txt");prior=len(log.read_bytes());key("ret");wait(b"NATIVE_BACKUP_COPIED",30,prior);key("esc")
+                        # Advance catalogue once so the prior generation also contains the native fixtures.
+                        open_native("Hi5Notes");prior=len(log.read_bytes());key("ctrl-s");wait(b"NATIVE_LOCAL_SAVED=Hi5Notes",30,prior);key("esc")
+                    elif boot==2:
+                        open_native("Hi5Notes");prior=len(log.read_bytes());key("ctrl-o");wait(b"NATIVE_LOCAL_LOADED=Hi5Notes",30,prior);key("esc")
+                        open_native("Hi5Photos");typed("capture-1.bmp");prior=len(log.read_bytes());key("ret");wait(b"NATIVE_BMP_OPENED",30,prior);key("esc")
                     call("quit")
                 proc.wait(timeout=10)
                 assert hashlib.sha256(transfer.read_bytes()).digest()==transfer_digest,"Read-only transfer disk changed"
@@ -197,6 +217,14 @@ def main():
                 base,(gen,paths)=max(valid,key=lambda v:v[1][0])
                 root="/Users/Local/Documents"
                 assert paths[root+"/moved.txt"]==(2,b"hello world")
+                assert paths[root+"/notes.txt"]==(2,b"native notes")
+                assert paths[root+"/backup-1.txt"]==(2,b"native notes")
+                for name in ("painting-1.bmp","capture-1.bmp"):
+                    image=paths[root+"/"+name][1]
+                    assert image[:2]==b"BM" and u32(image,2)==len(image)
+                    assert u32(image,14)==40 and u32(image,18)>0 and u32(image,22)>0
+                    assert len(image)==54+((u32(image,18)*3+3)&~3)*u32(image,22)
+
                 assert paths[root+"/imported.csv"]==(2,b"12.5,2,25\r\n")
                 assert root+"/Work/test.txt" not in paths and root+"/work/test.txt" not in paths
                 assert paths[root+"/work/draft.h5doc"][1][16:-4:2]==b"hello"

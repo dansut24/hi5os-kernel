@@ -99,15 +99,15 @@ impl Ui{
         let input=self.native[i].input.clone();let msg:String;
         match (i,j){
             (0,0)=>match self.native_read(input.trim()){Ok((_,b))=>{if let Some(p)=crate::webpage::Bitmap::parse(&b){msg=alloc::format!("{} x {} BMP",p.w,p.h);self.native[i].data=b;serial::line("H5K: NATIVE_BMP_OPENED");}else{msg=String::from("Unsupported image; 24-bit BMP only");}},Err(e)=>msg=String::from(e)},
-            (0,1)|(2,2)=>{self.native[i].data.clear();msg=String::from("Cleared");},
+            (0,1)|(2,2)=>{self.native[i].data.clear();self.native[i].dirty=false;msg=String::from("Cleared");},
             (0,2)|(4,1)|(11,2)|(12,1)=>{self.select(App::Files);self.fs_enter();return;},
             (1,0)=>{self.native[i].choice=(self.native[i].choice+1)%6;msg=alloc::format!("Colour {}",self.native[i].choice+1);},
             (1,1)=>{self.native[i].data.clear();self.native[i].dirty=false;msg=String::from("Canvas cleared");},
             (1,2)=>{let b=native_bmp(256,160,|x,y|PAINT_COLORS[self.native[i].data.get((y/4)*64+x/4).copied().unwrap_or(0).min(5)as usize]);
                 match self.native_new_file("painting-",".bmp",&b){Ok(n)=>{msg=alloc::format!("Saved {}",n);self.native[i].dirty=false;serial::line("H5K: NATIVE_BMP_SAVED");},Err(e)=>msg=String::from(e)}},
             (2,0)=>{let w=self.c.fb.width;let h=self.c.fb.height;self.cursor_hide();
-                if let Some(p)=self.c.capture(crate::compositor::Area{x:0,y:0,w,h}){let ww=w.min(320);let hh=(h*ww/w).max(1).min(250);let format=self.c.fb.format;let b=native_bmp(ww,hh,|x,y|{let b=p.row(y*p.h/hh)[x*p.w/ww].to_le_bytes();if format==0{[b[0],b[1],b[2]]}else{[b[2],b[1],b[0]]}});self.native[i].data=b;msg=String::from("Desktop still captured (scaled, includes this window)");serial::line("H5K: NATIVE_CAPTURE_READY");}else{msg=String::from("Framebuffer capture unavailable");}},
-            (2,1)=>{let b=self.native[i].data.clone();if b.is_empty(){msg=String::from("Capture first");}else{match self.native_new_file("capture-",".bmp",&b){Ok(n)=>{msg=alloc::format!("Saved {}",n);serial::line("H5K: NATIVE_BMP_SAVED");},Err(e)=>msg=String::from(e)}}},
+                if let Some(p)=self.c.capture(crate::compositor::Area{x:0,y:0,w,h}){let ww=w.min(320);let hh=(h*ww/w).max(1).min(250);let format=self.c.fb.format;let b=native_bmp(ww,hh,|x,y|{let b=p.row(y*p.h/hh)[x*p.w/ww].to_le_bytes();if format==0{[b[0],b[1],b[2]]}else{[b[2],b[1],b[0]]}});self.native[i].data=b;self.native[i].dirty=true;msg=String::from("Desktop still captured (scaled, includes this window)");serial::line("H5K: NATIVE_CAPTURE_READY");}else{msg=String::from("Framebuffer capture unavailable");}},
+            (2,1)=>{let b=self.native[i].data.clone();if b.is_empty(){msg=String::from("Capture first");}else{match self.native_new_file("capture-",".bmp",&b){Ok(n)=>{msg=alloc::format!("Saved {}",n);self.native[i].dirty=false;serial::line("H5K: NATIVE_BMP_SAVED");},Err(e)=>msg=String::from(e)}}},
             (3,0)=>match native_calc(&input){Some(v)=>{msg=alloc::format!("Result: {}",v);serial::line(&alloc::format!("H5K: NATIVE_CALC={}",v));},None=>msg=String::from("Invalid expression or division by zero")},
             (3,1)=>{self.native[i].input.clear();msg=String::from("Cleared");},
             (4,0)|(11,0)=>match self.native_read(input.trim()){Ok((_,b))=>{let kind=if b.starts_with(b"PK\x03\x04"){"ZIP container"}else if b.starts_with(b"7z\xbc\xaf\x27\x1c"){"7z container"}else if b.starts_with(b"RIFF"){"RIFF container"}else if b.starts_with(b"ID3"){"MP3 tag"}else if b.get(4..8)==Some(b"ftyp"){"ISO media container"}else{"Unrecognised header"};msg=alloc::format!("{} | {} bytes (header only)",kind,b.len());},Err(e)=>msg=String::from(e)},
