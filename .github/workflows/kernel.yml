@@ -22,6 +22,8 @@ jobs:
         run: python3 -m unittest discover -s scripts -p 'test_*.py'
       - name: Hi5FS native filesystem host fault-injection (required)
         run: python3 scripts/hi5fs_host.py
+      - name: FAT32 transfer volume independent fixture (required)
+        run: python3 scripts/transfer_fat_host.py
       - name: Hi5Update state and SHA-256 model (required)
         run: python3 scripts/update_host.py
       - name: Hi5OS native RMM wire protocol (required)
