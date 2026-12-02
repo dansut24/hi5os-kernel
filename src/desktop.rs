@@ -831,7 +831,29 @@ impl Ui{
     // and real local state rather than illustrative mockup data.
     fn zoom_index(a:App)->Option<usize>{match a{App::Word=>Some(0),App::Sheet=>Some(1),App::Slides=>Some(2),App::Pdf=>Some(3),_=>None}}
     fn zoom(&self,a:App)->usize{Self::zoom_index(a).map_or(100,|i|self.office_zoom[i])}
-    fn zoom_rect(&self,i:usize)->Rect{let r=self.win;Rect{x:r.x+r.w.saturating_sub(174)+i*49,y:r.y+r.h-27,w:if i==1{65}else{42},h:24}}
+    fn ribbon_button(&self,r:Rect,label:&str,on:bool){
+        let c=&self.c;let ink=if on{HI5_NAVY}else{HI5_PALE};let bg=if on{HI5_MINT}else{HI5_SURFACE};c.round(r.x,r.y,r.w,r.h,5,bg);
+        let icon=match label{"Add"|"New"=>1,"Remove"=>2,"Save"|"Save As"=>3,"Open"=>4,"Copy"=>5,"Earlier"=>6,"Later"=>7,"Present"=>8,"Find"=>9,"Theme"=>10,"Office"=>11,"DOCX"|"XLSX"|"PPTX"|"CSV"|"To PDF"=>12,_=>0};
+        if icon==0||r.w<23{c.text_limit(r.x+2,r.y+2,label,ink,false,r.x+r.w.saturating_sub(2));return;}
+        let show=r.w>=Canvas::measure_text(label.as_bytes(),false)+25;
+        let x=if show{r.x+4}else{r.x+(r.w-16)/2};let y=r.y+r.h.saturating_sub(16)/2;
+        match icon{
+            1=>{c.rect(x+7,y+2,2,12,ink);c.rect(x+2,y+7,12,2,ink);},
+            2=>{c.rect(x+3,y+4,10,11,ink);c.rect(x+5,y+6,6,7,bg);c.rect(x+1,y+2,14,2,ink);c.rect(x+5,y,6,2,ink);},
+            3=>{c.rect(x+1,y+1,14,14,ink);c.rect(x+4,y+2,8,5,bg);c.rect(x+4,y+9,8,5,bg);if label=="Save As"{c.rect(x+10,y+2,2,4,ink);}},
+            4=>{c.rect(x+1,y+3,7,3,ink);c.rect(x+1,y+6,14,8,ink);c.rect(x+3,y+8,10,4,bg);},
+            5=>{c.rect(x+1,y+1,10,10,ink);c.rect(x+3,y+3,6,6,bg);c.rect(x+5,y+5,10,10,ink);c.rect(x+7,y+7,6,6,bg);},
+            6|7=>{let up=icon==6;for i in 0..6{let yy=if up{y+2+i}else{y+13-i};c.rect(x+7-i,yy,2+i*2,1,ink);}c.rect(x+7,y+5,2,6,ink);},
+            8=>{for i in 0..7{c.rect(x+3+i,y+1+i,1,14-i*2,ink);}},
+            9=>{c.round(x+1,y+1,11,11,5,ink);c.round(x+3,y+3,7,7,3,bg);for i in 0..5{c.rect(x+9+i,y+9+i,2,2,ink);}},
+            10=>{c.round(x+1,y+2,14,12,6,ink);for(i,col)in [[255,135,118],[55,229,208],[112,169,245]].iter().enumerate(){c.round(x+3+i*4,y+5,3,3,1,*col);}},
+            11=>{for i in 0..4{c.rect(x+1+(i%2)*7,y+1+(i/2)*7,6,6,ink);}},
+            _=>{c.rect(x+2,y+1,11,14,ink);c.rect(x+4,y+3,7,10,bg);c.rect(x+5,y+6,5,1,ink);c.rect(x+5,y+9,5,1,ink);}
+        }
+        if show{c.text_limit(x+19,r.y+2,label,ink,false,r.x+r.w-2);}
+        // Keep export formats distinguishable at compact sizes.
+        else if matches!(label,"DOCX"|"XLSX"|"PPTX"|"CSV"|"To PDF"|"Save As"){c.rect(r.x+1,r.y+1,r.w.saturating_sub(2),r.h.saturating_sub(2),bg);c.text_limit(r.x+2,r.y+2,label,ink,false,r.x+r.w-2);}
+    }
     fn zoom_draw(&self,a:App){let z=self.zoom(a);let r=self.win;let x=r.x+r.w.saturating_sub(174);let y=r.y+r.h-27;self.button(Rect{x,y,w:39,h:24},"-",HI5_SURFACE,WHITE);self.button(Rect{x:x+42,y,w:74,h:24},&alloc::format!("{}%",z),HI5_SURFACE,WHITE);self.button(Rect{x:x+119,y,w:39,h:24},"+",HI5_SURFACE,WHITE);}
     fn zoom_change(&mut self,a:App,change:i8){if let Some(i)=Self::zoom_index(a){let z=self.office_zoom[i];self.office_zoom[i]=if change==0{100}else if change<0{z.saturating_sub(25).max(50)}else{(z+25).min(200)};if a==App::Word{self.word_follow();}serial::metric("H5K: OFFICE_ZOOM=",self.office_zoom[i]as u64);self.draw();}}
     fn zoom_click(&mut self,a:App,x:usize,y:usize)->bool{let r=self.win;let left=r.x+r.w.saturating_sub(174);let top=r.y+r.h-27;if y>=top&&y<top+24&&x>=left&&x<left+158{self.zoom_change(a,if x<left+42{-1}else if x>=left+119{1}else{0});true}else{false}}
@@ -875,7 +897,7 @@ impl Ui{
             let id=if pdf{self.pdf_native}else{self.slides_native};
             let name=id.and_then(|id|self.hi5fs.as_ref().and_then(|f|f.entry(id))).map_or(if pdf{"Untitled PDF"}else{"Untitled presentation"},|e|e.name());
             c.text_limit(x,y,name,WHITE,true,right-110);if pages.dirty{c.text_limit(right-105,y,"Unsaved",HI5_CORAL,false,right);}
-            for(i,label)in Self::pages_labels(pdf).iter().enumerate(){let b=self.pages_toolbar(pdf,i);self.button(b,label,if i==2||(!pdf&&i==7){HI5_MINT}else{HI5_SURFACE},if i==2||(!pdf&&i==7){HI5_NAVY}else{HI5_PALE});}
+            for(i,label)in Self::pages_labels(pdf).iter().enumerate(){let b=self.pages_toolbar(pdf,i);self.ribbon_button(b,label,i==2||(!pdf&&i==7));}
             let count=self.pages_count(pdf);let start=(pages.current/count.max(1))*count.max(1);
             for(i,p)in pages.pages.iter().enumerate().skip(start).take(count){let yy=r.y+self.pages_top(pdf)+(i-start)*46;c.round(x,yy,96,40,6,if i==pages.current{[24,104,108]}else{HI5_SURFACE});c.text_limit(x+5,yy+2,&alloc::format!("{}",i+1),HI5_MINT,false,x+30);c.text_limit(x+27,yy+2,&p.title,WHITE,false,x+93);}
         }
@@ -939,7 +961,7 @@ impl Ui{
         let name=self.sheet_native.and_then(|id|self.hi5fs.as_ref().and_then(|fs|fs.entry(id))).map_or("Untitled workbook",|e|e.name());
         let title=if r.w>=1050{self.sheet_native.and_then(|id|self.hi5fs.as_ref().map(|fs|fs.path(id))).unwrap_or_else(||alloc::string::String::from(name))}else{alloc::string::String::from(name)};
         c.text_limit(x,y,&title,WHITE,true,right.saturating_sub(105));if self.sheet_changed||self.sheet_len>0{c.text_limit(right.saturating_sub(100),y,"Unsaved",HI5_CORAL,false,right);}
-        for(i,label)in ["New","Save","XLSX","Open","Save As","CSV","Office"].iter().enumerate(){let bw=((right-x)/7).min(79);let bx=x+i*bw;self.button(Rect{x:bx,y:y+27,w:bw.saturating_sub(4),h:26},label,if i==1{HI5_MINT}else{HI5_SURFACE},if i==1{HI5_NAVY}else{HI5_PALE});}
+        for(i,label)in ["New","Save","XLSX","Open","Save As","CSV","Office"].iter().enumerate(){let bw=((right-x)/7).min(79);let bx=x+i*bw;self.ribbon_button(Rect{x:bx,y:y+27,w:bw.saturating_sub(4),h:26},label,i==1);}
         let(g,rows,cols,row0,col0)=self.sheet_grid();let cw=g.w/cols;let rh=g.h/rows;let z=self.zoom(App::Sheet);
         let cell=crate::sheet::Sheet::cell_name(self.sheet_cell).to_ascii_uppercase();c.text_limit(x,y+58,&cell,HI5_MINT,false,x+45);c.round(x+48,y+55,right-x-48,28,6,HI5_SURFACE);
         let expr=if self.sheet_len==0{self.sheet.expression(self.sheet_cell)}else{alloc::string::String::from(core::str::from_utf8(&self.sheet_edit[..self.sheet_len]).unwrap_or(""))};
@@ -982,7 +1004,7 @@ impl Ui{
     fn word_row_x(&self,p:Rect,width:usize)->usize{let usable=p.w.saturating_sub(32);p.x+16+match self.word.align{1=>usable.saturating_sub(width)/2,2=>usable.saturating_sub(width),_=>0}}
     fn word_draw(&self,q:Palette){self.office_background();let c=&self.c;let r=self.win;let x=r.x+22;let y=r.y+58;let right=r.x+r.w-14;
         c.round(x-8,y-8,r.w-28,96,10,HI5_NAVY);c.text_limit(x,y,self.word_native.and_then(|id|self.hi5fs.as_ref().and_then(|f|f.entry(id))).map_or(crate::office::NAMES[self.word_slot],|e|e.name()),WHITE,false,right);if self.word.dirty{c.text_limit(x+180,y,"Unsaved",HI5_CORAL,false,right);}c.round(x-6,y+18,r.w-32,68,9,HI5_SURFACE);c.rect(x+182,y+25,1,22,q.edge);c.rect(x+190,y+55,1,24,q.edge);c.rect(x+334,y+55,1,24,q.edge);if r.w>=850{c.rect(x+445,y+26,1,52,q.edge);self.button(Rect{x:x+462,y:y+22,w:112,h:27},"Hi5Sheet",HI5_SURFACE,HI5_MINT);self.button(Rect{x:x+580,y:y+22,w:112,h:27},"Office",HI5_SURFACE,HI5_MINT);c.text_limit(x+462,y+54,"Local editing | DOCX export",HI5_PALE,false,right);}
-        for(i,label)in ["New","Save","DOCX","Open","Save As","Find","Office"].iter().enumerate(){let bx=x+i*62;if bx+59<=right{self.button(Rect{x:bx,y:y+22,w:59,h:27},label,if i==1{HI5_MINT}else{HI5_NAVY},if i==1{HI5_NAVY}else{HI5_PALE});}}
+        for(i,label)in ["New","Save","DOCX","Open","Save As","Find","Office"].iter().enumerate(){let bx=x+i*62;if bx+59<=right{self.ribbon_button(Rect{x:bx,y:y+22,w:59,h:27},label,i==1);}}
         for(i,label)in ["B","I","U","18pt","Left","Center","Right","Undo","Redo"].iter().enumerate(){let bx=x+i*48;if bx+46<=right{let on=if i<4{self.word.style&(1<<i)!=0}else if i<7{self.word.align as usize==i-4}else{false};self.button(Rect{x:bx,y:y+53,w:46,h:28},label,if on{HI5_MINT}else{HI5_NAVY},if on{HI5_NAVY}else{HI5_PALE});}}
         let paper=self.word_paper();c.round(x-7,paper.y-7,r.w-30,paper.h+14,8,HI5_SURFACE);c.rect(paper.x+3,paper.y+4,paper.w,paper.h,q.edge);c.rect(paper.x,paper.y,paper.w,paper.h,WHITE);
         if r.w>=1000&&paper.h>=120{
@@ -1003,7 +1025,7 @@ impl Ui{
             if props.h>=252{let t=self.word_property(7);self.button(t,"Find text",HI5_SURFACE,HI5_PALE);c.text_limit(props.x+10,props.y+205,if self.word.dirty{"Unsaved changes"}else{"No unsaved edits"},if self.word.dirty{HI5_CORAL}else{HI5_PALE},false,props.x+props.w-5);}
         }
         let rows=self.word_rows();let cursor_row=self.word_row_index(&rows);let floor=paper.y+paper.h;let zh=self.word_line_height();let z=self.zoom(App::Word);for (ri,&(start,end,width))in rows.iter().enumerate().skip(self.word_scroll){let py=paper.y+10+(ri-self.word_scroll)*zh;if py+zh>floor{break;}let mut px=self.word_row_x(paper,width);for i in start..end{if self.word.selection().is_some_and(|(a,b)|a<=i&&i<b){c.rect(px,py+1,self.word_advance(i).max(1),zh.saturating_sub(2),[192,218,247]);}if ri==cursor_row&&i==self.word.cursor{c.rect(px,py+3,1,zh.saturating_sub(6),BLUE);}let(b,s)=self.word.at(i);c.office_glyph_zoom(px,py,b,s,[27,43,61],paper.x+paper.w-10,floor,z);px+=self.word_advance(i);}if ri==cursor_row&&self.word.cursor==end{c.rect(px,py+3,1,zh.saturating_sub(6),BLUE);}}
-        let sy=r.y+r.h-27;c.rect(x,sy-5,r.w-44,1,HI5_SURFACE);if self.word_find{let query=core::str::from_utf8(&self.word_query[..self.word_query_len]).unwrap_or("");let label=alloc::format!("Find: {} | Enter",query);c.text_limit(x,sy,&label,WHITE,false,right.saturating_sub(105));}else{c.text_limit(x,sy,self.word_msg,HI5_PALE,false,right.saturating_sub(105));}c.text_limit(right.saturating_sub(270),sy,&alloc::format!("{} words",self.word.word_count()),HI5_PALE,false,right.saturating_sub(165));self.zoom_draw(App::Word);
+        let sy=r.y+r.h-27;c.rect(x,sy-5,r.w-44,1,HI5_SURFACE);if self.word_find{let query=core::str::from_utf8(&self.word_query[..self.word_query_len]).unwrap_or("");let label=alloc::format!("Find: {} | Enter",query);c.text_limit(x,sy,&label,WHITE,false,right.saturating_sub(275));}else{c.text_limit(x,sy,self.word_msg,HI5_PALE,false,right.saturating_sub(275));}c.text_limit(right.saturating_sub(270),sy,&alloc::format!("{} words",self.word.word_count()),HI5_PALE,false,right.saturating_sub(165));self.zoom_draw(App::Word);
     }
     fn word_click(&mut self,x:usize,y:usize){if self.zoom_click(App::Word,x,y){return;}let r=self.win;let bx=r.x+22;let yy=r.y+58;if r.w>=1000&&self.word_paper().h>=120{let(l,p)=self.word_panels();if l.hit(x,y)&&y>=l.y+35{let i=(y-l.y-35)/35;let rows=self.word_rows();if i<rows.len()&&i<l.h.saturating_sub(42)/35{self.word.move_to(rows[i].0,false);self.word_follow();self.draw();}return;}if p.hit(x,y){if p.h>=172{for i in 0..7{if self.word_property(i).hit(x,y){if i<4{self.word.toggle_style(1<<i);}else{self.word.alignment((i-4)as u8);}self.word_follow();self.draw();return;}}}if p.h>=252&&self.word_property(7).hit(x,y){self.word_find=true;self.word_query_len=0;self.word_msg="Find text: Enter to search";self.draw();}return;}}if r.w>=850&&y>=yy+22&&y<yy+49{if x>=bx+462&&x<bx+574{self.select(App::Sheet);return;}if x>=bx+580&&x<bx+692{self.select(App::Office);return;}}if x>=bx&&y>=yy+22&&y<yy+49{match(x-bx)/62{0=>self.word.clear(),1=>self.word_save(),2=>self.word_export(),3=>self.picker_open(OfficeFile::OpenWord),4=>self.picker_open(OfficeFile::Word),5=>{self.word_find=true;self.word_query_len=0;self.word_msg="Find text: Enter to search";},6=>self.select(App::Office),_=>{}}}else if x>=bx&&y>=yy+53&&y<yy+81{match(x-bx)/48{0..=3=>self.word.toggle_style(1<<((x-bx)/48)),4..=6=>self.word.alignment(((x-bx)/48-4)as u8),7=>self.word.undo(),8=>self.word.redo(),_=>{}}}else{let p=self.word_paper();if p.hit(x,y){let rows=self.word_rows();let ri=(self.word_scroll+y.saturating_sub(p.y+10)/self.word_line_height()).min(rows.len()-1);let(start,end,width)=rows[ri];let mut px=self.word_row_x(p,width);let mut pos=end;for i in start..end{let adv=self.word_advance(i);if x<px+adv/2{pos=i;break;}px+=adv;}self.word.move_to(pos,self.term.shift);}}self.word_follow();self.draw();}
 
