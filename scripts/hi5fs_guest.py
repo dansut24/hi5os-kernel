@@ -201,7 +201,11 @@ def main():
                         open_native("Hi5Notes");typed("native notes");prior=len(log.read_bytes());key("ctrl-s");wait(b"NATIVE_LOCAL_SAVED=Hi5Notes",30,prior);key("esc")
                         open_native("Hi5Paint");prior=len(log.read_bytes());key("ctrl-s");wait(b"NATIVE_BMP_SAVED",30,prior);key("esc")
                         open_native("Hi5Photos");typed("painting-1.bmp");prior=len(log.read_bytes());key("ret");wait(b"NATIVE_BMP_OPENED",30,prior);key("esc")
-                        open_native("Hi5Capture");prior=len(log.read_bytes());key("ret");wait(b"NATIVE_CAPTURE_READY",30,prior);prior=len(log.read_bytes());key("ctrl-s");wait(b"NATIVE_BMP_SAVED",30,prior);key("esc")
+                        open_native("Hi5Capture");prior=len(log.read_bytes());key("ret");wait(b"NATIVE_CAPTURE_READY",30,prior);prior=len(log.read_bytes());key("ctrl-s");wait(b"NATIVE_BMP_SAVED",30,prior)
+                        prior=len(log.read_bytes());key("ctrl-r");wait(b"NATIVE_RECORD_READY",35,prior)
+                        prior=len(log.read_bytes());key("ctrl-e");wait(b"NATIVE_AVI_SAVED",45,prior);key("esc")
+                        open_native("Hi5Media");typed("recording-1.avi");prior=len(log.read_bytes());key("ret");wait(b"NATIVE_AVI_OPENED",30,prior)
+                        prior=len(log.read_bytes());key("ctrl-p");wait(b"NATIVE_AVI_PLAYED",35,prior);key("esc")
                         open_native("Hi5Backup");typed("notes.txt");prior=len(log.read_bytes());key("ret");wait(b"NATIVE_BACKUP_COPIED",30,prior);key("esc")
                         # Advance catalogue once so the prior generation also contains the native fixtures.
                         open_native("Hi5Notes");prior=len(log.read_bytes());key("ctrl-s");wait(b"NATIVE_LOCAL_SAVED=Hi5Notes",30,prior);key("esc")
@@ -219,6 +223,13 @@ def main():
                 assert paths[root+"/moved.txt"]==(2,b"hello world")
                 assert paths[root+"/notes.txt"]==(2,b"native notes")
                 assert paths[root+"/backup-1.txt"]==(2,b"native notes")
+                avi=paths[root+"/recording-1.avi"][1]
+                assert avi[:4]==b"RIFF" and avi[8:12]==b"AVI " and u32(avi,4)+8==len(avi)
+                movi=avi.index(b"movi")+4
+                for _ in range(4):
+                    assert avi[movi:movi+4]==b"00db" and u32(avi,movi+4)==160*90*3
+                    movi+=8+160*90*3
+                assert avi[movi:movi+4]==b"idx1"
                 for name in ("painting-1.bmp","capture-1.bmp"):
                     image=paths[root+"/"+name][1]
                     assert image[:2]==b"BM" and u32(image,2)==len(image)

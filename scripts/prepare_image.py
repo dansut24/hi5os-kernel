@@ -17,3 +17,9 @@ probe.unlink()
 # The upstream header contains the complete dual-license notice.
 license_text=H.read_text();start=license_text.rfind("ALTERNATIVE A - MIT License");assert start>=0,"Upstream license marker missing";(OUT/"STB-LICENSE.txt").write_text(license_text[start:])
 print("Pinned PNG/JPEG decoder built")
+
+# Independently encode small colour fixtures for boot-time PNG/JPEG pixel checks.
+from PIL import Image
+fixture=Image.new("RGB",(16,12),(201,47,93))
+fixture.save(OUT/"fixture.png")
+fixture.save(OUT/"fixture.jpg",quality=95,subsampling=0)

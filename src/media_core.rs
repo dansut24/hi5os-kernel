@@ -47,6 +47,7 @@ fn media_pci_count()->usize{
 fn speaker_on(){let div=1193182u32/440;crate::platform::out(0x43,0xb6);crate::platform::out(0x42,div as u8);crate::platform::out(0x42,(div>>8)as u8);let v=crate::platform::input(0x61);crate::platform::out(0x61,v|3);}
 fn speaker_off(){let v=crate::platform::input(0x61);crate::platform::out(0x61,v&!3);}
 fn media_test()->bool{
+    let mut fmt=alloc::vec::Vec::new();fmt.extend_from_slice(&1u16.to_le_bytes());fmt.extend_from_slice(&1u16.to_le_bytes());for v in [8000u32,16000]{put32(&mut fmt,v);}fmt.extend_from_slice(&2u16.to_le_bytes());fmt.extend_from_slice(&16u16.to_le_bytes());let mut body=b"WAVE".to_vec();media_chunk(&mut body,b"fmt ",&fmt);media_chunk(&mut body,b"data",&[0,0,0,128]);let mut wav=alloc::vec::Vec::new();media_chunk(&mut wav,b"RIFF",&body);if wav_info(&wav)!=Some((1,8000,16,2,32768)){return false;}
     let frames=alloc::vec![alloc::vec![17;VIDEO_BYTES],alloc::vec![42;VIDEO_BYTES]];let Some(b)=encode_avi(&frames)else{return false;};
     decode_avi(&b).is_some_and(|v|v.len()==2&&v[0].pixel(0,0)==[17;3]&&v[1].pixel(VIDEO_W-1,VIDEO_H-1)==[42;3])&&decode_avi(&b[..b.len()-1]).is_none()
 }

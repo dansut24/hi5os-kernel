@@ -1,19 +1,11 @@
-# Native application suite — initial milestone
+# Native apps, graphics, Office ribbon and media milestone
 
-Build 227 is the preserved Office ribbon baseline. This development branch adds 16 app windows to the existing shell; these are in-kernel native desktop views, not isolated user-mode executables.
+Build 230 compilation failure: NATIVE_COLORS was referenced but omitted. The missing palette is restored.
 
-Open Start and use Apps pages, or press Ctrl+Alt+A, type the app name and press Enter. The default first launcher page is unchanged. The existing 12-window task switcher capacity remains.
+- Hi5Photos reuses the pinned STB PNG/JPEG decoder already used by Hi5Browser. BMP is decoded directly. PNG/JPEG inputs are limited to 256 KiB by Hi5FS, 2048 px input dimension by decoder, and 320x180 decoded output; transparent pixels are flattened to white. Local thumbnail, zoom-to-fit, clockwise rotation, centered crop, half-size resize, brightness and greyscale, BMP Save As and Explorer file opening.
+- Hi5Word: actual sans/mono font atlases, 12/18 pt options, font and size dropdowns, four persistent text colours, yellow highlight, ribbon hover hints, and one embedded image from Hi5Photos. Native H5DOC001 files retain their old format; new formatting/pictures use H5DOC002. Backwards read compatibility in the new build; older builds cannot reopen v2 files. Embedded picture scaled to at most 160x90, exported in native DOCX media part. Native image insertion into Slides and broader Office layout/format parity remain outstanding.
+- Start menu: original page preserved; A-Z, Media, Work and System filters, bespoke raster icons, searchable applications. Right-click app tile to replace a session pin, right-click a pinned tile to restore defaults; Ctrl+Alt+I pins active app for current session. Native foreground app visible in last taskbar slot. Existing task-switch capacity unchanged.
+- Hi5MediaCore: local silent uncompressed AVI, four 160x90 frames at 1 fps, playback of canonical own AVI, PCM WAV 8/16-bit mono/stereo metadata and peak decoding, explicit 440 Hz legacy speaker diagnostic and PCI multimedia / USB host inventory. No sound-card PCM output, audio recording, USB camera capture, generic video decoding or print drivers. Recording includes the displayed desktop; stopped on lock or power menu. No automatic recording or upload.
+- Boot-time independent PNG/JPEG pixel fixtures, image editing, native Word picture save/reopen and DOCX package checks, AVI encode/decode and PCM WAV checks. Guest tests add recording capture, save, reopen and playback and independent RIFF frame size validation. Existing 16-app launch and filesystem qualification remain mandatory.
 
-- Photos: open 24-bit uncompressed BMP from Documents (type filename, Enter). No JPEG/PNG yet.
-- Paint: 64x40 pixel canvas, click pixels, choose one of six colours; save 256x160 BMP to Documents.
-- Capture: scaled desktop still including the capture window; save BMP. No video.
-- Calculator: type two decimal operands and + - * /; Enter.
-- Media: inspect local file header and size; no playback.
-- Mail, Calendar, Contacts, Print, Notes: text drafts/lists; Ctrl+S save local, Ctrl+O load local, Ctrl+Backspace discard unsaved input. Files use distinct names. No account sync, transport, or printing.
-- Clock: UTC time if clock available; enter seconds and start timer.
-- Recorder and Camera: readiness windows explicitly state drivers unavailable.
-- Archive: header inspection and entry to existing verified 7-Zip tools.
-- Backup: non-overwriting single-file copy on same disk; not disaster recovery.
-- Security: actual entropy/clock/account status, filesystem integrity and local lock; no antivirus, firewall or encryption.
-
-All new file writes require existing mounted Hi5FS and preserve the current file-format baseline. Hi5FS currently limits files to 256 KiB. VM qualification tests launch all 16 apps, calculator, notes persistence, BMP creation/reopen, still capture and backup byte checks. This milestone does not implement advanced Office ribbon changes, PNG/JPEG codecs or hardware drivers.
+These features are code-complete for the bounded milestone, not independently VM qualified until CI succeeds. Preserve Build 227 and back up persistent data before testing new document formats.

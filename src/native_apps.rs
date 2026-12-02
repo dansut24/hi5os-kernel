@@ -51,6 +51,10 @@ fn native_bmp(w:usize,h:usize,mut pixel:impl FnMut(usize,usize)->Color)->alloc::
     for y in 0..h{for x in 0..w{let c=pixel(x,y);let j=54+(h-1-y)*stride+x*3;b[j..j+3].copy_from_slice(&[c[2],c[1],c[0]]);}}b
 }
 fn native_test()->bool{
+    let png=Hi5Image::decode(include_bytes!("../target/hi5-image/fixture.png"));let jpg=Hi5Image::decode(include_bytes!("../target/hi5-image/fixture.jpg"));
+    if !png.as_ref().is_some_and(|p|p.w==16&&p.h==12&&p.pixel(0,0)==[201,47,93])||!jpg.is_some_and(|p|p.w==16&&p.h==12&&p.pixel(0,0).iter().zip([201u8,47,93]).all(|(a,b)|a.abs_diff(b)<=4)){return false;}
+    let bmp=png.unwrap().bmp();let mut w=crate::office::Word::new();w.insert(b'X');if !w.set_image(bmp.clone()){return false;}
+    let encoded=w.encode();if !crate::office::Word::decode(&encoded).is_some_and(|v|v.image==bmp&&v.at(0).0==b'X'&&v.docx().is_some_and(|z|z.windows(bmp.len()).any(|p|p==bmp.as_slice()))){return false;}w.undo();if !w.image.is_empty(){return false;}
     media_test()&&native_calc("12.5*2")==Some(25.0)&&native_calc("9/0").is_none()&&native_calc("-3+2")==Some(-1.0)&&native_calc("abc").is_none()&&
     crate::webpage::Bitmap::parse(&native_bmp(12,8,|_,_|[12,34,56])).is_some_and(|b|b.w==12&&b.h==8)&&
     Hi5Image::decode(&native_bmp(12,8,|_,_|[12,34,56])).is_some_and(|p|{let r=p.rotate();let h=r.half();h.w==4&&h.h==6&&h.pixel(0,0)==[12,34,56]})&&NATIVE_NAMES.iter().enumerate().all(|(i,n)|!NATIVE_NAMES[..i].contains(n)&&App::Native(i as u8).title()==*n)
