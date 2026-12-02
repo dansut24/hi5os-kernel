@@ -65,6 +65,7 @@ impl Canvas{
     fn unpack(&self,v:u32)->Color{let b=v.to_le_bytes();if self.fb.format==0{[b[0],b[1],b[2]]}else{[b[2],b[1],b[0]]}}
     fn target(&self,x:usize,y:usize)->*mut u32{unsafe{if self.buffered{ptr::addr_of_mut!(BACK.0).cast::<u32>().add(y*self.fb.width+x)}else{(self.fb.base as *mut u32).add(y*self.fb.stride+x)}}}
     fn set(&self,x:usize,y:usize,v:u32){if x>=self.fb.width||y>=self.fb.height{return;}unsafe{if self.buffered{ptr::write(self.target(x,y),v);}else{ptr::write_volatile(self.target(x,y),v);}}}
+    pub fn sample_pixel(&self,x:usize,y:usize)->Color{if x>=self.fb.width||y>=self.fb.height{return [0;3];}self.unpack(unsafe{ptr::read_volatile(self.target(x,y))})}
     pub fn pixel(&self,x:usize,y:usize,c:Color){self.set(x,y,self.pack(c));}
     pub fn rect(&self,x:usize,y:usize,w:usize,h:usize,c:Color){
         let x2=x.saturating_add(w).min(self.fb.width);let y2=y.saturating_add(h).min(self.fb.height);
