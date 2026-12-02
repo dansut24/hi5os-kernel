@@ -39,6 +39,13 @@ def main():
     with tempfile.TemporaryDirectory(prefix="hi5fs-guest-") as td:
         tmp=pathlib.Path(td);data=tmp/"data.img"
         shutil.copyfile(ROOT/"dist/hi5os-data-v1.img",data);original=seed(data)
+        transfer=tmp/"transfer.img"
+        with transfer.open("wb") as f:f.truncate(64*1024*1024)
+        subprocess.run(["mkfs.fat","-F","32","-s","1","-n","HI5TRANSFER",str(transfer)],check=True)
+        sample=tmp/"SAMPLE.CSV";sample.write_bytes(b"12.5,2,25\r\n")
+        subprocess.run(["mcopy","-i",str(transfer),str(sample),"::SAMPLE.CSV"],check=True)
+        import hashlib
+        transfer_digest=hashlib.sha256(transfer.read_bytes()).digest()
         for boot in (1,2,3):
             vars=tmp/f"vars{boot}.fd";shutil.copyfile(var,vars)
             log=ROOT/"dist"/f"hi5fs-{boot}.log";log.unlink(missing_ok=True)
@@ -47,6 +54,7 @@ def main():
                 "-drive",f"if=pflash,format=raw,readonly=on,file={code}","-drive",f"if=pflash,format=raw,file={vars}",
                 "-drive",f"if=none,id=os,format=raw,readonly=on,file={ROOT/'dist/hi5os-v0.3.4.img'}","-device","qemu-xhci","-device","usb-storage,drive=os,bootindex=1",
                 "-drive",f"if=none,id=data,format=raw,file={data}","-device","ide-hd,bus=ide.1,drive=data,bootindex=2",
+                "-drive",f"if=none,id=transfer,format=raw,readonly=on,file={transfer}","-device","ide-hd,bus=ide.2,drive=transfer",
                 "-vga","std","-nic","none","-monitor","none","-no-reboot","-serial",f"file:{log}","-display","none","-qmp",f"unix:{qmp},server=on,wait=off"]
             proc=subprocess.Popen(cmd)
             def wait(marker,seconds=90,prior=0):
@@ -81,6 +89,8 @@ def main():
                     if boot==1:
                         command("init",b"HI5FS_MOUNTED")
                         command("cd documents",b"HI5FS_DIRECTORY_OPEN")
+                        command("transfer",b"TRANSFER_LIST_OK")
+                        command("getmedia sample.csv; imported.csv",b"TRANSFER_IMPORTED")
                         command("mkdir work",b"HI5FS_TRANSACTION_OK")
                         command("cd work",b"HI5FS_DIRECTORY_OPEN")
                         command("write test.txt; hello world",b"HI5FS_TRANSACTION_OK")
@@ -179,12 +189,14 @@ def main():
                         call("screendump",{"filename":str(ROOT/"dist"/f"hi5fs-word-{boot}.ppm")})
                     call("quit")
                 proc.wait(timeout=10)
+                assert hashlib.sha256(transfer.read_bytes()).digest()==transfer_digest,"Read-only transfer disk changed"
                 raw=data.read_bytes()
                 assert raw[:FIRST*512]==original[:FIRST*512] and raw[END*512:]==original[END*512:],"Legacy sectors changed"
                 valid=[(base,v) for base in (FIRST,FIRST+17) if (v:=bank(raw,base)) is not None]
                 base,(gen,paths)=max(valid,key=lambda v:v[1][0])
                 root="/Users/Local/Documents"
                 assert paths[root+"/moved.txt"]==(2,b"hello world")
+                assert paths[root+"/imported.csv"]==(2,b"12.5,2,25\r\n")
                 assert root+"/Work/test.txt" not in paths and root+"/work/test.txt" not in paths
                 assert paths[root+"/work/draft.h5doc"][1][16:-4:2]==b"hello"
                 import io,zipfile
