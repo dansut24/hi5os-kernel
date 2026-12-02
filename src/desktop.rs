@@ -79,6 +79,7 @@ static mut WEB_CACHE_BYTES:[[u8;CACHE_CAP];4]=[[0;CACHE_CAP];4];
 #[derive(Clone,Copy,PartialEq,Eq)]enum OfficeFile{Word,Sheet,Docx,Xlsx,OpenWord,OpenSheet}
 impl OfficeFile{
     fn ext(self)->&'static str{match self{Self::Word|Self::OpenWord=>".h5doc",Self::Sheet|Self::OpenSheet=>".h5sheet",Self::Docx=>".docx",Self::Xlsx=>".xlsx"}}
+    fn accepts(self,name:&str)->bool{let n=name.to_ascii_lowercase();n.ends_with(self.ext())||(self==Self::OpenSheet&&n.ends_with(".xlsx"))}
     fn opening(self)->bool{matches!(self,Self::OpenWord|Self::OpenSheet)}
     fn title(self)->&'static str{match self{Self::Word|Self::Sheet=>"Save As",Self::Docx=>"Export Word document",Self::Xlsx=>"Export Excel workbook",_=>"Open file"}}
 }
@@ -416,6 +417,9 @@ impl Ui{
         match fs.read(&mut disk,id){Ok(v)=>{if e.name().to_ascii_lowercase().ends_with(".h5doc"){
                 if self.word.dirty{self.fs_msg="Save current Hi5Word document first";return;}
                 if let Some(word)=crate::office::Word::decode(&v){self.word=word;self.word_loaded=true;self.word_native=Some(id);self.word_scroll=0;self.word_msg="Native Hi5FS document opened";serial::line("H5K: HI5FS_WORD_OPEN");self.select(App::Word);return;}self.fs_msg="Invalid .h5doc document";
+            }else if e.name().to_ascii_lowercase().ends_with(".xlsx"){
+                if self.sheet_changed||self.sheet_len>0{self.fs_msg="Save current workbook first";return;}
+                match crate::sheet::Sheet::from_xlsx(&v){Ok(sheet)=>{self.sheet=sheet;self.sheet_native=None;self.sheet_cell=0;self.sheet_len=0;self.sheet_changed=false;self.sheet_msg="XLSX opened - Save As native workbook";serial::line("H5K: OFFICE_XLSX_OPENED");serial::metric("H5K: OFFICE_XLSX_IMPORT_CRC=",crate::office::crc(&self.sheet.encode())as u64);self.select(App::Sheet);return;},Err(e)=>self.fs_msg=e}
             }else if e.name().to_ascii_lowercase().ends_with(".h5sheet"){
                 if self.sheet_changed||self.sheet_len>0{self.fs_msg="Save current workbook first";return;}
                 if let Some(sheet)=crate::sheet::Sheet::decode(&v){self.sheet=sheet;self.sheet_native=Some(id);self.sheet_cell=0;self.sheet_len=0;self.sheet_changed=false;self.sheet_msg="Workbook opened from Hi5FS";serial::line("H5K: OFFICE_SHEET_LOADED");self.select(App::Sheet);return;}self.fs_msg="Invalid .h5sheet workbook";
@@ -695,7 +699,7 @@ impl Ui{
     fn picker_rect(&self)->Rect{let w=self.c.fb.width.saturating_sub(32).min(640);let h=self.bar_y().saturating_sub(20).min(390);Rect{x:(self.c.fb.width-w)/2,y:(self.bar_y()-h)/2,w,h}}
     fn picker_rows(&self)->usize{self.picker_rect().h.saturating_sub(190)/25}
     fn picker_entries(&self,d:&OfficePicker)->alloc::vec::Vec<u32>{
-        let Some(fs)=&self.hi5fs else{return alloc::vec::Vec::new();};let mut entries:alloc::vec::Vec<_>=fs.entries().iter().filter(|e|e.parent==d.folder&&(e.dir||e.name().to_ascii_lowercase().ends_with(d.mode.ext()))).collect();
+        let Some(fs)=&self.hi5fs else{return alloc::vec::Vec::new();};let mut entries:alloc::vec::Vec<_>=fs.entries().iter().filter(|e|e.parent==d.folder&&(e.dir||d.mode.accepts(e.name()))).collect();
         entries.sort_unstable_by(|a,b|b.dir.cmp(&a.dir).then(a.name().cmp(b.name())));entries.iter().map(|e|e.id).collect()
     }
     fn picker_draw(&self){
@@ -728,13 +732,13 @@ impl Ui{
         let result=(||->Result<(),&'static str>{
             let name=d.name.trim();if name.is_empty()||name.contains('/')||name=="."||name==".."{return Err("Enter a filename, not a path");}
             let mut name=alloc::string::String::from(name);
-            if !name.to_ascii_lowercase().ends_with(d.mode.ext()){name.push_str(d.mode.ext());}
+            if !d.mode.accepts(&name){name.push_str(d.mode.ext());}
             if name.len()>64{return Err("Filename exceeds 64 ASCII characters");}
             let fs=self.hi5fs.as_mut().ok_or("No mounted data disk; file not saved")?;let mut disk=self.store.hi5disk().ok_or("No data disk; file not saved")?;
             let existing=fs.child(d.folder,&name);
             if d.mode.opening(){let id=existing.ok_or("File not found")?;let bytes=fs.read(&mut disk,id)?;
                 if d.mode==OfficeFile::OpenWord{let word=crate::office::Word::decode(&bytes).ok_or("Invalid native document")?;self.word=word;self.word_loaded=true;self.word_native=Some(id);self.word_scroll=0;self.word_msg="Document opened";serial::line("H5K: HI5FS_WORD_OPEN");}
-                else{self.sheet=crate::sheet::Sheet::decode(&bytes).ok_or("Invalid native workbook")?;self.sheet_native=Some(id);self.sheet_changed=false;self.sheet_cell=0;self.sheet_len=0;self.sheet_msg="Workbook opened";serial::line("H5K: OFFICE_SHEET_LOADED");}
+                else{let xlsx=name.to_ascii_lowercase().ends_with(".xlsx");let sheet=if xlsx{crate::sheet::Sheet::from_xlsx(&bytes)?}else{crate::sheet::Sheet::decode(&bytes).ok_or("Invalid native workbook")?};self.sheet=sheet;self.sheet_native=if xlsx{None}else{Some(id)};self.sheet_changed=false;self.sheet_cell=0;self.sheet_len=0;self.sheet_msg=if xlsx{"XLSX opened - Save As native workbook"}else{"Workbook opened"};serial::line(if xlsx{"H5K: OFFICE_XLSX_OPENED"}else{"H5K: OFFICE_SHEET_LOADED"});if xlsx{serial::metric("H5K: OFFICE_XLSX_IMPORT_CRC=",crate::office::crc(&self.sheet.encode())as u64);}}
                 return Ok(());
             }
             if let Some(id)=existing{
