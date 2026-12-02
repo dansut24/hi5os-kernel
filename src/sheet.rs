@@ -134,6 +134,44 @@ impl Sheet{
         if sheet.xlsx().as_deref()!=Some(bytes){return Err(ERR);}
         Ok(sheet)
     }
+    // CSV is a values-only interchange format. Import never evaluates formulas.
+    // Explicit text is quoted, numbers are unquoted, and formula results are exported.
+    // Refuse formula-like text on export rather than create an executable CSV cell.
+    pub fn csv(&self)->Result<Vec<u8>,&'static str>{
+        let mut last_row=0;let mut last_col=0;
+        for i in 0..CELLS{if !matches!(self.cells[i],Cell::Empty){let (r,c)=coords(i);last_row=last_row.max(r);last_col=last_col.max(c);}}
+        let mut out=String::new();
+        for r in 0..=last_row{for c in 0..=last_col{if c>0{out.push(',');}let i=at(r,c);match &self.cells[i]{
+            Cell::Empty=>{},Cell::Number(_)|Cell::Formula(_)=>out.push_str(&format_decimal(self.values[i])),
+            Cell::Text(s)=>{if s.trim_start().as_bytes().first().is_some_and(|b|matches!(*b,b'='|b'+'|b'-'|b'@')){return Err("CSV export blocked: formula-like text; use XLSX instead");}
+                out.push('"');for ch in s.chars(){if ch=='"'{out.push('"');}out.push(ch);}out.push('"');}
+        }}out.push_str("\r\n");}
+        Ok(out.into_bytes())
+    }
+    pub fn from_csv(input:&[u8])->Result<Self,&'static str>{
+        const ERR:&str="Unsupported CSV: ASCII, 64 rows, 16 columns, 96 chars per cell";
+        if input.len()>256*1024{return Err(ERR);}
+        let input=input.strip_prefix(b"\xef\xbb\xbf").unwrap_or(input);
+        let mut sheet=Self::new();if input.is_empty(){return Ok(sheet);}
+        let(mut p,mut row,mut col)=(0usize,0usize,0usize);
+        loop{
+            if row>=ROWS||col>=COLS{return Err(ERR);}
+            let mut field=Vec::new();let quoted=input.get(p)==Some(&b'"');
+            if quoted{
+                p+=1;loop{let b=*input.get(p).ok_or(ERR)?;p+=1;if b==b'"'{if input.get(p)==Some(&b'"'){p+=1;field.push(b'"');}else{break;}}else if (32..127).contains(&b){field.push(b);}else{return Err(ERR);}if field.len()>INPUT{return Err(ERR);}}
+            }else{while let Some(&b)=input.get(p){if matches!(b,b','|b'\r'|b'\n'){break;}if !(32..127).contains(&b)||b==b'"'{return Err(ERR);}field.push(b);p+=1;if field.len()>INPUT{return Err(ERR);}}}
+            let text=core::str::from_utf8(&field).map_err(|_|ERR)?;
+            sheet.cells[at(row,col)]=if quoted{Cell::Text(text.into())}else if text.is_empty(){Cell::Empty}else if let Some(n)=decimal(text){Cell::Number(n)}else{Cell::Text(text.into())};
+            match input.get(p){
+                None=>break,
+                Some(b',')=>{p+=1;col+=1;},
+                Some(b'\n')=>{p+=1;row+=1;col=0;if p==input.len(){break;}},
+                Some(b'\r') if input.get(p+1)==Some(&b'\n')=>{p+=2;row+=1;col=0;if p==input.len(){break;}},
+                _=>return Err(ERR)
+            }
+        }
+        if !sheet.recalc(){return Err(ERR);}Ok(sheet)
+    }
     pub fn xlsx(&self)->Option<Vec<u8>>{
         use core::fmt::Write;
         let mut xml=String::from(r#"<?xml version="1.0" encoding="UTF-8"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>"#);
@@ -210,6 +248,11 @@ pub fn self_test()->bool{
     let mut d=Sheet::new();
     if !d.set(b"a1",b"12.50")||!d.set(b"b1",b"0.25")||!d.set(b"c1",b"=a1*b1")||d.display(2)!="3.125"||!d.set(b"d1",b"=AVERAGE(a1:b1)")||d.display(3)!="6.375"||!d.set(b"a2",b"=1/2")||d.display(4)!="0.5"||d.set(b"a2",b"=1/3")||d.display(4)!="0.5"{return false;}
     let Some(z)=d.xlsx()else{return false;};if Sheet::from_xlsx(&z).ok().map(|s|s.encode())!=Some(d.encode())||Sheet::decode(&d.encode()).map(|s|s.encode())!=Some(d.encode()){return false;}
+    let mut csv=Sheet::new();if !csv.set(b"a1",b"12.5")||!csv.set(b"b1",b"some, \"text\"")||!csv.set(b"c1",b"=a1/2"){return false;}
+    let Ok(data)=csv.csv()else{return false;};let Ok(read)=Sheet::from_csv(&data)else{return false;};
+    if read.display(0)!="12.5"||read.display(1)!="some, \"text\""||read.display(2)!="6.25"||read.expression(2)!="6.25"||Sheet::from_csv(b"\"unterminated").is_ok(){return false;}
+    let Ok(literal)=Sheet::from_csv(b"=1+2,3\r\n")else{return false;};if literal.display(0)!="=1+2"||literal.value(0).is_some()||literal.csv().is_ok(){return false;}
+    crate::serial::line("H5K: OFFICE_CSV_OK");
     crate::serial::line("H5K: OFFICE_DECIMALS_OK");
     crate::serial::line("H5K: OFFICE_XLSX_ROUNDTRIP_OK");
     crate::serial::line("H5K: OFFICE_SHEET_WORKBOOK_OK");true
