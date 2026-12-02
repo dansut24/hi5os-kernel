@@ -1,0 +1,139 @@
+
+const NATIVE_NAMES:[&str;16]=["Hi5Photos","Hi5Paint","Hi5Capture","Hi5Calculator","Hi5Media","Hi5Mail","Hi5Calendar","Hi5Contacts","Hi5Clock","Hi5Recorder","Hi5Camera","Hi5Archive","Hi5Backup","Hi5Security","Hi5Print","Hi5Notes"];
+const NATIVE_DESC:[&str;16]=["Local image viewer","Pixel painting and BMP export","Desktop screenshot","Decimal arithmetic","Local media inspection","Local email drafts","Local appointments","Local contacts","UTC clock and countdown","Microphone readiness","Camera readiness","Archive inspection","Single-file local copy","Security and integrity status","Local print drafts","Local notes and lists"];
+const NATIVE_MARKS:[&str;16]=["PH","PT","SC","+=","AV","@","31","ID","12","MIC","CAM","ZIP","BK","SEC","PR","N"];
+const NATIVE_FILES:[&str;16]=["","","","","","mail-draft.txt","appointments.txt","contacts.txt","","","","","","","print-draft.txt","notes.txt"];
+const PAINT_COLORS:[Color;6]=[[255,255,255],[22,42,58],[42,107,190],[215,62,69],[31,147,94],[237,172,49]];
+struct NativeState{input:alloc::string::String,msg:alloc::string::String,data:alloc::vec::Vec<u8>,file:Option<u32>,dirty:bool,choice:usize,deadline:u64}
+impl NativeState{fn new()->Self{Self{input:alloc::string::String::new(),msg:alloc::string::String::new(),data:alloc::vec::Vec::new(),file:None,dirty:false,choice:1,deadline:0}}}
+fn native_calc(expr:&str)->Option<f64>{
+    let e=expr.trim();let(i,op)=e.char_indices().skip(1).find(|(_,c)|matches!(c,'+'|'-'|'*'|'/'))?;
+    let a=e[..i].trim().parse::<f64>().ok()?;let b=e[i+1..].trim().parse::<f64>().ok()?;
+    let v=match op{'+' => a+b,'-'=>a-b,'*'=>a*b,'/' if b!=0.0=>a/b,_=>return None};
+    if a.is_finite()&&b.is_finite()&&v.is_finite(){Some(v)}else{None}
+}
+fn native_bmp(w:usize,h:usize,mut pixel:impl FnMut(usize,usize)->Color)->alloc::vec::Vec<u8>{
+    let stride=(w*3+3)&!3;let size=54+stride*h;
+    if w==0||h==0||size>crate::hi5fs::MAX_FILE{return alloc::vec::Vec::new();}
+    let mut b=alloc::vec![0u8;size];b[..2].copy_from_slice(b"BM");b[2..6].copy_from_slice(&(size as u32).to_le_bytes());b[10..14].copy_from_slice(&54u32.to_le_bytes());b[14..18].copy_from_slice(&40u32.to_le_bytes());b[18..22].copy_from_slice(&(w as u32).to_le_bytes());b[22..26].copy_from_slice(&(h as i32).to_le_bytes());b[26..28].copy_from_slice(&1u16.to_le_bytes());b[28..30].copy_from_slice(&24u16.to_le_bytes());b[34..38].copy_from_slice(&((stride*h)as u32).to_le_bytes());
+    for y in 0..h{for x in 0..w{let c=pixel(x,y);let j=54+(h-1-y)*stride+x*3;b[j..j+3].copy_from_slice(&[c[2],c[1],c[0]]);}}b
+}
+fn native_test()->bool{
+    native_calc("12.5*2")==Some(25.0)&&native_calc("9/0").is_none()&&native_calc("-3+2")==Some(-1.0)&&native_calc("abc").is_none()&&
+    crate::webpage::Bitmap::parse(&native_bmp(12,8,|_,_|[12,34,56])).is_some_and(|b|b.w==12&&b.h==8)&&
+    NATIVE_NAMES.iter().enumerate().all(|(i,n)|!NATIVE_NAMES[..i].contains(n)&&App::Native(i as u8).title()==*n)
+}
+impl Ui{
+    fn catalogue(&self)->alloc::vec::Vec<App>{
+        let mut v=alloc::vec::Vec::new();let q=&self.search[..self.search_len];
+        for(i,a)in LAUNCH.iter().enumerate(){if app_label_matches(LABELS[i],q){v.push(*a);}}
+        for (a,name) in [(App::Office,"Hi5Office"),(App::Slides,"Hi5Slides"),(App::Pdf,"Hi5PDF"),(App::TaskManager,"Task Manager")]{
+            if app_label_matches(name,q){v.push(a);}
+        }
+        for(i,name)in NATIVE_NAMES.iter().enumerate(){if app_label_matches(name,q){v.push(App::Native(i as u8));}}v
+    }
+    fn native_buttons(i:usize)->&'static [&'static str]{match i{
+        0=>&["Open BMP","Clear","Explorer"],1=>&["Colour","Clear","Save BMP"],2=>&["Capture","Save BMP","Clear"],3=>&["Calculate","Clear"],
+        4=>&["Inspect","Explorer"],5|6|7|14|15=>&["Save local","Load local","New"],
+        8=>&["Start timer","Stop timer","Refresh"],9|10=>&["Refresh"],11=>&["Inspect","7-Zip","Explorer"],
+        12=>&["Copy file","Explorer"],13=>&["Check files","Lock","Refresh"],_=>&[]}}
+    fn native_button(&self,i:usize,j:usize)->Rect{let r=self.win;let n=Self::native_buttons(i).len().max(1);let w=(r.w.saturating_sub(44)/n).min(145);Rect{x:r.x+22+j*w,y:r.y+88,w:w.saturating_sub(5),h:32}}
+    fn native_canvas(&self)->Rect{let r=self.win;Rect{x:r.x+22,y:r.y+135,w:r.w.saturating_sub(44),h:r.h.saturating_sub(180)}}
+    fn native_draw(&self,i:usize,q:Palette){
+        let c=&self.c;let r=self.win;let x=r.x+22;let right=r.x+r.w-22;let y=r.y+58;let state=&self.native[i];let area=self.native_canvas();
+        c.text_limit(x,y,NATIVE_DESC[i],q.ink,true,right);
+        for(j,label)in Self::native_buttons(i).iter().enumerate(){self.button(self.native_button(i,j),label,if j==0{BLUE}else{q.sub},if j==0{WHITE}else{q.ink});}
+        c.round(area.x,area.y,area.w,area.h,7,q.sub);
+        match i{
+            0|2=>{
+                if let Some(b)=crate::webpage::Bitmap::parse(&state.data){b.draw(c,area.x+8,area.y+8,area.w.saturating_sub(16),area.h.saturating_sub(52));}
+                else{c.text_limit(x+10,area.y+8,if i==0{"Type a Documents BMP filename, then Open BMP."}else{"Capture a scaled desktop still, then Save BMP."},q.ink,false,right-5);}
+                if i==0{c.text_limit(x+10,area.y+area.h.saturating_sub(29),&state.input,q.ink,false,right-5);}
+            },
+            1=>{
+                let z=(area.w.saturating_sub(16)/64).min(area.h.saturating_sub(16)/40).max(1);
+                for yy in 0..40{for xx in 0..64{let n=state.data.get(yy*64+xx).copied().unwrap_or(0)as usize;c.rect(area.x+8+xx*z,area.y+8+yy*z,z,z,PAINT_COLORS[n.min(5)]);}}
+                c.rect(right-24,area.y+8,15,15,PAINT_COLORS[state.choice%6]);
+            },
+            8=>{
+                if let Some(t)=crate::security::now(){let date=date_text(t);c.text_limit(x+10,area.y+12,core::str::from_utf8(&date).unwrap_or(""),q.ink,true,right);c.text_limit(x+10,area.y+50,&alloc::format!("{:02}:{:02}:{:02} UTC",t/3600%24,t/60%60,t%60),q.ink,true,right);}
+                else{c.text_limit(x+10,area.y+12,"UTC clock unavailable",q.ink,true,right);}
+                let left=state.deadline.saturating_sub(crate::platform::ticks());c.text_limit(x+10,area.y+95,&alloc::format!("Timer: {} s   |   Type seconds: {}",(left+99)/100,state.input),q.ink,false,right-5);
+            },
+            9|10=>{c.text_limit(x+10,area.y+12,if i==9{"Audio input driver not implemented"}else{"Camera capture driver not implemented"},q.ink,true,right);c.text_limit(x+10,area.y+52,"No device stream has been opened.",q.muted,false,right);},
+            13=>{
+                c.text_limit(x+10,area.y+10,crate::security::status_text(),q.ink,false,right);
+                c.text_limit(x+10,area.y+38,if crate::security::now().is_some(){"System clock available"}else{"System clock unavailable"},q.ink,false,right);
+                c.text_limit(x+10,area.y+66,if self.auth.account.is_some(){"Local account configured"}else{"No local account configured"},q.ink,false,right);
+                c.text_limit(x+10,area.y+94,"Antivirus, firewall and encryption not implemented.",q.muted,false,right);
+            },
+            _=>{
+                let hint=match i{3=>"Example: 12.5*2; Enter to calculate",4=>"Type a media filename; no playback engine yet",5=>"Type a draft; local storage only, no sending",6=>"Type dated appointments, one per line",7=>"Type contact name and details, one per line",11=>"Type an archive filename to inspect, or open 7-Zip tools",12=>"Type a Documents filename; creates a separate copy",14=>"Type a print draft; physical printing not available",_=>"Type notes or a list; Ctrl+S saves locally"};
+                c.text_limit(x+10,area.y+8,hint,q.muted,false,right-5);
+                let maxchars=(area.w.saturating_sub(24)/12).max(1);let maxrows=area.h.saturating_sub(42)/24;
+                let rows=crate::office_pages::wrap(&state.input,maxchars);
+                for(j,t)in rows.iter().skip(rows.len().saturating_sub(maxrows)).take(maxrows).enumerate(){c.text_limit(x+10,area.y+36+j*24,t,q.ink,false,right-5);}
+            }
+        }
+        let status=if state.msg.is_empty(){"Ready"}else{state.msg.as_str()};c.text_limit(x,r.y+r.h-31,status,q.ink,false,right);
+    }
+    fn native_read(&mut self,path:&str)->Result<(u32,alloc::vec::Vec<u8>),&'static str>{
+        if self.hi5fs.is_none(){self.fs_mount(false);}
+        let fs=self.hi5fs.as_ref().ok_or("Mount Hi5FS first")?;let id=fs.resolve(crate::hi5fs::DOCUMENTS,path).ok_or("File not found")?;
+        let mut disk=self.store.hi5disk().ok_or("Data disk unavailable")?;Ok((id,fs.read(&mut disk,id)?))
+    }
+    fn native_save(&mut self,name:&str,data:&[u8],existing:Option<u32>)->Result<u32,&'static str>{
+        if self.hi5fs.is_none(){self.fs_mount(false);}
+        let fs=self.hi5fs.as_mut().ok_or("Mount Hi5FS first")?;let mut disk=self.store.hi5disk().ok_or("Data disk unavailable")?;let now=crate::security::now().unwrap_or(0);
+        if let Some(id)=existing{if fs.child(crate::hi5fs::DOCUMENTS,name)!=Some(id){return Err("File moved; reload before saving");}fs.write(&mut disk,id,data,now)?;Ok(id)}
+        else{fs.create(&mut disk,crate::hi5fs::DOCUMENTS,name,data,now)}
+    }
+    fn native_new_file(&mut self,prefix:&str,suffix:&str,data:&[u8])->Result<alloc::string::String,&'static str>{
+        if self.hi5fs.is_none(){self.fs_mount(false);}
+        let fs=self.hi5fs.as_mut().ok_or("Mount Hi5FS first")?;let mut disk=self.store.hi5disk().ok_or("Data disk unavailable")?;
+        for i in 1..=99{let name=alloc::format!("{}{}{}",prefix,i,suffix);if fs.child(crate::hi5fs::DOCUMENTS,&name).is_none(){fs.create(&mut disk,crate::hi5fs::DOCUMENTS,&name,data,crate::security::now().unwrap_or(0))?;return Ok(name);}}
+        Err("No free filename")
+    }
+    fn native_action(&mut self,i:usize,j:usize){
+        use alloc::string::String;
+        let input=self.native[i].input.clone();let msg:String;
+        match (i,j){
+            (0,0)=>match self.native_read(input.trim()){Ok((_,b))=>{if let Some(p)=crate::webpage::Bitmap::parse(&b){msg=alloc::format!("{} x {} BMP",p.w,p.h);self.native[i].data=b;serial::line("H5K: NATIVE_BMP_OPENED");}else{msg=String::from("Unsupported image; 24-bit BMP only");}},Err(e)=>msg=String::from(e)},
+            (0,1)|(2,2)=>{self.native[i].data.clear();msg=String::from("Cleared");},
+            (0,2)|(4,1)|(11,2)|(12,1)=>{self.select(App::Files);self.fs_enter();return;},
+            (1,0)=>{self.native[i].choice=(self.native[i].choice+1)%6;msg=alloc::format!("Colour {}",self.native[i].choice+1);},
+            (1,1)=>{self.native[i].data.clear();self.native[i].dirty=false;msg=String::from("Canvas cleared");},
+            (1,2)=>{let b=native_bmp(256,160,|x,y|PAINT_COLORS[self.native[i].data.get((y/4)*64+x/4).copied().unwrap_or(0).min(5)as usize]);
+                match self.native_new_file("painting-",".bmp",&b){Ok(n)=>{msg=alloc::format!("Saved {}",n);self.native[i].dirty=false;serial::line("H5K: NATIVE_BMP_SAVED");},Err(e)=>msg=String::from(e)}},
+            (2,0)=>{let w=self.c.fb.width;let h=self.c.fb.height;self.cursor_hide();
+                if let Some(p)=self.c.capture(crate::compositor::Area{x:0,y:0,w,h}){let ww=w.min(320);let hh=(h*ww/w).max(1).min(250);let format=self.c.fb.format;let b=native_bmp(ww,hh,|x,y|{let b=p.row(y*p.h/hh)[x*p.w/ww].to_le_bytes();if format==0{[b[0],b[1],b[2]]}else{[b[2],b[1],b[0]]}});self.native[i].data=b;msg=String::from("Desktop still captured (scaled, includes this window)");serial::line("H5K: NATIVE_CAPTURE_READY");}else{msg=String::from("Framebuffer capture unavailable");}},
+            (2,1)=>{let b=self.native[i].data.clone();if b.is_empty(){msg=String::from("Capture first");}else{match self.native_new_file("capture-",".bmp",&b){Ok(n)=>{msg=alloc::format!("Saved {}",n);serial::line("H5K: NATIVE_BMP_SAVED");},Err(e)=>msg=String::from(e)}}},
+            (3,0)=>match native_calc(&input){Some(v)=>{msg=alloc::format!("Result: {}",v);serial::line(&alloc::format!("H5K: NATIVE_CALC={}",v));},None=>msg=String::from("Invalid expression or division by zero")},
+            (3,1)=>{self.native[i].input.clear();msg=String::from("Cleared");},
+            (4,0)|(11,0)=>match self.native_read(input.trim()){Ok((_,b))=>{let kind=if b.starts_with(b"PK\x03\x04"){"ZIP container"}else if b.starts_with(b"7z\xbc\xaf\x27\x1c"){"7z container"}else if b.starts_with(b"RIFF"){"RIFF container"}else if b.starts_with(b"ID3"){"MP3 tag"}else if b.get(4..8)==Some(b"ftyp"){"ISO media container"}else{"Unrecognised header"};msg=alloc::format!("{} | {} bytes (header only)",kind,b.len());},Err(e)=>msg=String::from(e)},
+            (5|6|7|14|15,0)=>{let name=NATIVE_FILES[i];match self.native_save(name,input.as_bytes(),self.native[i].file){Ok(id)=>{self.native[i].file=Some(id);self.native[i].dirty=false;msg=alloc::format!("Saved {}",name);serial::line(&alloc::format!("H5K: NATIVE_LOCAL_SAVED={}",NATIVE_NAMES[i]));},Err(e)=>msg=String::from(e)}},
+            (5|6|7|14|15,1)=>{if self.native[i].dirty{msg=String::from("Save or clear current draft first");}else{match self.native_read(NATIVE_FILES[i]){Ok((id,b))=>{if b.len()<=4096{if let Ok(t)=String::from_utf8(b){self.native[i].input=t;self.native[i].file=Some(id);msg=String::from("Loaded local file");serial::line(&alloc::format!("H5K: NATIVE_LOCAL_LOADED={}",NATIVE_NAMES[i]));}else{msg=String::from("Not a UTF-8 text file");}}else{msg=String::from("Text exceeds 4096 bytes");}},Err(e)=>msg=String::from(e)}}},
+            (5|6|7|14|15,2)=>{if self.native[i].dirty{msg=String::from("Save first; Ctrl+Backspace discards draft");}else{self.native[i].input.clear();msg=String::from("Blank draft");}},
+            (8,0)=>{match input.trim().parse::<u64>(){Ok(v) if (1..=86400).contains(&v)=>{self.native[i].deadline=crate::platform::ticks().saturating_add(v*100);msg=String::from("Countdown running");},_=>msg=String::from("Enter 1 to 86400 seconds")}},
+            (8,1)=>{self.native[i].deadline=0;msg=String::from("Timer stopped");},
+            (9,0)|(10,0)=>msg=String::from("No driver available; no recording performed"),
+            (11,1)=>{self.select(App::Store);return;},
+            (12,0)=>match self.native_read(input.trim()){Ok((_,b))=>{let suffix=input.rsplit_once('.').map_or("bak",|(_,ext)|if !ext.is_empty()&&ext.len()<=8&&ext.bytes().all(|c|c.is_ascii_alphanumeric()){ext}else{"bak"});let suffix=alloc::format!(".{}",suffix);match self.native_new_file("backup-",&suffix,&b){Ok(n)=>{msg=alloc::format!("Copied to {} (same disk)",n);serial::line("H5K: NATIVE_BACKUP_COPIED");},Err(e)=>msg=String::from(e)}},Err(e)=>msg=String::from(e)},
+            (13,0)=>{if self.hi5fs.is_none(){self.fs_mount(false);}msg=String::from(match (self.hi5fs.as_ref(),self.store.hi5disk()){(Some(fs),Some(mut d))=>match fs.check(&mut d){Ok(())=>"Hi5FS integrity check passed",Err(e)=>e},_=>"Data volume unavailable"});},
+            (13,1)=>{if self.auth.account.is_some(){self.lock_account();return;}msg=String::from("Configure a local account in Settings");},
+            _=>msg=String::from("Refreshed")
+        }
+        self.native[i].msg=msg;self.draw();
+    }
+    fn native_click(&mut self,i:usize,x:usize,y:usize){for j in 0..Self::native_buttons(i).len(){if self.native_button(i,j).hit(x,y){self.native_action(i,j);return;}}
+        if i==1{let a=self.native_canvas();let z=(a.w.saturating_sub(16)/64).min(a.h.saturating_sub(16)/40).max(1);if x>=a.x+8&&y>=a.y+8&&x<a.x+8+64*z&&y<a.y+8+40*z{let xx=(x-a.x-8)/z;let yy=(y-a.y-8)/z;let n=&mut self.native[i];n.data.resize(64*40,0);n.data[yy*64+xx]=n.choice as u8;n.dirty=true;self.draw();}}
+    }
+    fn native_key(&mut self,i:usize,key:u8){
+        let editable=matches!(i,0|3|4|5|6|7|8|11|12|14|15);let local=!NATIVE_FILES[i].is_empty();
+        if self.ctrl{match key{0x1f if local=>self.native_action(i,0),0x18 if local=>self.native_action(i,1),0x0e if local=>{self.native[i].input.clear();self.native[i].dirty=false;self.native[i].msg=alloc::string::String::from("Draft discarded");self.draw();},0x1f if i==1=>self.native_action(i,2),0x1f if i==2=>self.native_action(i,1),_=>{}}return;}
+        if key==0x1c&&!local{self.native_action(i,0);return;}
+        if !editable{return;}
+        let n=&mut self.native[i];if key==0x0e{n.input.pop();}else if key==0x1c&&local&&n.input.len()<4096{n.input.push('\n');}else if let Some(b)=ascii(key,self.term.shift){if n.input.len()<4096{n.input.push(b as char);}}else{return;}
+        if local{n.dirty=true;}self.draw();
+    }
+}
