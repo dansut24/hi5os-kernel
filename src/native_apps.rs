@@ -1,11 +1,43 @@
 
 const NATIVE_NAMES:[&str;16]=["Hi5Photos","Hi5Paint","Hi5Capture","Hi5Calculator","Hi5Media","Hi5Mail","Hi5Calendar","Hi5Contacts","Hi5Clock","Hi5Recorder","Hi5Camera","Hi5Archive","Hi5Backup","Hi5Security","Hi5Print","Hi5Notes"];
 const NATIVE_DESC:[&str;16]=["Local image viewer","Pixel painting and BMP export","Desktop screenshot","Decimal arithmetic","Local media inspection","Local email drafts","Local appointments","Local contacts","UTC clock and countdown","Microphone readiness","Camera readiness","Archive inspection","Single-file local copy","Security and integrity status","Local print drafts","Local notes and lists"];
+const NATIVE_COLORS:[Color;16]=[[51,123,169],[139,80,163],[35,113,121],[47,93,140],[147,67,124],[37,102,167],[176,75,59],[24,119,100],[62,98,147],[164,62,74],[68,90,128],[175,119,35],[40,119,88],[35,107,137],[88,102,125],[179,125,32]];
 const NATIVE_MARKS:[&str;16]=["PH","PT","SC","+=","AV","@","31","ID","12","MIC","CAM","ZIP","BK","SEC","PR","N"];
 const NATIVE_FILES:[&str;16]=["","","","","","mail-draft.txt","appointments.txt","contacts.txt","","","","","","","print-draft.txt","notes.txt"];
+// Shared RGB image model, bounded by existing Hi5FS and pinned image decoder.
+extern "C"{fn hi5_image_decode(data:*const u8,len:usize,out:*mut u8,cap:usize,w:*mut u32,h:*mut u32)->i32;}
+#[derive(Clone)]struct Hi5Image{w:usize,h:usize,rgb:alloc::vec::Vec<u8>}
+impl Hi5Image{
+    fn decode(b:&[u8])->Option<Self>{
+        if b.len()>crate::hi5fs::MAX_FILE{return None;}
+        if let Some(p)=crate::webpage::Bitmap::parse(b){
+            let w=p.w;let h=p.h;let stride=(w*3+3)&!3;let offset=u32::from_le_bytes(b.get(10..14)?.try_into().ok()?)as usize;
+            let bottom=i32::from_le_bytes(b.get(22..26)?.try_into().ok()?)>0;let mut rgb=alloc::vec![0;w*h*3];
+            for y in 0..h{for x in 0..w{let i=offset+(if bottom{h-1-y}else{y})*stride+x*3;let j=(y*w+x)*3;rgb[j..j+3].copy_from_slice(&[b[i+2],b[i+1],b[i]]);}}return Some(Self{w,h,rgb});
+        }
+        if !b.starts_with(b"\x89PNG\r\n\x1a\n")&&!b.starts_with(b"\xff\xd8"){return None;}
+        let mut rgb=alloc::vec![0;320*180*3];let(mut w,mut h)=(0u32,0u32);
+        if unsafe{hi5_image_decode(b.as_ptr(),b.len(),rgb.as_mut_ptr(),rgb.len(),&mut w,&mut h)}!=1||w==0||h==0||w>320||h>180{return None;}
+        rgb.truncate(w as usize*h as usize*3);Some(Self{w:w as usize,h:h as usize,rgb})
+    }
+    fn pixel(&self,x:usize,y:usize)->Color{let n=(y*self.w+x)*3;[self.rgb[n],self.rgb[n+1],self.rgb[n+2]]}
+    fn map(&self,w:usize,h:usize,mut src:impl FnMut(usize,usize)->(usize,usize))->Self{
+        let mut rgb=alloc::vec![0;w*h*3];for y in 0..h{for x in 0..w{let(a,b)=src(x,y);let n=(y*w+x)*3;rgb[n..n+3].copy_from_slice(&self.pixel(a,b));}}Self{w,h,rgb}
+    }
+    fn rotate(&self)->Self{self.map(self.h,self.w,|x,y|(y,self.h-1-x))}
+    fn crop(&self)->Self{let dx=self.w/8;let dy=self.h/8;self.map(self.w-2*dx,self.h-2*dy,|x,y|(x+dx,y+dy))}
+    fn half(&self)->Self{self.map((self.w/2).max(1),(self.h/2).max(1),|x,y|(x*2,y*2))}
+    fn adjust(&mut self,delta:i16){for v in &mut self.rgb{*v=(*v as i16+delta).clamp(0,255)as u8;}}
+    fn grey(&mut self){for p in self.rgb.chunks_exact_mut(3){let v=((p[0]as u32*77+p[1]as u32*150+p[2]as u32*29)/256)as u8;p.fill(v);}}
+    fn bmp(&self)->alloc::vec::Vec<u8>{native_bmp(self.w,self.h,|x,y|self.pixel(x,y))}
+    fn draw(&self,c:&Canvas,a:Rect,zoom:usize){if a.w==0||a.h==0{return;}let w=(self.w*zoom/100).max(1);let h=(self.h*zoom/100).max(1);
+        let(w,h)=if w>a.w||h>a.h{let w=w.min(a.w).min(a.h.saturating_mul(w)/h).max(1);(w,(w*self.h/self.w).max(1).min(a.h))}else{(w,h)};
+        for y in 0..h{for x in 0..w{c.pixel(a.x+x,a.y+y,self.pixel(x*self.w/w,y*self.h/h));}}
+    }
+}
 const PAINT_COLORS:[Color;6]=[[255,255,255],[22,42,58],[42,107,190],[215,62,69],[31,147,94],[237,172,49]];
-struct NativeState{input:alloc::string::String,msg:alloc::string::String,data:alloc::vec::Vec<u8>,file:Option<u32>,dirty:bool,choice:usize,deadline:u64}
-impl NativeState{fn new()->Self{Self{input:alloc::string::String::new(),msg:alloc::string::String::new(),data:alloc::vec::Vec::new(),file:None,dirty:false,choice:1,deadline:0}}}
+struct NativeState{input:alloc::string::String,msg:alloc::string::String,data:alloc::vec::Vec<u8>,file:Option<u32>,dirty:bool,choice:usize,deadline:u64,image:Option<Hi5Image>,zoom:usize}
+impl NativeState{fn new()->Self{Self{input:alloc::string::String::new(),msg:alloc::string::String::new(),data:alloc::vec::Vec::new(),file:None,dirty:false,choice:1,deadline:0,image:None,zoom:100}}}
 fn native_calc(expr:&str)->Option<f64>{
     let e=expr.trim();let(i,op)=e.char_indices().skip(1).find(|(_,c)|matches!(c,'+'|'-'|'*'|'/'))?;
     let a=e[..i].trim().parse::<f64>().ok()?;let b=e[i+1..].trim().parse::<f64>().ok()?;
@@ -21,7 +53,7 @@ fn native_bmp(w:usize,h:usize,mut pixel:impl FnMut(usize,usize)->Color)->alloc::
 fn native_test()->bool{
     native_calc("12.5*2")==Some(25.0)&&native_calc("9/0").is_none()&&native_calc("-3+2")==Some(-1.0)&&native_calc("abc").is_none()&&
     crate::webpage::Bitmap::parse(&native_bmp(12,8,|_,_|[12,34,56])).is_some_and(|b|b.w==12&&b.h==8)&&
-    NATIVE_NAMES.iter().enumerate().all(|(i,n)|!NATIVE_NAMES[..i].contains(n)&&App::Native(i as u8).title()==*n)
+    Hi5Image::decode(&native_bmp(12,8,|_,_|[12,34,56])).is_some_and(|p|{let r=p.rotate();let h=r.half();h.w==4&&h.h==6&&h.pixel(0,0)==[12,34,56]})&&NATIVE_NAMES.iter().enumerate().all(|(i,n)|!NATIVE_NAMES[..i].contains(n)&&App::Native(i as u8).title()==*n)
 }
 impl Ui{
     fn catalogue(&self)->alloc::vec::Vec<App>{
@@ -33,19 +65,25 @@ impl Ui{
         for(i,name)in NATIVE_NAMES.iter().enumerate(){if app_label_matches(name,q){v.push(App::Native(i as u8));}}v
     }
     fn native_buttons(i:usize)->&'static [&'static str]{match i{
-        0=>&["Open BMP","Clear","Explorer"],1=>&["Colour","Clear","Save BMP"],2=>&["Capture","Save BMP","Clear"],3=>&["Calculate","Clear"],
+        0=>&["Open","Rotate","Crop","Resize","Light+","Light-","Grey","Zoom+","Zoom-","Save BMP"],1=>&["Colour","Clear","Save BMP"],2=>&["Capture","Save BMP","Clear"],3=>&["Calculate","Clear"],
         4=>&["Inspect","Explorer"],5|6|7|14|15=>&["Save local","Load local","New"],
         8=>&["Start timer","Stop timer","Refresh"],9|10=>&["Refresh"],11=>&["Inspect","7-Zip","Explorer"],
         12=>&["Copy file","Explorer"],13=>&["Check files","Lock","Refresh"],_=>&[]}}
-    fn native_button(&self,i:usize,j:usize)->Rect{let r=self.win;let n=Self::native_buttons(i).len().max(1);let w=(r.w.saturating_sub(44)/n).min(145);Rect{x:r.x+22+j*w,y:r.y+88,w:w.saturating_sub(5),h:32}}
+    fn native_button(&self,i:usize,j:usize)->Rect{let r=self.win;let n=Self::native_buttons(i).len().max(1);let cols=if i==0{5}else{n};let w=(r.w.saturating_sub(44)/cols).min(145);Rect{x:r.x+22+(j%cols)*w,y:r.y+88+(j/cols)*34,w:w.saturating_sub(5),h:32}}
     fn native_canvas(&self)->Rect{let r=self.win;Rect{x:r.x+22,y:r.y+135,w:r.w.saturating_sub(44),h:r.h.saturating_sub(180)}}
     fn native_draw(&self,i:usize,q:Palette){
-        let c=&self.c;let r=self.win;let x=r.x+22;let right=r.x+r.w-22;let y=r.y+58;let state=&self.native[i];let area=self.native_canvas();
+        let c=&self.c;let r=self.win;let x=r.x+22;let right=r.x+r.w-22;let y=r.y+58;let state=&self.native[i];let mut area=self.native_canvas();if i==0{area.y+=34;area.h=area.h.saturating_sub(34);}
         c.text_limit(x,y,NATIVE_DESC[i],q.ink,true,right);
         for(j,label)in Self::native_buttons(i).iter().enumerate(){self.button(self.native_button(i,j),label,if j==0{BLUE}else{q.sub},if j==0{WHITE}else{q.ink});}
         c.round(area.x,area.y,area.w,area.h,7,q.sub);
         match i{
-            0|2=>{
+            0=>{
+                if let Some(b)=&state.image{let a=Rect{x:area.x+8,y:area.y+8,w:area.w.saturating_sub(90),h:area.h.saturating_sub(40)};b.draw(c,a,state.zoom);
+                    b.draw(c,Rect{x:area.x+area.w.saturating_sub(74),y:area.y+8,w:66,h:48},20);
+                    c.text_limit(x+10,area.y+area.h.saturating_sub(32),&alloc::format!("{}x{} | {}% | {}",b.w,b.h,state.zoom,state.input),q.ink,false,right-5);
+                }else{c.text_limit(x+10,area.y+8,"Type BMP, PNG or JPEG filename in Documents; Enter.",q.ink,false,right-5);c.text_limit(x+10,area.y+36,&state.input,q.ink,false,right-5);}
+            },
+            2=>{
                 if let Some(b)=crate::webpage::Bitmap::parse(&state.data){b.draw(c,area.x+8,area.y+8,area.w.saturating_sub(16),area.h.saturating_sub(52));}
                 else{c.text_limit(x+10,area.y+8,if i==0{"Type a Documents BMP filename, then Open BMP."}else{"Capture a scaled desktop still, then Save BMP."},q.ink,false,right-5);}
                 if i==0{c.text_limit(x+10,area.y+area.h.saturating_sub(29),&state.input,q.ink,false,right-5);}
@@ -98,9 +136,11 @@ impl Ui{
         use alloc::string::String;
         let input=self.native[i].input.clone();let msg:String;
         match (i,j){
-            (0,0)=>match self.native_read(input.trim()){Ok((_,b))=>{if let Some(p)=crate::webpage::Bitmap::parse(&b){msg=alloc::format!("{} x {} BMP",p.w,p.h);self.native[i].data=b;serial::line("H5K: NATIVE_BMP_OPENED");}else{msg=String::from("Unsupported image; 24-bit BMP only");}},Err(e)=>msg=String::from(e)},
-            (0,1)|(2,2)=>{self.native[i].data.clear();self.native[i].dirty=false;msg=String::from("Cleared");},
-            (0,2)|(4,1)|(11,2)|(12,1)=>{self.select(App::Files);self.fs_enter();return;},
+            (0,0)=>match self.native_read(input.trim()){Ok((_,b))=>{if let Some(p)=Hi5Image::decode(&b){msg=alloc::format!("{} x {} decoded",p.w,p.h);self.native[i].image=Some(p);self.native[i].zoom=100;serial::line("H5K: NATIVE_BMP_OPENED");serial::line("H5K: NATIVE_IMAGE_OPENED");}else{msg=String::from("Invalid or unsupported image");}},Err(e)=>msg=String::from(e)},
+            (0,1..=8)=>{if let Some(p)=self.native[0].image.as_mut(){match j{1=>*p=p.rotate(),2=>*p=p.crop(),3=>*p=p.half(),4=>p.adjust(20),5=>p.adjust(-20),6=>p.grey(),7|8=>{},_=>{}}if j==7{self.native[0].zoom=(self.native[0].zoom+25).min(400);}if j==8{self.native[0].zoom=self.native[0].zoom.saturating_sub(25).max(25);}msg=String::from("Image view updated; Save BMP to keep edits");}else{msg=String::from("Open an image first");}},
+            (0,9)=>{if let Some(p)=&self.native[0].image{let b=p.bmp();if b.is_empty(){msg=String::from("Resize image before saving (256 KiB limit)");}else{match self.native_new_file("photo-",".bmp",&b){Ok(n)=>msg=alloc::format!("Saved {}",n),Err(e)=>msg=String::from(e)}}}else{msg=String::from("Open an image first");}},
+            (2,2)=>{self.native[i].data.clear();self.native[i].dirty=false;msg=String::from("Cleared");},
+            (4,1)|(11,2)|(12,1)=>{self.select(App::Files);self.fs_enter();return;},
             (1,0)=>{self.native[i].choice=(self.native[i].choice+1)%6;msg=alloc::format!("Colour {}",self.native[i].choice+1);},
             (1,1)=>{self.native[i].data.clear();self.native[i].dirty=false;msg=String::from("Canvas cleared");},
             (1,2)=>{let b=native_bmp(256,160,|x,y|PAINT_COLORS[self.native[i].data.get((y/4)*64+x/4).copied().unwrap_or(0).min(5)as usize]);

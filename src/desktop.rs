@@ -446,6 +446,8 @@ impl Ui{
         match fs.read(&mut disk,id){Ok(v)=>{if e.name().to_ascii_lowercase().ends_with(".h5doc"){
                 if self.word.dirty{self.fs_msg="Save current Hi5Word document first";return;}
                 if let Some(word)=crate::office::Word::decode(&v){self.word=word;self.word_loaded=true;self.word_native=Some(id);self.word_scroll=0;self.word_msg="Native Hi5FS document opened";serial::line("H5K: HI5FS_WORD_OPEN");self.select(App::Word);return;}self.fs_msg="Invalid .h5doc document";
+            }else if [".bmp",".png",".jpg",".jpeg"].iter().any(|ext|e.name().to_ascii_lowercase().ends_with(ext)){
+                if let Some(image)=Hi5Image::decode(&v){self.native[0].input=alloc::string::String::from(e.name());self.native[0].image=Some(image);self.native[0].zoom=100;self.native[0].msg=alloc::string::String::from("Image opened from Hi5Explorer");self.select(App::Native(0));return;}self.fs_msg="Unsupported or damaged image";
             }else if e.name().to_ascii_lowercase().ends_with(".h5slide"){
                 if self.slides.dirty{self.fs_msg="Save current presentation first";return;}if let Some(p)=crate::office_pages::Pages::decode(&v){self.slides=p;self.slides_native=Some(id);self.pages_msg="Presentation opened";serial::line("H5K: OFFICE_SLIDES_LOADED");self.select(App::Slides);return;}self.fs_msg="Invalid presentation";
             }else if e.name().to_ascii_lowercase().ends_with(".pdf"){
