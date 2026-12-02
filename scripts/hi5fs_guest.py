@@ -101,6 +101,11 @@ def main():
                         key("down");key("right");typed("budget");call("screendump",{"filename":str(ROOT/"dist"/"office-save-dialog.ppm")});key("ret");wait(b"OFFICE_SHEET_SAVED",90,prior)
                         prior=len(log.read_bytes());key("ctrl-e");wait(b"OFFICE_FILE_DIALOG_OPEN",10,prior);key("ret");wait(b"OFFICE_XLSX_SAVED",90,prior)
                         prior=len(log.read_bytes());key("ctrl-e");wait(b"OFFICE_FILE_DIALOG_OPEN",10,prior);key("ret");wait(b"OFFICE_FILE_DIALOG_PENDING",10,prior);key("esc")
+                        prior=len(log.read_bytes());key("ctrl-o");wait(b"OFFICE_FILE_DIALOG_OPEN",10,prior)
+                        typed("budget.xlsx");key("ret");wait(b"OFFICE_XLSX_OPENED",30,prior)
+                        call("screendump",{"filename":str(ROOT/"dist"/"office-xlsx-reopened.ppm")})
+                        key("f2")
+                        command("open budget.xlsx",b"OFFICE_XLSX_OPENED")
                         key("f2")
                         command("import",b"HI5FS_LEGACY_IMPORTED")
                         command("mkdir verified",b"HI5FS_TRANSACTION_OK")
@@ -122,6 +127,9 @@ def main():
                         call("screendump",{"filename":str(ROOT/"dist"/f"hi5fs-sheet-{boot}.ppm")})
                         key("f2")
                         # F2 returns to the existing mounted Explorer.
+                        command("open budget.xlsx",b"OFFICE_XLSX_OPENED")
+                        call("screendump",{"filename":str(ROOT/"dist"/f"hi5fs-xlsx-{boot}.ppm")})
+                        key("f2")
                         command("open draft.h5doc",b"HI5FS_WORD_OPEN")
                         call("screendump",{"filename":str(ROOT/"dist"/f"hi5fs-word-{boot}.ppm")})
                     call("quit")
@@ -139,6 +147,8 @@ def main():
                     assert z.testzip() is None and b"hello" in z.read("word/document.xml")
                 workbook=paths[root+"/work/budget.h5sheet"][1]
                 assert workbook[:8]==b"H5SHT002" and crc(workbook[:-4])==u32(workbook,len(workbook)-4)
+                imported=f"H5K: OFFICE_XLSX_IMPORT_CRC=0x{crc(workbook[:-4]):016x}".encode()
+                assert log.read_bytes().count(imported)==(2 if boot==1 else 1),"Imported XLSX differs from original native workbook"
                 assert workbook[10:26]==b"\x01\x0212\x01\x0230\x03\x06=a1+b1"
                 from xml.etree import ElementTree as ET
                 with zipfile.ZipFile(io.BytesIO(paths[root+"/work/budget.xlsx"][1])) as z:
@@ -154,5 +164,5 @@ def main():
             finally:
                 if proc.poll() is None:proc.terminate();proc.wait(timeout=10)
                 if log.exists():print(log.read_text(errors="replace"))
-    print("PASS: Hi5FS AHCI native operations, Word/DOCX, Sheet/XLSX, legacy migration, cold mount, corrupt-generation fallback and untouched legacy sectors")
+    print("PASS: Hi5FS AHCI native operations, Word/DOCX, Sheet/XLSX export and reopen, legacy migration, cold mount, corrupt-generation fallback and untouched legacy sectors")
 if __name__=="__main__":main()
