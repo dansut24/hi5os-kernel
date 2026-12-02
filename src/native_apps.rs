@@ -2,7 +2,6 @@
 const NATIVE_NAMES:[&str;16]=["Hi5Photos","Hi5Paint","Hi5Capture","Hi5Calculator","Hi5Media","Hi5Mail","Hi5Calendar","Hi5Contacts","Hi5Clock","Hi5Recorder","Hi5Camera","Hi5Archive","Hi5Backup","Hi5Security","Hi5Print","Hi5Notes"];
 const NATIVE_DESC:[&str;16]=["Local image viewer","Pixel painting and BMP export","Desktop screenshot","Decimal arithmetic","Local media inspection","Local email drafts","Local appointments","Local contacts","UTC clock and countdown","Microphone readiness","Camera readiness","Archive inspection","Single-file local copy","Security and integrity status","Local print drafts","Local notes and lists"];
 const NATIVE_COLORS:[Color;16]=[[51,123,169],[139,80,163],[35,113,121],[47,93,140],[147,67,124],[37,102,167],[176,75,59],[24,119,100],[62,98,147],[164,62,74],[68,90,128],[175,119,35],[40,119,88],[35,107,137],[88,102,125],[179,125,32]];
-const NATIVE_MARKS:[&str;16]=["PH","PT","SC","+=","AV","@","31","ID","12","MIC","CAM","ZIP","BK","SEC","PR","N"];
 const NATIVE_FILES:[&str;16]=["","","","","","mail-draft.txt","appointments.txt","contacts.txt","","","","","","","print-draft.txt","notes.txt"];
 // Shared RGB image model, bounded by existing Hi5FS and pinned image decoder.
 extern "C"{fn hi5_image_decode(data:*const u8,len:usize,out:*mut u8,cap:usize,w:*mut u32,h:*mut u32)->i32;}
@@ -62,7 +61,29 @@ impl Ui{
         for (a,name) in [(App::Office,"Hi5Office"),(App::Slides,"Hi5Slides"),(App::Pdf,"Hi5PDF"),(App::TaskManager,"Task Manager")]{
             if app_label_matches(name,q){v.push(a);}
         }
-        for(i,name)in NATIVE_NAMES.iter().enumerate(){if app_label_matches(name,q){v.push(App::Native(i as u8));}}v
+        for(i,name)in NATIVE_NAMES.iter().enumerate(){if app_label_matches(name,q){v.push(App::Native(i as u8));}}
+        if q.is_empty(){match self.menu_category{2=>v.retain(|a|matches!(a,App::Native(0|1|2|4|9|10))),3=>v.retain(|a|matches!(a,App::Word|App::Sheet|App::Office|App::Slides|App::Pdf|App::Notepad|App::Native(3|5|6|7|8|15))),4=>v.retain(|a|matches!(a,App::Files|App::System|App::Network|App::Terminal|App::Store|App::TaskManager|App::Native(11|12|13|14))),_=>{}}if self.menu_category!=0{v.sort_by(|a,b|a.title().cmp(b.title()));}}else{v.sort_by(|a,b|a.title().cmp(b.title()));}v
+    }
+    fn native_icon(&self,i:usize,x:usize,y:usize,bg:Color){
+        let c=&self.c;let x=x+6;let y=y+6;
+        match i{
+            0=>{c.rect(x,y+2,22,20,WHITE);c.rect(x+2,y+4,18,16,bg);c.round(x+13,y+6,5,5,2,WHITE);for j in 0..9{c.rect(x+2+j,y+18-j,2,j+2,WHITE);}},
+            1=>{for j in 0..13{c.rect(x+4+j,y+17-j,4,4,WHITE);}c.round(x+1,y+15,8,7,3,[255,205,100]);},
+            2=>{for (xx,yy) in [(0,0),(16,0),(0,16),(16,16)]{c.rect(x+xx,y+yy,6,2,WHITE);c.rect(x+xx,y+yy,2,6,WHITE);}c.round(x+7,y+7,8,8,4,WHITE);},
+            3=>{c.round(x+3,y,16,23,3,WHITE);c.rect(x+5,y+2,12,5,bg);for j in 0..6{c.rect(x+5+j%3*4,y+10+j/3*5,3,3,bg);}},
+            4=>{c.round(x,y,22,22,5,WHITE);for j in 0..8{c.rect(x+8+j,y+4+j,1,15-2*j,bg);}},
+            5=>{c.rect(x,y+3,22,16,WHITE);for j in 0..11{c.rect(x+j,y+4+j/2,1,2,bg);c.rect(x+21-j,y+4+j/2,1,2,bg);}},
+            6=>{c.round(x,y+2,22,20,3,WHITE);c.rect(x+4,y,2,5,WHITE);c.rect(x+15,y,2,5,WHITE);for j in 0..6{c.rect(x+4+j%3*5,y+9+j/3*5,3,3,bg);}},
+            7=>{c.round(x+6,y,10,10,5,WHITE);c.round(x+2,y+12,18,10,5,WHITE);},
+            8=>{c.round(x,y,22,22,11,WHITE);c.round(x+2,y+2,18,18,9,bg);c.rect(x+10,y+4,2,8,WHITE);c.rect(x+10,y+10,7,2,WHITE);},
+            9=>{c.round(x+7,y,8,15,4,WHITE);c.rect(x+3,y+8,2,9,WHITE);c.rect(x+17,y+8,2,9,WHITE);c.rect(x+5,y+16,12,2,WHITE);c.rect(x+10,y+18,2,4,WHITE);},
+            10=>{c.round(x,y+4,22,16,3,WHITE);c.rect(x+4,y+1,8,5,WHITE);c.round(x+6,y+6,10,10,5,bg);c.round(x+9,y+9,4,4,2,WHITE);},
+            11=>{c.rect(x+1,y+2,20,20,WHITE);for j in 0..6{c.rect(x+9+j%2*3,y+3+j*2,2,2,bg);}c.rect(x+9,y+16,5,3,bg);},
+            12=>{c.round(x,y+2,22,19,4,WHITE);c.rect(x+3,y+5,16,9,bg);c.round(x+15,y+16,3,3,1,bg);},
+            13=>{for j in 0..18{let w=20usize.saturating_sub(j/2);c.rect(x+(22-w)/2,y+j,w,1,WHITE);}c.rect(x+9,y+9,2,7,bg);c.rect(x+9,y+12,7,2,bg);},
+            14=>{c.rect(x+4,y,14,7,WHITE);c.round(x,y+6,22,12,3,WHITE);c.rect(x+4,y+12,14,10,bg);c.rect(x+6,y+14,10,7,WHITE);},
+            _=>{c.rect(x+2,y,18,22,WHITE);for j in 0..4{c.rect(x+5,y+5+j*4,12-j*2,1,bg);}}
+        }
     }
     fn native_buttons(i:usize)->&'static [&'static str]{match i{
         0=>&["Open","Rotate","Crop","Resize","Light+","Light-","Grey","Zoom+","Zoom-","Save BMP"],1=>&["Colour","Clear","Save BMP"],2=>&["Capture","Save BMP","Clear"],3=>&["Calculate","Clear"],

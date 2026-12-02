@@ -13,8 +13,9 @@ OUT.mkdir(parents=True, exist_ok=True)
 font = Path("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf")
 if not font.is_file():
     raise SystemExit("Install fonts-dejavu-core before building")
-for size, label in [(16, "regular"), (24, "large")]:
-    face = ImageFont.truetype(str(font), size)
+for size, label in [(16, "regular"), (24, "large"), (16, "mono"), (24, "mono-large")]:
+    source = font.with_name("DejaVuSansMono.ttf") if label.startswith("mono") else font
+    face = ImageFont.truetype(str(source), size)
     asc, desc = face.getmetrics()
     data = bytearray()
     advances = bytearray()

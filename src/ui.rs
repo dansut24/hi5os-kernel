@@ -47,6 +47,11 @@ static REG:&[u8;97280]=include_bytes!("generated/regular.bin");
 static BIG:&[u8;97280]=include_bytes!("generated/large.bin");
 static REG_ADV:&[u8;95]=include_bytes!("generated/regular-adv.bin");
 static BIG_ADV:&[u8;95]=include_bytes!("generated/large-adv.bin");
+static MONO:&[u8;97280]=include_bytes!("generated/mono.bin");
+static MONO_BIG:&[u8;97280]=include_bytes!("generated/mono-large.bin");
+static MONO_ADV:&[u8;95]=include_bytes!("generated/mono-adv.bin");
+static MONO_BIG_ADV:&[u8;95]=include_bytes!("generated/mono-large-adv.bin");
+fn office_atlas(style:u8)->(&'static [u8;97280],&'static [u8;95]){match (style&crate::office::MONO!=0,style&crate::office::LARGE!=0){(true,true)=>(MONO_BIG,MONO_BIG_ADV),(true,false)=>(MONO,MONO_ADV),(false,true)=>(BIG,BIG_ADV),_=>(REG,REG_ADV)}}
 pub struct Canvas{pub fb:Framebuffer,pub physical:Framebuffer,pub scale:usize,pub buffered:bool}
 impl Canvas{
     pub fn new(fb:Framebuffer)->Self{Self::scaled(fb,100)}
@@ -158,13 +163,13 @@ impl Canvas{
             x+=width;
         }
     }
-    pub fn office_advance(b:u8,style:u8,zoom:usize)->usize{let width=Self::measure_text(&[b],style&crate::office::LARGE!=0)+usize::from(style&crate::office::BOLD!=0);(width*zoom/100).max(1)}
+    pub fn office_advance(b:u8,style:u8,zoom:usize)->usize{let (_,adv)=office_atlas(style);let idx=if (32..127).contains(&b){(b-32)as usize}else{31};let width=adv[idx]as usize+usize::from(style&crate::office::BOLD!=0);(width*zoom/100).max(1)}
     pub fn office_text_zoom(&self,mut x:usize,y:usize,text:&str,style:u8,color:Color,right:usize,floor:usize,zoom:usize){
         for b in text.bytes(){let adv=Self::office_advance(b,style,zoom);if x.saturating_add(adv)>right{break;}self.office_glyph_zoom(x,y,b,style,color,right,floor,zoom);x+=adv;}
     }
     pub fn office_glyph_zoom(&self,x:usize,y:usize,b:u8,style:u8,c:Color,right:usize,floor:usize,zoom:usize){
         if zoom==100{self.office_glyph(x,y,b,style,c,right,floor);return;}
-        let zoom=zoom.clamp(50,200);let size=32*zoom/100;let big=style&crate::office::LARGE!=0;let(atlas,adv)=if big{(BIG,BIG_ADV)}else{(REG,REG_ADV)};let idx=if (32..127).contains(&b){(b-32)as usize}else{31};
+        let zoom=zoom.clamp(50,200);let size=32*zoom/100;let big=style&crate::office::LARGE!=0;let(atlas,adv)=office_atlas(style);let idx=if (32..127).contains(&b){(b-32)as usize}else{31};
         for yy in 0..size{if y+yy>=floor||y+yy>=self.fb.height{break;}let sy=yy*100/zoom;let slant=if style&crate::office::ITALIC!=0{((31-sy)/8)*zoom/100}else{0};
             for xx in 0..size{let px=x+xx+slant;if px>=right||px>=self.fb.width{break;}let sx=xx*100/zoom;let a=atlas[idx*1024+sy*32+sx]as u32;if a==0{continue;}
                 let paint=|px:usize|{let old=unsafe{ptr::read_volatile(self.target(px,y+yy))};let bg=self.unpack(old);let mix=|i:usize|((c[i]as u32*a+bg[i]as u32*(255-a)+127)/255)as u8;self.pixel(px,y+yy,[mix(0),mix(1),mix(2)]);};paint(px);if style&crate::office::BOLD!=0&&px+1<right&&px+1<self.fb.width{paint(px+1);}
@@ -172,7 +177,7 @@ impl Canvas{
         let baseline=(if big{29}else{19})*zoom/100;if style&crate::office::UNDER!=0&&y+baseline<floor&&x<right{self.rect(x,y+baseline,(adv[idx]as usize*zoom/100).min(right-x),1,c);}
     }
     pub fn office_glyph(&self,x:usize,y:usize,b:u8,style:u8,c:Color,right:usize,floor:usize){
-        let big=style&crate::office::LARGE!=0;let(atlas,adv)=if big{(BIG,BIG_ADV)}else{(REG,REG_ADV)};let idx=if (32..127).contains(&b){(b-32)as usize}else{31};
+        let big=style&crate::office::LARGE!=0;let(atlas,adv)=office_atlas(style);let idx=if (32..127).contains(&b){(b-32)as usize}else{31};
         for yy in 0..32{if y+yy>=floor||y+yy>=self.fb.height{break;}let slant=if style&crate::office::ITALIC!=0{(31-yy)/8}else{0};
             for xx in 0..32{let px=x+xx+slant;if px>=right||px>=self.fb.width{break;}let a=atlas[idx*1024+yy*32+xx]as u32;if a==0{continue;}
                 let paint=|px:usize|{let old=unsafe{ptr::read_volatile(self.target(px,y+yy))};let bg=self.unpack(old);let mix=|i:usize|((c[i]as u32*a+bg[i]as u32*(255-a)+127)/255)as u8;self.pixel(px,y+yy,[mix(0),mix(1),mix(2)]);};paint(px);if style&crate::office::BOLD!=0&&px+1<right&&px+1<self.fb.width{paint(px+1);}
