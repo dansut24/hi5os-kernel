@@ -16,6 +16,7 @@ mod ui;
 mod compositor;
 mod services;
 mod disk;
+mod transfer_fat;
 mod hi5fs;
 mod update_format;
 mod update_sha;
