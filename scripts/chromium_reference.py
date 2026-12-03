@@ -46,6 +46,11 @@ def main():
             else:raise RuntimeError("ChromeDriver not ready")
             caps={"browserName":"chrome","goog:chromeOptions":{"binary":chrome,"args":["--headless=new","--window-size=800,600","--disable-background-networking","--no-first-run","--no-default-browser-check","--disable-dev-shm-usage"],"prefs":{"download.default_directory":str(downloads),"download.prompt_for_download":False}}}
             v=call("POST","/session",{"capabilities":{"alwaysMatch":caps}});session="/session/"+v["sessionId"];report["browser_version"]=v.get("capabilities",{}).get("browserVersion")
+            # Pin CSS viewport and pixel ratio rather than assuming headless outer-window geometry.
+            def viewport(width,height):
+                call("POST",session+"/goog/cdp/execute",{"cmd":"Emulation.setDeviceMetricsOverride","params":{"width":width,"height":height,"deviceScaleFactor":1,"mobile":False}})
+            viewport(800,600)
+            call("POST",session+"/goog/cdp/execute",{"cmd":"Browser.setDownloadBehavior","params":{"behavior":"allow","downloadPath":str(downloads)}})
             call("POST",session+"/url",{"url":f"http://127.0.0.1:{server.server_port}/"})
             def js(code):return call("POST",session+"/execute/sync",{"script":code,"args":[]})
             def click(css):
@@ -53,7 +58,7 @@ def main():
                 call("POST",session+"/element/"+e+"/click",{})
             check("title",call("GET",session+"/title")=="Hi5Browser rendering contract")
             check("css_grid",js("return document.querySelector('#second').getBoundingClientRect().left")==210)
-            check("image_dimensions",js("return [photo.naturalWidth,photo.naturalHeight]")==[640,480])
+            check("image_dimensions",js("const p=document.querySelector('#photo');return [p.naturalWidth,p.naturalHeight]")==[640,480])
             click("#search");deadline=time.monotonic()+15
             while time.monotonic()<deadline:
                 if js("return document.querySelector('#result').textContent")=="real async result 500000":break
@@ -67,7 +72,7 @@ def main():
             while time.monotonic()<deadline and not file.exists():time.sleep(.1)
             check("original_download",file.is_file() and file.read_bytes()==PHOTO)
             report["image_sha256"]=hashlib.sha256(PHOTO).hexdigest()
-            call("POST",session+"/window/rect",{"width":480,"height":600});check("responsive_layout",js("return document.querySelector('#second').getBoundingClientRect().left")==10)
+            viewport(480,600);check("responsive_layout",js("return innerWidth===480 && document.querySelector('#second').getBoundingClientRect().left===10"))
             (OUT/"reference-narrow.png").write_bytes(base64.b64decode(call("GET",session+"/screenshot"),validate=True))
             call("DELETE",session);session=None
             report["result"]="pass"

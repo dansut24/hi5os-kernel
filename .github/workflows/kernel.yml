@@ -183,6 +183,13 @@ jobs:
     timeout-minutes: 8
     steps:
       - uses: actions/checkout@v4
+      - name: Install Chromium reference image-test dependency
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends python3-pil
+          /usr/bin/python3 -c 'from PIL import Image; print("Pillow", Image.__version__)'
+          google-chrome --version
+          if command -v chromedriver >/dev/null; then chromedriver --version; else "$CHROMEWEBDRIVER/chromedriver" --version; fi
       - name: Compare complete page features in installed Chrome/Chromium
         run: /usr/bin/python3 scripts/chromium_reference.py
       - name: Retain Chromium rendering reference
