@@ -24,6 +24,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         if MODE=="browse":
             self.server.browser_paths=getattr(self.server,"browser_paths",[])+[self.path]
+        if MODE=="browse" and self.path=="/auto.html":
+            body=b"<html><body><p id=\x27auto\x27>Before</p><script>document.getElementById(\x27auto\x27).textContent=\x27Automatic JS\x27;</script></body></html>"
+            self.send_response(200);self.send_header("Content-Type","text/html");self.send_header("Content-Length",str(len(body)));self.send_header("Connection","close");self.end_headers();self.wfile.write(body);self.close_connection=True;return
         if MODE=="browse" and self.path in ("/photos.html","/photo.png","/photo.jpg"):
             if self.path=="/photos.html":body,ctype=b"<html><body><img src='/photo.png' alt='Sample PNG'></body></html>","text/html"
             else:
@@ -162,6 +165,11 @@ def main():
                     for ch in f"http://10.0.2.2:{server.server_port}/hello.exe":
                         key({":":"shift-semicolon","/":"slash",".":"dot"}.get(ch,ch))
                 if MODE=="browse":
+                    # Default-on JavaScript must execute without Ctrl+J.
+                    key("ctrl-l")
+                    for ch in f"http://10.0.2.2:{server.server_port}/auto.html":key({":":"shift-semicolon","/":"slash",".":"dot"}.get(ch,ch))
+                    key("ret");wait(b"WEB_CORE_JS_DOM_UPDATES=0x0000000000000001",45)
+                    key("ctrl-s");key("2");wait(b"BROWSER_AUTO_SCRIPT=0x0000000000000000",5);key("ctrl-s")
                     key("ctrl-l")
                     for ch in f"http://10.0.2.2:{server.server_port}/slow.html":key({":":"shift-semicolon","/":"slash",".":"dot"}.get(ch,ch))
                     prior=len(log.read_bytes());key("ret")
@@ -411,8 +419,8 @@ def main():
                         key("ctrl-l")
                         for ch in f"http://10.0.2.2:{server.server_port}"+path:key({":":"shift-semicolon","/":"slash",".":"dot"}.get(ch,ch))
                         key("ret")
-                    enter_url("/photos.html");key("ctrl-m");wait(b"BROWSER_IMAGE_LINK_OPENED",20);wait(b"BROWSER_IMAGE_READY=640x480",30)
-                    key("ctrl-shift-s");wait(b"BROWSER_PHOTO_SAVED=web-image-1.png",30);wait(b"BROWSER_PHOTO_REOPENED",30);wait(b"NATIVE_APP_OPEN=Hi5Photos",10)
+                    enter_url("/photos.html");key("ctrl-shift-m");wait(b"BROWSER_IMAGE_CONTEXT",20)
+                    key("3");wait(b"BROWSER_PHOTO_SAVED=web-image-1.png",30);wait(b"BROWSER_PHOTO_REOPENED",30);wait(b"NATIVE_APP_OPEN=Hi5Photos",10)
                     call("screendump",{"filename":str(ROOT/"dist"/"browser-photo-open-512m.ppm")})
                     key("esc");key("6");enter_url("/photo.jpg");key("f9");wait(b"BROWSER_PHOTO_SAVED=web-image-1.jpg",30)
                     key("esc");key("ctrl-alt-a")
@@ -436,7 +444,7 @@ def main():
                 for ext in ("png","jpg"):
                     matches=[v for k,v in paths.items() if k.endswith("/Documents/web-image-1."+ext)]
                     assert len(matches)==1 and matches[0]==(2,(ROOT/"target"/"hi5-image"/("fixture-large."+ext)).read_bytes()),"Image bytes changed"
-                print("PASS: browser inline PNG and direct JPEG saved byte-exact into Hi5FS and reopened in Hi5Photos")
+                print("PASS: automatic JavaScript, browser image context save and direct JPEG saved byte-exact into Hi5FS and reopened in Hi5Photos")
             print(f"PASS: {MODE} HTTP downloaded binary and saved byte-exact fixture to dedicated data image")
         finally:
             if proc.poll() is None:

@@ -40,7 +40,14 @@ def main():
                 if google:
                     assert b"WEB_CORE_FORM_READY" in b,"Public Google did not expose a supported GET search form"
                     print("PASS: Google HTTPS and GET search field recognised")
-                    key("ctrl-g")
+                    def idle():
+                        deadline=time.monotonic()+85
+                        while time.monotonic()<deadline:
+                            tail=log.read_bytes()
+                            if tail.count(b"BROWSER_BUSY_BEGIN")<=tail.count(b"BROWSER_BUSY_END"):return
+                            time.sleep(.2)
+                        raise AssertionError("Browser did not become idle")
+                    idle();key("ctrl-g")
                     for ch in "bbc news":key("spc" if ch==" " else ch)
                     prior=b.count(b"BROWSER_PAGE_RENDERED")
                     key("ret")
@@ -54,7 +61,7 @@ def main():
                     assert b.count(b"BROWSER_PAGE_RENDERED")>prior,"Google search response not processed"
                     if b"WEB_CORE_JS_REQUIRED" in tail:
                         # Exercise the genuine interstitial's script without declaring it a search result.
-                        key("ctrl-j");deadline=time.monotonic()+90
+                        deadline=time.monotonic()+90
                         while time.monotonic()<deadline:
                             b=log.read_bytes()
                             tail=b.rsplit(b"WEB_CORE_FORM_SUBMITTED",1)[-1]
