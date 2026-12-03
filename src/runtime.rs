@@ -311,6 +311,7 @@ const ELF_PAGES:usize=68;const ELF_DATA:usize=20;const ELF_STACK:usize=36;const 
 // No host pointers or kernel mappings are returned to CPL3.
 const ARENA_BASE:u64=BASE+0x200000;
 const ARENA_MAX_PAGES:usize=2048;
+const WORKER_MESSAGE_CAP:usize=1024*1024;
 struct Arena{p:*mut u8,pages:usize,tables:usize}
 impl Arena{
     fn new(n:usize)->Option<Self>{
@@ -329,6 +330,13 @@ impl Arena{
         Some(a)
     }
     fn addr(&self,n:usize)->u64{self.p as u64+(n*PAGE)as u64}
+    fn transfer_range(&self,off:u64,len:u64)->Option<(usize,usize)>{
+        let off=usize::try_from(off).ok()?;let len=usize::try_from(len).ok()?;
+        if len==0||len>WORKER_MESSAGE_CAP||off.checked_add(len)?>(self.pages-self.tables)*PAGE{return None;}
+        Some((self.tables*PAGE+off,len))
+    }
+    fn read_message(&self,off:u64,len:u64)->Option<&[u8]>{let(start,n)=self.transfer_range(off,len)?;Some(unsafe{core::slice::from_raw_parts(self.p.add(start),n)})}
+    fn write_message(&mut self,off:u64,data:&[u8])->bool{let Some((start,n))=self.transfer_range(off,data.len()as u64)else{return false;};unsafe{ptr::copy_nonoverlapping(data.as_ptr(),self.p.add(start),n);}true}
 }
 impl Drop for Arena{fn drop(&mut self){unsafe{ptr::write_bytes(self.p,0,self.pages*PAGE);dealloc(self.p,Layout::from_size_align_unchecked(self.pages*PAGE,PAGE));}}}
 struct Space{p:*mut u8,pages:usize,data_page:usize,heap_pages:usize,arena:Option<Arena>}
@@ -395,7 +403,7 @@ impl Drop for Space{fn drop(&mut self){unsafe{ptr::write_bytes(self.p,0,self.pag
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]pub enum State{Ready,Sleeping,Suspended,Exited,Faulted}
 #[derive(Clone,Copy)]struct Thread{frame:Frame,fx:Fx,state:State,prior:State,due:u64,ticks:u64,slices:u64,preemptions:u64,code:u64}
 impl Thread{fn new(slot:usize,arg:u64)->Self{Self{frame:Frame::new(BASE,BASE+(4+slot as u64*2)*4096-16,arg),fx:Fx::fresh(),state:State::Ready,prior:State::Ready,due:0,ticks:0,slices:0,preemptions:0,code:0}}}
-struct Process{pid:u32,program:Program,space:Space,threads:[Option<Thread>;THREADS],mail:Vec<(u32,u64)>,file:Vec<u8>}
+struct Process{pid:u32,program:Program,space:Space,threads:[Option<Thread>;THREADS],mail:Vec<(u32,u64)>,file:Vec<u8>,worker_request:Option<Vec<u8>>,worker_reply:Option<Vec<u8>>,worker_received:bool}
 #[derive(Clone,Copy)]pub struct Info{pub pid:u32,pub name:&'static str,pub threads:usize,pub state:State,pub ticks:u64,pub slices:u64,pub preemptions:u64,pub value:u64,pub code:u64,pub bytes:usize}
 pub struct Runtime{slots:Vec<Option<Process>>,next:u32,cursor:usize,pub switches:u64}
 impl Runtime{
@@ -405,7 +413,19 @@ impl Runtime{
         let slot=self.slots.iter().position(|p|p.is_none())?;let pid=self.next;self.next=self.next.checked_add(1)?;
         let space=Space::new(program)?;let mut initial=Thread::new(0,arg);if program==Program::NativeElf{initial.frame.r[15]=crate::native_elf::parse(crate::native_elf::FIXTURE)?.entry;initial.frame.r[18]=crate::native_elf::STACK_TOP-8;}else if program==Program::BrowserWorker{initial.frame.r[15]=crate::native_elf::parse_worker(crate::native_elf::WORKER_FIXTURE)?.entry;initial.frame.r[18]=crate::native_elf::WORKER_STACK_TOP-8;}let mut payload=Vec::new();payload.try_reserve_exact(file.len()).ok()?;payload.extend_from_slice(file);
         let mut mail=Vec::new();mail.try_reserve_exact(8).ok()?;
-        self.slots[slot]=Some(Process{pid,program,space,threads:[Some(initial),None],mail,file:payload});Some(pid)
+        self.slots[slot]=Some(Process{pid,program,space,threads:[Some(initial),None],mail,file:payload,worker_request:None,worker_reply:None,worker_received:false});Some(pid)
+    }
+    // Kernel-side broker: one request/reply transaction at a time. No raw user
+    // pointers, cross-process memory handles, ambient sockets or filesystem authority.
+    pub fn worker_send(&mut self,pid:u32,data:&[u8])->bool{
+        if data.is_empty()||data.len()>WORKER_MESSAGE_CAP{return false;}
+        let Some(i)=self.index(pid)else{return false;};let p=self.slots[i].as_mut().unwrap();
+        if p.program!=Program::BrowserWorker||p.worker_request.is_some()||p.worker_reply.is_some()||p.worker_received||!p.threads[0].is_some_and(|t|matches!(t.state,State::Ready|State::Sleeping)){return false;}
+        let mut request=Vec::new();if request.try_reserve_exact(data.len()).is_err(){return false;}request.extend_from_slice(data);p.worker_request=Some(request);true
+    }
+    pub fn worker_take(&mut self,pid:u32)->Option<Vec<u8>>{
+        let i=self.index(pid)?;let p=self.slots[i].as_mut()?;
+        if p.program!=Program::BrowserWorker{return None;}let reply=p.worker_reply.take()?;p.worker_received=false;Some(reply)
     }
     fn index(&self,pid:u32)->Option<usize>{self.slots.iter().position(|p|p.as_ref().is_some_and(|p|p.pid==pid))}
     pub fn thread(&mut self,pid:u32)->bool{let Some(i)=self.index(pid)else{return false;};let p=self.slots[i].as_mut().unwrap();if p.program!=Program::Counter||p.threads[1].is_some()||!p.threads[0].is_some_and(|t|matches!(t.state,State::Ready|State::Sleeping)){return false;}p.threads[1]=Some(Thread::new(1,0));true}
@@ -413,7 +433,7 @@ impl Runtime{
     pub fn resume(&mut self,pid:u32)->bool{let Some(i)=self.index(pid)else{return false;};let mut ok=false;for t in self.slots[i].as_mut().unwrap().threads.iter_mut().flatten(){if t.state==State::Suspended{t.state=t.prior;ok=true;}}ok}
     pub fn terminate(&mut self,pid:u32)->bool{let Some(i)=self.index(pid)else{return false;};self.slots[i]=None;for p in self.slots.iter_mut().flatten(){p.mail.retain(|(from,_)|*from!=pid);}true}
     pub fn clear(&mut self){for slot in &mut self.slots{*slot=None;}}
-    pub fn info(&self)->Vec<Info>{self.slots.iter().flatten().map(|p|{let t=p.threads[0].unwrap();let state=if p.threads.iter().flatten().any(|t|t.state==State::Ready){State::Ready}else if p.threads.iter().flatten().any(|t|t.state==State::Sleeping){State::Sleeping}else if p.threads.iter().flatten().any(|t|t.state==State::Suspended){State::Suspended}else if p.threads.iter().flatten().any(|t|t.state==State::Faulted){State::Faulted}else{State::Exited};Info{pid:p.pid,name:p.program.name(),threads:p.threads.iter().flatten().count(),state,ticks:p.threads.iter().flatten().map(|t|t.ticks).sum(),slices:p.threads.iter().flatten().map(|t|t.slices).sum(),preemptions:p.threads.iter().flatten().map(|t|t.preemptions).sum(),value:u64::from_le_bytes(p.space.data()[..8].try_into().unwrap()),code:t.code,bytes:(p.space.pages+p.space.arena.as_ref().map_or(0,|a|a.pages))*PAGE+p.file.capacity()}}).collect()}
+    pub fn info(&self)->Vec<Info>{self.slots.iter().flatten().map(|p|{let t=p.threads[0].unwrap();let state=if p.threads.iter().flatten().any(|t|t.state==State::Ready){State::Ready}else if p.threads.iter().flatten().any(|t|t.state==State::Sleeping){State::Sleeping}else if p.threads.iter().flatten().any(|t|t.state==State::Suspended){State::Suspended}else if p.threads.iter().flatten().any(|t|t.state==State::Faulted){State::Faulted}else{State::Exited};Info{pid:p.pid,name:p.program.name(),threads:p.threads.iter().flatten().count(),state,ticks:p.threads.iter().flatten().map(|t|t.ticks).sum(),slices:p.threads.iter().flatten().map(|t|t.slices).sum(),preemptions:p.threads.iter().flatten().map(|t|t.preemptions).sum(),value:u64::from_le_bytes(p.space.data()[..8].try_into().unwrap()),code:t.code,bytes:(p.space.pages+p.space.arena.as_ref().map_or(0,|a|a.pages))*PAGE+p.file.capacity()+p.worker_request.as_ref().map_or(0,|b|b.capacity())+p.worker_reply.as_ref().map_or(0,|b|b.capacity())}}).collect()}
     pub fn run_one(&mut self)->bool{
         let now=platform::ticks();
         for p in self.slots.iter_mut().flatten(){for t in p.threads.iter_mut().flatten(){if t.state==State::Sleeping&&now>=t.due{t.state=State::Ready;}}}
@@ -451,6 +471,15 @@ impl Runtime{
             11=>result=self.slots[i].as_mut().unwrap().space.unmap_heap(r[2]),
             12=>result=self.slots[i].as_mut().unwrap().space.map_arena(r[2]),
             13=>result=self.slots[i].as_mut().unwrap().space.unmap_arena(r[2]),
+            14=>{let p=self.slots[i].as_ref().unwrap();if p.program==Program::BrowserWorker{if let Some(req)=&p.worker_request{result=req.len()as u64;}}},
+            15=>{let p=self.slots[i].as_mut().unwrap();if p.program==Program::BrowserWorker&&!p.worker_received{
+                if let (Some(req),Some(arena))=(&p.worker_request,&mut p.space.arena){
+                    if r[3]==req.len()as u64&&arena.write_message(r[2],req){result=req.len()as u64;p.worker_request=None;p.worker_received=true;}
+                }
+            }},
+            16=>{let p=self.slots[i].as_mut().unwrap();if p.program==Program::BrowserWorker&&p.worker_received&&p.worker_reply.is_none(){
+                if let Some(data)=p.space.arena.as_ref().and_then(|a|a.read_message(r[2],r[3])){let mut reply=Vec::new();if reply.try_reserve_exact(data.len()).is_ok(){reply.extend_from_slice(data);result=reply.len()as u64;p.worker_reply=Some(reply);}}
+            }},
             _=>{}
         }
         self.slots[i].as_mut().unwrap().threads[j].as_mut().unwrap().frame.r[0]=result;
@@ -499,9 +528,15 @@ pub fn self_test()->bool{
         serial::metric("H5K: NATIVE_ARENA_TEST_BYTES=",513*PAGE as u64);
         serial::line("H5K: NATIVE_ARENA_CPL3_OK");
         if !r.terminate(elf)||!r.terminate(probe)||!crate::native_elf::worker_test(){return None;}
-        let worker=r.spawn(Program::BrowserWorker,0,&[])?;for _ in 0..100{if !r.run_one(){platform::wait_tick();}if r.info().iter().any(|v|v.pid==worker&&matches!(v.state,State::Exited|State::Faulted)){break;}}
+        let worker=r.spawn(Program::BrowserWorker,0,&[])?;
+        let request:Vec<u8>=(0..WORKER_MESSAGE_CAP).map(|i|((i^(i>>8))&255)as u8).collect();
+        if r.worker_send(elf,&request)||r.worker_send(worker,&[])||!r.worker_send(worker,&request)||r.worker_send(worker,&request)||r.worker_take(worker).is_some(){return None;}
+        for _ in 0..100{if !r.run_one(){platform::wait_tick();}if r.info().iter().any(|v|v.pid==worker&&matches!(v.state,State::Exited|State::Faulted)){break;}}
         let result=r.info().into_iter().find(|v|v.pid==worker)?;if result.state!=State::Exited||result.code!=75||result.value!=0x483542524f575345{serial::metric("H5K: BROWSER_WORKER_FAILURE=",result.code);return None;}
-        if r.slots[r.index(worker)?].as_ref()?.space.arena.is_some(){return None;}if !r.terminate(worker){return None;}
+        if r.slots[r.index(worker)?].as_ref()?.space.arena.is_some(){return None;}
+        let reply=r.worker_take(worker)?;if reply.len()!=request.len()||!reply.iter().zip(&request).all(|(&a,&b)|a==b^0xa5)||r.worker_take(worker).is_some(){return None;}
+        if !r.terminate(worker){return None;}
+        serial::metric("H5K: BROWSER_WORKER_IPC_BYTES=",reply.len()as u64);serial::line("H5K: BROWSER_WORKER_IPC_OK");
         serial::line("H5K: BROWSER_WORKER_NATIVE_ABI_OK");
         serial::line("H5K: NATIVE_PREEMPTION_OK");serial::line("H5K: NATIVE_ADDRESS_SPACE_OK");serial::line("H5K: NATIVE_IPC_OK");serial::line("H5K: NATIVE_FAULT_ISOLATION_OK");serial::line("H5K: NATIVE_FILE_HANDLE_OK");serial::line("H5K: NATIVE_THREAD_LIFECYCLE_OK");Some(())
     };test().is_some()

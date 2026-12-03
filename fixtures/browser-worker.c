@@ -8,6 +8,12 @@ static inline u64 call(u64 op,u64 arg){
     register u64 c __asm__("rcx")=arg;
     __asm__ volatile("int $0x82":"+a"(a),"+c"(c)::"memory","cc");return a;
 }
+static inline u64 transfer(u64 op,u64 off,u64 len){
+    register u64 a __asm__("rax")=op;
+    register u64 c __asm__("rcx")=off;
+    register u64 d __asm__("rdx")=len;
+    __asm__ volatile("int $0x82":"+a"(a),"+c"(c),"+d"(d)::"memory","cc");return a;
+}
 __attribute__((section(".far_text"),noinline,used)) static u64 far_probe(volatile unsigned char *s){
     s[0]=11;s[73727]=22;return (u64)s[0]+s[73727];
 }
@@ -22,7 +28,27 @@ __attribute__((section(".text.entry"),noreturn,used)) void hi5_entry(void){
             if(addr==0x100200000ULL){
                 volatile unsigned char *p=(volatile unsigned char*)addr;
                 if(p[0]==0&&p[513*4096-1]==0){p[0]=7;p[513*4096-1]=19;
-                    if(p[0]+p[513*4096-1]==26&&call(13,addr)==0){marker=0x483542524f575345ULL;code=75;}
+                    if(p[0]+p[513*4096-1]==26){
+                        const u64 n=1024*1024;
+                        code=253;
+                        if(call(14,0)==n && transfer(15,~0ULL,n)==~0ULL &&
+                           transfer(15,0,n-1)==~0ULL && transfer(16,0,n)==~0ULL &&
+                           transfer(15,0,n)==n && call(14,0)==~0ULL &&
+                           transfer(15,0,n)==~0ULL){
+                            code=254;
+                            u64 i;
+                            for(i=0;i<n;i++){
+                                unsigned char expected=(unsigned char)(i^(i>>8));
+                                if(p[i]!=expected)break;
+                                p[i]=expected^0xa5;
+                            }
+                            if(i==n && transfer(16,~0ULL,n)==~0ULL &&
+                               transfer(16,0,n+1)==~0ULL && transfer(16,0,n)==n &&
+                               transfer(16,0,n)==~0ULL && call(13,addr)==0){
+                                marker=0x483542524f575345ULL;code=75;
+                            }
+                        }
+                    }
                 }
             }
         }

@@ -177,6 +177,21 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+  chromium-host-reference:
+    # Real Blink/V8 reference rendering on disposable Linux; NOT a native port.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compare complete page features in installed Chrome/Chromium
+        run: /usr/bin/python3 scripts/chromium_reference.py
+      - name: Retain Chromium rendering reference
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: hi5-chromium-host-reference
+          path: chromium-reference/
+          if-no-files-found: warn
   servo-host-qualification:
     # Optional comparison only: Hi5Browser never loads Servo.
     if: github.event_name == 'workflow_dispatch'
