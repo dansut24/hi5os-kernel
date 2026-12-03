@@ -197,6 +197,11 @@ def main():
                             call("screendump",{"filename":str(ROOT/"dist"/("native-"+name.lower()+".ppm"))})
                             key("esc")
                         open_native("Hi5Calculator")
+                        prior=len(log.read_bytes());key("ctrl-alt-i");wait(b"TASKBAR_PIN_CHOOSER",15,prior)
+                        prior=len(log.read_bytes());key("5");wait(b"TASKBAR_PIN=Hi5Calculator",15,prior)
+                        key("esc") # close Start, not the calculator
+                        prior=len(log.read_bytes());key("ctrl-alt-i");wait(b"TASKBAR_UNPIN=Hi5Calculator",15,prior)
+                        prior=len(log.read_bytes());key("ctrl-alt-i");wait(b"TASKBAR_PIN=Hi5Calculator",15,prior)
                         typed("12.5");key("shift-8");typed("2");prior=len(log.read_bytes());key("ret");wait(b"H5K: NATIVE_CALC=25",15,prior);key("esc")
                         open_native("Hi5Notes");typed("native notes");prior=len(log.read_bytes());key("ctrl-s");wait(b"NATIVE_LOCAL_SAVED=Hi5Notes",30,prior);key("esc")
                         open_native("Hi5Paint");prior=len(log.read_bytes());key("ctrl-s");wait(b"NATIVE_BMP_SAVED",30,prior);key("esc")
