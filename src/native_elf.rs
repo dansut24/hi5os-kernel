@@ -11,8 +11,17 @@ pub struct Image<'a>{pub entry:u64,pub code:&'a[u8],pub code_mem:usize,pub data:
 fn u16_at(b:&[u8],o:usize)->Option<u16>{Some(u16::from_le_bytes(b.get(o..o.checked_add(2)?)?.try_into().ok()?))}
 fn u32_at(b:&[u8],o:usize)->Option<u32>{Some(u32::from_le_bytes(b.get(o..o.checked_add(4)?)?.try_into().ok()?))}
 fn u64_at(b:&[u8],o:usize)->Option<u64>{Some(u64::from_le_bytes(b.get(o..o.checked_add(8)?)?.try_into().ok()?))}
-pub fn parse(b:&[u8])->Option<Image<'_>>{
-    if b.len()>262144||b.get(..7)?!=b"\x7fELF\x02\x01\x01"||u16_at(b,16)?!=2||u16_at(b,18)?!=62||u32_at(b,20)?!=1||u16_at(b,52)?!=64||u16_at(b,54)?!=56{return None;}
+pub const WORKER_DATA:u64=BASE+0x180000;
+pub const WORKER_STACK_TOP:u64=BASE+0x1e1000;
+pub const WORKER_CODE_PAGES:usize=384;
+pub const WORKER_DATA_PAGES:usize=64;
+pub const WORKER_STACK_PAGES:usize=32;
+pub fn parse(b:&[u8])->Option<Image<'_>>{parse_layout(b,false)}
+pub fn parse_worker(b:&[u8])->Option<Image<'_>>{parse_layout(b,true)}
+fn parse_layout(b:&[u8],worker:bool)->Option<Image<'_>>{
+    let cap=if worker{2*1024*1024}else{262144};
+    let data_base=if worker{WORKER_DATA}else{DATA};
+    if b.len()>cap||b.get(..7)?!=b"\x7fELF\x02\x01\x01"||u16_at(b,16)?!=2||u16_at(b,18)?!=62||u32_at(b,20)?!=1||u16_at(b,52)?!=64||u16_at(b,54)?!=56{return None;}
     let entry=u64_at(b,24)?;let ph=usize::try_from(u64_at(b,32)?).ok()?;let count=u16_at(b,56)? as usize;
     if !(1..=8).contains(&count)||ph<64||ph.checked_add(count*56)?>b.len(){return None;}
     let mut code=None;let mut data=None;
@@ -23,12 +32,20 @@ pub fn parse(b:&[u8])->Option<Image<'_>>{
         let off=usize::try_from(u64_at(b,o+8)?).ok()?;let va=u64_at(b,o+16)?;
         let fs=usize::try_from(u64_at(b,o+32)?).ok()?;let ms=usize::try_from(u64_at(b,o+40)?).ok()?;
         let align=u64_at(b,o+48)?;
-        if align!=4096||off%PAGE!=0||fs>ms||ms==0||ms>PAGE*SEG_PAGES{return None;}
+        if align!=4096||off%PAGE!=0||fs>ms||ms==0||ms>PAGE*if worker{WORKER_CODE_PAGES}else{SEG_PAGES}{return None;}
         let bytes=b.get(off..off.checked_add(fs)?)?;
-        match (va,flags){(BASE,5)if code.is_none()&&fs>0=>code=Some((bytes,ms)),(DATA,6)if data.is_none()=>data=Some((bytes,ms)),_=>return None}
+        match (va,flags){(BASE,5)if code.is_none()&&fs>0=>code=Some((bytes,ms)),(v,6)if v==data_base&&data.is_none()&&ms<=PAGE*if worker{WORKER_DATA_PAGES}else{SEG_PAGES}=>data=Some((bytes,ms)),_=>return None}
     }
     let (code,code_mem)=code?;if entry<BASE||entry>=BASE+code.len()as u64{return None;}
     let (data,data_mem)=data.unwrap_or((&[],0));Some(Image{entry,code,code_mem,data,data_mem})
+}
+pub const WORKER_FIXTURE:&[u8]=include_bytes!("../target/hi5-fixture/browser-worker.elf");
+pub fn worker_test()->bool{
+    let Some(i)=parse_worker(WORKER_FIXTURE)else{return false;};
+    if i.code_mem<=512*1024||i.data_mem<=64*1024||i.entry!=BASE||parse(WORKER_FIXTURE).is_some(){return false;}
+    let mut bad=WORKER_FIXTURE.to_vec();let ph=u64_at(&bad,32).unwrap_or(0)as usize;
+    bad[ph+4..ph+8].copy_from_slice(&7u32.to_le_bytes());if parse_worker(&bad).is_some(){return false;}
+    bad.copy_from_slice(WORKER_FIXTURE);bad[ph+40..ph+48].copy_from_slice(&((WORKER_CODE_PAGES*PAGE+1)as u64).to_le_bytes());parse_worker(&bad).is_none()
 }
 pub const FIXTURE:&[u8]=include_bytes!("../target/hi5-fixture/native-user.elf");
 pub fn self_test()->bool{

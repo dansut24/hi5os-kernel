@@ -9,6 +9,9 @@ mkdir -p target/hi5-fixture
 clang --target=x86_64-unknown-none-elf -ffreestanding -fno-stack-protector -fpie -fvisibility=hidden -mno-red-zone -mcmodel=small -O2 -c fixtures/native-user.c -o target/hi5-fixture/native-user.o
 ld.lld -static -z max-page-size=4096 -T fixtures/native-user.ld -o target/hi5-fixture/native-user.elf target/hi5-fixture/native-user.o
 python3 scripts/native_elf_check.py target/hi5-fixture/native-user.elf
+clang --target=x86_64-unknown-none-elf -ffreestanding -fno-stack-protector -fpie -fvisibility=hidden -mno-red-zone -mcmodel=small -O2 -c fixtures/browser-worker.c -o target/hi5-fixture/browser-worker.o
+ld.lld -static -z max-page-size=4096 -T fixtures/browser-worker.ld -o target/hi5-fixture/browser-worker.elf target/hi5-fixture/browser-worker.o
+python3 scripts/browser_worker_check.py target/hi5-fixture/browser-worker.elf
 /usr/bin/python3 scripts/prepare7zip.py
 /usr/bin/python3 scripts/prepare_gui.py
 clang --target=x86_64-pc-windows-msvc -c fixtures/hello.s -o target/hi5-fixture/hello.obj

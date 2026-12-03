@@ -1,0 +1,31 @@
+/* Host-only native QuickJS-NG qualification. No std/os modules registered.
+ * Only deterministic fixtures; no network or website content. */
+#include "quickjs.h"
+#include <stdio.h>
+#include <stdint.h>
+#include <time.h>
+#include <string.h>
+#include <stdlib.h>
+static uint64_t now_ms(void){struct timespec t;clock_gettime(CLOCK_MONOTONIC,&t);return (uint64_t)t.tv_sec*1000+t.tv_nsec/1000000;}
+static int interrupt(JSRuntime *rt,void *opaque){(void)rt;return now_ms()>=*(uint64_t*)opaque;}
+static JSValue run(JSContext *ctx,const char *s){return JS_Eval(ctx,s,strlen(s),"hi5-fixture.js",JS_EVAL_TYPE_GLOBAL);}
+static int result(JSContext *ctx,const char *s,int expected){JSValue v=run(ctx,s);int32_t n=0;int ok=!JS_IsException(v)&&JS_ToInt32(ctx,&n,v)==0&&n==expected;JS_FreeValue(ctx,v);return ok;}
+int main(void){
+    JSRuntime *rt=JS_NewRuntime();if(!rt)return 1;
+    JS_SetMemoryLimit(rt,64*1024*1024);JS_SetMaxStackSize(rt,512*1024);
+    uint64_t deadline=now_ms()+10000;JS_SetInterruptHandler(rt,interrupt,&deadline);
+    JSContext *ctx=JS_NewContext(rt);if(!ctx)return 2;
+    if(!result(ctx,"let a=new Uint8Array(32*1024*1024);a[0]=17;a[a.length-1]=25;a[0]+a[a.length-1]",42))return 3;
+    uint64_t start=now_ms();JSValue v=run(ctx,"let total=0;let p=Promise.resolve();for(let i=0;i<128;i++)p=p.then(()=>{total++});p=p.then(()=>{for(let i=0;i<1000000;i++)total+=i%2})");
+    if(JS_IsException(v))return 4;JS_FreeValue(ctx,v);
+    int jobs=0;JSContext *job_ctx=NULL;
+    while(JS_IsJobPending(rt)){if(++jobs>512||JS_ExecutePendingJob(rt,&job_ctx)<=0)return 5;}
+    if(!result(ctx,"total",500128))return 6;
+    printf("PASS: native Promise chain and million-iteration job, jobs=%d elapsed_ms=%llu\n",jobs,(unsigned long long)(now_ms()-start));
+    v=run(ctx,"new Uint8Array(128*1024*1024)");if(!JS_IsException(v))return 7;JS_FreeValue(ctx,v);v=JS_GetException(ctx);JS_FreeValue(ctx,v);
+    puts("PASS: native allocation limit rejected oversized buffer");
+    deadline=now_ms()+100;v=run(ctx,"while(true){}");if(!JS_IsException(v))return 8;JS_FreeValue(ctx,v);v=JS_GetException(ctx);JS_FreeValue(ctx,v);
+    deadline=now_ms()+10000;if(!result(ctx,"6*7",42))return 9;
+    puts("PASS: native execution interruption and subsequent recovery");
+    JS_FreeContext(ctx);JS_FreeRuntime(rt);return 0;
+}

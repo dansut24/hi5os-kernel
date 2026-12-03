@@ -299,11 +299,12 @@ pub unsafe fn install_gate(){platform::gate(130,h5_native_syscall as usize,0xee)
 fn supported()->bool{unsafe{__cpuid(0x80000000).eax>=0x80000001&&__cpuid(0x80000001).edx&(1<<20)!=0&&__cpuid(1).edx&(1<<24)!=0}}
 unsafe fn msr(n:u32)->u64{let a:u32;let d:u32;asm!("rdmsr",in("ecx")n,out("eax")a,out("edx")d,options(nostack));(d as u64)<<32|a as u64}
 unsafe fn set_msr(n:u32,v:u64){asm!("wrmsr",in("ecx")n,in("eax")v as u32,in("edx")(v>>32)as u32,options(nostack));}
-#[derive(Clone,Copy,Debug,PartialEq,Eq)]pub enum Program{Counter,Fault,Exit,Send,Receive,File,Sleep,NativeElf}
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]pub enum Program{Counter,Fault,Exit,Send,Receive,File,Sleep,NativeElf,BrowserWorker}
 impl Program{
-    pub fn name(self)->&'static str{match self{Self::Counter=>"Counter",Self::Fault=>"Fault probe",Self::Exit=>"Exit probe",Self::Send=>"IPC sender",Self::Receive=>"IPC receiver",Self::File=>"Hi5FS reader",Self::Sleep=>"Sleep probe",Self::NativeElf=>"Native ELF ABI probe"}}
-    fn code(self)->&'static[u8]{let(a,b)=match self{Self::Counter=>(h5_counter_start as usize,h5_counter_end as usize),Self::Fault=>(h5_fault_start as usize,h5_fault_end as usize),Self::Exit=>(h5_exit_start as usize,h5_exit_end as usize),Self::Send=>(h5_send_start as usize,h5_send_end as usize),Self::Receive=>(h5_recv_start as usize,h5_recv_end as usize),Self::File=>(h5_file_start as usize,h5_file_end as usize),Self::Sleep=>(h5_sleep_start as usize,h5_sleep_end as usize),Self::NativeElf=>return &[]};if b<=a||b-a>PAGE{return &[];}unsafe{core::slice::from_raw_parts(a as *const u8,b-a)}}
+    pub fn name(self)->&'static str{match self{Self::Counter=>"Counter",Self::Fault=>"Fault probe",Self::Exit=>"Exit probe",Self::Send=>"IPC sender",Self::Receive=>"IPC receiver",Self::File=>"Hi5FS reader",Self::Sleep=>"Sleep probe",Self::NativeElf=>"Native ELF ABI probe",Self::BrowserWorker=>"Browser worker ABI probe"}}
+    fn code(self)->&'static[u8]{let(a,b)=match self{Self::Counter=>(h5_counter_start as usize,h5_counter_end as usize),Self::Fault=>(h5_fault_start as usize,h5_fault_end as usize),Self::Exit=>(h5_exit_start as usize,h5_exit_end as usize),Self::Send=>(h5_send_start as usize,h5_send_end as usize),Self::Receive=>(h5_recv_start as usize,h5_recv_end as usize),Self::File=>(h5_file_start as usize,h5_file_end as usize),Self::Sleep=>(h5_sleep_start as usize,h5_sleep_end as usize),Self::NativeElf|Self::BrowserWorker=>return &[]};if b<=a||b-a>PAGE{return &[];}unsafe{core::slice::from_raw_parts(a as *const u8,b-a)}}
 }
+const WORKER_CODE:usize=4;const WORKER_DATA:usize=WORKER_CODE+crate::native_elf::WORKER_CODE_PAGES;const WORKER_STACK:usize=WORKER_DATA+crate::native_elf::WORKER_DATA_PAGES;const WORKER_PAGES:usize=WORKER_STACK+crate::native_elf::WORKER_STACK_PAGES;
 const ELF_PAGES:usize=68;const ELF_DATA:usize=20;const ELF_STACK:usize=36;const ELF_HEAP:usize=52;
 // Separate, opt-in native arena. Legacy ELF address layout and syscalls 10/11
 // are untouched. Four private page tables permit at most 8 MiB of RW/NX pages.
@@ -333,8 +334,8 @@ impl Drop for Arena{fn drop(&mut self){unsafe{ptr::write_bytes(self.p,0,self.pag
 struct Space{p:*mut u8,pages:usize,data_page:usize,heap_pages:usize,arena:Option<Arena>}
 impl Space{
     fn new(program:Program)->Option<Self>{
-        let image=if program==Program::NativeElf{Some(crate::native_elf::parse(crate::native_elf::FIXTURE)?)}else{None};let code=image.as_ref().map_or_else(||program.code(),|i|i.code);if code.is_empty(){return None;}
-        let pages=if image.is_some(){ELF_PAGES}else{PAGES};let layout=Layout::from_size_align(pages*PAGE,PAGE).ok()?;let p=unsafe{alloc_zeroed(layout)};if p.is_null(){return None;}let s=Self{p,pages,data_page:if image.is_some(){ELF_DATA}else{5},heap_pages:0,arena:None};
+        let worker=program==Program::BrowserWorker;let image=if worker{Some(crate::native_elf::parse_worker(crate::native_elf::WORKER_FIXTURE)?)}else if program==Program::NativeElf{Some(crate::native_elf::parse(crate::native_elf::FIXTURE)?)}else{None};let code=image.as_ref().map_or_else(||program.code(),|i|i.code);if code.is_empty(){return None;}
+        let pages=if worker{WORKER_PAGES}else if image.is_some(){ELF_PAGES}else{PAGES};let layout=Layout::from_size_align(pages*PAGE,PAGE).ok()?;let p=unsafe{alloc_zeroed(layout)};if p.is_null(){return None;}let s=Self{p,pages,data_page:if worker{WORKER_DATA}else if image.is_some(){ELF_DATA}else{5},heap_pages:0,arena:None};
         if p as usize>=0x1_0000_0000-pages*PAGE||!(0..pages).all(|i|cpu::writable_identity(s.addr(i))){return None;}
         unsafe{
             // PML4, PDPT, PD, PT, read-only code, writable NX data,
@@ -343,7 +344,15 @@ impl Space{
             crate::platform::native_low_map(s.table(1));
             s.table(1).add(4).write(s.addr(2)|7);
             s.table(2).write(s.addr(3)|7);
-            if let Some(i)=image{
+            if worker{
+                let i=image?;
+                for n in 0..i.code_mem.div_ceil(PAGE){s.table(3).add(n).write(s.addr(WORKER_CODE+n)|5);}
+                for n in 0..i.data_mem.div_ceil(PAGE){s.table(3).add(384+n).write(s.addr(WORKER_DATA+n)|7|NX);}
+                // Guard page 448 is unmapped; 449..480 form a 128 KiB stack.
+                for n in 0..crate::native_elf::WORKER_STACK_PAGES{s.table(3).add(449+n).write(s.addr(WORKER_STACK+n)|7|NX);}
+                ptr::copy_nonoverlapping(code.as_ptr(),s.p.add(WORKER_CODE*PAGE),code.len());
+                ptr::copy_nonoverlapping(i.data.as_ptr(),s.p.add(WORKER_DATA*PAGE),i.data.len());
+            }else if let Some(i)=image{
                 for n in 0..i.code_mem.div_ceil(PAGE){s.table(3).add(n).write(s.addr(4+n)|5);}
                 for n in 0..i.data_mem.div_ceil(PAGE){s.table(3).add(16+n).write(s.addr(ELF_DATA+n)|7|NX);}
                 // Virtual page 32 is a guard; pages 33..48 form a 64 KiB stack.
@@ -365,7 +374,7 @@ impl Space{
     fn data_mut(&mut self)->&mut[u8]{unsafe{core::slice::from_raw_parts_mut(self.p.add(self.data_page*PAGE),PAGE)}}
     fn map_heap(&mut self,n:u64)->u64{if self.pages!=ELF_PAGES||self.heap_pages!=0||!(1..=16).contains(&n){return ERR;}let n=n as usize;unsafe{ptr::write_bytes(self.p.add(ELF_HEAP*PAGE),0,n*PAGE);for k in 0..n{self.table(3).add(64+k).write(self.addr(ELF_HEAP+k)|7|NX);}}self.heap_pages=n;crate::native_elf::HEAP}
     fn map_arena(&mut self,n:u64)->u64{
-        if self.pages!=ELF_PAGES||self.arena.is_some(){return ERR;}
+        if !matches!(self.pages,ELF_PAGES|WORKER_PAGES)||self.arena.is_some(){return ERR;}
         let Ok(n)=usize::try_from(n)else{return ERR;};
         let Some(a)=Arena::new(n)else{return ERR;};
         // The old heap and stack remain in PD entry zero; arena starts at entry one.
@@ -394,7 +403,7 @@ impl Runtime{
     pub fn spawn(&mut self,program:Program,arg:u64,file:&[u8])->Option<u32>{
         if !supported()||file.len()>PAGE||(!file.is_empty()&&program!=Program::File){return None;}
         let slot=self.slots.iter().position(|p|p.is_none())?;let pid=self.next;self.next=self.next.checked_add(1)?;
-        let space=Space::new(program)?;let mut initial=Thread::new(0,arg);if program==Program::NativeElf{initial.frame.r[15]=crate::native_elf::parse(crate::native_elf::FIXTURE)?.entry;initial.frame.r[18]=crate::native_elf::STACK_TOP-8;}let mut payload=Vec::new();payload.try_reserve_exact(file.len()).ok()?;payload.extend_from_slice(file);
+        let space=Space::new(program)?;let mut initial=Thread::new(0,arg);if program==Program::NativeElf{initial.frame.r[15]=crate::native_elf::parse(crate::native_elf::FIXTURE)?.entry;initial.frame.r[18]=crate::native_elf::STACK_TOP-8;}else if program==Program::BrowserWorker{initial.frame.r[15]=crate::native_elf::parse_worker(crate::native_elf::WORKER_FIXTURE)?.entry;initial.frame.r[18]=crate::native_elf::WORKER_STACK_TOP-8;}let mut payload=Vec::new();payload.try_reserve_exact(file.len()).ok()?;payload.extend_from_slice(file);
         let mut mail=Vec::new();mail.try_reserve_exact(8).ok()?;
         self.slots[slot]=Some(Process{pid,program,space,threads:[Some(initial),None],mail,file:payload});Some(pid)
     }
@@ -489,6 +498,11 @@ pub fn self_test()->bool{
         if r.slots[r.index(probe)?].as_ref()?.space.arena.is_some(){return None;}
         serial::metric("H5K: NATIVE_ARENA_TEST_BYTES=",513*PAGE as u64);
         serial::line("H5K: NATIVE_ARENA_CPL3_OK");
+        if !r.terminate(elf)||!r.terminate(probe)||!crate::native_elf::worker_test(){return None;}
+        let worker=r.spawn(Program::BrowserWorker,0,&[])?;for _ in 0..100{if !r.run_one(){platform::wait_tick();}if r.info().iter().any(|v|v.pid==worker&&matches!(v.state,State::Exited|State::Faulted)){break;}}
+        let result=r.info().into_iter().find(|v|v.pid==worker)?;if result.state!=State::Exited||result.code!=75||result.value!=0x483542524f575345{serial::metric("H5K: BROWSER_WORKER_FAILURE=",result.code);return None;}
+        if r.slots[r.index(worker)?].as_ref()?.space.arena.is_some(){return None;}if !r.terminate(worker){return None;}
+        serial::line("H5K: BROWSER_WORKER_NATIVE_ABI_OK");
         serial::line("H5K: NATIVE_PREEMPTION_OK");serial::line("H5K: NATIVE_ADDRESS_SPACE_OK");serial::line("H5K: NATIVE_IPC_OK");serial::line("H5K: NATIVE_FAULT_ISOLATION_OK");serial::line("H5K: NATIVE_FILE_HANDLE_OK");serial::line("H5K: NATIVE_THREAD_LIFECYCLE_OK");Some(())
     };test().is_some()
 }
