@@ -469,7 +469,7 @@ impl Ui{
                 if self.word.dirty{self.fs_msg="Save current Hi5Word document first";return;}
                 if let Some(word)=crate::office::Word::decode(&v){self.word=word;self.word_loaded=true;self.word_native=Some(id);self.word_scroll=0;self.word_msg="Native Hi5FS document opened";serial::line("H5K: HI5FS_WORD_OPEN");self.select(App::Word);return;}self.fs_msg="Invalid .h5doc document";
             }else if [".bmp",".png",".jpg",".jpeg"].iter().any(|ext|e.name().to_ascii_lowercase().ends_with(ext)){
-                if let Some(image)=Hi5Image::decode(&v){self.native[0].input=alloc::string::String::from(e.name());self.native[0].image=Some(image);self.native[0].zoom=100;self.native[0].msg=alloc::string::String::from("Image opened from Hi5Explorer");self.select(App::Native(0));return;}self.fs_msg="Unsupported or damaged image";
+                if let Some(image)=Hi5Image::decode(&v){self.native[0].input=alloc::string::String::from(e.name());self.native[0].image=Some(image);self.native[0].zoom=100;self.native[0].undo_image=None;self.native[0].crop_mode=false;self.native[0].resize_mode=false;self.native[0].msg=alloc::string::String::from("Image opened from Hi5Explorer");self.select(App::Native(0));return;}self.fs_msg="Unsupported or damaged image";
             }else if e.name().to_ascii_lowercase().ends_with(".h5slide"){
                 if self.slides.dirty{self.fs_msg="Save current presentation first";return;}if let Some(p)=crate::office_pages::Pages::decode(&v){self.slides=p;self.slides_native=Some(id);self.pages_msg="Presentation opened";serial::line("H5K: OFFICE_SLIDES_LOADED");self.select(App::Slides);return;}self.fs_msg="Invalid presentation";
             }else if e.name().to_ascii_lowercase().ends_with(".pdf"){
@@ -888,14 +888,15 @@ impl Ui{
     fn zoom(&self,a:App)->usize{Self::zoom_index(a).map_or(100,|i|self.office_zoom[i])}
     // A command has one label, group and stable application-local dispatch ID.
     fn ribbon_tabs(a:App)->&'static [&'static str]{match a{
-        App::Word=>&["File","Home","Edit","Format","Insert","View"],App::Sheet=>&["File","Home","Formulas","View"],
+        App::Word=>&["File","Home","Edit","Format","Insert","View","Paragraph"],App::Sheet=>&["File","Home","Formulas","View"],
         App::Slides=>&["File","Home","Design","Present","View"],App::Pdf=>&["File","Home","View"],_=>&[]}}
     fn ribbon_commands(a:App,t:usize)->&'static [(&'static str,&'static str,u8)]{match (a,t){
         (App::Word,0)=>&[("New","Document",0),("Open","Document",3),("Save","Document",1),("Save As","Document",4),("DOCX","Export",2),("Office","Suite",6)],
         (App::Word,1)=>&[("Bold","Font",10),("Italic","Font",11),("Underline","Font",12),("18pt","Font",13),("Left","Paragraph",14),("Center","Paragraph",15),("Right","Paragraph",16),("Find","Editing",5)],
         (App::Word,2)=>&[("Cut","Clipboard",20),("Copy","Clipboard",21),("Paste","Clipboard",22),("Select all","Selection",23),("Undo","History",17),("Redo","History",18)],
         (App::Word,3)=>&[("Font","Typeface",42),("Size","Typeface",43),("Black","Colour",34),("Blue","Colour",35),("Red","Colour",36),("Green","Colour",37),("Highlight","Marker",38)],
-        (App::Word,4)=>&[("Picture","From Photos",40),("Remove","Picture",41)],
+        (App::Word,4)=>&[("Picture","From Photos",40),("Remove","Picture",41),("Date","Text",48),("Line","Text",49)],
+        (App::Word,6)=>&[("Bullet","List prefix",44),("Number","List prefix",45),("Clear style","Formatting",46),("Indent","Paragraph",47),("Left","Alignment",14),("Center","Alignment",15),("Right","Alignment",16)],
         (App::Sheet,0)=>&[("New","Workbook",0),("Open","Workbook",3),("Save","Workbook",1),("Save As","Workbook",4),("XLSX","Export",2),("CSV","Export",5),("Office","Suite",6)],
         (App::Sheet,1)=>&[("Save","Workbook",1),("Apply","Editing",10),("Cancel","Editing",11),("Previous","Navigate",12),("Next","Navigate",13)],
         (App::Sheet,2)=>&[("AutoSum","Functions",20),("Average","Functions",21),("Count","Functions",22),("Minimum","Functions",23),("Maximum","Functions",24)],
@@ -997,7 +998,7 @@ impl Ui{
                     32|33=>self.word.set_style(crate::office::LARGE,if id==33{crate::office::LARGE}else{0}),
                     34..=37=>self.word.set_style(crate::office::COLOR_MASK,(id-34)<<6),38=>self.word.toggle_style(crate::office::HIGHLIGHT),
                     40=>{if let Some(p)=&self.native[0].image{let w=p.w.min(160).min((90*p.w/p.h).max(1));let h=(w*p.h/p.w).max(1).min(90);let b=p.map(w,h,|x,y|(x*p.w/w,y*p.h/h)).bmp();if self.word.set_image(b){self.word_msg="Picture embedded from Hi5Photos";serial::line("H5K: OFFICE_WORD_IMAGE_INSERTED");}}else{self.word_msg="Open an image in Hi5Photos first";}},
-                    41=>{self.word.set_image(alloc::vec::Vec::new());self.word_msg="Picture removed";},42|43=>{self.office_menu=Some(id);self.ribbon_hover=None;},_=>{}
+                    41=>{self.word.set_image(alloc::vec::Vec::new());self.word_msg="Picture removed";},42|43=>{self.office_menu=Some(id);self.ribbon_hover=None;},44=>{self.word.prefix_paragraph(b"- ");},45=>{self.word.prefix_paragraph(b"1. ");},46=>self.word.set_style(255,0),47=>{self.word.prefix_paragraph(b"    ");},48=>{if let Some(t)=crate::security::now(){let date=date_text(t);self.word.insert_text(&date);}else{self.word_msg="System date unavailable";}},49=>{self.word.insert_text(b"\n");},_=>{}
                 }self.word_follow();self.draw();
             },
             App::Sheet=>{

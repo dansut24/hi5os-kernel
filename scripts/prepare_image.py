@@ -23,3 +23,7 @@ from PIL import Image
 fixture=Image.new("RGB",(16,12),(201,47,93))
 fixture.save(OUT/"fixture.png")
 fixture.save(OUT/"fixture.jpg",quality=95,subsampling=0)
+
+large=Image.new("RGB",(640,480),(201,47,93))
+large.save(OUT/"fixture-large.png")
+large.save(OUT/"fixture-large.jpg",quality=95,subsampling=0)

@@ -34,3 +34,13 @@ int hi5_image_decode(const unsigned char *data,size_t len,unsigned char *out,siz
         for(int k=0;k<3;k++)d[k]=(unsigned char)((s[k]*s[3]+255*(255-s[3])+127)/255);
     }*ow=dw;*oh=dh;return 1;
 }
+
+/* Native Photos: preserve source pixels up to 1024x1024, bounded arena. */
+int hi5_photo_decode(const unsigned char *data,size_t len,unsigned char *out,size_t cap,uint32_t *ow,uint32_t *oh){
+    int w,h,n;used=0;*ow=*oh=0;
+    if(!len||len>256*1024||!stbi_info_from_memory(data,(int)len,&w,&h,&n)||w<=0||h<=0||w>1024||h>1024||(size_t)w*h*3>cap)return 0;
+    used=0;unsigned char *p=stbi_load_from_memory(data,(int)len,&w,&h,&n,4);
+    if(!p)return 0;
+    for(size_t i=0;i<(size_t)w*h;i++)for(int k=0;k<3;k++)out[i*3+k]=(unsigned char)((p[i*4+k]*p[i*4+3]+255*(255-p[i*4+3])+127)/255);
+    *ow=(uint32_t)w;*oh=(uint32_t)h;return 1;
+}

@@ -4,7 +4,7 @@ const NATIVE_DESC:[&str;16]=["Local image viewer","Pixel painting and BMP export
 const NATIVE_COLORS:[Color;16]=[[51,123,169],[139,80,163],[35,113,121],[47,93,140],[147,67,124],[37,102,167],[176,75,59],[24,119,100],[62,98,147],[164,62,74],[68,90,128],[175,119,35],[40,119,88],[35,107,137],[88,102,125],[179,125,32]];
 const NATIVE_FILES:[&str;16]=["","","","","","mail-draft.txt","appointments.txt","contacts.txt","","","","","","","print-draft.txt","notes.txt"];
 // Shared RGB image model, bounded by existing Hi5FS and pinned image decoder.
-extern "C"{fn hi5_image_decode(data:*const u8,len:usize,out:*mut u8,cap:usize,w:*mut u32,h:*mut u32)->i32;}
+extern "C"{fn hi5_photo_decode(data:*const u8,len:usize,out:*mut u8,cap:usize,w:*mut u32,h:*mut u32)->i32;}
 #[derive(Clone)]struct Hi5Image{w:usize,h:usize,rgb:alloc::vec::Vec<u8>}
 impl Hi5Image{
     fn decode(b:&[u8])->Option<Self>{
@@ -15,16 +15,35 @@ impl Hi5Image{
             for y in 0..h{for x in 0..w{let i=offset+(if bottom{h-1-y}else{y})*stride+x*3;let j=(y*w+x)*3;rgb[j..j+3].copy_from_slice(&[b[i+2],b[i+1],b[i]]);}}return Some(Self{w,h,rgb});
         }
         if !b.starts_with(b"\x89PNG\r\n\x1a\n")&&!b.starts_with(b"\xff\xd8"){return None;}
-        let mut rgb=alloc::vec![0;320*180*3];let(mut w,mut h)=(0u32,0u32);
-        if unsafe{hi5_image_decode(b.as_ptr(),b.len(),rgb.as_mut_ptr(),rgb.len(),&mut w,&mut h)}!=1||w==0||h==0||w>320||h>180{return None;}
-        rgb.truncate(w as usize*h as usize*3);Some(Self{w:w as usize,h:h as usize,rgb})
+        let mut rgb=alloc::vec![0;1024*1024*3];let(mut w,mut h)=(0u32,0u32);
+        if unsafe{hi5_photo_decode(b.as_ptr(),b.len(),rgb.as_mut_ptr(),rgb.len(),&mut w,&mut h)}!=1||w==0||h==0||w>1024||h>1024{return None;}
+        rgb.truncate(w as usize*h as usize*3);rgb.shrink_to_fit();Some(Self{w:w as usize,h:h as usize,rgb})
     }
+    fn view(&self,a:Rect,zoom:usize)->(usize,usize,usize,usize){let fit=(a.w*100/self.w).min(a.h*100/self.h).max(1);let scale=fit.saturating_mul(zoom).max(100);let w=(self.w*scale/10000).max(1);let h=(self.h*scale/10000).max(1);(w,h,w.saturating_sub(a.w)/2,h.saturating_sub(a.h)/2)}
+    fn view_point(&self,a:Rect,zoom:usize,x:usize,y:usize)->Option<(usize,usize)>{let(w,h,ox,oy)=self.view(a,zoom);if !a.hit(x,y){return None;}let xx=x-a.x;let yy=y-a.y;if xx>=w.min(a.w)||yy>=h.min(a.h){return None;}Some(((xx+ox)*self.w/w,(yy+oy)*self.h/h))}
+    fn draw_view(&self,c:&Canvas,a:Rect,zoom:usize){if a.w==0||a.h==0{return;}let(w,h,ox,oy)=self.view(a,zoom);for y in 0..h.min(a.h){for x in 0..w.min(a.w){c.pixel(a.x+x,a.y+y,self.pixel((x+ox)*self.w/w,(y+oy)*self.h/h));}}}
     fn pixel(&self,x:usize,y:usize)->Color{let n=(y*self.w+x)*3;[self.rgb[n],self.rgb[n+1],self.rgb[n+2]]}
     fn map(&self,w:usize,h:usize,mut src:impl FnMut(usize,usize)->(usize,usize))->Self{
         let mut rgb=alloc::vec![0;w*h*3];for y in 0..h{for x in 0..w{let(a,b)=src(x,y);let n=(y*w+x)*3;rgb[n..n+3].copy_from_slice(&self.pixel(a,b));}}Self{w,h,rgb}
     }
     fn rotate(&self)->Self{self.map(self.h,self.w,|x,y|(y,self.h-1-x))}
     fn crop(&self)->Self{let dx=self.w/8;let dy=self.h/8;self.map(self.w-2*dx,self.h-2*dy,|x,y|(x+dx,y+dy))}
+    fn crop_box(&self,x:usize,y:usize,w:usize,h:usize)->Option<Self>{if w==0||h==0||x.checked_add(w)?>self.w||y.checked_add(h)?>self.h{return None;}Some(self.map(w,h,|a,b|(x+a,y+b)))}
+    fn resized(&self,w:usize,h:usize)->Option<Self>{if !(1..=1024).contains(&w)||!(1..=1024).contains(&h){return None;}Some(self.map(w,h,|x,y|(x*self.w/w,y*self.h/h)))}
+    fn contrast(&mut self,amount:i32){for v in &mut self.rgb{*v=(((*v as i32-128)*amount/100)+128).clamp(0,255)as u8;}}
+    fn png(&self)->Option<alloc::vec::Vec<u8>>{
+        // Standards-compliant RGB PNG, filter 0 and bounded stored DEFLATE blocks.
+        let rawlen=(self.w*3+1).checked_mul(self.h)?;
+        if rawlen+rawlen/65535*5+100>crate::hi5fs::MAX_FILE{return None;}
+        let mut raw=alloc::vec::Vec::with_capacity(rawlen);
+        for row in self.rgb.chunks_exact(self.w*3){raw.push(0);raw.extend_from_slice(row);}
+        let mut z=alloc::vec![0x78,0x01];let count=(raw.len()+65534)/65535;
+        for(i,b)in raw.chunks(65535).enumerate(){z.push(u8::from(i+1==count));let len=b.len()as u16;z.extend_from_slice(&len.to_le_bytes());z.extend_from_slice(&(!len).to_le_bytes());z.extend_from_slice(b);}
+        let(mut a,mut b)=(1u32,0u32);for &v in &raw{a=(a+v as u32)%65521;b=(b+a)%65521;}z.extend_from_slice(&((b<<16)|a).to_be_bytes());
+        fn chunk(out:&mut alloc::vec::Vec<u8>,name:&[u8;4],data:&[u8]){out.extend_from_slice(&(data.len()as u32).to_be_bytes());let start=out.len();out.extend_from_slice(name);out.extend_from_slice(data);let crc=crate::office::crc(&out[start..]);out.extend_from_slice(&crc.to_be_bytes());}
+        let mut out=b"\x89PNG\r\n\x1a\n".to_vec();let mut h=alloc::vec::Vec::new();h.extend_from_slice(&(self.w as u32).to_be_bytes());h.extend_from_slice(&(self.h as u32).to_be_bytes());h.extend_from_slice(&[8,2,0,0,0]);chunk(&mut out,b"IHDR",&h);chunk(&mut out,b"IDAT",&z);chunk(&mut out,b"IEND",&[]);
+        if out.len()<=crate::hi5fs::MAX_FILE{Some(out)}else{None}
+    }
     fn half(&self)->Self{self.map((self.w/2).max(1),(self.h/2).max(1),|x,y|(x*2,y*2))}
     fn adjust(&mut self,delta:i16){for v in &mut self.rgb{*v=(*v as i16+delta).clamp(0,255)as u8;}}
     fn grey(&mut self){for p in self.rgb.chunks_exact_mut(3){let v=((p[0]as u32*77+p[1]as u32*150+p[2]as u32*29)/256)as u8;p.fill(v);}}
@@ -36,8 +55,8 @@ impl Hi5Image{
 }
 include!("media_core.rs");
 const PAINT_COLORS:[Color;6]=[[255,255,255],[22,42,58],[42,107,190],[215,62,69],[31,147,94],[237,172,49]];
-struct NativeState{input:alloc::string::String,msg:alloc::string::String,data:alloc::vec::Vec<u8>,file:Option<u32>,dirty:bool,choice:usize,deadline:u64,image:Option<Hi5Image>,zoom:usize,frames:alloc::vec::Vec<alloc::vec::Vec<u8>>,video:alloc::vec::Vec<Hi5Image>,frame:usize}
-impl NativeState{fn new()->Self{Self{input:alloc::string::String::new(),msg:alloc::string::String::new(),data:alloc::vec::Vec::new(),file:None,dirty:false,choice:1,deadline:0,image:None,zoom:100,frames:alloc::vec::Vec::new(),video:alloc::vec::Vec::new(),frame:0}}}
+struct NativeState{input:alloc::string::String,msg:alloc::string::String,data:alloc::vec::Vec<u8>,file:Option<u32>,dirty:bool,choice:usize,deadline:u64,image:Option<Hi5Image>,zoom:usize,frames:alloc::vec::Vec<alloc::vec::Vec<u8>>,video:alloc::vec::Vec<Hi5Image>,frame:usize,crop_start:Option<(usize,usize)>,crop_mode:bool,resize_mode:bool,undo_image:Option<Hi5Image>}
+impl NativeState{fn new()->Self{Self{input:alloc::string::String::new(),msg:alloc::string::String::new(),data:alloc::vec::Vec::new(),file:None,dirty:false,choice:1,deadline:0,image:None,zoom:100,frames:alloc::vec::Vec::new(),video:alloc::vec::Vec::new(),frame:0,crop_start:None,crop_mode:false,resize_mode:false,undo_image:None}}}
 fn native_calc(expr:&str)->Option<f64>{
     let e=expr.trim();let(i,op)=e.char_indices().skip(1).find(|(_,c)|matches!(c,'+'|'-'|'*'|'/'))?;
     let a=e[..i].trim().parse::<f64>().ok()?;let b=e[i+1..].trim().parse::<f64>().ok()?;
@@ -53,7 +72,7 @@ fn native_bmp(w:usize,h:usize,mut pixel:impl FnMut(usize,usize)->Color)->alloc::
 fn native_test()->bool{
     let png=Hi5Image::decode(include_bytes!("../target/hi5-image/fixture.png"));let jpg=Hi5Image::decode(include_bytes!("../target/hi5-image/fixture.jpg"));
     if !png.as_ref().is_some_and(|p|p.w==16&&p.h==12&&p.pixel(0,0)==[201,47,93])||!jpg.is_some_and(|p|p.w==16&&p.h==12&&p.pixel(0,0).iter().zip([201u8,47,93]).all(|(a,b)|a.abs_diff(b)<=4)){return false;}
-    let bmp=png.unwrap().bmp();let mut w=crate::office::Word::new();w.insert(b'X');if !w.set_image(bmp.clone()){return false;}
+    let photo=png.unwrap();let Some(encoded_png)=photo.png()else{return false;};if !Hi5Image::decode(&encoded_png).is_some_and(|p|p.rgb==photo.rgb&&p.w==photo.w&&p.h==photo.h){return false;}if !Hi5Image::decode(include_bytes!("../target/hi5-image/fixture-large.png")).is_some_and(|p|p.w==640&&p.h==480&&p.pixel(639,479)==[201,47,93])||!Hi5Image::decode(include_bytes!("../target/hi5-image/fixture-large.jpg")).is_some_and(|p|p.w==640&&p.h==480&&p.pixel(639,479).iter().zip([201u8,47,93]).all(|(a,b)|a.abs_diff(b)<=4)){return false;}let bmp=photo.bmp();let mut w=crate::office::Word::new();w.insert(b'X');if !w.set_image(bmp.clone()){return false;}
     let encoded=w.encode();if !crate::office::Word::decode(&encoded).is_some_and(|v|v.image==bmp&&v.at(0).0==b'X'&&v.docx().is_some_and(|z|z.windows(bmp.len()).any(|p|p==bmp.as_slice()))){return false;}w.undo();if !w.image.is_empty(){return false;}
     media_test()&&native_calc("12.5*2")==Some(25.0)&&native_calc("9/0").is_none()&&native_calc("-3+2")==Some(-1.0)&&native_calc("abc").is_none()&&
     crate::webpage::Bitmap::parse(&native_bmp(12,8,|_,_|[12,34,56])).is_some_and(|b|b.w==12&&b.h==8)&&
@@ -91,22 +110,22 @@ impl Ui{
         }
     }
     fn native_buttons(i:usize)->&'static [&'static str]{match i{
-        0=>&["Open","Rotate","Crop","Resize","Light+","Light-","Grey","Zoom+","Zoom-","Save BMP"],1=>&["Colour","Clear","Save BMP"],2=>&["Capture","Save BMP","Clear","Record","Save AVI"],3=>&["Calculate","Clear"],
+        0=>&["Open","Rotate","Crop","Resize","Light+","Light-","Grey","Zoom+","Zoom-","Save BMP","Save PNG","Select crop","Size W x H","Contrast+","Undo"],1=>&["Colour","Clear","Save BMP"],2=>&["Capture","Save BMP","Clear","Record","Save AVI"],3=>&["Calculate","Clear"],
         4=>&["Open","Play","Stop","Tone","Devices"],5|6|7|14|15=>&["Save local","Load local","New"],
         8=>&["Start timer","Stop timer","Refresh"],9|10=>&["Devices","USB hosts"],11=>&["Inspect","7-Zip","Explorer"],
         12=>&["Copy file","Explorer"],13=>&["Check files","Lock","Refresh"],_=>&[]}}
     fn native_button(&self,i:usize,j:usize)->Rect{let r=self.win;let n=Self::native_buttons(i).len().max(1);let cols=if i==0{5}else{n};let w=(r.w.saturating_sub(44)/cols).min(145);Rect{x:r.x+22+(j%cols)*w,y:r.y+88+(j/cols)*34,w:w.saturating_sub(5),h:32}}
     fn native_canvas(&self)->Rect{let r=self.win;Rect{x:r.x+22,y:r.y+135,w:r.w.saturating_sub(44),h:r.h.saturating_sub(180)}}
     fn native_draw(&self,i:usize,q:Palette){
-        let c=&self.c;let r=self.win;let x=r.x+22;let right=r.x+r.w-22;let y=r.y+58;let state=&self.native[i];let mut area=self.native_canvas();if i==0{area.y+=34;area.h=area.h.saturating_sub(34);}
+        let c=&self.c;let r=self.win;let x=r.x+22;let right=r.x+r.w-22;let y=r.y+58;let state=&self.native[i];let mut area=self.native_canvas();if i==0{area.y+=68;area.h=area.h.saturating_sub(68);}
         c.text_limit(x,y,NATIVE_DESC[i],q.ink,true,right);
         for(j,label)in Self::native_buttons(i).iter().enumerate(){self.button(self.native_button(i,j),label,if j==0{BLUE}else{q.sub},if j==0{WHITE}else{q.ink});}
         c.round(area.x,area.y,area.w,area.h,7,q.sub);
         match i{
             0=>{
-                if let Some(b)=&state.image{let a=Rect{x:area.x+8,y:area.y+8,w:area.w.saturating_sub(90),h:area.h.saturating_sub(40)};b.draw(c,a,state.zoom);
+                if let Some(b)=&state.image{let a=Rect{x:area.x+8,y:area.y+8,w:area.w.saturating_sub(90),h:area.h.saturating_sub(40)};b.draw_view(c,a,state.zoom);
                     b.draw(c,Rect{x:area.x+area.w.saturating_sub(74),y:area.y+8,w:66,h:48},20);
-                    c.text_limit(x+10,area.y+area.h.saturating_sub(32),&alloc::format!("{}x{} | {}% | {}",b.w,b.h,state.zoom,state.input),q.ink,false,right-5);
+                    c.text_limit(x+10,area.y+area.h.saturating_sub(32),&alloc::format!("{}x{} | {}% fit | {}",b.w,b.h,state.zoom,state.input),q.ink,false,right-5);
                 }else{c.text_limit(x+10,area.y+8,"Type BMP, PNG or JPEG filename in Documents; Enter.",q.ink,false,right-5);c.text_limit(x+10,area.y+36,&state.input,q.ink,false,right-5);}
             },
             2=>{
@@ -177,9 +196,14 @@ impl Ui{
         use alloc::string::String;
         let input=self.native[i].input.clone();let msg:String;
         match (i,j){
-            (0,0)=>match self.native_read(input.trim()){Ok((_,b))=>{if let Some(p)=Hi5Image::decode(&b){msg=alloc::format!("{} x {} decoded",p.w,p.h);self.native[i].image=Some(p);self.native[i].zoom=100;serial::line("H5K: NATIVE_BMP_OPENED");serial::line("H5K: NATIVE_IMAGE_OPENED");}else{msg=String::from("Invalid or unsupported image");}},Err(e)=>msg=String::from(e)},
-            (0,1..=8)=>{if let Some(p)=self.native[0].image.as_mut(){match j{1=>*p=p.rotate(),2=>*p=p.crop(),3=>*p=p.half(),4=>p.adjust(20),5=>p.adjust(-20),6=>p.grey(),7|8=>{},_=>{}}if j==7{self.native[0].zoom=(self.native[0].zoom+25).min(400);}if j==8{self.native[0].zoom=self.native[0].zoom.saturating_sub(25).max(25);}msg=String::from("Image view updated; Save BMP to keep edits");}else{msg=String::from("Open an image first");}},
+            (0,0)=>match self.native_read(input.trim()){Ok((_,b))=>{if let Some(p)=Hi5Image::decode(&b){msg=alloc::format!("{} x {} decoded",p.w,p.h);self.native[i].image=Some(p);self.native[i].zoom=100;self.native[i].undo_image=None;self.native[i].crop_mode=false;self.native[i].resize_mode=false;serial::line("H5K: NATIVE_BMP_OPENED");serial::line("H5K: NATIVE_IMAGE_OPENED");}else{msg=String::from("Invalid or unsupported image");}},Err(e)=>msg=String::from(e)},
+            (0,1..=8)=>{if j<=6{self.native[0].undo_image=self.native[0].image.clone();}self.native[0].crop_mode=false;self.native[0].resize_mode=false;if let Some(p)=self.native[0].image.as_mut(){match j{1=>*p=p.rotate(),2=>*p=p.crop(),3=>*p=p.half(),4=>p.adjust(20),5=>p.adjust(-20),6=>p.grey(),7|8=>{},_=>{}}if j==7{self.native[0].zoom=(self.native[0].zoom+25).min(400);}if j==8{self.native[0].zoom=self.native[0].zoom.saturating_sub(25).max(25);}msg=String::from("Image view updated; Save BMP to keep edits");}else{msg=String::from("Open an image first");}},
             (0,9)=>{if let Some(p)=&self.native[0].image{let b=p.bmp();if b.is_empty(){msg=String::from("Resize image before saving (256 KiB limit)");}else{match self.native_new_file("photo-",".bmp",&b){Ok(n)=>msg=alloc::format!("Saved {}",n),Err(e)=>msg=String::from(e)}}}else{msg=String::from("Open an image first");}},
+            (0,10)=>{if let Some(p)=&self.native[0].image{if let Some(b)=p.png(){match self.native_new_file("photo-",".png",&b){Ok(name)=>{msg=alloc::format!("Saved {}",name);serial::line("H5K: NATIVE_PNG_SAVED");},Err(e)=>msg=String::from(e)}}else{msg=String::from("PNG too large for Hi5FS; resize first");}}else{msg=String::from("Open an image first");}},
+            (0,11)=>{self.native[0].crop_mode=self.native[0].image.is_some();self.native[0].crop_start=None;self.native[0].resize_mode=false;msg=String::from("Select two opposite corners in the image");},
+            (0,12)=>{self.native[0].resize_mode=self.native[0].image.is_some();self.native[0].crop_mode=false;self.native[0].input.clear();msg=String::from("Type widthxheight then Enter (max 1024x1024)");},
+            (0,13)=>{self.native[0].undo_image=self.native[0].image.clone();if let Some(p)=self.native[0].image.as_mut(){p.contrast(120);msg=String::from("Contrast increased");}else{msg=String::from("Open an image first");}},
+            (0,14)=>{let n=&mut self.native[0];if let Some(previous)=n.undo_image.take(){n.image=Some(previous);n.crop_mode=false;n.resize_mode=false;msg=String::from("Last image edit undone");}else{msg=String::from("No image edit to undo");}},
             (2,2)=>{self.native[i].data.clear();self.native[i].frames.clear();self.native[i].deadline=0;self.native[i].dirty=false;msg=String::from("Cleared");},
             (11,2)|(12,1)=>{self.select(App::Files);self.fs_enter();return;},
             (1,0)=>{self.native[i].choice=(self.native[i].choice+1)%6;msg=alloc::format!("Colour {}",self.native[i].choice+1);},
@@ -215,11 +239,14 @@ impl Ui{
         self.native[i].msg=msg;self.draw();
     }
     fn native_click(&mut self,i:usize,x:usize,y:usize){for j in 0..Self::native_buttons(i).len(){if self.native_button(i,j).hit(x,y){self.native_action(i,j);return;}}
+        if i==0&&self.native[0].crop_mode{let mut a=self.native_canvas();a.y+=68;a.h=a.h.saturating_sub(68);let a=Rect{x:a.x+8,y:a.y+8,w:a.w.saturating_sub(90),h:a.h.saturating_sub(40)};
+            let n=&mut self.native[0];if let Some(p)=&n.image{if let Some((xx,yy))=p.view_point(a,n.zoom,x,y){if let Some((sx,sy))=n.crop_start.take(){let x=sx.min(xx);let y=sy.min(yy);let w=sx.abs_diff(xx)+1;let h=sy.abs_diff(yy)+1;if let Some(new)=p.crop_box(x,y,w,h){n.undo_image=n.image.take();n.image=Some(new);n.crop_mode=false;n.zoom=100;n.msg=alloc::string::String::from("Selected crop applied");}}else{n.crop_start=Some((xx,yy));n.msg=alloc::string::String::from("First corner set; select opposite corner");}self.draw();}}return;}
         if i==1{let a=self.native_canvas();let z=(a.w.saturating_sub(16)/64).min(a.h.saturating_sub(16)/40).max(1);if x>=a.x+8&&y>=a.y+8&&x<a.x+8+64*z&&y<a.y+8+40*z{let xx=(x-a.x-8)/z;let yy=(y-a.y-8)/z;let n=&mut self.native[i];n.data.resize(64*40,0);n.data[yy*64+xx]=n.choice as u8;n.dirty=true;self.draw();}}
     }
     fn native_key(&mut self,i:usize,key:u8){
         let editable=matches!(i,0|3|4|5|6|7|8|11|12|14|15);let local=!NATIVE_FILES[i].is_empty();
-        if self.ctrl{match key{0x1f if local=>self.native_action(i,0),0x18 if local=>self.native_action(i,1),0x0e if local=>{self.native[i].input.clear();self.native[i].dirty=false;self.native[i].msg=alloc::string::String::from("Draft discarded");self.draw();},0x1f if i==1=>self.native_action(i,2),0x1f if i==2=>self.native_action(i,1),0x13 if i==2=>self.native_action(i,3),0x12 if i==2=>self.native_action(i,4),0x19 if i==4=>self.native_action(i,1),_=>{}}return;}
+        if self.ctrl{match key{0x1f if local=>self.native_action(i,0),0x18 if local=>self.native_action(i,1),0x0e if local=>{self.native[i].input.clear();self.native[i].dirty=false;self.native[i].msg=alloc::string::String::from("Draft discarded");self.draw();},0x1f if i==0=>self.native_action(i,10),0x2c if i==0=>self.native_action(i,14),0x1f if i==1=>self.native_action(i,2),0x1f if i==2=>self.native_action(i,1),0x13 if i==2=>self.native_action(i,3),0x12 if i==2=>self.native_action(i,4),0x19 if i==4=>self.native_action(i,1),_=>{}}return;}
+        if key==0x1c&&i==0&&self.native[0].resize_mode{let n=&mut self.native[0];let size=n.input.trim().split_once('x').and_then(|(w,h)|Some((w.trim().parse::<usize>().ok()?,h.trim().parse::<usize>().ok()?)));if let Some((w,h))=size{if let Some(new)=n.image.as_ref().and_then(|p|p.resized(w,h)){n.undo_image=n.image.take();n.image=Some(new);n.zoom=100;n.resize_mode=false;n.msg=alloc::string::String::from("Image resized");}else{n.msg=alloc::string::String::from("Invalid size; use 1 to 1024");}}else{n.msg=alloc::string::String::from("Enter widthxheight");}self.draw();return;}
         if key==0x1c&&!local{self.native_action(i,0);return;}
         if !editable{return;}
         let n=&mut self.native[i];if key==0x0e{n.input.pop();}else if key==0x1c&&local&&n.input.len()<4096{n.input.push('\n');}else if let Some(b)=ascii(key,self.term.shift){if n.input.len()<4096{n.input.push(b as char);}}else{return;}
