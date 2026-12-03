@@ -465,6 +465,8 @@ Object.defineProperty(document,'location',{get:()=>__h5location,set:__h5navigate
     }
     pub fn rows(&self,width:usize)->usize{let(mut i,mut off,mut n)=(0,0,0);while self.next_row(width,&mut i,&mut off).is_some(){n+=1;}n}
     pub fn control_hit_xy(&self,width:usize,y:usize,floor:usize,scroll:usize,x:usize,click:usize)->u8{self.cell_hit(width,y,floor,scroll,x,click).map_or(0,|b|if matches!(b.kind,3|4){b.kind}else{0})}
+    pub fn image_hit(&self,width:usize,y:usize,floor:usize,scroll:usize,x:usize,click:usize)->Option<Link>{let b=self.cell_hit(width,y,floor,scroll,x,click)?;if b.kind!=2||b.image==0{return None;}self.image_urls.get(b.image as usize-1).copied().filter(|l|l.len>0)}
+    pub fn first_image(&self)->Option<Link>{self.blocks[..self.count].iter().find_map(|b|if !b.hidden&&b.kind==2&&b.image>0{self.image_urls.get(b.image as usize-1).copied().filter(|l|l.len>0)}else{None})}
     pub fn hit_xy(&self,width:usize,y:usize,floor:usize,scroll:usize,x:usize,click:usize)->Option<Link>{self.cell_hit(width,y,floor,scroll,x,click).and_then(|b|(b.link.len>0).then_some(b.link))}
     pub fn hit(&self,width:usize,y:usize,floor:usize,scroll:usize,click:usize)->Option<Link>{self.hit_xy(width,y,floor,scroll,0,click)}
     fn cell_hit(&self,width:usize,mut y:usize,floor:usize,scroll:usize,x:usize,click:usize)->Option<&Block>{

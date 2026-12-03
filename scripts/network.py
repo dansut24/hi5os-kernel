@@ -24,6 +24,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         if MODE=="browse":
             self.server.browser_paths=getattr(self.server,"browser_paths",[])+[self.path]
+        if MODE=="browse" and self.path in ("/photos.html","/photo.png","/photo.jpg"):
+            if self.path=="/photos.html":body,ctype=b"<html><body><img src='/photo.png' alt='Sample PNG'></body></html>","text/html"
+            else:
+                ext=self.path.rsplit(".",1)[1];body=(ROOT/"target"/"hi5-image"/("fixture-large."+ext)).read_bytes();ctype="image/png" if ext=="png" else "image/jpeg"
+            self.send_response(200);self.send_header("Content-Type",ctype);self.send_header("Content-Length",str(len(body)));self.send_header("Connection","close");self.end_headers();self.wfile.write(body);self.close_connection=True;return
         if MODE=="browse" and self.path=="/long.html":
             body=b"<html><body><p>Static page survives a stopped script</p><script>let n=0;while(true){n++;}</script></body></html>"
             self.send_response(200);self.send_header("Content-Type","text/html");self.send_header("Content-Length",str(len(body)));self.send_header("Connection","close");self.end_headers();self.wfile.write(body);self.close_connection=True;return
@@ -398,6 +403,23 @@ def main():
                     assert b"BROWSER_CANCEL_REQUESTED" in tail and b"BROWSER_BUSY_END" in tail,"Escape did not cancel JavaScript"
                     call("screendump",{"filename":str(ROOT/"dist"/"browser-cancel-512m.ppm")})
                     key("ctrl-w");wait(b"BROWSER_TAB_COUNT=0x0000000000000001",30)
+                    # Mount/initialise the fresh test volume explicitly; never format a user's disk automatically.
+                    key("esc");key("f2");key("ctrl-h");wait(b"HI5FS_EXPLORER",10)
+                    for ch in "init":key(ch)
+                    key("ret");wait(b"HI5FS_MOUNTED",30);key("esc");key("6")
+                    def enter_url(path):
+                        key("ctrl-l")
+                        for ch in f"http://10.0.2.2:{server.server_port}"+path:key({":":"shift-semicolon","/":"slash",".":"dot"}.get(ch,ch))
+                        key("ret")
+                    enter_url("/photos.html");key("ctrl-m");wait(b"BROWSER_IMAGE_LINK_OPENED",20);wait(b"BROWSER_IMAGE_READY=640x480",30)
+                    key("ctrl-shift-s");wait(b"BROWSER_PHOTO_SAVED=web-image-1.png",30);wait(b"BROWSER_PHOTO_REOPENED",30);wait(b"NATIVE_APP_OPEN=Hi5Photos",10)
+                    call("screendump",{"filename":str(ROOT/"dist"/"browser-photo-open-512m.ppm")})
+                    key("esc");key("6");enter_url("/photo.jpg");key("f9");wait(b"BROWSER_PHOTO_SAVED=web-image-1.jpg",30)
+                    key("esc");key("ctrl-alt-a")
+                    for ch in "hi5photos":key(ch)
+                    key("ret");key("ctrl-o")
+                    for ch in "web-image-1.jpg":key({".":"dot","-":"minus"}.get(ch,ch))
+                    key("ret");wait(b"NATIVE_IMAGE_SIZE=640x480",30)
                 call("quit")
             proc.wait(timeout=10)
             with data.open("rb") as fh:
@@ -407,6 +429,14 @@ def main():
             url=(f"http://10.0.2.2:{server.server_port}/hello.exe" if MODE in ("close","browse") else "http://10.0.2.200:8080/hello.exe").encode()
             assert struct.unpack_from("<I",h,20)[0]==len(url) and h[24:24+len(url)]==url
             assert struct.unpack_from("<I",h,508)[0]==zlib.crc32(h[:508])
+            if MODE=="browse":
+                from hi5fs_guest import bank,FIRST
+                raw=data.read_bytes();valid=[v for i in (FIRST,FIRST+17) if (v:=bank(raw,i)) is not None]
+                paths=max(valid,key=lambda v:v[0])[1]
+                for ext in ("png","jpg"):
+                    matches=[v for k,v in paths.items() if k.endswith("/Documents/web-image-1."+ext)]
+                    assert len(matches)==1 and matches[0]==(2,(ROOT/"target"/"hi5-image"/("fixture-large."+ext)).read_bytes()),"Image bytes changed"
+                print("PASS: browser inline PNG and direct JPEG saved byte-exact into Hi5FS and reopened in Hi5Photos")
             print(f"PASS: {MODE} HTTP downloaded binary and saved byte-exact fixture to dedicated data image")
         finally:
             if proc.poll() is None:
