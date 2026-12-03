@@ -44,6 +44,9 @@ def main():
         subprocess.run(["mkfs.fat","-F","32","-s","1","-n","HI5TRANSFER",str(transfer)],check=True)
         sample=tmp/"SAMPLE.CSV";sample.write_bytes(b"12.5,2,25\r\n")
         subprocess.run(["mcopy","-i",str(transfer),str(sample),"::SAMPLE.CSV"],check=True)
+        for ext in ("png","jpg"):
+            sample=ROOT/"target"/"hi5-image"/("fixture-large."+ext)
+            subprocess.run(["mcopy","-i",str(transfer),str(sample),"::PHOTO."+ext.upper()],check=True)
         import hashlib
         transfer_digest=hashlib.sha256(transfer.read_bytes()).digest()
         for boot in (1,2,3):
@@ -92,6 +95,8 @@ def main():
                         command("usbinfo",b"USB_XHCI_FOUND")
                         command("transfer",b"TRANSFER_LIST_OK")
                         command("getmedia sample.csv; imported.csv",b"TRANSFER_IMPORTED")
+                        command("getmedia photo.png; sample.png",b"TRANSFER_IMPORTED")
+                        command("getmedia photo.jpg; sample.jpg",b"TRANSFER_IMPORTED")
                         command("mkdir work",b"HI5FS_TRANSACTION_OK")
                         command("cd work",b"HI5FS_DIRECTORY_OPEN")
                         command("write test.txt; hello world",b"HI5FS_TRANSACTION_OK")
@@ -205,7 +210,12 @@ def main():
                         typed("12.5");key("shift-8");typed("2");prior=len(log.read_bytes());key("ret");wait(b"H5K: NATIVE_CALC=25",15,prior);key("esc")
                         open_native("Hi5Notes");typed("native notes");prior=len(log.read_bytes());key("ctrl-s");wait(b"NATIVE_LOCAL_SAVED=Hi5Notes",30,prior);key("esc")
                         open_native("Hi5Paint");prior=len(log.read_bytes());key("ctrl-s");wait(b"NATIVE_BMP_SAVED",30,prior);key("esc")
-                        open_native("Hi5Photos");typed("painting-1.bmp");prior=len(log.read_bytes());key("ret");wait(b"NATIVE_BMP_OPENED",30,prior);key("esc")
+                        open_native("Hi5Photos");typed("painting-1.bmp");prior=len(log.read_bytes());key("ret");wait(b"NATIVE_BMP_OPENED",30,prior)
+                        for ext in ("png","jpg"):
+                            key("ctrl-o");typed("sample."+ext);prior=len(log.read_bytes());key("ret");wait(b"NATIVE_IMAGE_SIZE=640x480",30,prior)
+                        # Export a small real image to avoid consuming the fixed legacy volume.
+                        key("ctrl-o");typed("painting-1.bmp");prior=len(log.read_bytes());key("ret");wait(b"NATIVE_BMP_OPENED",30,prior)
+                        prior=len(log.read_bytes());key("ctrl-s");wait(b"NATIVE_PNG_SAVED",45,prior);key("esc")
                         open_native("Hi5Capture");prior=len(log.read_bytes());key("ret");wait(b"NATIVE_CAPTURE_READY",30,prior);prior=len(log.read_bytes());key("ctrl-s");wait(b"NATIVE_BMP_SAVED",30,prior)
                         prior=len(log.read_bytes());key("ctrl-r");wait(b"NATIVE_RECORD_READY",35,prior)
                         prior=len(log.read_bytes());key("ctrl-e");wait(b"NATIVE_AVI_SAVED",45,prior);key("esc")
@@ -242,6 +252,12 @@ def main():
                     assert len(image)==54+((u32(image,18)*3+3)&~3)*u32(image,22)
 
                 assert paths[root+"/imported.csv"]==(2,b"12.5,2,25\r\n")
+                for ext in ("png","jpg"):
+                    assert paths[root+"/sample."+ext]==(2,(ROOT/"target"/"hi5-image"/("fixture-large."+ext)).read_bytes())
+                from PIL import Image
+                import io
+                with Image.open(io.BytesIO(paths[root+"/photo-1.png"][1])) as im, Image.open(io.BytesIO(paths[root+"/painting-1.bmp"][1])) as original_im:
+                    assert im.format=="PNG" and im.size==original_im.size and im.convert("RGB").tobytes()==original_im.convert("RGB").tobytes()
                 assert root+"/Work/test.txt" not in paths and root+"/work/test.txt" not in paths
                 assert paths[root+"/work/draft.h5doc"][1][16:-4:2]==b"hello"
                 import io,zipfile

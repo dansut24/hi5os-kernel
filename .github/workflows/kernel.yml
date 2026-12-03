@@ -114,6 +114,8 @@ jobs:
           mkfs.fat -F 32 -s 1 -n HI5TRANSFER target/transfer-media/hi5transfer-fat32.img
           printf '12.5,2,25\r\n' > target/transfer-media/SAMPLE.CSV
           mcopy -i target/transfer-media/hi5transfer-fat32.img target/transfer-media/SAMPLE.CSV ::SAMPLE.CSV
+          mcopy -i target/transfer-media/hi5transfer-fat32.img target/hi5-image/fixture-large.png ::PHOTO.PNG
+          mcopy -i target/transfer-media/hi5transfer-fat32.img target/hi5-image/fixture-large.jpg ::PHOTO.JPG
       - name: Retain standalone transfer media
         uses: actions/upload-artifact@v4
         with:
