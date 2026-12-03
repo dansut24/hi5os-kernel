@@ -169,7 +169,7 @@ def main():
                     key("ctrl-l")
                     for ch in f"http://10.0.2.2:{server.server_port}/auto.html":key({":":"shift-semicolon","/":"slash",".":"dot"}.get(ch,ch))
                     key("ret");wait(b"WEB_CORE_JS_DOM_UPDATES=0x0000000000000001",45)
-                    key("ctrl-s");key("2");wait(b"BROWSER_AUTO_SCRIPT=0x0000000000000000",5);key("ctrl-s")
+                    key("ctrl-s");key("2");wait(b"BROWSER_AUTO_SCRIPT=0x0000000000000000",5);key("1");wait(b"BROWSER_AUTO_GRAPHICS=0x0000000000000000",5);key("ctrl-s")
                     key("ctrl-l")
                     for ch in f"http://10.0.2.2:{server.server_port}/slow.html":key({":":"shift-semicolon","/":"slash",".":"dot"}.get(ch,ch))
                     prior=len(log.read_bytes());key("ret")
@@ -181,7 +181,9 @@ def main():
                     while b"BROWSER_BUSY_POINTER_MOVED" not in log.read_bytes()[prior:] and time.monotonic()<deadline:time.sleep(.05)
                     tail=log.read_bytes()[prior:]
                     assert b"BROWSER_BUSY_POINTER_MOVED" in tail and b"BROWSER_PAGE_RENDERED" not in tail,"Pointer did not move while HTTP pending"
-                    wait(b"BROWSER_PAGE_RENDERED",30)
+                    deadline=time.monotonic()+30
+                    while b"BROWSER_PAGE_RENDERED" not in log.read_bytes()[prior:] and time.monotonic()<deadline:time.sleep(.1)
+                    assert b"BROWSER_PAGE_RENDERED" in log.read_bytes()[prior:],"Slow fixture did not finish"
                     key("ctrl-l")
                     for ch in f"http://10.0.2.2:{server.server_port}/index.html":key({":":"shift-semicolon","/":"slash",".":"dot"}.get(ch,ch))
                     prior=log.read_bytes().count(b"BROWSER_PAGE_RENDERED");key("ret");deadline=time.monotonic()+30

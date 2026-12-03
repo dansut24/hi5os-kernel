@@ -3,7 +3,7 @@
 import pathlib,tempfile,shutil,subprocess,time,socket,json,sys
 from smoke import ROOT,firmware,validate
 def main():
-    google="--google" in sys.argv;name="google" if google else "bbc";address="https://www.google.com/" if google else "https://www.bbc.co.uk/"
+    images="--images" in sys.argv;google="--google" in sys.argv;name="google-images" if images else "google" if google else "bbc";address="images cats" if images else "https://www.google.com/" if google else "https://www.bbc.co.uk/"
     code,var=firmware()
     with tempfile.TemporaryDirectory(prefix="hi5-bbc-") as td:
         t=pathlib.Path(td);vars=t/"vars.fd";shutil.copyfile(var,vars);qmp=t/"qmp.sock";log=ROOT/"dist"/f"{name}-public.log";log.unlink(missing_ok=True)
@@ -28,7 +28,7 @@ def main():
                 call("qmp_capabilities")
                 def key(k):call("human-monitor-command",{"command-line":"sendkey "+k});time.sleep(.25)
                 key("6");key("ctrl-l")
-                for ch in address:key({":":"shift-semicolon","/":"slash",".":"dot"}.get(ch,ch))
+                for ch in address:key({":":"shift-semicolon","/":"slash",".":"dot"," ":"spc"}.get(ch,ch))
                 key("ret")
                 end=time.monotonic()+85
                 while time.monotonic()<end:
@@ -37,7 +37,21 @@ def main():
                     time.sleep(.2)
                 call("screendump",{"filename":str(ROOT/"dist"/f"{name}-public.ppm")})
                 assert b"TLS_VERIFIED" in b and b"HTTP_STATUS=0x00000000000000c8" in b and b"BROWSER_PAGE_RENDERED" in b,"Public BBC not yet qualified"
-                if google:
+                if images:
+                    assert b"BROWSER_GOOGLE_IMAGES_REQUEST" in b,"Image-search request not sent"
+                    deadline=time.monotonic()+150
+                    while time.monotonic()<deadline:
+                        b=log.read_bytes()
+                        if b"WEB_CORE_JS_FAILED" in b or p.poll() is not None:break
+                        if b"BROWSER_IMAGES_LOADED=" in b and b"WEB_CORE_JS_REQUIRED" not in b and b.count(b"BROWSER_BUSY_BEGIN")<=b.count(b"BROWSER_BUSY_END"):break
+                        time.sleep(.2)
+                    call("screendump",{"filename":str(ROOT/"dist"/"google-images-final-public.ppm")})
+                    assert b"WEB_CORE_JS_REQUIRED" not in b and b"WEB_CORE_JS_FAILED" not in b,"Google Images returned an interstitial or script failed"
+                    import re
+                    counts=[int(v,16) for v in re.findall(rb"BROWSER_IMAGES_LOADED=(0x[0-9a-f]+)",b)]
+                    assert counts and max(counts)>=3,"No sufficient decoded image results; inspect public evidence"
+                    print("Google Images decoded at least three resources; inspect screenshot to verify actual results, not merely logos")
+                elif google:
                     assert b"WEB_CORE_FORM_READY" in b,"Public Google did not expose a supported GET search form"
                     print("PASS: Google HTTPS and GET search field recognised")
                     def idle():
@@ -85,7 +99,7 @@ def main():
                     assert b"WEB_CORE_EMPTY_DOCUMENT" not in tail,"Google search response had no visible content"
                     print("Google search document produced visible content; actual results require visual verification")
                 else:
-                    key("ctrl-i")
+                    # Graphics are now automatic; avoid repeating the same resource requests.
                     deadline=time.monotonic()+180
                     while time.monotonic()<deadline:
                         b=log.read_bytes()
@@ -93,7 +107,7 @@ def main():
                         time.sleep(.2)
                     assert b"BROWSER_IMAGES_LOADED=" in b,"BBC graphics pass did not complete"
                     call("screendump",{"filename":str(ROOT/"dist"/"bbc-graphics-public.ppm")})
-                    key("ctrl-j");deadline=time.monotonic()+180
+                    deadline=time.monotonic()+180
                     while time.monotonic()<deadline:
                         b=log.read_bytes()
                         if b"WEB_CORE_JS_MODULE_ERRORS=" in b or b"WEB_CORE_JS_FAILED" in b or p.poll() is not None:break
