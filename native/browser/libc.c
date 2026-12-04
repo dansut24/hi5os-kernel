@@ -1,5 +1,5 @@
 /* Bounded freestanding C runtime for the trusted Hi5OS CPL3 browser worker.
- * Single thread only. No filesystem, network, JIT or arbitrary process privileges.
+ * Allocator serialized by kernel-owned per-worker lock. No filesystem/network/JIT privileges.
  * This is a bootstrap allocator and memory/string subset, not a complete libc. */
 #include <stddef.h>
 #include <stdint.h>
@@ -50,6 +50,19 @@ typedef struct {unsigned char *base;size_t bytes;} Region;
 _Static_assert(sizeof(Block)==ALIGN,"aligned allocation header");
 static Region regions[REGIONS];
 
+static int allocator_lock(void){
+    for(unsigned i=0;i<100;i++){
+        uint64_t state=h5_call(21,0);
+        if(state==1)return 1;
+        if(state!=0)return 0;
+        h5_call(3,1);
+    }
+    return 0;
+}
+static void allocator_unlock(void){
+    if(h5_call(22,0)!=0){h5_call(1,258);__asm__ volatile("ud2");__builtin_unreachable();}
+}
+
 static void *take(Region *r,size_t n,size_t aligned){
     if(!r->base)return NULL;
     for(size_t off=0;off<r->bytes;){
@@ -67,7 +80,7 @@ static void *take(Region *r,size_t n,size_t aligned){
     }
     return NULL;
 }
-void *malloc(size_t n){
+static void *malloc_locked(size_t n){
     if(!n)n=1;
     if(n>MAX_MAP-sizeof(Block))return NULL;
     size_t aligned=(n+ALIGN-1)&~(ALIGN-1);
@@ -102,7 +115,7 @@ static Block *find(void *p,Region **out){
     }
     return NULL;
 }
-void free(void *p){
+static void free_locked(void *p){
     Region *r=NULL;Block *b=find(p,&r);if(!b)return;
     memset(b+1,0,b->span);b->requested=0;
     for(size_t off=0;off<r->bytes;){
@@ -119,6 +132,15 @@ void free(void *p){
         if(h5_call(18,(uintptr_t)r->base)==0)*r=(Region){0,0};
     }
 }
+void *malloc(size_t n){
+    if(!allocator_lock())return NULL;
+    void *p=malloc_locked(n);allocator_unlock();return p;
+}
+void free(void *p){
+    if(!p)return;
+    if(!allocator_lock())return;
+    free_locked(p);allocator_unlock();
+}
 void *calloc(size_t n,size_t size){
     if(size&&n>SIZE_MAX/size)return NULL;
     size_t bytes=n*size;void *p=malloc(bytes);
@@ -127,11 +149,20 @@ void *calloc(size_t n,size_t size){
 }
 void *realloc(void *p,size_t n){
     if(!p)return malloc(n);
-    if(!n){free(p);return NULL;}
-    Region *r=NULL;Block *b=find(p,&r);if(!b)return NULL;
-    if(n<=b->span){b->requested=n;return p;}
-    void *q=malloc(n);if(!q)return NULL;
-    memcpy(q,p,b->requested);free(p);return q;
+    if(!allocator_lock())return NULL;
+    void *q=NULL;
+    if(!n){free_locked(p);}
+    else{
+        Region *r=NULL;Block *b=find(p,&r);
+        if(b){
+            if(n<=b->span){b->requested=n;q=p;}
+            else{
+                q=malloc_locked(n);
+                if(q){memcpy(q,p,b->requested);free_locked(p);}
+            }
+        }
+    }
+    allocator_unlock();return q;
 }
 
 /* Called from the real CPL3 worker after the original mapping/IPC tests. */

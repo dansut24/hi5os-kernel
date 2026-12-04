@@ -1,6 +1,11 @@
 /* Trusted independently linked x86-64 Hi5OS user-mode worker ABI fixture.
  * No engine yet; exercises >512KiB text span, >64KiB BSS and stack, private arena. */
 typedef unsigned long long u64;
+#include <stddef.h>
+extern void *malloc(size_t);
+extern void *calloc(size_t,size_t);
+extern void *realloc(void *,size_t);
+extern void free(void *);
 extern int hi5_libc_probe(void);
 __attribute__((section(".data.marker"))) static volatile u64 marker=0x12345678ULL;
 static volatile unsigned char bss[128*1024];
@@ -15,7 +20,7 @@ static inline u64 transfer(u64 op,u64 off,u64 len){
     register u64 d __asm__("rdx")=len;
     __asm__ volatile("int $0x82":"+a"(a),"+c"(c),"+d"(d)::"memory","cc");return a;
 }
-/* One secondary thread, explicit exit, no concurrent calls to bootstrap libc. */
+/* One secondary thread with explicit exit and guarded stack. */
 static unsigned int sync_word;
 static inline u64 join_poll(u64 *code){
     register u64 a __asm__("rax")=20;
@@ -67,6 +72,73 @@ static int thread_probe(void){
     for(unsigned i=0;i<30;i++){
         u64 state=join_poll(&code);
         if(state==2)return code==err&&join_poll(&code)==err;
+        if(state!=0)return 0;
+        call(3,1);
+    }
+    return 0;
+}
+/* Exercise contention and cross-thread ownership transfer using atomics.
+ * Both live threads allocate; the original thread guard tests remain intact. */
+static unsigned char *handoff;
+static int wait_word(unsigned value){
+    for(unsigned i=0;i<100;i++){
+        if(__atomic_load_n(&sync_word,__ATOMIC_ACQUIRE)==value)return 1;
+        call(3,1);
+    }
+    return 0;
+}
+__attribute__((noreturn,noinline,used)) static void alloc_child(u64 arg){
+    u64 code=91;
+    if(arg==1&&call(21,0)==0&&call(22,0)==~0ULL&&call(17,1)==~0ULL){
+        __atomic_store_n(&sync_word,10,__ATOMIC_RELEASE);
+        if(wait_word(11)){
+            unsigned char *p=calloc(1,96*1024);
+            if(p&&p[0]==0&&p[96*1024-1]==0){
+                p[0]=0xa3;p[96*1024-1]=0x5c;
+                if(handoff&&handoff[0]==0x21&&handoff[4095]==0x43){
+                    free(handoff);handoff=p;
+                    __atomic_store_n(&sync_word,12,__ATOMIC_RELEASE);
+                    if(wait_word(13))code=78;
+                }
+            }
+        }
+    }
+    call(1,code);__asm__ volatile("ud2");__builtin_unreachable();
+}
+__attribute__((noreturn,noinline,used)) static void lock_fault(u64 arg){
+    (void)arg;
+    if(call(21,0)!=1){call(1,92);__builtin_unreachable();}
+    volatile unsigned char *guard=(volatile unsigned char*)0x1001e1000ULL;
+    call(1,*guard);__asm__ volatile("ud2");__builtin_unreachable();
+}
+static int allocator_thread_probe(void){
+    const u64 err=~0ULL;u64 code=0;
+    unsigned char *p=malloc(4096);
+    if(!p)return 0;
+    p[0]=0x21;p[4095]=0x43;handoff=p;
+    __atomic_store_n(&sync_word,0,__ATOMIC_RELEASE);
+    if(call(21,0)!=1||call(21,0)!=err||transfer(19,(u64)alloc_child,1)!=1)return 0;
+    if(!wait_word(10)||call(22,0)!=0)return 0;
+    __atomic_store_n(&sync_word,11,__ATOMIC_RELEASE);
+    unsigned char *q=malloc(32768);
+    if(!q)return 0;
+    q[0]=0x71;q[32767]=0x82;
+    if(!wait_word(12)||handoff[0]!=0xa3||handoff[96*1024-1]!=0x5c)return 0;
+    unsigned char *grown=realloc(handoff,128*1024);
+    if(!grown||grown[0]!=0xa3||grown[96*1024-1]!=0x5c||q[0]!=0x71||q[32767]!=0x82)return 0;
+    free(grown);free(q);handoff=0;
+    __atomic_store_n(&sync_word,13,__ATOMIC_RELEASE);
+    int joined=0;
+    for(unsigned i=0;i<100;i++){
+        u64 state=join_poll(&code);
+        if(state==1){joined=code==78;break;}
+        if(state!=0)return 0;
+        call(3,1);
+    }
+    if(!joined||call(22,0)!=err||transfer(19,(u64)lock_fault,0)!=1)return 0;
+    for(unsigned i=0;i<100;i++){
+        u64 state=join_poll(&code);
+        if(state==2)return code==err&&call(21,0)==err&&call(17,1)==err&&malloc(16)==0;
         if(state!=0)return 0;
         call(3,1);
     }
@@ -125,7 +197,10 @@ __attribute__((section(".text.entry"),noreturn,used)) void hi5_entry(void){
                                     code=256;
                                     if(hi5_libc_probe()){
                                         code=257;
-                                        if(thread_probe()){marker=0x483542524f575345ULL;code=75;}
+                                        if(thread_probe()){
+                                            code=258;
+                                            if(allocator_thread_probe()){marker=0x483542524f575345ULL;code=75;}
+                                        }
                                     }
                                 }
                             }

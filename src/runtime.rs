@@ -392,8 +392,7 @@ impl Space{
     fn data(&self)->&[u8]{unsafe{core::slice::from_raw_parts(self.p.add(self.data_page*PAGE),PAGE)}}
     fn data_mut(&mut self)->&mut[u8]{unsafe{core::slice::from_raw_parts_mut(self.p.add(self.data_page*PAGE),PAGE)}}
     fn map_heap(&mut self,n:u64)->u64{if self.pages!=ELF_PAGES||self.heap_pages!=0||!(1..=16).contains(&n){return ERR;}let n=n as usize;unsafe{ptr::write_bytes(self.p.add(ELF_HEAP*PAGE),0,n*PAGE);for k in 0..n{self.table(3).add(64+k).write(self.addr(ELF_HEAP+k)|7|NX);}}self.heap_pages=n;crate::native_elf::HEAP}
-    // Stack mapped only while the trusted secondary thread exists. No shared
-    // allocator calls from that thread yet; the libc bootstrap is single-threaded.
+    // Stack mapped only while the trusted secondary thread exists.
     fn worker_child_stack(&mut self,map:bool){
         if self.pages!=WORKER_PAGES{return;}
         unsafe{
@@ -455,7 +454,7 @@ impl Drop for Space{fn drop(&mut self){unsafe{ptr::write_bytes(self.p,0,self.pag
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]pub enum State{Ready,Sleeping,Suspended,Exited,Faulted}
 #[derive(Clone,Copy)]struct Thread{frame:Frame,fx:Fx,state:State,prior:State,due:u64,ticks:u64,slices:u64,preemptions:u64,code:u64}
 impl Thread{fn new(slot:usize,arg:u64)->Self{Self{frame:Frame::new(BASE,BASE+(4+slot as u64*2)*4096-16,arg),fx:Fx::fresh(),state:State::Ready,prior:State::Ready,due:0,ticks:0,slices:0,preemptions:0,code:0}}}
-struct Process{pid:u32,program:Program,space:Space,threads:[Option<Thread>;THREADS],mail:Vec<(u32,u64)>,file:Vec<u8>,worker_request:Option<Vec<u8>>,worker_reply:Option<Vec<u8>>,worker_received:bool}
+struct Process{pid:u32,program:Program,space:Space,threads:[Option<Thread>;THREADS],mail:Vec<(u32,u64)>,file:Vec<u8>,worker_request:Option<Vec<u8>>,worker_reply:Option<Vec<u8>>,worker_received:bool,allocator_owner:Option<usize>,allocator_poisoned:bool}
 #[derive(Clone,Copy)]pub struct Info{pub pid:u32,pub name:&'static str,pub threads:usize,pub state:State,pub ticks:u64,pub slices:u64,pub preemptions:u64,pub value:u64,pub code:u64,pub bytes:usize}
 pub struct Runtime{slots:Vec<Option<Process>>,next:u32,cursor:usize,pub switches:u64}
 impl Runtime{
@@ -465,7 +464,7 @@ impl Runtime{
         let slot=self.slots.iter().position(|p|p.is_none())?;let pid=self.next;self.next=self.next.checked_add(1)?;
         let space=Space::new(program)?;let mut initial=Thread::new(0,arg);if program==Program::NativeElf{initial.frame.r[15]=crate::native_elf::parse(crate::native_elf::FIXTURE)?.entry;initial.frame.r[18]=crate::native_elf::STACK_TOP-8;}else if program==Program::BrowserWorker{initial.frame.r[15]=crate::native_elf::parse_worker(crate::native_elf::WORKER_FIXTURE)?.entry;initial.frame.r[18]=crate::native_elf::WORKER_STACK_TOP-8;}let mut payload=Vec::new();payload.try_reserve_exact(file.len()).ok()?;payload.extend_from_slice(file);
         let mut mail=Vec::new();mail.try_reserve_exact(8).ok()?;
-        self.slots[slot]=Some(Process{pid,program,space,threads:[Some(initial),None],mail,file:payload,worker_request:None,worker_reply:None,worker_received:false});Some(pid)
+        self.slots[slot]=Some(Process{pid,program,space,threads:[Some(initial),None],mail,file:payload,worker_request:None,worker_reply:None,worker_received:false,allocator_owner:None,allocator_poisoned:false});Some(pid)
     }
     // Kernel-side broker: one request/reply transaction at a time. No raw user
     // pointers, cross-process memory handles, ambient sockets or filesystem authority.
@@ -505,10 +504,15 @@ impl Runtime{
         };
         t.ticks=t.ticks.saturating_add(platform::ticks().saturating_sub(before));t.slices+=1;self.switches+=1;
         match status{TIMER=>{t.preemptions+=1;},SYSCALL=>self.syscall(i,j),FAULT=>{t.state=State::Faulted;t.code=ERR;serial::metric("H5K: NATIVE_FAULT_PID=",p.pid as u64);},_=>{t.state=State::Faulted;t.code=ERR;}}
-        if j==0{
+        {
             let p=self.slots[i].as_mut().unwrap();
-            if p.threads[0].is_some_and(|t|matches!(t.state,State::Exited|State::Faulted)){
-                Self::reap_worker_child(p);
+            if p.threads[j].is_some_and(|t|matches!(t.state,State::Exited|State::Faulted)){
+                // A dead owner may have partially updated user allocator metadata.
+                // Never silently unlock and allow reuse of that allocator.
+                if p.allocator_owner==Some(j)||(j==0&&p.allocator_owner.is_some()){
+                    p.allocator_owner=None;p.allocator_poisoned=true;
+                }
+                if j==0{Self::reap_worker_child(p);}
             }
         }
         true
@@ -521,9 +525,11 @@ impl Runtime{
     }
     fn syscall(&mut self,i:usize,j:usize){
         let p=self.slots[i].as_ref().unwrap();let pid=p.pid;let r=p.threads[j].unwrap().frame.r;
-        // Until the libc allocator and broker are thread-safe, secondary
-        // browser threads get only exit, yield/sleep, PID, clock and ABI query.
-        if p.program==Program::BrowserWorker&&j!=0&&!matches!(r[0],1|2|3|6|8|9){
+        // Secondary thread has no IPC/broker, file or process authority.
+        // Anonymous mapping is allowed only under its allocator lock.
+        if p.program==Program::BrowserWorker&&((j!=0&&!matches!(r[0],1|2|3|6|8|9|17|18|21|22))||
+            (matches!(r[0],17|18)&&(p.allocator_poisoned||
+                ((j!=0||p.threads[1].is_some())&&p.allocator_owner!=Some(j))))){
             self.slots[i].as_mut().unwrap().threads[j].as_mut().unwrap().frame.r[0]=ERR;
             return;
         }
@@ -581,6 +587,22 @@ impl Runtime{
                     }
                 }
             },
+            21=>{ // allocator try-lock: 1 acquired, 0 contended, ERR recursive/poisoned
+                let p=self.slots[i].as_mut().unwrap();
+                if p.program==Program::BrowserWorker&&r[2]==0&&!p.allocator_poisoned{
+                    match p.allocator_owner{
+                        None=>{p.allocator_owner=Some(j);result=1;},
+                        Some(owner) if owner!=j=>result=0,
+                        _=>{}
+                    }
+                }
+            },
+            22=>{ // owner-only unlock
+                let p=self.slots[i].as_mut().unwrap();
+                if p.program==Program::BrowserWorker&&r[2]==0&&!p.allocator_poisoned&&p.allocator_owner==Some(j){
+                    p.allocator_owner=None;result=0;
+                }
+            },
             _=>{}
         }
         self.slots[i].as_mut().unwrap().threads[j].as_mut().unwrap().frame.r[0]=result;
@@ -632,9 +654,10 @@ pub fn self_test()->bool{
         let worker=r.spawn(Program::BrowserWorker,0,&[])?;
         let request:Vec<u8>=(0..WORKER_MESSAGE_CAP).map(|i|((i^(i>>8))&255)as u8).collect();
         if r.worker_send(elf,&request)||r.worker_send(worker,&[])||!r.worker_send(worker,&request)||r.worker_send(worker,&request)||r.worker_take(worker).is_some(){return None;}
-        for _ in 0..200{if !r.run_one(){platform::wait_tick();}if r.info().iter().any(|v|v.pid==worker&&matches!(v.state,State::Exited|State::Faulted)){break;}}
+        for _ in 0..1600{if !r.run_one(){platform::wait_tick();}if r.info().iter().any(|v|v.pid==worker&&matches!(v.state,State::Exited|State::Faulted)){break;}}
         let result=r.info().into_iter().find(|v|v.pid==worker)?;if result.state!=State::Exited||result.threads!=1||result.code!=75||result.value!=0x483542524f575345{serial::metric("H5K: BROWSER_WORKER_FAILURE=",result.code);return None;}
-        {let s=&r.slots[r.index(worker)?].as_ref()?.space;
+        {let p=r.slots[r.index(worker)?].as_ref()?;let s=&p.space;
+            if !p.allocator_poisoned||p.allocator_owner.is_some(){return None;}
             if s.arena.is_some()||s.regions.iter().any(|a|a.is_some())||s.anonymous_bytes()!=0{return None;}
             for pd in 1..=region_pd(REGION_SLOTS-1)+4{if unsafe{s.table(2).add(pd).read()}!=0{return None;}}
             for page in WORKER_CHILD_VPAGE-1..=WORKER_CHILD_VPAGE+WORKER_CHILD_STACK_PAGES{if unsafe{s.table(3).add(page).read()}!=0{return None;}}
@@ -643,6 +666,7 @@ pub fn self_test()->bool{
         serial::line("H5K: BROWSER_WORKER_MULTI_MAP_OK");
         serial::line("H5K: BROWSER_WORKER_LIBC_OK");
         serial::line("H5K: BROWSER_WORKER_THREAD_JOIN_OK");
+        serial::line("H5K: BROWSER_WORKER_ALLOCATOR_LOCK_OK");
         let reply=r.worker_take(worker)?;if reply.len()!=request.len()||!reply.iter().zip(&request).all(|(&a,&b)|a==b^0xa5)||r.worker_take(worker).is_some(){return None;}
         if !r.terminate(worker){return None;}
         serial::metric("H5K: BROWSER_WORKER_IPC_BYTES=",reply.len()as u64);serial::line("H5K: BROWSER_WORKER_IPC_OK");
