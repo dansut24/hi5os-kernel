@@ -1,8 +1,8 @@
-//! Hi5Script 0.4/0.6 development: arrow functions, prototype chains and selected standard APIs.
+//! Hi5Script 0.7 development: bounded Promise reactions and FIFO microtasks.
 //! Trusted fixtures only until a user-mode worker and broker are qualified.
 //! Deliberately limited ECMAScript subset; unsupported grammar fails closed.
 //! No JIT, external engine, ambient capabilities, or automatic semicolon insertion.
-use alloc::vec::Vec;
+use alloc::{vec::Vec,collections::VecDeque};
 
 const SOURCE_MAX:usize=8192;
 const TOKEN_MAX:usize=4096;
@@ -14,21 +14,24 @@ const FUEL_MAX:u32=50_000;
 const CALL_MAX:usize=24;
 const ARG_MAX:usize=16;
 const HANDLER_MAX:usize=24;
+const JOB_MAX:usize=128;
+const JOB_TOTAL:usize=512;
+const REACTION_MAX:usize=32;
 
 #[derive(Debug,Clone,PartialEq)]
-pub enum Value{Undefined,Null,Number(f64),Bool(bool),Text(Vec<u16>),Array,Object,Function}
+pub enum Value{Undefined,Null,Number(f64),Bool(bool),Text(Vec<u16>),Array,Object,Function,Promise}
 #[derive(Debug,Clone,Copy,PartialEq,Eq)]
 pub enum Error{Syntax,Unsupported,UnknownName,DuplicateName,ReadOnly,Uninitialized,Type,Limit,Fuel,Bytecode,Thrown}
 type Res<T>=Result<T,Error>;
 #[derive(Debug,Clone,Copy,PartialEq)]
 enum Atom{Uninitialized,Undefined,Null,Number(f64),Bool(bool),Ref(usize),Native(Native)}
 #[derive(Debug,Clone,Copy,PartialEq,Eq)]
-enum Native{Object,Array,Math,Number,Create,GetPrototypeOf,SetPrototypeOf,HasOwn,IsArray,Abs,Min,Max,IsFinite,IsNaN}
+enum Native{Object,Array,Math,Number,Promise,Resolve,Reject,QueueMicrotask,Create,GetPrototypeOf,SetPrototypeOf,HasOwn,IsArray,Abs,Min,Max,IsFinite,IsNaN}
 impl Native{
     fn namespace(n:&str)->Option<Self>{
-        match n{"Object"=>Some(Self::Object),"Array"=>Some(Self::Array),"Math"=>Some(Self::Math),"Number"=>Some(Self::Number),_=>None}
+        match n{"Object"=>Some(Self::Object),"Array"=>Some(Self::Array),"Math"=>Some(Self::Math),"Number"=>Some(Self::Number),"Promise"=>Some(Self::Promise),"queueMicrotask"=>Some(Self::QueueMicrotask),_=>None}
     }
-    fn is_namespace(self)->bool{matches!(self,Self::Object|Self::Array|Self::Math|Self::Number)}
+    fn is_namespace(self)->bool{matches!(self,Self::Object|Self::Array|Self::Math|Self::Number|Self::Promise)}
 }
 const HEAP_MAX:usize=256;
 const STRING_MAX:usize=2048;
@@ -190,10 +193,11 @@ impl<'a> Compiler<'a>{
         Ok(())
     }
     fn depth(d:usize)->Res<()>{if d>DEPTH_MAX{Err(Error::Limit)}else{Ok(())}}
-    fn compile(mut self)->Res<Vec<Op<'a>>>{
+    fn compile(mut self,probe:Option<&str>)->Res<(Vec<Op<'a>>,Option<usize>)>{
         self.predeclare()?;
+        let slot=match probe{Some(n)=>Some(self.slot(n)?),None=>None};
         while self.peek()!=Token::Eof{self.statement(0)?;}
-        self.emit(Op::Halt)?;Ok(self.code)
+        self.emit(Op::Halt)?;Ok((self.code,slot))
     }
     fn block(&mut self,d:usize)->Res<()>{
         Self::depth(d)?;self.expect(Token::LBrace)?;
@@ -443,12 +447,22 @@ impl<'a> Compiler<'a>{
         Ok(())
     }
 }
-enum Cell{Text(Vec<u16>),Array(Vec<Atom>),Object(Vec<(Atom,Atom)>,Atom),Function(FnInfo,Vec<(usize,Atom)>),Binding(Atom)}
+#[derive(Clone,Copy)]
+struct Reaction{ok:Atom,err:Atom,child:Atom}
+#[derive(Clone,Copy)]
+struct Job{callback:Atom,value:Atom,child:Option<Atom>,rejected:bool}
+struct PromiseState{settled:Option<(bool,Atom)>,reactions:Vec<Reaction>}
+enum Cell{Text(Vec<u16>),Array(Vec<Atom>),Object(Vec<(Atom,Atom)>,Atom),Function(FnInfo,Vec<(usize,Atom)>),Binding(Atom),Promise(PromiseState),PromiseMethod(Atom,bool)}
 impl Cell{
     fn edges(&self,mut visit:impl FnMut(Atom)){
         match self{
             Self::Text(_)=>{},
             Self::Binding(a)=>visit(*a),
+            Self::PromiseMethod(p,_)=>visit(*p),
+            Self::Promise(p)=>{
+                if let Some((_,a))=p.settled{visit(a);}
+                for r in &p.reactions{visit(r.ok);visit(r.err);visit(r.child);}
+            },
             Self::Function(_,v)=>{for &(_,a) in v{visit(a);}},
             Self::Array(v)=>{for &a in v{visit(a);}},
             Self::Object(v,p)=>{visit(*p);for &(k,a) in v{visit(k);visit(a);}}
@@ -459,7 +473,8 @@ struct CallFrame{resume:usize,base:usize,saved:Vec<Atom>,completion:Atom,handler
 struct Handler{target:usize,depth:usize,base:usize,vars:Vec<Atom>,completion:Atom}
 struct Machine{
     vars:[Atom;VAR_MAX],stack:[Atom;STACK_MAX],sp:usize,completion:Atom,
-    heap:Vec<Option<Cell>>,calls:Vec<CallFrame>,handlers:Vec<Handler>,object_proto:Atom
+    heap:Vec<Option<Cell>>,calls:Vec<CallFrame>,handlers:Vec<Handler>,object_proto:Atom,
+    jobs:VecDeque<Job>,job_count:usize,active_job:Option<Job>
 }
 fn mark(a:Atom,seen:&mut [bool;HEAP_MAX],queue:&mut [usize;HEAP_MAX],tail:&mut usize){
     if let Atom::Ref(i)=a{
@@ -495,6 +510,11 @@ impl Machine{
         for &a in self.vars.iter().chain(self.stack[..self.sp].iter()){mark(a,&mut seen,&mut queue,&mut tail);}
         mark(self.completion,&mut seen,&mut queue,&mut tail);
         mark(self.object_proto,&mut seen,&mut queue,&mut tail);
+        for j in self.jobs.iter().chain(self.active_job.iter()){
+            mark(j.callback,&mut seen,&mut queue,&mut tail);
+            mark(j.value,&mut seen,&mut queue,&mut tail);
+            if let Some(c)=j.child{mark(c,&mut seen,&mut queue,&mut tail);}
+        }
         for frame in &self.calls{
             mark(frame.completion,&mut seen,&mut queue,&mut tail);
             for &a in &frame.saved{mark(a,&mut seen,&mut queue,&mut tail);}
@@ -533,7 +553,7 @@ impl Machine{
             Atom::Native(n)=>if n.is_namespace(){Value::Object}else{Value::Function},
             Atom::Ref(i)=>match self.cell(i)?{
                 Cell::Text(s)=>{let mut out=Vec::new();out.try_reserve_exact(s.len()).map_err(|_|Error::Limit)?;out.extend_from_slice(s);Value::Text(out)},
-                Cell::Array(_)=>Value::Array,Cell::Object(..)=>Value::Object,Cell::Function(..)=>Value::Function,Cell::Binding(_)=>return Err(Error::Bytecode)
+                Cell::Array(_)=>Value::Array,Cell::Object(..)=>Value::Object,Cell::Function(..)|Cell::PromiseMethod(..)=>Value::Function,Cell::Promise(_)=>Value::Promise,Cell::Binding(_)=>return Err(Error::Bytecode)
             }
         })
     }
@@ -568,7 +588,16 @@ impl Machine{
                 }
                 Err(Error::Limit)
             }
-            Cell::Function(..)=>Err(Error::Unsupported),Cell::Binding(_)=>Err(Error::Bytecode)
+            Cell::Promise(_)=>{
+                let Some(k)=k else{return Err(Error::Unsupported);};
+                let catch=k.iter().copied().eq("catch".encode_utf16());
+                if catch||k.iter().copied().eq("then".encode_utf16()){
+                    // Explicit bound-method subset; full ECMAScript receiver
+                    // semantics and Promise.prototype are not implemented.
+                    self.allocate(Cell::PromiseMethod(base,catch))
+                }else{Ok(Atom::Undefined)}
+            }
+            Cell::Function(..)|Cell::PromiseMethod(..)=>Err(Error::Unsupported),Cell::Binding(_)=>Err(Error::Bytecode)
         }
     }
     fn set(&mut self,base:Atom,key:Atom,value:Atom)->Res<()>{
@@ -618,6 +647,8 @@ impl Machine{
             Native::Math if eq("PI")=>return Ok(Atom::Number(core::f64::consts::PI)),
             Native::Number if eq("isFinite")=>Native::IsFinite,
             Native::Number if eq("isNaN")=>Native::IsNaN,
+            Native::Promise if eq("resolve")=>Native::Resolve,
+            Native::Promise if eq("reject")=>Native::Reject,
             _=>return Ok(Atom::Undefined)
         };
         Ok(Atom::Native(method))
@@ -632,11 +663,90 @@ impl Machine{
     fn check_proto(&self,p:Atom)->Res<()>{
         if p!=Atom::Null{self.ordinary(p)?;}Ok(())
     }
+    fn promise_index(&self,a:Atom)->Option<usize>{
+        if let Atom::Ref(i)=a{if matches!(self.cell(i),Ok(Cell::Promise(_))){return Some(i);}}None
+    }
+    fn is_script_function(&self,a:Atom)->bool{
+        matches!(a,Atom::Ref(i) if matches!(self.cell(i),Ok(Cell::Function(..))))
+    }
+    fn callback(&self,a:Atom)->Res<Atom>{
+        if self.is_script_function(a){return Ok(a);}
+        // Non-callables are ignored by then/catch. Native callable values
+        // are not yet supported as reactions; fail rather than silently ignore.
+        if matches!(a,Atom::Native(n) if !n.is_namespace())||
+           matches!(a,Atom::Ref(i) if matches!(self.cell(i),Ok(Cell::PromiseMethod(..)))){return Err(Error::Unsupported);}
+        Ok(Atom::Undefined)
+    }
+    fn new_promise(&mut self)->Res<Atom>{
+        self.allocate(Cell::Promise(PromiseState{settled:None,reactions:Vec::new()}))
+    }
+    fn enqueue(&mut self,j:Job)->Res<()>{
+        if self.jobs.len()>=JOB_MAX||self.job_count>=JOB_TOTAL{return Err(Error::Limit);}
+        self.jobs.push_back(j);self.job_count+=1;Ok(())
+    }
+    fn reaction_job(r:Reaction,rejected:bool,value:Atom)->Job{
+        Job{callback:if rejected{r.err}else{r.ok},value,child:Some(r.child),rejected}
+    }
+    fn subscribe(&mut self,p:Atom,r:Reaction)->Res<()>{
+        let i=self.promise_index(p).ok_or(Error::Type)?;
+        let Cell::Promise(state)=self.cell(i)?else{return Err(Error::Bytecode);};
+        if let Some((bad,v))=state.settled{return self.enqueue(Self::reaction_job(r,bad,v));}
+        let Some(Some(Cell::Promise(state)))=self.heap.get_mut(i)else{return Err(Error::Bytecode);};
+        if state.reactions.len()>=REACTION_MAX{return Err(Error::Limit);}
+        state.reactions.try_reserve(1).map_err(|_|Error::Limit)?;state.reactions.push(r);Ok(())
+    }
+    fn reject_thenable(&self,value:Atom)->Res<()>{
+        // A plain object may be fulfilled; arbitrary thenable assimilation
+        // is not yet supported. Refuse objects declaring/inheriting 'then'.
+        let mut current=value;
+        for _ in 0..HEAP_MAX{
+            let Atom::Ref(i)=current else{return Ok(());};
+            let Cell::Object(v,p)=self.cell(i)?else{return Ok(());};
+            if v.iter().any(|(k,_)|self.text(*k).is_some_and(|s|s.iter().copied().eq("then".encode_utf16()))){return Err(Error::Unsupported);}
+            current=*p;
+        }
+        Err(Error::Limit)
+    }
+    fn settle(&mut self,p:Atom,bad:bool,value:Atom)->Res<()>{
+        let i=self.promise_index(p).ok_or(Error::Type)?;
+        let Cell::Promise(state)=self.cell(i)?else{return Err(Error::Bytecode);};
+        if state.settled.is_some(){return Err(Error::Bytecode);}
+        if !bad{
+            // Adoption uses a forwarding reaction, not recursion. A direct
+            // self-resolution is rejected; a full TypeError object is pending.
+            if p==value{return self.settle(p,true,Atom::Undefined);}
+            if self.promise_index(value).is_some(){
+                return self.subscribe(value,Reaction{ok:Atom::Undefined,err:Atom::Undefined,child:p});
+            }
+            self.reject_thenable(value)?;
+        }
+        let Some(Some(Cell::Promise(state)))=self.heap.get_mut(i)else{return Err(Error::Bytecode);};
+        state.settled=Some((bad,value));
+        let reactions=core::mem::take(&mut state.reactions);
+        for r in reactions{self.enqueue(Self::reaction_job(r,bad,value))?;}
+        Ok(())
+    }
+    fn then(&mut self,p:Atom,catch:bool,args:&[Atom])->Res<Atom>{
+        let a=args.first().copied().unwrap_or(Atom::Undefined);
+        let b=args.get(1).copied().unwrap_or(Atom::Undefined);
+        let (ok,err)=if catch{(Atom::Undefined,self.callback(a)?)}else{(self.callback(a)?,self.callback(b)?)};
+        let child=self.new_promise()?;
+        self.subscribe(p,Reaction{ok,err,child})?;Ok(child)
+    }
     fn native_call(&mut self,n:Native,args:&[Atom])->Res<Atom>{
         use Native::*;
         let a=args.first().copied().unwrap_or(Atom::Undefined);
         let b=args.get(1).copied().unwrap_or(Atom::Undefined);
         match n{
+            Resolve|Reject=>{
+                if n==Resolve&&self.promise_index(a).is_some(){return Ok(a);}
+                let p=self.new_promise()?;self.settle(p,n==Reject,a)?;Ok(p)
+            }
+            QueueMicrotask=>{
+                if !self.is_script_function(a){return Err(Error::Unsupported);}
+                self.enqueue(Job{callback:a,value:Atom::Undefined,child:None,rejected:false})?;
+                Ok(Atom::Undefined)
+            }
             Create=>{
                 if args.len()!=1{return Err(Error::Unsupported);}
                 self.check_proto(a)?;self.allocate(Cell::Object(Vec::new(),a))
@@ -677,7 +787,7 @@ impl Machine{
                 }
                 Ok(Atom::Number(out))
             }
-            Object|Array|Math|Number=>Err(Error::Unsupported)
+            Object|Array|Math|Number|Promise=>Err(Error::Unsupported)
         }
     }
     fn binding_ref(&self,i:usize)->Res<usize>{
@@ -699,12 +809,38 @@ impl Machine{
         self.handlers.truncate(frame.handlers);
         self.completion=frame.completion;self.sp=frame.base;Ok(frame)
     }
-    fn run(code:&[Op<'_>],mut fuel:u32)->Res<Value>{
+    fn enter_call(&mut self,argc:usize,resume:usize,code_len:usize)->Res<usize>{
+        if self.calls.len()>=CALL_MAX{return Err(Error::Limit);}
+        let base=self.sp.checked_sub(argc+1).ok_or(Error::Bytecode)?;
+        let Atom::Ref(i)=self.stack[base]else{return Err(Error::Type);};
+        let Cell::Function(info,captured)=self.cell(i)?else{return Err(Error::Type);};
+        let info=*info;
+        if info.entry>=code_len||info.first>info.end||info.end>VAR_MAX||info.params>info.end-info.first{return Err(Error::Bytecode);}
+        let mut next=[Atom::Uninitialized;VAR_MAX];
+        for &(slot,a) in captured{*next.get_mut(slot).ok_or(Error::Bytecode)?=a;}
+        let mut saved=Vec::new();saved.try_reserve_exact(VAR_MAX).map_err(|_|Error::Limit)?;
+        saved.extend_from_slice(&self.vars);
+        self.calls.push(CallFrame{resume,base,saved,completion:self.completion,handlers:self.handlers.len()});
+        self.vars=next;
+        // Keep arguments/callee rooted during binding allocation.
+        for n in 0..info.params{
+            let a=if n<argc{self.stack[base+1+n]}else{Atom::Undefined};
+            let binding=self.allocate(Cell::Binding(a))?;self.vars[info.first+n]=binding;
+        }
+        self.sp=base;self.completion=Atom::Undefined;Ok(info.entry)
+    }
+    fn finish_job(&mut self,bad:bool,value:Atom)->Res<()>{
+        let j=self.active_job.take().ok_or(Error::Bytecode)?;
+        if let Some(child)=j.child{self.settle(child,bad,value)}
+        else if bad{Err(Error::Thrown)}else{Ok(())}
+    }
+    fn run(code:&[Op<'_>],mut fuel:u32,probe:Option<usize>)->Res<Value>{
         let mut heap=Vec::new();heap.try_reserve_exact(HEAP_MAX).map_err(|_|Error::Limit)?;
         heap.resize_with(HEAP_MAX,||None);
         let mut calls=Vec::new();calls.try_reserve_exact(CALL_MAX).map_err(|_|Error::Limit)?;
         let mut handlers=Vec::new();handlers.try_reserve_exact(HANDLER_MAX).map_err(|_|Error::Limit)?;
-        let mut m=Self{vars:[Atom::Uninitialized;VAR_MAX],stack:[Atom::Undefined;STACK_MAX],sp:0,completion:Atom::Undefined,heap,calls,handlers,object_proto:Atom::Null};
+        let mut jobs=VecDeque::new();jobs.try_reserve_exact(JOB_MAX).map_err(|_|Error::Limit)?;
+        let mut m=Self{vars:[Atom::Uninitialized;VAR_MAX],stack:[Atom::Undefined;STACK_MAX],sp:0,completion:Atom::Undefined,heap,calls,handlers,object_proto:Atom::Null,jobs,job_count:0,active_job:None};
         m.object_proto=m.allocate(Cell::Object(Vec::new(),Atom::Null))?;
         let mut pc=0;
         loop{
@@ -754,28 +890,24 @@ impl Machine{
                         let value=m.native_call(n,&args[..argc])?;
                         m.sp=base;m.push(value)?;continue;
                     }
-                    if m.calls.len()>=CALL_MAX{return Err(Error::Limit);}
-                    let Atom::Ref(i)=m.stack[base]else{return Err(Error::Type);};
-                    let Cell::Function(info,captured)=m.cell(i)?else{return Err(Error::Type);};
-                    let info=*info;
-                    if info.entry>=code.len()||info.first>info.end||info.end>VAR_MAX||info.params>info.end-info.first{return Err(Error::Bytecode);}
-                    let mut next=[Atom::Uninitialized;VAR_MAX];
-                    for &(slot,a) in captured{*next.get_mut(slot).ok_or(Error::Bytecode)?=a;}
-                    let mut saved=Vec::new();saved.try_reserve_exact(VAR_MAX).map_err(|_|Error::Limit)?;
-                    saved.extend_from_slice(&m.vars);
-                    m.calls.push(CallFrame{resume:pc,base,saved,completion:m.completion,handlers:m.handlers.len()});
-                    m.vars=next;
-                    // Keep callee/arguments rooted until all parameter cells exist.
-                    for n in 0..info.params{
-                        let a=if n<argc{m.stack[base+1+n]}else{Atom::Undefined};
-                        let binding=m.allocate(Cell::Binding(a))?;m.vars[info.first+n]=binding;
+                    if let Atom::Ref(i)=m.stack[base]{
+                        if let Cell::PromiseMethod(p,catch)=m.cell(i)?{
+                            let (p,catch)=(*p,*catch);
+                            if argc>ARG_MAX{return Err(Error::Bytecode);}
+                            let mut args=[Atom::Undefined;ARG_MAX];
+                            args[..argc].copy_from_slice(&m.stack[base+1..m.sp]);
+                            let value=m.then(p,catch,&args[..argc])?;
+                            m.sp=base;m.push(value)?;continue;
+                        }
                     }
-                    m.sp=base;m.completion=Atom::Undefined;pc=info.entry;
+                    pc=m.enter_call(argc,pc,code.len())?;
                 }
                 Op::Return=>{
                     let value=m.pop()?;
                     if m.calls.last().ok_or(Error::Bytecode)?.base!=m.sp{return Err(Error::Bytecode);}
-                    let frame=m.unwind_call()?;pc=frame.resume;m.push(value)?;
+                    let frame=m.unwind_call()?;pc=frame.resume;
+                    if m.calls.is_empty()&&m.active_job.is_some(){m.finish_job(false,value)?;}
+                    else{m.push(value)?;}
                 }
                 Op::Try(target)=>{
                     if m.handlers.len()>=HANDLER_MAX{return Err(Error::Limit);}
@@ -789,7 +921,11 @@ impl Machine{
                 }
                 Op::Throw=>{
                     let value=m.pop()?;
-                    let h=m.handlers.pop().ok_or(Error::Thrown)?;
+                    let Some(h)=m.handlers.pop()else{
+                        if m.active_job.is_none(){return Err(Error::Thrown);}
+                        while !m.calls.is_empty(){pc=m.unwind_call()?.resume;}
+                        m.finish_job(true,value)?;continue;
+                    };
                     while m.calls.len()>h.depth{m.unwind_call()?;}
                     if h.target>=code.len()||h.depth!=m.calls.len(){return Err(Error::Bytecode);}
                     m.vars.copy_from_slice(&h.vars);m.sp=h.base;m.completion=h.completion;
@@ -800,7 +936,24 @@ impl Machine{
                     let a=m.pop()?;let v=m.truth(a)?;
                     if v==matches!(op,Op::JumpTrue(_)){if t>=code.len(){return Err(Error::Bytecode);}pc=t;}
                 }
-                Op::Halt=>{if m.sp!=0||!m.calls.is_empty()||!m.handlers.is_empty(){return Err(Error::Bytecode);}return m.result(m.completion);}
+                Op::Halt=>{
+                    if m.sp!=0||!m.calls.is_empty()||!m.handlers.is_empty()||m.active_job.is_some(){return Err(Error::Bytecode);}
+                    if let Some(j)=m.jobs.pop_front(){
+                        m.active_job=Some(j);
+                        // A microtask checkpoint executes one FIFO job at a
+                        // time with the same instruction budget as the script.
+                        pc-=1;
+                        if j.callback==Atom::Undefined{m.finish_job(j.rejected,j.value)?;}
+                        else{
+                            m.push(j.callback)?;
+                            let argc=if j.child.is_some(){m.push(j.value)?;1}else{0};
+                            pc=m.enter_call(argc,pc,code.len())?;
+                        }
+                    }else{
+                        let value=if let Some(i)=probe{m.load(i)?}else{m.completion};
+                        return m.result(value);
+                    }
+                }
                 Op::Neg=>{let Atom::Number(x)=m.pop()?else{return Err(Error::Type);};m.push(Atom::Number(-x))?;}
                 Op::Not=>{let x=m.pop()?;let v=m.truth(x)?;m.push(Atom::Bool(!v))?;}
                 Op::Eq|Op::Ne=>{
@@ -833,8 +986,8 @@ impl Machine{
     }
 }
 pub fn evaluate(source:&str,fuel:u32)->Res<Value>{
-    let code=Compiler::new(lex(source)?)?.compile()?;
-    Machine::run(&code,fuel.min(FUEL_MAX))
+    let (code,probe)=Compiler::new(lex(source)?)?.compile(None)?;
+    Machine::run(&code,fuel.min(FUEL_MAX),probe)
 }
 // Called at boot with trusted fixed scripts. No untrusted HTML or network input.
 pub fn self_test()->bool{
@@ -855,7 +1008,7 @@ pub fn self_test()->bool{
     evaluate("fetch(1);",100)==Err(Error::UnknownName)&&
     evaluate("1 == 1;",100)==Err(Error::Unsupported)&&
     evaluate("let x = 3; x;",100)==Ok(Number(3.0))&&
-    expanded_test()&&function_test()&&closure_exception_test()&&prototype_library_test()
+    expanded_test()&&function_test()&&closure_exception_test()&&prototype_library_test()&&promise_test()
 }
 // Fixed trusted tests exercise the heap, TDZ, object identity and lazy logic.
 pub fn expanded_test()->bool{
@@ -940,6 +1093,33 @@ pub fn prototype_library_test()->bool{
     evaluate("Number.isFinite(5) && !Number.isFinite(1/0) && Number.isNaN(0/0);",500)==Ok(Bool(true))&&
     evaluate("let Math={abs:4}; Math.abs;",500)==Ok(Number(4.0))
 }
+// The probe reads a trusted top-level binding AFTER the microtask checkpoint.
+// Script completion itself remains the pre-checkpoint completion value.
+fn after_jobs(source:&str,name:&str,fuel:u32)->Res<Value>{
+    let (code,slot)=Compiler::new(lex(source)?)?.compile(Some(name))?;
+    Machine::run(&code,fuel.min(FUEL_MAX),slot)
+}
+pub fn promise_test()->bool{
+    use Value::{Number,Text,Promise,Bool};
+    after_jobs("let n=0; Promise.resolve(3).then(v=>{n=v+2;}); n=1;","n",1000)==Ok(Number(5.0))&&
+    after_jobs("let n=0; Promise.resolve(3).then(v=>v+2).then(v=>{n=v*2;});","n",1000)==Ok(Number(10.0))&&
+    after_jobs("let n=0; Promise.reject(7).then(v=>1).catch(e=>{n=e;});","n",1000)==Ok(Number(7.0))&&
+    after_jobs("let n=0; Promise.resolve(1).then(v=>{throw v+4;}).catch(e=>e+2).then(v=>{n=v;});","n",1500)==Ok(Number(7.0))&&
+    after_jobs("let n=0; function f(){throw 8;} Promise.resolve(1).then(v=>f()).catch(e=>{n=e;});","n",1500)==Ok(Number(8.0))&&
+    after_jobs("let n=0; Promise.resolve(1).then(v=>Promise.resolve(v+3)).then(v=>{n=v;});","n",1500)==Ok(Number(4.0))&&
+    after_jobs("let n=0; let p=Promise.resolve(2).then(v=>v+1); Promise.resolve(1).then(v=>p).then(v=>{n=v;});","n",2000)==Ok(Number(3.0))&&
+    after_jobs("let n=''; queueMicrotask(()=>{n=n+'a'; queueMicrotask(()=>{n=n+'c';});}); Promise.resolve(1).then(v=>{n=n+'b';});","n",2000)==Ok(Text("abc".encode_utf16().collect()))&&
+    after_jobs("let n=0; let p=Promise.resolve(3); p.then(v=>{n=n+v;}); p.then(v=>{n=n+v*2;});","n",2000)==Ok(Number(9.0))&&
+    after_jobs("let n=''; {let s='kept'; Promise.resolve(s).then(v=>{n=v+s;});} let i=0; while(i<600){let x={y:i}; i=i+1;}","n",50_000)==Ok(Text("keptkept".encode_utf16().collect()))&&
+    after_jobs("let n=0; let p=Promise.resolve(1).then(v=>p); p.catch(e=>{n=1;});","n",2000)==Ok(Number(1.0))&&
+    evaluate("let p=Promise.resolve(2); Promise.resolve(p)===p;",500)==Ok(Bool(true))&&
+    evaluate("Promise.resolve(2);",500)==Ok(Promise)&&
+    evaluate("let n=1; queueMicrotask(()=>{n=2;}); n;",500)==Ok(Number(1.0))&&
+    evaluate("Promise.resolve({then:()=>1});",500)==Err(Error::Unsupported)&&
+    evaluate("function loop(){queueMicrotask(loop);} queueMicrotask(loop);",50_000)==Err(Error::Limit)&&
+    evaluate("queueMicrotask(()=>{while(true){}});",100)==Err(Error::Fuel)&&
+    evaluate("queueMicrotask(()=>{throw 1;});",500)==Err(Error::Thrown)
+}
 #[cfg(test)]
 mod tests{
     use super::*;
@@ -956,6 +1136,7 @@ mod tests{
     #[test]fn calls_mutation(){assert!(function_test());}
     #[test]fn closures_exceptions(){assert!(closure_exception_test());}
     #[test]fn prototypes_library(){assert!(prototype_library_test());}
+    #[test]fn promises_microtasks(){assert!(promise_test());}
     #[test]fn syntax_and_math(){
         assert_eq!(evaluate("10 - 3 - 2;",100),Ok(Value::Number(5.0)));
         assert_eq!(evaluate("-(2 + 3) * 2;",100),Ok(Value::Number(-10.0)));
