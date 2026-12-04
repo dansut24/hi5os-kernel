@@ -25,6 +25,10 @@ impl Frame{
 #[no_mangle]static mut H5_NATIVE_FRAME:Frame=Frame{r:[0;20]};
 #[no_mangle]static mut H5_NATIVE_FX:Fx=Fx([0;512]);
 #[no_mangle]static mut H5_NATIVE_KFX:Fx=Fx([0;512]);
+// Fixed per-thread user FS base; kernel selector/base restored before Rust resumes.
+#[no_mangle]static mut H5_NATIVE_USER_FS:u64=0;
+#[no_mangle]static mut H5_NATIVE_KERNEL_FS:u64=0;
+#[no_mangle]static mut H5_NATIVE_KERNEL_FS_SEL:u16=0;
 global_asm!(r#"
 .text
 .global h5_native_enter
@@ -44,6 +48,20 @@ h5_native_enter:
     mov rax,cr3
     mov [rip+H5_NATIVE_KROOT],rax
     mov cr3,rcx
+    mov ax,fs
+    mov word ptr [rip+H5_NATIVE_KERNEL_FS_SEL],ax
+    mov ecx,0xc0000100
+    rdmsr
+    shl rdx,32
+    or rax,rdx
+    mov [rip+H5_NATIVE_KERNEL_FS],rax
+    xor eax,eax
+    mov fs,ax
+    mov rax,[rip+H5_NATIVE_USER_FS]
+    mov rdx,rax
+    shr rdx,32
+    mov ecx,0xc0000100
+    wrmsr
     mov qword ptr [rip+H5_NATIVE_ACTIVE],1
     lea rax,[rip+H5_NATIVE_FRAME]
     push qword ptr [rax+152]
@@ -121,6 +139,13 @@ h5_native_save:
     rep movsq
     mov rax,[rip+H5_NATIVE_KROOT]
     mov cr3,rax
+    mov ax,word ptr [rip+H5_NATIVE_KERNEL_FS_SEL]
+    mov fs,ax
+    mov rax,[rip+H5_NATIVE_KERNEL_FS]
+    mov rdx,rax
+    shr rdx,32
+    mov ecx,0xc0000100
+    wrmsr
     mov qword ptr [rip+H5_NATIVE_ACTIVE],0
     mov rsp,[rip+H5_NATIVE_KSP]
     fxrstor64 [rip+H5_NATIVE_KFX]
@@ -307,7 +332,13 @@ impl Program{
 const WORKER_CODE:usize=4;const WORKER_DATA:usize=WORKER_CODE+crate::native_elf::WORKER_CODE_PAGES;const WORKER_STACK:usize=WORKER_DATA+crate::native_elf::WORKER_DATA_PAGES;const WORKER_CHILD_STACK:usize=WORKER_STACK+crate::native_elf::WORKER_STACK_PAGES;
 const WORKER_CHILD_STACK_PAGES:usize=16;
 const WORKER_CHILD_VPAGE:usize=482; // virtual pages 481 and 498 remain guards
-const WORKER_PAGES:usize=WORKER_CHILD_STACK+WORKER_CHILD_STACK_PAGES;
+const WORKER_TLS_PHYS:usize=WORKER_CHILD_STACK+WORKER_CHILD_STACK_PAGES;
+// TLS pages are RW/NX with unmapped neighbors. Threads share the process
+// address space; these are thread-specific storage, not a security boundary.
+const WORKER_TLS_VPAGE:usize=500;
+const WORKER_PAGES:usize=WORKER_TLS_PHYS+THREADS;
+fn worker_tls_vpage(slot:usize)->usize{WORKER_TLS_VPAGE+2*slot}
+fn worker_tls_base(slot:usize)->u64{BASE+(worker_tls_vpage(slot)*PAGE)as u64}
 const ELF_PAGES:usize=68;const ELF_DATA:usize=20;const ELF_STACK:usize=36;const ELF_HEAP:usize=52;
 // Separate, opt-in native arena. Legacy ELF address layout and syscalls 10/11
 // are untouched. Four private page tables permit at most 8 MiB of RW/NX pages.
@@ -354,7 +385,7 @@ struct Space{p:*mut u8,pages:usize,data_page:usize,heap_pages:usize,arena:Option
 impl Space{
     fn new(program:Program)->Option<Self>{
         let worker=program==Program::BrowserWorker;let image=if worker{Some(crate::native_elf::parse_worker(crate::native_elf::WORKER_FIXTURE)?)}else if program==Program::NativeElf{Some(crate::native_elf::parse(crate::native_elf::FIXTURE)?)}else{None};let code=image.as_ref().map_or_else(||program.code(),|i|i.code);if code.is_empty(){return None;}
-        let pages=if worker{WORKER_PAGES}else if image.is_some(){ELF_PAGES}else{PAGES};let layout=Layout::from_size_align(pages*PAGE,PAGE).ok()?;let p=unsafe{alloc_zeroed(layout)};if p.is_null(){return None;}let s=Self{p,pages,data_page:if worker{WORKER_DATA}else if image.is_some(){ELF_DATA}else{5},heap_pages:0,arena:None,regions:core::array::from_fn(|_|None)};
+        let pages=if worker{WORKER_PAGES}else if image.is_some(){ELF_PAGES}else{PAGES};let layout=Layout::from_size_align(pages*PAGE,PAGE).ok()?;let p=unsafe{alloc_zeroed(layout)};if p.is_null(){return None;}let mut s=Self{p,pages,data_page:if worker{WORKER_DATA}else if image.is_some(){ELF_DATA}else{5},heap_pages:0,arena:None,regions:core::array::from_fn(|_|None)};
         if p as usize>=0x1_0000_0000-pages*PAGE||!(0..pages).all(|i|cpu::writable_identity(s.addr(i))){return None;}
         unsafe{
             // PML4, PDPT, PD, PT, read-only code, writable NX data,
@@ -371,6 +402,7 @@ impl Space{
                 for n in 0..crate::native_elf::WORKER_STACK_PAGES{s.table(3).add(449+n).write(s.addr(WORKER_STACK+n)|7|NX);}
                 ptr::copy_nonoverlapping(code.as_ptr(),s.p.add(WORKER_CODE*PAGE),code.len());
                 ptr::copy_nonoverlapping(i.data.as_ptr(),s.p.add(WORKER_DATA*PAGE),i.data.len());
+                s.worker_tls(0,true);
             }else if let Some(i)=image{
                 for n in 0..i.code_mem.div_ceil(PAGE){s.table(3).add(n).write(s.addr(4+n)|5);}
                 for n in 0..i.data_mem.div_ceil(PAGE){s.table(3).add(16+n).write(s.addr(ELF_DATA+n)|7|NX);}
@@ -392,6 +424,20 @@ impl Space{
     fn data(&self)->&[u8]{unsafe{core::slice::from_raw_parts(self.p.add(self.data_page*PAGE),PAGE)}}
     fn data_mut(&mut self)->&mut[u8]{unsafe{core::slice::from_raw_parts_mut(self.p.add(self.data_page*PAGE),PAGE)}}
     fn map_heap(&mut self,n:u64)->u64{if self.pages!=ELF_PAGES||self.heap_pages!=0||!(1..=16).contains(&n){return ERR;}let n=n as usize;unsafe{ptr::write_bytes(self.p.add(ELF_HEAP*PAGE),0,n*PAGE);for k in 0..n{self.table(3).add(64+k).write(self.addr(ELF_HEAP+k)|7|NX);}}self.heap_pages=n;crate::native_elf::HEAP}
+    fn worker_tls(&mut self,slot:usize,map:bool){
+        if self.pages!=WORKER_PAGES||slot>=THREADS{return;}
+        unsafe{
+            let pte=self.table(3).add(worker_tls_vpage(slot));
+            pte.write(0);
+            let phys=self.p.add((WORKER_TLS_PHYS+slot)*PAGE);
+            ptr::write_bytes(phys,0,PAGE);
+            if map{
+                // Offset zero is a self pointer; offset 8 stores the C errno.
+                phys.cast::<u64>().write(worker_tls_base(slot));
+                pte.write(self.addr(WORKER_TLS_PHYS+slot)|7|NX);
+            }
+        }
+    }
     // Stack mapped only while the trusted secondary thread exists.
     fn worker_child_stack(&mut self,map:bool){
         if self.pages!=WORKER_PAGES{return;}
@@ -494,6 +540,7 @@ impl Runtime{
         // Restore all GPRs, RFLAGS, RIP/RSP and x87/SSE state. User page tables
         // contain only this process, plus the supervisor-only low kernel map.
         let status=unsafe{
+            ptr::addr_of_mut!(H5_NATIVE_USER_FS).write(if p.program==Program::BrowserWorker{worker_tls_base(j)}else{0});
             let efer=msr(0xc0000080);set_msr(0xc0000080,efer|1<<11);
             ptr::addr_of_mut!(H5_NATIVE_FRAME).write(t.frame);ptr::addr_of_mut!(H5_NATIVE_FX).write(t.fx);
             ptr::addr_of_mut!(H5_NATIVE_BUDGET).write(SLICE);ptr::addr_of_mut!(H5_NATIVE_STATUS).write(0);
@@ -512,7 +559,7 @@ impl Runtime{
                 if p.allocator_owner==Some(j)||(j==0&&p.allocator_owner.is_some()){
                     p.allocator_owner=None;p.allocator_poisoned=true;
                 }
-                if j==0{Self::reap_worker_child(p);}
+                if j==0{Self::reap_worker_child(p);if p.program==Program::BrowserWorker{p.space.worker_tls(0,false);}}
             }
         }
         true
@@ -520,14 +567,14 @@ impl Runtime{
     // Called with kernel CR3 active, after the user context is saved.
     fn reap_worker_child(p:&mut Process){
         if p.program==Program::BrowserWorker&&p.threads[1].is_some(){
-            p.threads[1]=None;p.space.worker_child_stack(false);
+            p.threads[1]=None;p.space.worker_child_stack(false);p.space.worker_tls(1,false);
         }
     }
     fn syscall(&mut self,i:usize,j:usize){
         let p=self.slots[i].as_ref().unwrap();let pid=p.pid;let r=p.threads[j].unwrap().frame.r;
         // Secondary thread has no IPC/broker, file or process authority.
         // Anonymous mapping is allowed only under its allocator lock.
-        if p.program==Program::BrowserWorker&&((j!=0&&!matches!(r[0],1|2|3|6|8|9|17|18|21|22))||
+        if p.program==Program::BrowserWorker&&((j!=0&&!matches!(r[0],1|2|3|6|8|9|17|18|21|22|23))||
             (matches!(r[0],17|18)&&(p.allocator_poisoned||
                 ((j!=0||p.threads[1].is_some())&&p.allocator_owner!=Some(j))))){
             self.slots[i].as_mut().unwrap().threads[j].as_mut().unwrap().frame.r[0]=ERR;
@@ -563,7 +610,7 @@ impl Runtime{
                 if j==0&&p.program==Program::BrowserWorker&&p.threads[1].is_none(){
                     if let Some(image)=crate::native_elf::parse_worker(crate::native_elf::WORKER_FIXTURE){
                         if r[2]>=BASE&&r[2]-BASE<image.code.len()as u64{
-                            p.space.worker_child_stack(true);
+                            p.space.worker_child_stack(true);p.space.worker_tls(1,true);
                             let mut t=Thread::new(1,0);
                             t.frame.r[15]=r[2];
                             t.frame.r[18]=BASE+((WORKER_CHILD_VPAGE+WORKER_CHILD_STACK_PAGES)*PAGE)as u64-8;
@@ -603,6 +650,7 @@ impl Runtime{
                     p.allocator_owner=None;result=0;
                 }
             },
+            23=>{if p.program==Program::BrowserWorker&&r[2]==0{result=worker_tls_base(j);}},
             _=>{}
         }
         self.slots[i].as_mut().unwrap().threads[j].as_mut().unwrap().frame.r[0]=result;
@@ -662,11 +710,16 @@ pub fn self_test()->bool{
             for pd in 1..=region_pd(REGION_SLOTS-1)+4{if unsafe{s.table(2).add(pd).read()}!=0{return None;}}
             for page in WORKER_CHILD_VPAGE-1..=WORKER_CHILD_VPAGE+WORKER_CHILD_STACK_PAGES{if unsafe{s.table(3).add(page).read()}!=0{return None;}}
             if !(0..WORKER_CHILD_STACK_PAGES*PAGE).all(|n|unsafe{s.p.add(WORKER_CHILD_STACK*PAGE+n).read()}==0){return None;}
+            for slot in 0..THREADS{
+                for page in worker_tls_vpage(slot)-1..=worker_tls_vpage(slot)+1{if unsafe{s.table(3).add(page).read()}!=0{return None;}}
+                if !(0..PAGE).all(|n|unsafe{s.p.add((WORKER_TLS_PHYS+slot)*PAGE+n).read()}==0){return None;}
+            }
         }
         serial::line("H5K: BROWSER_WORKER_MULTI_MAP_OK");
         serial::line("H5K: BROWSER_WORKER_LIBC_OK");
         serial::line("H5K: BROWSER_WORKER_THREAD_JOIN_OK");
         serial::line("H5K: BROWSER_WORKER_ALLOCATOR_LOCK_OK");
+        serial::line("H5K: BROWSER_WORKER_TLS_OK");
         let reply=r.worker_take(worker)?;if reply.len()!=request.len()||!reply.iter().zip(&request).all(|(&a,&b)|a==b^0xa5)||r.worker_take(worker).is_some(){return None;}
         if !r.terminate(worker){return None;}
         serial::metric("H5K: BROWSER_WORKER_IPC_BYTES=",reply.len()as u64);serial::line("H5K: BROWSER_WORKER_IPC_OK");

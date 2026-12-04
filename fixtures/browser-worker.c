@@ -7,6 +7,9 @@ extern void *calloc(size_t,size_t);
 extern void *realloc(void *,size_t);
 extern void free(void *);
 extern int hi5_libc_probe(void);
+extern int *__errno_location(void);
+#include <stdint.h>
+extern uint64_t hi5_monotonic_ns(void);
 __attribute__((section(".data.marker"))) static volatile u64 marker=0x12345678ULL;
 static volatile unsigned char bss[128*1024];
 static inline u64 call(u64 op,u64 arg){
@@ -144,6 +147,50 @@ static int allocator_thread_probe(void){
     }
     return 0;
 }
+/* Verify actual FS-based thread-local data over scheduler switches and reuse. */
+static inline u64 tls_self(void){
+    u64 n;__asm__ volatile("movq %%fs:0,%0":"=r"(n)::"memory");return n;
+}
+static inline u64 tls_cookie(void){
+    u64 n;__asm__ volatile("movq %%fs:16,%0":"=r"(n)::"memory");return n;
+}
+static inline void tls_set(u64 n){
+    __asm__ volatile("movq %0,%%fs:16"::"r"(n):"memory");
+}
+__attribute__((noreturn,noinline,used)) static void tls_child(u64 arg){
+    u64 code=93;
+    if(call(23,0)==0x1001f6000ULL&&tls_self()==0x1001f6000ULL&&
+       (u64)__errno_location()==tls_self()+8&&*__errno_location()==0&&tls_cookie()==0){
+        *__errno_location()=41;tls_set(arg);
+        __atomic_store_n(&sync_word,20,__ATOMIC_RELEASE);
+        if(wait_word(21)&&tls_cookie()==arg&&*__errno_location()==41&&tls_self()==0x1001f6000ULL){
+            code=79;
+        }
+    }
+    call(1,code);__asm__ volatile("ud2");__builtin_unreachable();
+}
+static int tls_probe(void){
+    u64 code=0;
+    if(call(23,0)!=0x1001f4000ULL||call(23,1)!=~0ULL||tls_self()!=0x1001f4000ULL||
+       (u64)__errno_location()!=tls_self()+8||*__errno_location()!=0||tls_cookie()!=0)return 0;
+    *__errno_location()=17;tls_set(0x4835);
+    for(unsigned run=0;run<2;run++){
+        __atomic_store_n(&sync_word,0,__ATOMIC_RELEASE);
+        if(transfer(19,(u64)tls_child,0x1234+run)!=1||!wait_word(20))return 0;
+        uint64_t t=hi5_monotonic_ns();call(3,2);
+        if(hi5_monotonic_ns()<t||tls_self()!=0x1001f4000ULL||tls_cookie()!=0x4835||*__errno_location()!=17)return 0;
+        __atomic_store_n(&sync_word,21,__ATOMIC_RELEASE);
+        int joined=0;
+        for(unsigned i=0;i<100;i++){
+            u64 state=join_poll(&code);
+            if(state==1){joined=code==79;break;}
+            if(state!=0)return 0;
+            call(3,1);
+        }
+        if(!joined||tls_cookie()!=0x4835||*__errno_location()!=17)return 0;
+    }
+    return 1;
+}
 /* Actual guest anonymous memory checks; use volatile accesses to force loads/stores. */
 static int mapping_probe(void){
     const u64 err=~0ULL;
@@ -199,7 +246,10 @@ __attribute__((section(".text.entry"),noreturn,used)) void hi5_entry(void){
                                         code=257;
                                         if(thread_probe()){
                                             code=258;
-                                            if(allocator_thread_probe()){marker=0x483542524f575345ULL;code=75;}
+                                            if(tls_probe()){
+                                                code=259;
+                                                if(allocator_thread_probe()){marker=0x483542524f575345ULL;code=75;}
+                                            }
                                         }
                                     }
                                 }

@@ -17,6 +17,17 @@ static uint64_t h5_call(uint64_t op,uint64_t arg) {
     __asm__ volatile("int $0x82":"+a"(a),"+c"(c)::"memory","cc");
     return a;
 }
+/* Fixed native TCB ABI: self pointer at FS:0, errno at FS:8.
+ * Not ELF compiler TLS or pthreads. */
+int *__errno_location(void){
+    uintptr_t base;
+    __asm__ volatile("movq %%fs:0,%0":"=r"(base)::"memory");
+    return (int*)(base+8);
+}
+uint64_t hi5_monotonic_ns(void){
+    uint64_t ticks=h5_call(8,0);
+    return ticks>UINT64_MAX/10000000ULL?UINT64_MAX:ticks*10000000ULL;
+}
 void *memset(void *dst,int c,size_t n) {
     unsigned char *d=dst;
     for(size_t i=0;i<n;i++)d[i]=(unsigned char)c;
