@@ -1,4 +1,4 @@
-//! Hi5Script 0.2: original Rust bytecode engine with bounded traced values.
+//! Hi5Script 0.3: bounded Rust bytecode engine with function calls and mutable collections.
 //! Trusted fixtures only until a user-mode worker and broker are qualified.
 //! Deliberately limited ECMAScript subset; unsupported grammar fails closed.
 //! No JIT, external engine, ambient capabilities, or automatic semicolon insertion.
@@ -11,9 +11,11 @@ const VAR_MAX:usize=64;
 const STACK_MAX:usize=128;
 const DEPTH_MAX:usize=32;
 const FUEL_MAX:u32=50_000;
+const CALL_MAX:usize=24;
+const ARG_MAX:usize=16;
 
 #[derive(Debug,Clone,PartialEq)]
-pub enum Value{Undefined,Null,Number(f64),Bool(bool),Text(Vec<u16>),Array,Object}
+pub enum Value{Undefined,Null,Number(f64),Bool(bool),Text(Vec<u16>),Array,Object,Function}
 #[derive(Debug,Clone,Copy,PartialEq,Eq)]
 pub enum Error{Syntax,Unsupported,UnknownName,DuplicateName,ReadOnly,Uninitialized,Type,Limit,Fuel,Bytecode}
 type Res<T>=Result<T,Error>;
@@ -24,7 +26,7 @@ const STRING_MAX:usize=2048;
 const COLLECTION_MAX:usize=64;
 #[derive(Debug,Clone,Copy,PartialEq)]
 enum Token<'a>{
-    Num(f64),Name(&'a str),Text(&'a str),Let,Const,True,False,Null,Undefined,If,Else,While,
+    Num(f64),Name(&'a str),Text(&'a str),Let,Const,True,False,Null,Undefined,If,Else,While,Function,Return,
     LParen,RParen,LBrace,RBrace,LBracket,RBracket,Comma,Colon,Dot,Semi,Assign,Plus,Minus,Star,Slash,Mod,
     Not,Eq,Ne,Lt,Le,Gt,Ge,And,Or,Eof
 }
@@ -52,7 +54,8 @@ fn lex(src:&str)->Res<Vec<Token<'_>>>{
                 "let"=>Token::Let,"const"=>Token::Const,"true"=>Token::True,"false"=>Token::False,
                 "if"=>Token::If,"else"=>Token::Else,"while"=>Token::While,
                 "null"=>Token::Null,"undefined"=>Token::Undefined,
-                "var"|"return"|"function"|"class"|"new"|"for"|"do"|
+                "function"=>Token::Function,"return"=>Token::Return,
+                "var"|"class"|"new"|"for"|"do"|
                 "switch"|"break"|"continue"|"throw"|"try"|"catch"|"finally"|"this"|"delete"|
                 "typeof"|"void"|"instanceof"|"in"|"import"|"export"|"super"|"yield"|"await"|
                 "enum"|"with"|"debugger"|"implements"|"interface"|"package"|"private"|"protected"|
@@ -121,19 +124,22 @@ fn decode(raw:&str)->Res<Vec<u16>>{
 #[derive(Debug,Clone,Copy)]
 enum Op<'a>{
     Push(Atom),Text(&'a str),Load(usize),Init(usize),Store(usize),Reset(usize),Complete,Clear,Dup,Drop,
-    Array(usize),Object(usize),Get,
+    Array(usize),Object(usize),Get,Set,
+    Function(FnInfo),Call(usize),Return,
     Neg,Not,Add,Sub,Mul,Div,Mod,Eq,Ne,Lt,Le,Gt,Ge,
     Jump(usize),JumpFalse(usize),JumpTrue(usize),Halt
 }
+#[derive(Debug,Clone,Copy)]
+struct FnInfo{entry:usize,first:usize,end:usize,params:usize}
 struct Compiler<'a>{
-    tokens:Vec<Token<'a>>,pos:usize,code:Vec<Op<'a>>,names:Vec<(&'a str,bool,usize)>,next_slot:usize,scope:usize
+    tokens:Vec<Token<'a>>,pos:usize,code:Vec<Op<'a>>,names:Vec<(&'a str,bool,usize)>,next_slot:usize,scope:usize,in_function:bool
 }
 impl<'a> Compiler<'a>{
     fn new(tokens:Vec<Token<'a>>)->Res<Self>{
         let mut code=Vec::new();let mut names=Vec::new();
         code.try_reserve_exact(CODE_MAX).map_err(|_|Error::Limit)?;
         names.try_reserve_exact(VAR_MAX).map_err(|_|Error::Limit)?;
-        Ok(Self{tokens,pos:0,code,names,next_slot:0,scope:0})
+        Ok(Self{tokens,pos:0,code,names,next_slot:0,scope:0,in_function:false})
     }
     fn peek(&self)->Token<'a>{self.tokens.get(self.pos).copied().unwrap_or(Token::Eof)}
     fn take(&mut self)->Token<'a>{let t=self.peek();if t!=Token::Eof{self.pos+=1;}t}
@@ -159,12 +165,12 @@ impl<'a> Compiler<'a>{
                 Token::RBrace if nesting==0=>break,
                 Token::LBrace=>nesting+=1,
                 Token::RBrace=>nesting-=1,
-                Token::Let|Token::Const if nesting==0=>{
+                Token::Let|Token::Const|Token::Function if nesting==0=>{
                     let Some(Token::Name(n))=self.tokens.get(i+1).copied()else{return Err(Error::Syntax);};
                     if self.names[self.scope..].iter().any(|(s,_,_)|*s==n){return Err(Error::DuplicateName);}
                     if self.next_slot>=VAR_MAX{return Err(Error::Limit);}
                     let slot=self.next_slot;self.next_slot+=1;
-                    self.names.push((n,t==Token::Const,slot));self.emit(Op::Reset(slot))?;
+                    self.names.push((n,t==Token::Const||t==Token::Function,slot));self.emit(Op::Reset(slot))?;
                 }
                 _=>{}
             }
@@ -189,9 +195,54 @@ impl<'a> Compiler<'a>{
         for i in start..self.names.len(){let slot=self.names[i].2;self.emit(Op::Reset(slot))?;}
         self.names.truncate(start);self.scope=previous;Ok(())
     }
+    // Named declarations are restricted to the outermost program. The
+    // declaration binding is predeclared but initialized when encountered;
+    // full function hoisting, nested declarations and closures are pending.
+    fn function(&mut self)->Res<()>{
+        self.expect(Token::Function)?;
+        let Token::Name(name)=self.take()else{return Err(Error::Syntax);};
+        let slot=self.slot(name)?;
+        self.expect(Token::LParen)?;
+        let skip=self.emit(Op::Jump(0))?;
+        let first=self.next_slot;let old_scope=self.scope;let start=self.names.len();
+        self.scope=start;self.in_function=true;
+        let mut params=0;
+        if self.peek()!=Token::RParen{loop{
+            if params>=ARG_MAX||self.next_slot>=VAR_MAX{return Err(Error::Limit);}
+            let Token::Name(n)=self.take()else{return Err(Error::Unsupported);};
+            if self.names[start..].iter().any(|(s,_,_)|*s==n){return Err(Error::DuplicateName);}
+            let i=self.next_slot;self.next_slot+=1;
+            self.names.push((n,false,i));params+=1;
+            if !self.eat(Token::Comma){break;}
+        }}
+        self.expect(Token::RParen)?;self.expect(Token::LBrace)?;
+        let entry=self.code.len();self.predeclare()?;
+        while self.peek()!=Token::RBrace{
+            if self.peek()==Token::Eof{return Err(Error::Syntax);}
+            self.statement(1)?;
+        }
+        self.expect(Token::RBrace)?;
+        self.emit(Op::Push(Atom::Undefined))?;self.emit(Op::Return)?;
+        let info=FnInfo{entry,first,end:self.next_slot,params};
+        self.names.truncate(start);self.scope=old_scope;self.in_function=false;
+        self.code[skip]=Op::Jump(self.code.len());
+        self.emit(Op::Function(info))?;self.emit(Op::Init(slot))?;self.emit(Op::Clear)?;
+        Ok(())
+    }
     fn statement(&mut self,d:usize)->Res<()>{
         Self::depth(d)?;
         match self.peek(){
+            Token::Function=>{
+                if d!=0||self.in_function{return Err(Error::Unsupported);}
+                self.function()?;
+            }
+            Token::Return=>{
+                if !self.in_function{return Err(Error::Syntax);}
+                self.take();
+                if self.peek()==Token::Semi{self.emit(Op::Push(Atom::Undefined))?;}
+                else{self.expr(0,0)?;}
+                self.expect(Token::Semi)?;self.emit(Op::Return)?;
+            }
             Token::Let|Token::Const=>{
                 self.take();
                 let Token::Name(n)=self.take()else{return Err(Error::Syntax);};
@@ -268,10 +319,27 @@ impl<'a> Compiler<'a>{
         loop{
             if self.peek()==Token::Dot{
                 self.take();let Token::Name(n)=self.take()else{return Err(Error::Unsupported);};
-                self.emit(Op::Text(n))?;self.emit(Op::Get)?;continue;
+                self.emit(Op::Text(n))?;
+                if min==0&&self.eat(Token::Assign){
+                    self.expr(0,d+1)?;self.emit(Op::Set)?;break;
+                }
+                self.emit(Op::Get)?;continue;
             }
             if self.eat(Token::LBracket){
-                self.expr(0,d+1)?;self.expect(Token::RBracket)?;self.emit(Op::Get)?;continue;
+                self.expr(0,d+1)?;self.expect(Token::RBracket)?;
+                if min==0&&self.eat(Token::Assign){
+                    self.expr(0,d+1)?;self.emit(Op::Set)?;break;
+                }
+                self.emit(Op::Get)?;continue;
+            }
+            if self.eat(Token::LParen){
+                let mut argc=0;
+                if self.peek()!=Token::RParen{loop{
+                    if argc==ARG_MAX{return Err(Error::Limit);}
+                    self.expr(0,d+1)?;argc+=1;
+                    if !self.eat(Token::Comma){break;}
+                }}
+                self.expect(Token::RParen)?;self.emit(Op::Call(argc))?;continue;
             }
             if matches!(self.peek(),Token::And|Token::Or){
                 let and=self.peek()==Token::And;let prec=if and{2}else{1};
@@ -296,19 +364,20 @@ impl<'a> Compiler<'a>{
         Ok(())
     }
 }
-enum Cell{Text(Vec<u16>),Array(Vec<Atom>),Object(Vec<(Atom,Atom)>)}
+enum Cell{Text(Vec<u16>),Array(Vec<Atom>),Object(Vec<(Atom,Atom)>),Function(FnInfo)}
 impl Cell{
     fn edges(&self,mut visit:impl FnMut(Atom)){
         match self{
-            Self::Text(_)=>{},
+            Self::Text(_)|Self::Function(_)=>{},
             Self::Array(v)=>{for &a in v{visit(a);}},
             Self::Object(v)=>{for &(k,a) in v{visit(k);visit(a);}}
         }
     }
 }
+struct CallFrame{resume:usize,base:usize,first:usize,saved:Vec<Atom>,completion:Atom}
 struct Machine{
     vars:[Atom;VAR_MAX],stack:[Atom;STACK_MAX],sp:usize,completion:Atom,
-    heap:Vec<Option<Cell>>
+    heap:Vec<Option<Cell>>,calls:Vec<CallFrame>
 }
 fn mark(a:Atom,seen:&mut [bool;HEAP_MAX],queue:&mut [usize;HEAP_MAX],tail:&mut usize){
     if let Atom::Ref(i)=a{
@@ -343,6 +412,10 @@ impl Machine{
         let mut seen=[false;HEAP_MAX];let mut queue=[0;HEAP_MAX];let mut tail=0;let mut head=0;
         for &a in self.vars.iter().chain(self.stack[..self.sp].iter()){mark(a,&mut seen,&mut queue,&mut tail);}
         mark(self.completion,&mut seen,&mut queue,&mut tail);
+        for frame in &self.calls{
+            mark(frame.completion,&mut seen,&mut queue,&mut tail);
+            for &a in &frame.saved{mark(a,&mut seen,&mut queue,&mut tail);}
+        }
         new.edges(|a|mark(a,&mut seen,&mut queue,&mut tail));
         while head<tail{
             let i=queue[head];head+=1;
@@ -371,7 +444,7 @@ impl Machine{
             Atom::Undefined=>Value::Undefined,Atom::Null=>Value::Null,Atom::Bool(b)=>Value::Bool(b),Atom::Number(n)=>Value::Number(n),
             Atom::Ref(i)=>match self.cell(i)?{
                 Cell::Text(s)=>{let mut out=Vec::new();out.try_reserve_exact(s.len()).map_err(|_|Error::Limit)?;out.extend_from_slice(s);Value::Text(out)},
-                Cell::Array(_)=>Value::Array,Cell::Object(_)=>Value::Object
+                Cell::Array(_)=>Value::Array,Cell::Object(_)=>Value::Object,Cell::Function(_)=>Value::Function
             }
         })
     }
@@ -397,12 +470,45 @@ impl Machine{
                 if k.is_none(){return Err(Error::Unsupported);}
                 Ok(v.iter().rev().find(|(a,_)|self.equal(*a,key)).map(|(_,v)|*v).unwrap_or(Atom::Undefined))
             }
+            Cell::Function(_)=>Err(Error::Unsupported)
         }
+    }
+    fn set(&mut self,base:Atom,key:Atom,value:Atom)->Res<()>{
+        let Atom::Ref(i)=base else{return Err(Error::Type);};
+        let k=self.text(key);
+        let index=match key{Atom::Number(n)=>number_index(n),_=>k.and_then(text_index)};
+        let pos=match self.cell(i)?{
+            Cell::Object(v)=>{
+                let Some(k)=k else{return Err(Error::Unsupported);};
+                if k.iter().copied().eq("__proto__".encode_utf16()){return Err(Error::Unsupported);}
+                v.iter().rposition(|(a,_)|self.equal(*a,key))
+            }
+            Cell::Array(_)=>index,
+            _=>return Err(Error::Type)
+        };
+        match self.heap.get_mut(i).and_then(|c|c.as_mut()).ok_or(Error::Bytecode)?{
+            Cell::Object(v)=>{
+                if let Some(n)=pos{v[n].1=value;}
+                else{
+                    if v.len()==COLLECTION_MAX{return Err(Error::Limit);}
+                    v.try_reserve(1).map_err(|_|Error::Limit)?;v.push((key,value));
+                }
+            }
+            Cell::Array(v)=>{
+                let n=pos.ok_or(Error::Unsupported)?;
+                if n<v.len(){v[n]=value;}
+                else if n==v.len()&&n<COLLECTION_MAX{v.try_reserve(1).map_err(|_|Error::Limit)?;v.push(value);}
+                else{return Err(Error::Limit);}
+            }
+            _=>return Err(Error::Type)
+        }
+        Ok(())
     }
     fn run(code:&[Op<'_>],mut fuel:u32)->Res<Value>{
         let mut heap=Vec::new();heap.try_reserve_exact(HEAP_MAX).map_err(|_|Error::Limit)?;
         heap.resize_with(HEAP_MAX,||None);
-        let mut m=Self{vars:[Atom::Uninitialized;VAR_MAX],stack:[Atom::Undefined;STACK_MAX],sp:0,completion:Atom::Undefined,heap};
+        let mut calls=Vec::new();calls.try_reserve_exact(CALL_MAX).map_err(|_|Error::Limit)?;
+        let mut m=Self{vars:[Atom::Uninitialized;VAR_MAX],stack:[Atom::Undefined;STACK_MAX],sp:0,completion:Atom::Undefined,heap,calls};
         let mut pc=0;
         loop{
             if fuel==0{return Err(Error::Fuel);}fuel-=1;
@@ -430,12 +536,35 @@ impl Machine{
                     m.sp=start;let a=m.allocate(Cell::Object(v))?;m.push(a)?;
                 }
                 Op::Get=>{let key=m.pop()?;let base=m.pop()?;let a=m.get(base,key)?;m.push(a)?;}
+                Op::Set=>{let value=m.pop()?;let key=m.pop()?;let base=m.pop()?;m.set(base,key,value)?;m.push(value)?;}
+                Op::Function(info)=>{let a=m.allocate(Cell::Function(info))?;m.push(a)?;}
+                Op::Call(argc)=>{
+                    if m.calls.len()>=CALL_MAX{return Err(Error::Limit);}
+                    let base=m.sp.checked_sub(argc+1).ok_or(Error::Bytecode)?;
+                    let Atom::Ref(i)=m.stack[base]else{return Err(Error::Type);};
+                    let Cell::Function(info)=m.cell(i)?else{return Err(Error::Type);};
+                    let info=*info;
+                    if info.entry>=code.len()||info.first>info.end||info.end>VAR_MAX||info.params>info.end-info.first{return Err(Error::Bytecode);}
+                    let mut saved=Vec::new();saved.try_reserve_exact(info.end-info.first).map_err(|_|Error::Limit)?;
+                    saved.extend_from_slice(&m.vars[info.first..info.end]);
+                    m.calls.push(CallFrame{resume:pc,base,first:info.first,saved,completion:m.completion});
+                    for slot in &mut m.vars[info.first..info.end]{*slot=Atom::Uninitialized;}
+                    for n in 0..info.params{m.vars[info.first+n]=if n<argc{m.stack[base+1+n]}else{Atom::Undefined};}
+                    m.sp=base;m.completion=Atom::Undefined;pc=info.entry;
+                }
+                Op::Return=>{
+                    let value=m.pop()?;let frame=m.calls.pop().ok_or(Error::Bytecode)?;
+                    if m.sp!=frame.base{return Err(Error::Bytecode);}
+                    let end=frame.first+frame.saved.len();
+                    m.vars[frame.first..end].copy_from_slice(&frame.saved);
+                    m.completion=frame.completion;pc=frame.resume;m.push(value)?;
+                }
                 Op::Jump(t)=>{if t>=code.len(){return Err(Error::Bytecode);}pc=t;}
                 Op::JumpFalse(t)|Op::JumpTrue(t)=>{
                     let a=m.pop()?;let v=m.truth(a)?;
                     if v==matches!(op,Op::JumpTrue(_)){if t>=code.len(){return Err(Error::Bytecode);}pc=t;}
                 }
-                Op::Halt=>{if m.sp!=0{return Err(Error::Bytecode);}return m.result(m.completion);}
+                Op::Halt=>{if m.sp!=0||!m.calls.is_empty(){return Err(Error::Bytecode);}return m.result(m.completion);}
                 Op::Neg=>{let Atom::Number(x)=m.pop()?else{return Err(Error::Type);};m.push(Atom::Number(-x))?;}
                 Op::Not=>{let x=m.pop()?;let v=m.truth(x)?;m.push(Atom::Bool(!v))?;}
                 Op::Eq|Op::Ne=>{
@@ -490,7 +619,7 @@ pub fn self_test()->bool{
     evaluate("fetch(1);",100)==Err(Error::UnknownName)&&
     evaluate("1 == 1;",100)==Err(Error::Unsupported)&&
     evaluate("let x = 3; x;",100)==Ok(Number(3.0))&&
-    expanded_test()
+    expanded_test()&&function_test()
 }
 // Fixed trusted tests exercise the heap, TDZ, object identity and lazy logic.
 pub fn expanded_test()->bool{
@@ -514,6 +643,27 @@ pub fn expanded_test()->bool{
     evaluate("while(true){let a=[1];}",500)==Err(Error::Fuel)&&
     evaluate("({__proto__:1});",100)==Err(Error::Unsupported)
 }
+// Trusted function, activation stack, mutable collection and GC cycle tests.
+pub fn function_test()->bool{
+    use Value::{Number,Bool,Undefined,Text};
+    evaluate("function add(a,b){return a+b;} add(3,4);",200)==Ok(Number(7.0))&&
+    evaluate("function f(a){let x=a+1; return x;} let g=f; g(4)+g(7);",300)==Ok(Number(13.0))&&
+    evaluate("let x=9; function f(x){let y=x+2; return y;} f(3)+x;",300)==Ok(Number(14.0))&&
+    evaluate("let x=0; function f(){x=x+1;} f(); f(); x;",300)==Ok(Number(2.0))&&
+    evaluate("function f(n){if(n<=1){return 1;} return n*f(n-1);} f(6);",1000)==Ok(Number(720.0))&&
+    evaluate("function f(a){return a;} f();",100)==Ok(Undefined)&&
+    evaluate("function f(){return;} f(9);",100)==Ok(Undefined)&&
+    evaluate("function f(){return f();} f();",5000)==Err(Error::Limit)&&
+    evaluate("function f(){let a='keep'; let i=0; while(i<600){let t=[i,'drop']; i=i+1;} return a;} f();",50_000)==Ok(Text("keep".encode_utf16().collect()))&&
+    evaluate("let a=[1,2]; let b=a; b[0]=9; a[2]=3; a[0]+a.length;",300)==Ok(Number(12.0))&&
+    evaluate("const a={x:1}; let b=a; b.x=7; a.y=5; a.x+a.y;",300)==Ok(Number(12.0))&&
+    evaluate("let a={}; a.self=a; a.self===a;",300)==Ok(Bool(true))&&
+    evaluate("let i=0; while(i<600){let a={}; a.self=a; i=i+1;} i;",50_000)==Ok(Number(600.0))&&
+    evaluate("let a={}; a.__proto__={};",200)==Err(Error::Unsupported)&&
+    evaluate("let a=[1]; a[100]=5;",100)==Err(Error::Limit)&&
+    evaluate("return 1;",100)==Err(Error::Syntax)&&
+    evaluate("function f(){function g(){return 1;} return g();} f();",500)==Err(Error::Unsupported)
+}
 #[cfg(test)]
 mod tests{
     use super::*;
@@ -527,6 +677,7 @@ mod tests{
         assert_eq!(evaluate("1;",100),Ok(Value::Number(1.0)));
     }
     #[test]fn heap_scopes(){assert!(expanded_test());}
+    #[test]fn calls_mutation(){assert!(function_test());}
     #[test]fn syntax_and_math(){
         assert_eq!(evaluate("10 - 3 - 2;",100),Ok(Value::Number(5.0)));
         assert_eq!(evaluate("-(2 + 3) * 2;",100),Ok(Value::Number(-10.0)));

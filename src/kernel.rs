@@ -59,6 +59,7 @@ pub fn on_stack(info:BootInfo)->! {
     if !crate::hi5script::self_test(){fail(&mut screen,"HI5SCRIPT_CORE_TEST");}
     serial::line("H5K: HI5SCRIPT_CORE_OK");
     serial::line("H5K: HI5SCRIPT_VALUES_GC_OK");
+    serial::line("H5K: HI5SCRIPT_FUNCTIONS_OK");
     if !crate::compositor::self_test(){fail(&mut screen,"COMPOSITOR_MODEL_TEST");}
     serial::line("H5K: COMPOSITOR_MODEL_OK");
     if !crate::desktop::window_refinement_test(){fail(&mut screen,"WINDOW_REFINEMENT_TEST");}
