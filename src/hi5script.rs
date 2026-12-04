@@ -1,4 +1,4 @@
-//! Hi5Script 0.3: bounded Rust bytecode engine with function calls and mutable collections.
+//! Hi5Script 0.4 development: captured lexical bindings and explicit exception unwinding.
 //! Trusted fixtures only until a user-mode worker and broker are qualified.
 //! Deliberately limited ECMAScript subset; unsupported grammar fails closed.
 //! No JIT, external engine, ambient capabilities, or automatic semicolon insertion.
@@ -13,11 +13,12 @@ const DEPTH_MAX:usize=32;
 const FUEL_MAX:u32=50_000;
 const CALL_MAX:usize=24;
 const ARG_MAX:usize=16;
+const HANDLER_MAX:usize=24;
 
 #[derive(Debug,Clone,PartialEq)]
 pub enum Value{Undefined,Null,Number(f64),Bool(bool),Text(Vec<u16>),Array,Object,Function}
 #[derive(Debug,Clone,Copy,PartialEq,Eq)]
-pub enum Error{Syntax,Unsupported,UnknownName,DuplicateName,ReadOnly,Uninitialized,Type,Limit,Fuel,Bytecode}
+pub enum Error{Syntax,Unsupported,UnknownName,DuplicateName,ReadOnly,Uninitialized,Type,Limit,Fuel,Bytecode,Thrown}
 type Res<T>=Result<T,Error>;
 #[derive(Debug,Clone,Copy,PartialEq)]
 enum Atom{Uninitialized,Undefined,Null,Number(f64),Bool(bool),Ref(usize)}
@@ -26,7 +27,7 @@ const STRING_MAX:usize=2048;
 const COLLECTION_MAX:usize=64;
 #[derive(Debug,Clone,Copy,PartialEq)]
 enum Token<'a>{
-    Num(f64),Name(&'a str),Text(&'a str),Let,Const,True,False,Null,Undefined,If,Else,While,Function,Return,
+    Num(f64),Name(&'a str),Text(&'a str),Let,Const,True,False,Null,Undefined,If,Else,While,Function,Return,Try,Catch,Throw,
     LParen,RParen,LBrace,RBrace,LBracket,RBracket,Comma,Colon,Dot,Semi,Assign,Plus,Minus,Star,Slash,Mod,
     Not,Eq,Ne,Lt,Le,Gt,Ge,And,Or,Eof
 }
@@ -55,8 +56,9 @@ fn lex(src:&str)->Res<Vec<Token<'_>>>{
                 "if"=>Token::If,"else"=>Token::Else,"while"=>Token::While,
                 "null"=>Token::Null,"undefined"=>Token::Undefined,
                 "function"=>Token::Function,"return"=>Token::Return,
+                "try"=>Token::Try,"catch"=>Token::Catch,"throw"=>Token::Throw,
                 "var"|"class"|"new"|"for"|"do"|
-                "switch"|"break"|"continue"|"throw"|"try"|"catch"|"finally"|"this"|"delete"|
+                "switch"|"break"|"continue"|"finally"|"this"|"delete"|
                 "typeof"|"void"|"instanceof"|"in"|"import"|"export"|"super"|"yield"|"await"|
                 "enum"|"with"|"debugger"|"implements"|"interface"|"package"|"private"|"protected"|
                 "public"|"static"=>return Err(Error::Unsupported),
@@ -123,23 +125,23 @@ fn decode(raw:&str)->Res<Vec<u16>>{
 }
 #[derive(Debug,Clone,Copy)]
 enum Op<'a>{
-    Push(Atom),Text(&'a str),Load(usize),Init(usize),Store(usize),Reset(usize),Complete,Clear,Dup,Drop,
+    Push(Atom),Text(&'a str),Load(usize),Init(usize),Store(usize),Reset(usize),Forget(usize),Complete,Clear,Dup,Drop,
     Array(usize),Object(usize),Get,Set,
-    Function(FnInfo),Call(usize),Return,
+    Function(FnInfo),Call(usize),Return,Try(usize),EndTry,Throw,
     Neg,Not,Add,Sub,Mul,Div,Mod,Eq,Ne,Lt,Le,Gt,Ge,
     Jump(usize),JumpFalse(usize),JumpTrue(usize),Halt
 }
 #[derive(Debug,Clone,Copy)]
-struct FnInfo{entry:usize,first:usize,end:usize,params:usize}
+struct FnInfo{entry:usize,first:usize,end:usize,params:usize,capture:u64}
 struct Compiler<'a>{
-    tokens:Vec<Token<'a>>,pos:usize,code:Vec<Op<'a>>,names:Vec<(&'a str,bool,usize)>,next_slot:usize,scope:usize,in_function:bool
+    tokens:Vec<Token<'a>>,pos:usize,code:Vec<Op<'a>>,names:Vec<(&'a str,bool,usize)>,next_slot:usize,scope:usize,in_function:bool,fn_depth:usize
 }
 impl<'a> Compiler<'a>{
     fn new(tokens:Vec<Token<'a>>)->Res<Self>{
         let mut code=Vec::new();let mut names=Vec::new();
         code.try_reserve_exact(CODE_MAX).map_err(|_|Error::Limit)?;
         names.try_reserve_exact(VAR_MAX).map_err(|_|Error::Limit)?;
-        Ok(Self{tokens,pos:0,code,names,next_slot:0,scope:0,in_function:false})
+        Ok(Self{tokens,pos:0,code,names,next_slot:0,scope:0,in_function:false,fn_depth:0})
     }
     fn peek(&self)->Token<'a>{self.tokens.get(self.pos).copied().unwrap_or(Token::Eof)}
     fn take(&mut self)->Token<'a>{let t=self.peek();if t!=Token::Eof{self.pos+=1;}t}
@@ -165,7 +167,7 @@ impl<'a> Compiler<'a>{
                 Token::RBrace if nesting==0=>break,
                 Token::LBrace=>nesting+=1,
                 Token::RBrace=>nesting-=1,
-                Token::Let|Token::Const|Token::Function if nesting==0=>{
+                Token::Let|Token::Const|Token::Function if nesting==0 && (t!=Token::Function||matches!(self.tokens.get(i+1),Some(Token::Name(_))))=>{
                     let Some(Token::Name(n))=self.tokens.get(i+1).copied()else{return Err(Error::Syntax);};
                     if self.names[self.scope..].iter().any(|(s,_,_)|*s==n){return Err(Error::DuplicateName);}
                     if self.next_slot>=VAR_MAX{return Err(Error::Limit);}
@@ -192,19 +194,24 @@ impl<'a> Compiler<'a>{
             self.statement(d)?;
         }
         self.expect(Token::RBrace)?;
-        for i in start..self.names.len(){let slot=self.names[i].2;self.emit(Op::Reset(slot))?;}
+        for i in start..self.names.len(){let slot=self.names[i].2;self.emit(Op::Forget(slot))?;}
         self.names.truncate(start);self.scope=previous;Ok(())
     }
-    // Named declarations are restricted to the outermost program. The
-    // declaration binding is predeclared but initialized when encountered;
-    // full function hoisting, nested declarations and closures are pending.
-    fn function(&mut self)->Res<()>{
-        self.expect(Token::Function)?;
-        let Token::Name(name)=self.take()else{return Err(Error::Syntax);};
-        let slot=self.slot(name)?;
+    // All visible lexical bindings are captured by reference. Unique
+    // compiler slots plus fresh binding cells support recursive activations
+    // and escaping closures. Declaration hoisting remains unsupported.
+    fn function(&mut self,depth:usize,declaration:bool)->Res<()>{
+        Self::depth(depth)?;
+        if self.fn_depth>=12{return Err(Error::Limit);}self.fn_depth+=1;
+        let slot=if declaration{
+            let Token::Name(name)=self.take()else{return Err(Error::Syntax);};
+            Some(self.slot(name)?)
+        }else{None};
         self.expect(Token::LParen)?;
         let skip=self.emit(Op::Jump(0))?;
         let first=self.next_slot;let old_scope=self.scope;let start=self.names.len();
+        let old_function=self.in_function;
+        let mut capture=0u64;for &(_,_,slot) in &self.names{capture|=1u64<<slot;}
         self.scope=start;self.in_function=true;
         let mut params=0;
         if self.peek()!=Token::RParen{loop{
@@ -219,22 +226,48 @@ impl<'a> Compiler<'a>{
         let entry=self.code.len();self.predeclare()?;
         while self.peek()!=Token::RBrace{
             if self.peek()==Token::Eof{return Err(Error::Syntax);}
-            self.statement(1)?;
+            self.statement(depth+1)?;
         }
         self.expect(Token::RBrace)?;
         self.emit(Op::Push(Atom::Undefined))?;self.emit(Op::Return)?;
-        let info=FnInfo{entry,first,end:self.next_slot,params};
-        self.names.truncate(start);self.scope=old_scope;self.in_function=false;
+        let info=FnInfo{entry,first,end:self.next_slot,params,capture};
+        self.names.truncate(start);self.scope=old_scope;self.in_function=old_function;self.fn_depth-=1;
         self.code[skip]=Op::Jump(self.code.len());
-        self.emit(Op::Function(info))?;self.emit(Op::Init(slot))?;self.emit(Op::Clear)?;
+        self.emit(Op::Function(info))?;
+        if let Some(slot)=slot{self.emit(Op::Init(slot))?;self.emit(Op::Clear)?;}
         Ok(())
+    }
+    fn try_statement(&mut self,d:usize)->Res<()>{
+        self.expect(Token::Try)?;
+        let handler=self.emit(Op::Try(0))?;
+        self.block(d+1)?;
+        self.emit(Op::EndTry)?;
+        let skip=self.emit(Op::Jump(0))?;
+        self.expect(Token::Catch)?;self.expect(Token::LParen)?;
+        let Token::Name(n)=self.take()else{return Err(Error::Syntax);};
+        self.expect(Token::RParen)?;self.expect(Token::LBrace)?;
+        let target=self.code.len();self.code[handler]=Op::Try(target);
+        let old=self.scope;let start=self.names.len();self.scope=start;
+        if self.next_slot>=VAR_MAX{return Err(Error::Limit);}
+        let slot=self.next_slot;self.next_slot+=1;
+        self.names.push((n,false,slot));self.emit(Op::Reset(slot))?;self.emit(Op::Init(slot))?;
+        self.predeclare()?;
+        while self.peek()!=Token::RBrace{
+            if self.peek()==Token::Eof{return Err(Error::Syntax);}
+            self.statement(d+1)?;
+        }
+        self.expect(Token::RBrace)?;
+        for i in start..self.names.len(){let slot=self.names[i].2;self.emit(Op::Forget(slot))?;}
+        self.names.truncate(start);self.scope=old;
+        self.code[skip]=Op::Jump(self.code.len());Ok(())
     }
     fn statement(&mut self,d:usize)->Res<()>{
         Self::depth(d)?;
         match self.peek(){
-            Token::Function=>{
-                if d!=0||self.in_function{return Err(Error::Unsupported);}
-                self.function()?;
+            Token::Function=>{self.take();self.function(d,true)?;}
+            Token::Try=>{self.try_statement(d)?;}
+            Token::Throw=>{
+                self.take();self.expr(0,0)?;self.expect(Token::Semi)?;self.emit(Op::Throw)?;
             }
             Token::Return=>{
                 if !self.in_function{return Err(Error::Syntax);}
@@ -283,6 +316,7 @@ impl<'a> Compiler<'a>{
     fn expr(&mut self,min:u8,d:usize)->Res<()>{
         Self::depth(d)?;
         match self.take(){
+            Token::Function=>{self.function(d+1,false)?;}
             Token::Num(x)=>{self.emit(Op::Push(Atom::Number(x)))?;}
             Token::True=>{self.emit(Op::Push(Atom::Bool(true)))?;}
             Token::False=>{self.emit(Op::Push(Atom::Bool(false)))?;}
@@ -364,20 +398,23 @@ impl<'a> Compiler<'a>{
         Ok(())
     }
 }
-enum Cell{Text(Vec<u16>),Array(Vec<Atom>),Object(Vec<(Atom,Atom)>),Function(FnInfo)}
+enum Cell{Text(Vec<u16>),Array(Vec<Atom>),Object(Vec<(Atom,Atom)>),Function(FnInfo,Vec<(usize,Atom)>),Binding(Atom)}
 impl Cell{
     fn edges(&self,mut visit:impl FnMut(Atom)){
         match self{
-            Self::Text(_)|Self::Function(_)=>{},
+            Self::Text(_)=>{},
+            Self::Binding(a)=>visit(*a),
+            Self::Function(_,v)=>{for &(_,a) in v{visit(a);}},
             Self::Array(v)=>{for &a in v{visit(a);}},
             Self::Object(v)=>{for &(k,a) in v{visit(k);visit(a);}}
         }
     }
 }
-struct CallFrame{resume:usize,base:usize,first:usize,saved:Vec<Atom>,completion:Atom}
+struct CallFrame{resume:usize,base:usize,saved:Vec<Atom>,completion:Atom,handlers:usize}
+struct Handler{target:usize,depth:usize,base:usize,vars:Vec<Atom>,completion:Atom}
 struct Machine{
     vars:[Atom;VAR_MAX],stack:[Atom;STACK_MAX],sp:usize,completion:Atom,
-    heap:Vec<Option<Cell>>,calls:Vec<CallFrame>
+    heap:Vec<Option<Cell>>,calls:Vec<CallFrame>,handlers:Vec<Handler>
 }
 fn mark(a:Atom,seen:&mut [bool;HEAP_MAX],queue:&mut [usize;HEAP_MAX],tail:&mut usize){
     if let Atom::Ref(i)=a{
@@ -416,6 +453,10 @@ impl Machine{
             mark(frame.completion,&mut seen,&mut queue,&mut tail);
             for &a in &frame.saved{mark(a,&mut seen,&mut queue,&mut tail);}
         }
+        for h in &self.handlers{
+            mark(h.completion,&mut seen,&mut queue,&mut tail);
+            for &a in &h.vars{mark(a,&mut seen,&mut queue,&mut tail);}
+        }
         new.edges(|a|mark(a,&mut seen,&mut queue,&mut tail));
         while head<tail{
             let i=queue[head];head+=1;
@@ -444,7 +485,7 @@ impl Machine{
             Atom::Undefined=>Value::Undefined,Atom::Null=>Value::Null,Atom::Bool(b)=>Value::Bool(b),Atom::Number(n)=>Value::Number(n),
             Atom::Ref(i)=>match self.cell(i)?{
                 Cell::Text(s)=>{let mut out=Vec::new();out.try_reserve_exact(s.len()).map_err(|_|Error::Limit)?;out.extend_from_slice(s);Value::Text(out)},
-                Cell::Array(_)=>Value::Array,Cell::Object(_)=>Value::Object,Cell::Function(_)=>Value::Function
+                Cell::Array(_)=>Value::Array,Cell::Object(_)=>Value::Object,Cell::Function(..)=>Value::Function,Cell::Binding(_)=>return Err(Error::Bytecode)
             }
         })
     }
@@ -470,7 +511,7 @@ impl Machine{
                 if k.is_none(){return Err(Error::Unsupported);}
                 Ok(v.iter().rev().find(|(a,_)|self.equal(*a,key)).map(|(_,v)|*v).unwrap_or(Atom::Undefined))
             }
-            Cell::Function(_)=>Err(Error::Unsupported)
+            Cell::Function(..)=>Err(Error::Unsupported),Cell::Binding(_)=>Err(Error::Bytecode)
         }
     }
     fn set(&mut self,base:Atom,key:Atom,value:Atom)->Res<()>{
@@ -504,11 +545,31 @@ impl Machine{
         }
         Ok(())
     }
+    fn binding_ref(&self,i:usize)->Res<usize>{
+        match self.vars.get(i){Some(Atom::Ref(n))=>Ok(*n),_=>Err(Error::Bytecode)}
+    }
+    fn load(&self,i:usize)->Res<Atom>{
+        let Cell::Binding(v)=self.cell(self.binding_ref(i)?)?else{return Err(Error::Bytecode);};
+        if *v==Atom::Uninitialized{Err(Error::Uninitialized)}else{Ok(*v)}
+    }
+    fn write(&mut self,i:usize,v:Atom,init:bool)->Res<()>{
+        let i=self.binding_ref(i)?;
+        let Some(Some(Cell::Binding(slot)))=self.heap.get_mut(i)else{return Err(Error::Bytecode);};
+        if init!=(*slot==Atom::Uninitialized){return Err(if init{Error::Bytecode}else{Error::Uninitialized});}
+        *slot=v;Ok(())
+    }
+    fn unwind_call(&mut self)->Res<CallFrame>{
+        let frame=self.calls.pop().ok_or(Error::Bytecode)?;
+        self.vars.copy_from_slice(&frame.saved);
+        self.handlers.truncate(frame.handlers);
+        self.completion=frame.completion;self.sp=frame.base;Ok(frame)
+    }
     fn run(code:&[Op<'_>],mut fuel:u32)->Res<Value>{
         let mut heap=Vec::new();heap.try_reserve_exact(HEAP_MAX).map_err(|_|Error::Limit)?;
         heap.resize_with(HEAP_MAX,||None);
         let mut calls=Vec::new();calls.try_reserve_exact(CALL_MAX).map_err(|_|Error::Limit)?;
-        let mut m=Self{vars:[Atom::Uninitialized;VAR_MAX],stack:[Atom::Undefined;STACK_MAX],sp:0,completion:Atom::Undefined,heap,calls};
+        let mut handlers=Vec::new();handlers.try_reserve_exact(HANDLER_MAX).map_err(|_|Error::Limit)?;
+        let mut m=Self{vars:[Atom::Uninitialized;VAR_MAX],stack:[Atom::Undefined;STACK_MAX],sp:0,completion:Atom::Undefined,heap,calls,handlers};
         let mut pc=0;
         loop{
             if fuel==0{return Err(Error::Fuel);}fuel-=1;
@@ -516,10 +577,14 @@ impl Machine{
             match op{
                 Op::Push(v)=>m.push(v)?,
                 Op::Text(raw)=>{let v=m.allocate(Cell::Text(decode(raw)?))?;m.push(v)?;}
-                Op::Load(i)=>{let v=*m.vars.get(i).ok_or(Error::Bytecode)?;if v==Atom::Uninitialized{return Err(Error::Uninitialized);}m.push(v)?;}
-                Op::Reset(i)=>{*m.vars.get_mut(i).ok_or(Error::Bytecode)?=Atom::Uninitialized;}
-                Op::Init(i)=>{let v=m.pop()?;let slot=m.vars.get_mut(i).ok_or(Error::Bytecode)?;if *slot!=Atom::Uninitialized{return Err(Error::Bytecode);}*slot=v;}
-                Op::Store(i)=>{let v=m.pop()?;let slot=m.vars.get_mut(i).ok_or(Error::Bytecode)?;if *slot==Atom::Uninitialized{return Err(Error::Uninitialized);}*slot=v;}
+                Op::Load(i)=>{let v=m.load(i)?;m.push(v)?;}
+                Op::Reset(i)=>{
+                    *m.vars.get_mut(i).ok_or(Error::Bytecode)?=Atom::Uninitialized;
+                    let a=m.allocate(Cell::Binding(Atom::Uninitialized))?;m.vars[i]=a;
+                }
+                Op::Forget(i)=>{*m.vars.get_mut(i).ok_or(Error::Bytecode)?=Atom::Uninitialized;}
+                Op::Init(i)=>{let v=m.pop()?;m.write(i,v,true)?;}
+                Op::Store(i)=>{let v=m.pop()?;m.write(i,v,false)?;}
                 Op::Complete=>m.completion=m.pop()?,
                 Op::Clear=>m.completion=Atom::Undefined,
                 Op::Dup=>{let v=m.pop()?;m.push(v)?;m.push(v)?;}
@@ -537,34 +602,61 @@ impl Machine{
                 }
                 Op::Get=>{let key=m.pop()?;let base=m.pop()?;let a=m.get(base,key)?;m.push(a)?;}
                 Op::Set=>{let value=m.pop()?;let key=m.pop()?;let base=m.pop()?;m.set(base,key,value)?;m.push(value)?;}
-                Op::Function(info)=>{let a=m.allocate(Cell::Function(info))?;m.push(a)?;}
+                Op::Function(info)=>{
+                    let mut captured=Vec::new();
+                    captured.try_reserve_exact(info.capture.count_ones()as usize).map_err(|_|Error::Limit)?;
+                    for i in 0..VAR_MAX{if info.capture&(1u64<<i)!=0{captured.push((i,m.vars[i]));}}
+                    let a=m.allocate(Cell::Function(info,captured))?;m.push(a)?;
+                }
                 Op::Call(argc)=>{
                     if m.calls.len()>=CALL_MAX{return Err(Error::Limit);}
                     let base=m.sp.checked_sub(argc+1).ok_or(Error::Bytecode)?;
                     let Atom::Ref(i)=m.stack[base]else{return Err(Error::Type);};
-                    let Cell::Function(info)=m.cell(i)?else{return Err(Error::Type);};
+                    let Cell::Function(info,captured)=m.cell(i)?else{return Err(Error::Type);};
                     let info=*info;
                     if info.entry>=code.len()||info.first>info.end||info.end>VAR_MAX||info.params>info.end-info.first{return Err(Error::Bytecode);}
-                    let mut saved=Vec::new();saved.try_reserve_exact(info.end-info.first).map_err(|_|Error::Limit)?;
-                    saved.extend_from_slice(&m.vars[info.first..info.end]);
-                    m.calls.push(CallFrame{resume:pc,base,first:info.first,saved,completion:m.completion});
-                    for slot in &mut m.vars[info.first..info.end]{*slot=Atom::Uninitialized;}
-                    for n in 0..info.params{m.vars[info.first+n]=if n<argc{m.stack[base+1+n]}else{Atom::Undefined};}
+                    let mut next=[Atom::Uninitialized;VAR_MAX];
+                    for &(slot,a) in captured{*next.get_mut(slot).ok_or(Error::Bytecode)?=a;}
+                    let mut saved=Vec::new();saved.try_reserve_exact(VAR_MAX).map_err(|_|Error::Limit)?;
+                    saved.extend_from_slice(&m.vars);
+                    m.calls.push(CallFrame{resume:pc,base,saved,completion:m.completion,handlers:m.handlers.len()});
+                    m.vars=next;
+                    // Keep callee/arguments rooted until all parameter cells exist.
+                    for n in 0..info.params{
+                        let a=if n<argc{m.stack[base+1+n]}else{Atom::Undefined};
+                        let binding=m.allocate(Cell::Binding(a))?;m.vars[info.first+n]=binding;
+                    }
                     m.sp=base;m.completion=Atom::Undefined;pc=info.entry;
                 }
                 Op::Return=>{
-                    let value=m.pop()?;let frame=m.calls.pop().ok_or(Error::Bytecode)?;
-                    if m.sp!=frame.base{return Err(Error::Bytecode);}
-                    let end=frame.first+frame.saved.len();
-                    m.vars[frame.first..end].copy_from_slice(&frame.saved);
-                    m.completion=frame.completion;pc=frame.resume;m.push(value)?;
+                    let value=m.pop()?;
+                    if m.calls.last().ok_or(Error::Bytecode)?.base!=m.sp{return Err(Error::Bytecode);}
+                    let frame=m.unwind_call()?;pc=frame.resume;m.push(value)?;
+                }
+                Op::Try(target)=>{
+                    if m.handlers.len()>=HANDLER_MAX{return Err(Error::Limit);}
+                    let mut vars=Vec::new();vars.try_reserve_exact(VAR_MAX).map_err(|_|Error::Limit)?;
+                    vars.extend_from_slice(&m.vars);
+                    m.handlers.push(Handler{target,depth:m.calls.len(),base:m.sp,vars,completion:m.completion});
+                }
+                Op::EndTry=>{
+                    let h=m.handlers.pop().ok_or(Error::Bytecode)?;
+                    if h.depth!=m.calls.len(){return Err(Error::Bytecode);}
+                }
+                Op::Throw=>{
+                    let value=m.pop()?;
+                    let h=m.handlers.pop().ok_or(Error::Thrown)?;
+                    while m.calls.len()>h.depth{m.unwind_call()?;}
+                    if h.target>=code.len()||h.depth!=m.calls.len(){return Err(Error::Bytecode);}
+                    m.vars.copy_from_slice(&h.vars);m.sp=h.base;m.completion=h.completion;
+                    pc=h.target;m.push(value)?;
                 }
                 Op::Jump(t)=>{if t>=code.len(){return Err(Error::Bytecode);}pc=t;}
                 Op::JumpFalse(t)|Op::JumpTrue(t)=>{
                     let a=m.pop()?;let v=m.truth(a)?;
                     if v==matches!(op,Op::JumpTrue(_)){if t>=code.len(){return Err(Error::Bytecode);}pc=t;}
                 }
-                Op::Halt=>{if m.sp!=0||!m.calls.is_empty(){return Err(Error::Bytecode);}return m.result(m.completion);}
+                Op::Halt=>{if m.sp!=0||!m.calls.is_empty()||!m.handlers.is_empty(){return Err(Error::Bytecode);}return m.result(m.completion);}
                 Op::Neg=>{let Atom::Number(x)=m.pop()?else{return Err(Error::Type);};m.push(Atom::Number(-x))?;}
                 Op::Not=>{let x=m.pop()?;let v=m.truth(x)?;m.push(Atom::Bool(!v))?;}
                 Op::Eq|Op::Ne=>{
@@ -619,7 +711,7 @@ pub fn self_test()->bool{
     evaluate("fetch(1);",100)==Err(Error::UnknownName)&&
     evaluate("1 == 1;",100)==Err(Error::Unsupported)&&
     evaluate("let x = 3; x;",100)==Ok(Number(3.0))&&
-    expanded_test()&&function_test()
+    expanded_test()&&function_test()&&closure_exception_test()
 }
 // Fixed trusted tests exercise the heap, TDZ, object identity and lazy logic.
 pub fn expanded_test()->bool{
@@ -662,7 +754,24 @@ pub fn function_test()->bool{
     evaluate("let a={}; a.__proto__={};",200)==Err(Error::Unsupported)&&
     evaluate("let a=[1]; a[100]=5;",100)==Err(Error::Limit)&&
     evaluate("return 1;",100)==Err(Error::Syntax)&&
-    evaluate("function f(){function g(){return 1;} return g();} f();",500)==Err(Error::Unsupported)
+    evaluate("function f(){function g(){return 1;} return g();} f();",500)==Ok(Number(1.0))
+}
+// Trusted tests for escaping closures and explicit script throws. Engine
+// limits and unsupported/type errors intentionally remain non-catchable.
+pub fn closure_exception_test()->bool{
+    use Value::{Number,Text};
+    evaluate("function make(n){return function(){n=n+1; return n;};} let a=make(0); let b=make(10); a()+a()+b();",1000)==Ok(Number(14.0))&&
+    evaluate("function make(){let x=2; return [function(){x=x+1;},function(){return x;}];} let a=make(); a[0](); a[0](); a[1]();",1000)==Ok(Number(4.0))&&
+    evaluate("let f=undefined; {let x='retained'; f=function(){return x;};} let i=0; while(i<600){let t=[i,'drop']; i=i+1;} f();",50_000)==Ok(Text("retained".encode_utf16().collect()))&&
+    evaluate("let a=[0,0]; let i=0; while(i<2){let x=i; a[i]=function(){return x;}; i=i+1;} a[0]()+a[1]();",1000)==Ok(Number(1.0))&&
+    evaluate("let n=0; try {throw 7;} catch(e){n=e+1;} n;",500)==Ok(Number(8.0))&&
+    evaluate("function f(){let x=3; throw {n:x};} let n=0; try{f();}catch(e){n=e.n;} n;",500)==Ok(Number(3.0))&&
+    evaluate("let n=0; try{try{throw 4;}catch(e){throw e+1;}}catch(e){n=e;} n;",500)==Ok(Number(5.0))&&
+    evaluate("function f(){try{return 4;}catch(e){return 0;}} let n=f(); try{throw 6;}catch(e){n=n+e;} n;",500)==Ok(Number(10.0))&&
+    evaluate("let n=1; try{n=3; throw 7;}catch(e){n=n+e;} n;",500)==Ok(Number(10.0))&&
+    evaluate("let f=undefined; try{throw 'kept';}catch(e){f=function(){return e;};} f();",500)==Ok(Text("kept".encode_utf16().collect()))&&
+    evaluate("throw 1;",100)==Err(Error::Thrown)&&
+    evaluate("try{while(true){}}catch(e){1;}",100)==Err(Error::Fuel)
 }
 #[cfg(test)]
 mod tests{
@@ -678,6 +787,7 @@ mod tests{
     }
     #[test]fn heap_scopes(){assert!(expanded_test());}
     #[test]fn calls_mutation(){assert!(function_test());}
+    #[test]fn closures_exceptions(){assert!(closure_exception_test());}
     #[test]fn syntax_and_math(){
         assert_eq!(evaluate("10 - 3 - 2;",100),Ok(Value::Number(5.0)));
         assert_eq!(evaluate("-(2 + 3) * 2;",100),Ok(Value::Number(-10.0)));
