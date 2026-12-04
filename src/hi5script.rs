@@ -1,4 +1,4 @@
-//! Hi5Script 0.4 development: captured lexical bindings and explicit exception unwinding.
+//! Hi5Script 0.4/0.6 development: arrow functions, prototype chains and selected standard APIs.
 //! Trusted fixtures only until a user-mode worker and broker are qualified.
 //! Deliberately limited ECMAScript subset; unsupported grammar fails closed.
 //! No JIT, external engine, ambient capabilities, or automatic semicolon insertion.
@@ -21,7 +21,15 @@ pub enum Value{Undefined,Null,Number(f64),Bool(bool),Text(Vec<u16>),Array,Object
 pub enum Error{Syntax,Unsupported,UnknownName,DuplicateName,ReadOnly,Uninitialized,Type,Limit,Fuel,Bytecode,Thrown}
 type Res<T>=Result<T,Error>;
 #[derive(Debug,Clone,Copy,PartialEq)]
-enum Atom{Uninitialized,Undefined,Null,Number(f64),Bool(bool),Ref(usize)}
+enum Atom{Uninitialized,Undefined,Null,Number(f64),Bool(bool),Ref(usize),Native(Native)}
+#[derive(Debug,Clone,Copy,PartialEq,Eq)]
+enum Native{Object,Array,Math,Number,Create,GetPrototypeOf,SetPrototypeOf,HasOwn,IsArray,Abs,Min,Max,IsFinite,IsNaN}
+impl Native{
+    fn namespace(n:&str)->Option<Self>{
+        match n{"Object"=>Some(Self::Object),"Array"=>Some(Self::Array),"Math"=>Some(Self::Math),"Number"=>Some(Self::Number),_=>None}
+    }
+    fn is_namespace(self)->bool{matches!(self,Self::Object|Self::Array|Self::Math|Self::Number)}
+}
 const HEAP_MAX:usize=256;
 const STRING_MAX:usize=2048;
 const COLLECTION_MAX:usize=64;
@@ -29,7 +37,7 @@ const COLLECTION_MAX:usize=64;
 enum Token<'a>{
     Num(f64),Name(&'a str),Text(&'a str),Let,Const,True,False,Null,Undefined,If,Else,While,Function,Return,Try,Catch,Throw,
     LParen,RParen,LBrace,RBrace,LBracket,RBracket,Comma,Colon,Dot,Semi,Assign,Plus,Minus,Star,Slash,Mod,
-    Not,Eq,Ne,Lt,Le,Gt,Ge,And,Or,Eof
+    Not,Eq,Ne,Lt,Le,Gt,Ge,And,Or,Arrow,Eof
 }
 fn first(b:u8)->bool{b.is_ascii_alphabetic()||b==b'_'||b==b'$'}
 fn rest(b:u8)->bool{first(b)||b.is_ascii_digit()}
@@ -81,13 +89,14 @@ fn lex(src:&str)->Res<Vec<Token<'_>>>{
             let raw=&src[start..i];i+=1;decode(raw)?;Token::Text(raw)
         }else if b[i..].starts_with(b"&&"){i+=2;Token::And}
         else if b[i..].starts_with(b"||"){i+=2;Token::Or}
+        else if b[i..].starts_with(b"=>"){i+=2;Token::Arrow}
         else if b[i..].starts_with(b"==="){i+=3;Token::Eq}
         else if b[i..].starts_with(b"!=="){i+=3;Token::Ne}
         else if b[i..].starts_with(b"<="){i+=2;Token::Le}
         else if b[i..].starts_with(b">="){i+=2;Token::Ge}
         else{
             // Reject unsupported multi-character operators rather than reinterpret them.
-            if [b"==".as_slice(),b"!=",b"++",b"--",b"**",b"+=",b"-=",b"*=",b"/=",b"%=",b"=>",b"<<",b">>"]
+            if [b"==".as_slice(),b"!=",b"++",b"--",b"**",b"+=",b"-=",b"*=",b"/=",b"%=",b"<<",b">>"]
                 .iter().any(|p|b[i..].starts_with(p)){return Err(Error::Unsupported);}
             i+=1;match b[start]{
                 b'('=>Token::LParen,b')'=>Token::RParen,b'{'=>Token::LBrace,b'}'=>Token::RBrace,
@@ -200,21 +209,24 @@ impl<'a> Compiler<'a>{
     // All visible lexical bindings are captured by reference. Unique
     // compiler slots plus fresh binding cells support recursive activations
     // and escaping closures. Declaration hoisting remains unsupported.
-    fn function(&mut self,depth:usize,declaration:bool)->Res<()>{
+    fn function(&mut self,depth:usize,declaration:bool,arrow:bool,single:Option<&'a str>)->Res<()>{
         Self::depth(depth)?;
         if self.fn_depth>=12{return Err(Error::Limit);}self.fn_depth+=1;
         let slot=if declaration{
             let Token::Name(name)=self.take()else{return Err(Error::Syntax);};
             Some(self.slot(name)?)
         }else{None};
-        self.expect(Token::LParen)?;
+        if single.is_none(){self.expect(Token::LParen)?;}
         let skip=self.emit(Op::Jump(0))?;
         let first=self.next_slot;let old_scope=self.scope;let start=self.names.len();
         let old_function=self.in_function;
         let mut capture=0u64;for &(_,_,slot) in &self.names{capture|=1u64<<slot;}
         self.scope=start;self.in_function=true;
         let mut params=0;
-        if self.peek()!=Token::RParen{loop{
+        if let Some(n)=single{
+            if self.next_slot>=VAR_MAX{return Err(Error::Limit);}
+            let i=self.next_slot;self.next_slot+=1;self.names.push((n,false,i));params=1;
+        }else if self.peek()!=Token::RParen{loop{
             if params>=ARG_MAX||self.next_slot>=VAR_MAX{return Err(Error::Limit);}
             let Token::Name(n)=self.take()else{return Err(Error::Unsupported);};
             if self.names[start..].iter().any(|(s,_,_)|*s==n){return Err(Error::DuplicateName);}
@@ -222,14 +234,20 @@ impl<'a> Compiler<'a>{
             self.names.push((n,false,i));params+=1;
             if !self.eat(Token::Comma){break;}
         }}
-        self.expect(Token::RParen)?;self.expect(Token::LBrace)?;
-        let entry=self.code.len();self.predeclare()?;
-        while self.peek()!=Token::RBrace{
-            if self.peek()==Token::Eof{return Err(Error::Syntax);}
-            self.statement(depth+1)?;
+        if single.is_none(){self.expect(Token::RParen)?;}
+        if arrow{self.expect(Token::Arrow)?;}
+        let entry=self.code.len();
+        if arrow&&self.peek()!=Token::LBrace{
+            self.expr(0,depth+1)?;self.emit(Op::Return)?;
+        }else{
+            self.expect(Token::LBrace)?;self.predeclare()?;
+            while self.peek()!=Token::RBrace{
+                if self.peek()==Token::Eof{return Err(Error::Syntax);}
+                self.statement(depth+1)?;
+            }
+            self.expect(Token::RBrace)?;
+            self.emit(Op::Push(Atom::Undefined))?;self.emit(Op::Return)?;
         }
-        self.expect(Token::RBrace)?;
-        self.emit(Op::Push(Atom::Undefined))?;self.emit(Op::Return)?;
         let info=FnInfo{entry,first,end:self.next_slot,params,capture};
         self.names.truncate(start);self.scope=old_scope;self.in_function=old_function;self.fn_depth-=1;
         self.code[skip]=Op::Jump(self.code.len());
@@ -264,7 +282,7 @@ impl<'a> Compiler<'a>{
     fn statement(&mut self,d:usize)->Res<()>{
         Self::depth(d)?;
         match self.peek(){
-            Token::Function=>{self.take();self.function(d,true)?;}
+            Token::Function=>{self.take();self.function(d,true,false,None)?;}
             Token::Try=>{self.try_statement(d)?;}
             Token::Throw=>{
                 self.take();self.expr(0,0)?;self.expect(Token::Semi)?;self.emit(Op::Throw)?;
@@ -313,10 +331,33 @@ impl<'a> Compiler<'a>{
         }
         Ok(())
     }
+    fn paren_arrow(&self)->bool{
+        if self.peek()!=Token::LParen{return false;}
+        let mut i=self.pos+1;
+        if self.tokens.get(i)==Some(&Token::RParen){return self.tokens.get(i+1)==Some(&Token::Arrow);}
+        for _ in 0..ARG_MAX{
+            if !matches!(self.tokens.get(i),Some(Token::Name(_))){return false;}
+            i+=1;
+            match self.tokens.get(i){
+                Some(Token::RParen)=>return self.tokens.get(i+1)==Some(&Token::Arrow),
+                Some(Token::Comma)=>i+=1,
+                _=>return false
+            }
+        }
+        false
+    }
     fn expr(&mut self,min:u8,d:usize)->Res<()>{
         Self::depth(d)?;
+        if min==0&&self.paren_arrow(){self.function(d+1,false,true,None)?;return Ok(());}
+        if min==0{
+            if let Token::Name(n)=self.peek(){
+                if self.tokens.get(self.pos+1)==Some(&Token::Arrow){
+                    self.take();self.function(d+1,false,true,Some(n))?;return Ok(());
+                }
+            }
+        }
         match self.take(){
-            Token::Function=>{self.function(d+1,false)?;}
+            Token::Function=>{self.function(d+1,false,false,None)?;}
             Token::Num(x)=>{self.emit(Op::Push(Atom::Number(x)))?;}
             Token::True=>{self.emit(Op::Push(Atom::Bool(true)))?;}
             Token::False=>{self.emit(Op::Push(Atom::Bool(false)))?;}
@@ -344,7 +385,11 @@ impl<'a> Compiler<'a>{
                 }}
                 self.expect(Token::RBrace)?;self.emit(Op::Object(n))?;
             }
-            Token::Name(n)=>{let slot=self.slot(n)?;self.emit(Op::Load(slot))?;}
+            Token::Name(n)=>{
+                if let Ok(slot)=self.slot(n){self.emit(Op::Load(slot))?;}
+                else if let Some(native)=Native::namespace(n){self.emit(Op::Push(Atom::Native(native)))?;}
+                else{return Err(Error::UnknownName);}
+            }
             Token::LParen=>{self.expr(0,d+1)?;self.expect(Token::RParen)?;}
             Token::Minus=>{self.expr(7,d+1)?;self.emit(Op::Neg)?;}
             Token::Not=>{self.expr(7,d+1)?;self.emit(Op::Not)?;}
@@ -398,7 +443,7 @@ impl<'a> Compiler<'a>{
         Ok(())
     }
 }
-enum Cell{Text(Vec<u16>),Array(Vec<Atom>),Object(Vec<(Atom,Atom)>),Function(FnInfo,Vec<(usize,Atom)>),Binding(Atom)}
+enum Cell{Text(Vec<u16>),Array(Vec<Atom>),Object(Vec<(Atom,Atom)>,Atom),Function(FnInfo,Vec<(usize,Atom)>),Binding(Atom)}
 impl Cell{
     fn edges(&self,mut visit:impl FnMut(Atom)){
         match self{
@@ -406,7 +451,7 @@ impl Cell{
             Self::Binding(a)=>visit(*a),
             Self::Function(_,v)=>{for &(_,a) in v{visit(a);}},
             Self::Array(v)=>{for &a in v{visit(a);}},
-            Self::Object(v)=>{for &(k,a) in v{visit(k);visit(a);}}
+            Self::Object(v,p)=>{visit(*p);for &(k,a) in v{visit(k);visit(a);}}
         }
     }
 }
@@ -414,7 +459,7 @@ struct CallFrame{resume:usize,base:usize,saved:Vec<Atom>,completion:Atom,handler
 struct Handler{target:usize,depth:usize,base:usize,vars:Vec<Atom>,completion:Atom}
 struct Machine{
     vars:[Atom;VAR_MAX],stack:[Atom;STACK_MAX],sp:usize,completion:Atom,
-    heap:Vec<Option<Cell>>,calls:Vec<CallFrame>,handlers:Vec<Handler>
+    heap:Vec<Option<Cell>>,calls:Vec<CallFrame>,handlers:Vec<Handler>,object_proto:Atom
 }
 fn mark(a:Atom,seen:&mut [bool;HEAP_MAX],queue:&mut [usize;HEAP_MAX],tail:&mut usize){
     if let Atom::Ref(i)=a{
@@ -449,6 +494,7 @@ impl Machine{
         let mut seen=[false;HEAP_MAX];let mut queue=[0;HEAP_MAX];let mut tail=0;let mut head=0;
         for &a in self.vars.iter().chain(self.stack[..self.sp].iter()){mark(a,&mut seen,&mut queue,&mut tail);}
         mark(self.completion,&mut seen,&mut queue,&mut tail);
+        mark(self.object_proto,&mut seen,&mut queue,&mut tail);
         for frame in &self.calls{
             mark(frame.completion,&mut seen,&mut queue,&mut tail);
             for &a in &frame.saved{mark(a,&mut seen,&mut queue,&mut tail);}
@@ -473,6 +519,7 @@ impl Machine{
         Ok(match a{
             Atom::Uninitialized=>return Err(Error::Uninitialized),
             Atom::Undefined|Atom::Null=>false,Atom::Bool(b)=>b,Atom::Number(n)=>n!=0.0&&!n.is_nan(),
+            Atom::Native(_)=>true,
             Atom::Ref(i)=>match self.cell(i)?{Cell::Text(s)=>!s.is_empty(),_=>true}
         })
     }
@@ -483,13 +530,15 @@ impl Machine{
         Ok(match a{
             Atom::Uninitialized=>return Err(Error::Uninitialized),
             Atom::Undefined=>Value::Undefined,Atom::Null=>Value::Null,Atom::Bool(b)=>Value::Bool(b),Atom::Number(n)=>Value::Number(n),
+            Atom::Native(n)=>if n.is_namespace(){Value::Object}else{Value::Function},
             Atom::Ref(i)=>match self.cell(i)?{
                 Cell::Text(s)=>{let mut out=Vec::new();out.try_reserve_exact(s.len()).map_err(|_|Error::Limit)?;out.extend_from_slice(s);Value::Text(out)},
-                Cell::Array(_)=>Value::Array,Cell::Object(_)=>Value::Object,Cell::Function(..)=>Value::Function,Cell::Binding(_)=>return Err(Error::Bytecode)
+                Cell::Array(_)=>Value::Array,Cell::Object(..)=>Value::Object,Cell::Function(..)=>Value::Function,Cell::Binding(_)=>return Err(Error::Bytecode)
             }
         })
     }
     fn get(&mut self,base:Atom,key:Atom)->Res<Atom>{
+        if let Atom::Native(n)=base{return self.native_property(n,key);}
         let Atom::Ref(i)=base else{return Err(Error::Type);};
         let k=self.text(key);
         let length=k.is_some_and(|s|s.iter().copied().eq("length".encode_utf16()));
@@ -507,9 +556,17 @@ impl Machine{
                 if length{Ok(Atom::Number(v.len()as f64))}
                 else{Ok(index.and_then(|n|v.get(n).copied()).unwrap_or(Atom::Undefined))}
             }
-            Cell::Object(v)=>{
+            Cell::Object(..)=>{
                 if k.is_none(){return Err(Error::Unsupported);}
-                Ok(v.iter().rev().find(|(a,_)|self.equal(*a,key)).map(|(_,v)|*v).unwrap_or(Atom::Undefined))
+                let mut current=base;
+                for _ in 0..HEAP_MAX{
+                    if current==Atom::Null{return Ok(Atom::Undefined);}
+                    let Atom::Ref(j)=current else{return Err(Error::Bytecode);};
+                    let Cell::Object(v,p)=self.cell(j)?else{return Err(Error::Bytecode);};
+                    if let Some((_,value))=v.iter().rev().find(|(a,_)|self.equal(*a,key)){return Ok(*value);}
+                    current=*p;
+                }
+                Err(Error::Limit)
             }
             Cell::Function(..)=>Err(Error::Unsupported),Cell::Binding(_)=>Err(Error::Bytecode)
         }
@@ -519,7 +576,7 @@ impl Machine{
         let k=self.text(key);
         let index=match key{Atom::Number(n)=>number_index(n),_=>k.and_then(text_index)};
         let pos=match self.cell(i)?{
-            Cell::Object(v)=>{
+            Cell::Object(v,_)=>{
                 let Some(k)=k else{return Err(Error::Unsupported);};
                 if k.iter().copied().eq("__proto__".encode_utf16()){return Err(Error::Unsupported);}
                 v.iter().rposition(|(a,_)|self.equal(*a,key))
@@ -528,7 +585,7 @@ impl Machine{
             _=>return Err(Error::Type)
         };
         match self.heap.get_mut(i).and_then(|c|c.as_mut()).ok_or(Error::Bytecode)?{
-            Cell::Object(v)=>{
+            Cell::Object(v,_)=>{
                 if let Some(n)=pos{v[n].1=value;}
                 else{
                     if v.len()==COLLECTION_MAX{return Err(Error::Limit);}
@@ -544,6 +601,84 @@ impl Machine{
             _=>return Err(Error::Type)
         }
         Ok(())
+    }
+    fn native_property(&self,n:Native,key:Atom)->Res<Atom>{
+        let k=self.text(key).ok_or(Error::Unsupported)?;
+        let eq=|s:&str|k.iter().copied().eq(s.encode_utf16());
+        let method=match n{
+            Native::Object if eq("prototype")=>return Ok(self.object_proto),
+            Native::Object if eq("create")=>Native::Create,
+            Native::Object if eq("getPrototypeOf")=>Native::GetPrototypeOf,
+            Native::Object if eq("setPrototypeOf")=>Native::SetPrototypeOf,
+            Native::Object if eq("hasOwn")=>Native::HasOwn,
+            Native::Array if eq("isArray")=>Native::IsArray,
+            Native::Math if eq("abs")=>Native::Abs,
+            Native::Math if eq("min")=>Native::Min,
+            Native::Math if eq("max")=>Native::Max,
+            Native::Math if eq("PI")=>return Ok(Atom::Number(core::f64::consts::PI)),
+            Native::Number if eq("isFinite")=>Native::IsFinite,
+            Native::Number if eq("isNaN")=>Native::IsNaN,
+            _=>return Ok(Atom::Undefined)
+        };
+        Ok(Atom::Native(method))
+    }
+    fn ordinary(&self,a:Atom)->Res<usize>{
+        let Atom::Ref(i)=a else{return Err(Error::Type);};
+        if matches!(self.cell(i)?,Cell::Object(..)){Ok(i)}else{Err(Error::Unsupported)}
+    }
+    fn prototype(&self,a:Atom)->Res<Atom>{
+        let Cell::Object(_,p)=self.cell(self.ordinary(a)?)?else{return Err(Error::Bytecode);};Ok(*p)
+    }
+    fn check_proto(&self,p:Atom)->Res<()>{
+        if p!=Atom::Null{self.ordinary(p)?;}Ok(())
+    }
+    fn native_call(&mut self,n:Native,args:&[Atom])->Res<Atom>{
+        use Native::*;
+        let a=args.first().copied().unwrap_or(Atom::Undefined);
+        let b=args.get(1).copied().unwrap_or(Atom::Undefined);
+        match n{
+            Create=>{
+                if args.len()!=1{return Err(Error::Unsupported);}
+                self.check_proto(a)?;self.allocate(Cell::Object(Vec::new(),a))
+            }
+            GetPrototypeOf=>self.prototype(a),
+            SetPrototypeOf=>{
+                let target=self.ordinary(a)?;self.check_proto(b)?;
+                let old=self.prototype(a)?;
+                // Object.prototype is immutable-prototype; an unchanged
+                // prototype is allowed. Reject cycles before mutating.
+                if a==self.object_proto&&old!=b{return Err(Error::Type);}
+                let mut current=b;let mut done=false;
+                for _ in 0..HEAP_MAX{
+                    if current==a{return Err(Error::Type);}
+                    if current==Atom::Null{done=true;break;}
+                    current=self.prototype(current)?;
+                }
+                if !done{return Err(Error::Limit);}
+                let Some(Some(Cell::Object(_,p)))=self.heap.get_mut(target)else{return Err(Error::Bytecode);};
+                *p=b;Ok(a)
+            }
+            HasOwn=>{
+                let i=self.ordinary(a)?;if self.text(b).is_none(){return Err(Error::Unsupported);}
+                let Cell::Object(v,_)=self.cell(i)?else{return Err(Error::Bytecode);};
+                Ok(Atom::Bool(v.iter().any(|(k,_)|self.equal(*k,b))))
+            }
+            IsArray=>Ok(Atom::Bool(matches!(a,Atom::Ref(i) if matches!(self.cell(i),Ok(Cell::Array(_)))))),
+            IsFinite=>Ok(Atom::Bool(matches!(a,Atom::Number(v) if v.is_finite()))),
+            IsNaN=>Ok(Atom::Bool(matches!(a,Atom::Number(v) if v.is_nan()))),
+            Abs=>{let Atom::Number(v)=a else{return Err(Error::Unsupported);};Ok(Atom::Number(f64::from_bits(v.to_bits()&0x7fff_ffff_ffff_ffff)))}
+            Min|Max=>{
+                let mut out=if n==Min{f64::INFINITY}else{f64::NEG_INFINITY};
+                for &a in args{
+                    let Atom::Number(v)=a else{return Err(Error::Unsupported);};
+                    if v.is_nan(){return Ok(Atom::Number(v));}
+                    if (n==Min&&(v<out||(v==0.0&&out==0.0&&v.is_sign_negative())))||
+                       (n==Max&&(v>out||(v==0.0&&out==0.0&&v.is_sign_positive()))){out=v;}
+                }
+                Ok(Atom::Number(out))
+            }
+            Object|Array|Math|Number=>Err(Error::Unsupported)
+        }
     }
     fn binding_ref(&self,i:usize)->Res<usize>{
         match self.vars.get(i){Some(Atom::Ref(n))=>Ok(*n),_=>Err(Error::Bytecode)}
@@ -569,7 +704,8 @@ impl Machine{
         heap.resize_with(HEAP_MAX,||None);
         let mut calls=Vec::new();calls.try_reserve_exact(CALL_MAX).map_err(|_|Error::Limit)?;
         let mut handlers=Vec::new();handlers.try_reserve_exact(HANDLER_MAX).map_err(|_|Error::Limit)?;
-        let mut m=Self{vars:[Atom::Uninitialized;VAR_MAX],stack:[Atom::Undefined;STACK_MAX],sp:0,completion:Atom::Undefined,heap,calls,handlers};
+        let mut m=Self{vars:[Atom::Uninitialized;VAR_MAX],stack:[Atom::Undefined;STACK_MAX],sp:0,completion:Atom::Undefined,heap,calls,handlers,object_proto:Atom::Null};
+        m.object_proto=m.allocate(Cell::Object(Vec::new(),Atom::Null))?;
         let mut pc=0;
         loop{
             if fuel==0{return Err(Error::Fuel);}fuel-=1;
@@ -598,7 +734,7 @@ impl Machine{
                     let start=m.sp.checked_sub(n.checked_mul(2).ok_or(Error::Bytecode)?).ok_or(Error::Bytecode)?;
                     let mut v=Vec::new();v.try_reserve_exact(n).map_err(|_|Error::Limit)?;
                     for pair in m.stack[start..m.sp].chunks_exact(2){v.push((pair[0],pair[1]));}
-                    m.sp=start;let a=m.allocate(Cell::Object(v))?;m.push(a)?;
+                    m.sp=start;let a=m.allocate(Cell::Object(v,m.object_proto))?;m.push(a)?;
                 }
                 Op::Get=>{let key=m.pop()?;let base=m.pop()?;let a=m.get(base,key)?;m.push(a)?;}
                 Op::Set=>{let value=m.pop()?;let key=m.pop()?;let base=m.pop()?;m.set(base,key,value)?;m.push(value)?;}
@@ -609,8 +745,16 @@ impl Machine{
                     let a=m.allocate(Cell::Function(info,captured))?;m.push(a)?;
                 }
                 Op::Call(argc)=>{
-                    if m.calls.len()>=CALL_MAX{return Err(Error::Limit);}
                     let base=m.sp.checked_sub(argc+1).ok_or(Error::Bytecode)?;
+                    if let Atom::Native(n)=m.stack[base]{
+                        // Keep operands rooted on the VM stack during any allocation.
+                        if argc>ARG_MAX{return Err(Error::Bytecode);}
+                        let mut args=[Atom::Undefined;ARG_MAX];
+                        args[..argc].copy_from_slice(&m.stack[base+1..m.sp]);
+                        let value=m.native_call(n,&args[..argc])?;
+                        m.sp=base;m.push(value)?;continue;
+                    }
+                    if m.calls.len()>=CALL_MAX{return Err(Error::Limit);}
                     let Atom::Ref(i)=m.stack[base]else{return Err(Error::Type);};
                     let Cell::Function(info,captured)=m.cell(i)?else{return Err(Error::Type);};
                     let info=*info;
@@ -711,7 +855,7 @@ pub fn self_test()->bool{
     evaluate("fetch(1);",100)==Err(Error::UnknownName)&&
     evaluate("1 == 1;",100)==Err(Error::Unsupported)&&
     evaluate("let x = 3; x;",100)==Ok(Number(3.0))&&
-    expanded_test()&&function_test()&&closure_exception_test()
+    expanded_test()&&function_test()&&closure_exception_test()&&prototype_library_test()
 }
 // Fixed trusted tests exercise the heap, TDZ, object identity and lazy logic.
 pub fn expanded_test()->bool{
@@ -773,6 +917,29 @@ pub fn closure_exception_test()->bool{
     evaluate("throw 1;",100)==Err(Error::Thrown)&&
     evaluate("try{while(true){}}catch(e){1;}",100)==Err(Error::Fuel)
 }
+// Trusted fixture coverage: lexical arrows, explicit prototypes, static APIs,
+// identity, shadowing, GC retention and rejected prototype cycles.
+pub fn prototype_library_test()->bool{
+    use Value::{Number,Bool,Null,Undefined,Text};
+    evaluate("let f=x=>x+1; f(8);",500)==Ok(Number(9.0))&&
+    evaluate("let f=(a,b)=>a*b; f(3,4);",500)==Ok(Number(12.0))&&
+    evaluate("function make(n){return ()=>{n=n+1; return n;};} let f=make(2); f()+f();",1000)==Ok(Number(7.0))&&
+    evaluate("let f=()=>({x:4}); f().x;",500)==Ok(Number(4.0))&&
+    evaluate("let p={x:3}; let a=Object.create(p); a.x;",500)==Ok(Number(3.0))&&
+    evaluate("let p={x:3}; let a=Object.create(p); a.x=8; a.x+p.x;",500)==Ok(Number(11.0))&&
+    evaluate("let p={x:3}; let a=Object.create(p); Object.hasOwn(a,'x')===false && Object.getPrototypeOf(a)===p;",500)==Ok(Bool(true))&&
+    evaluate("Object.getPrototypeOf({})===Object.prototype;",500)==Ok(Bool(true))&&
+    evaluate("Object.getPrototypeOf(Object.create(null));",500)==Ok(Null)&&
+    evaluate("let a={}; Object.setPrototypeOf(a,{x:7}); a.x;",500)==Ok(Number(7.0))&&
+    evaluate("let a={}; let b=Object.create(a); Object.setPrototypeOf(a,b);",500)==Err(Error::Type)&&
+    evaluate("Object.setPrototypeOf(Object.prototype,{});",500)==Err(Error::Type)&&
+    evaluate("Object.create(null).missing;",500)==Ok(Undefined)&&
+    evaluate("let a=Object.create({nested:{x:'kept'}}); let i=0; while(i<600){let t={y:i}; i=i+1;} a.nested.x;",50_000)==Ok(Text("kept".encode_utf16().collect()))&&
+    evaluate("Array.isArray([]) && !Array.isArray({});",500)==Ok(Bool(true))&&
+    evaluate("Math.abs(-3)+Math.max(1,5,2)+Math.min(3,4);",500)==Ok(Number(11.0))&&
+    evaluate("Number.isFinite(5) && !Number.isFinite(1/0) && Number.isNaN(0/0);",500)==Ok(Bool(true))&&
+    evaluate("let Math={abs:4}; Math.abs;",500)==Ok(Number(4.0))
+}
 #[cfg(test)]
 mod tests{
     use super::*;
@@ -788,6 +955,7 @@ mod tests{
     #[test]fn heap_scopes(){assert!(expanded_test());}
     #[test]fn calls_mutation(){assert!(function_test());}
     #[test]fn closures_exceptions(){assert!(closure_exception_test());}
+    #[test]fn prototypes_library(){assert!(prototype_library_test());}
     #[test]fn syntax_and_math(){
         assert_eq!(evaluate("10 - 3 - 2;",100),Ok(Value::Number(5.0)));
         assert_eq!(evaluate("-(2 + 3) * 2;",100),Ok(Value::Number(-10.0)));
