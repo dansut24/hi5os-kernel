@@ -1,6 +1,7 @@
 /* Trusted independently linked x86-64 Hi5OS user-mode worker ABI fixture.
  * No engine yet; exercises >512KiB text span, >64KiB BSS and stack, private arena. */
 typedef unsigned long long u64;
+extern int hi5_libc_probe(void);
 __attribute__((section(".data.marker"))) static volatile u64 marker=0x12345678ULL;
 static volatile unsigned char bss[128*1024];
 static inline u64 call(u64 op,u64 arg){
@@ -64,8 +65,10 @@ __attribute__((section(".text.entry"),noreturn,used)) void hi5_entry(void){
                                transfer(16,0,n)==~0ULL && call(13,addr)==0){
                                 code=255;
                                 if(mapping_probe()){
-
-                                marker=0x483542524f575345ULL;code=75;
+                                    code=256;
+                                    if(hi5_libc_probe()){
+                                        marker=0x483542524f575345ULL;code=75;
+                                    }
                                 }
                             }
                         }

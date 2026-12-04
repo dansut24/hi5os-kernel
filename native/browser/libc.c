@@ -1,0 +1,166 @@
+/* Bounded freestanding C runtime for the trusted Hi5OS CPL3 browser worker.
+ * Single thread only. No filesystem, network, JIT or arbitrary process privileges.
+ * This is a bootstrap allocator and memory/string subset, not a complete libc. */
+#include <stddef.h>
+#include <stdint.h>
+
+#define PAGE 4096UL
+#define MAX_MAP (2048UL * PAGE)
+#define MIN_MAP (16UL * PAGE)
+#define REGIONS 3
+#define ALIGN 16UL
+#define ERR UINT64_MAX
+
+static uint64_t h5_call(uint64_t op,uint64_t arg) {
+    register uint64_t a __asm__("rax")=op;
+    register uint64_t c __asm__("rcx")=arg;
+    __asm__ volatile("int $0x82":"+a"(a),"+c"(c)::"memory","cc");
+    return a;
+}
+void *memset(void *dst,int c,size_t n) {
+    unsigned char *d=dst;
+    for(size_t i=0;i<n;i++)d[i]=(unsigned char)c;
+    return dst;
+}
+void *memcpy(void *dst,const void *src,size_t n) {
+    unsigned char *d=dst;const unsigned char *s=src;
+    for(size_t i=0;i<n;i++)d[i]=s[i];
+    return dst;
+}
+void *memmove(void *dst,const void *src,size_t n) {
+    unsigned char *d=dst;const unsigned char *s=src;
+    if((uintptr_t)d>(uintptr_t)s && (uintptr_t)d-(uintptr_t)s<n){
+        while(n){--n;d[n]=s[n];}
+    }else for(size_t i=0;i<n;i++)d[i]=s[i];
+    return dst;
+}
+int memcmp(const void *a,const void *b,size_t n) {
+    const unsigned char *x=a,*y=b;
+    for(size_t i=0;i<n;i++)if(x[i]!=y[i])return (int)x[i]-(int)y[i];
+    return 0;
+}
+size_t strlen(const char *s){size_t n=0;while(s[n])n++;return n;}
+int strcmp(const char *a,const char *b){
+    while(*a && *a==*b){a++;b++;}
+    return (int)(unsigned char)*a-(int)(unsigned char)*b;
+}
+
+typedef struct {size_t span,requested;} Block; /* requested==0: free */
+typedef struct {unsigned char *base;size_t bytes;} Region;
+_Static_assert(sizeof(Block)==ALIGN,"aligned allocation header");
+static Region regions[REGIONS];
+
+static void *take(Region *r,size_t n,size_t aligned){
+    if(!r->base)return NULL;
+    for(size_t off=0;off<r->bytes;){
+        Block *b=(Block*)(r->base+off);
+        if(!b->span || b->span>r->bytes-off-sizeof(Block))return NULL;
+        if(!b->requested && b->span>=aligned){
+            if(b->span-aligned>=sizeof(Block)+ALIGN){
+                Block *next=(Block*)((unsigned char*)(b+1)+aligned);
+                next->span=b->span-aligned-sizeof(Block);
+                next->requested=0;b->span=aligned;
+            }
+            b->requested=n;return b+1;
+        }
+        off+=sizeof(Block)+b->span;
+    }
+    return NULL;
+}
+void *malloc(size_t n){
+    if(!n)n=1;
+    if(n>MAX_MAP-sizeof(Block))return NULL;
+    size_t aligned=(n+ALIGN-1)&~(ALIGN-1);
+    if(aligned>MAX_MAP-sizeof(Block))return NULL;
+    for(size_t i=0;i<REGIONS;i++){
+        void *p=take(&regions[i],n,aligned);if(p)return p;
+    }
+    for(size_t i=0;i<REGIONS;i++)if(!regions[i].base){
+        size_t bytes=(aligned+sizeof(Block)+PAGE-1)&~(PAGE-1);
+        if(bytes<MIN_MAP)bytes=MIN_MAP;
+        uint64_t addr=h5_call(17,bytes/PAGE);
+        if(addr==ERR)return NULL;
+        regions[i]=(Region){(unsigned char*)(uintptr_t)addr,bytes};
+        Block *b=(Block*)regions[i].base;b->span=bytes-sizeof(Block);b->requested=0;
+        return take(&regions[i],n,aligned);
+    }
+    return NULL;
+}
+static Block *find(void *p,Region **out){
+    if(!p)return NULL;
+    for(size_t i=0;i<REGIONS;i++){
+        Region *r=&regions[i];
+        if(!r->base)continue;
+        uintptr_t a=(uintptr_t)p,base=(uintptr_t)r->base;
+        if(a<base || a-base>=r->bytes)continue;
+        for(size_t off=0;off<r->bytes;){
+            Block *b=(Block*)(r->base+off);
+            if(!b->span||b->span>r->bytes-off-sizeof(Block))return NULL;
+            if((void*)(b+1)==p&&b->requested){*out=r;return b;}
+            off+=sizeof(Block)+b->span;
+        }
+    }
+    return NULL;
+}
+void free(void *p){
+    Region *r=NULL;Block *b=find(p,&r);if(!b)return;
+    memset(b+1,0,b->span);b->requested=0;
+    for(size_t off=0;off<r->bytes;){
+        Block *x=(Block*)(r->base+off);
+        size_t next=off+sizeof(Block)+x->span;
+        if(!x->requested&&next<r->bytes){
+            Block *y=(Block*)(r->base+next);
+            if(!y->requested){x->span+=sizeof(Block)+y->span;continue;}
+        }
+        off=next;
+    }
+    Block *first=(Block*)r->base;
+    if(!first->requested&&first->span==r->bytes-sizeof(Block)){
+        if(h5_call(18,(uintptr_t)r->base)==0)*r=(Region){0,0};
+    }
+}
+void *calloc(size_t n,size_t size){
+    if(size&&n>SIZE_MAX/size)return NULL;
+    size_t bytes=n*size;void *p=malloc(bytes);
+    if(p)memset(p,0,bytes);
+    return p;
+}
+void *realloc(void *p,size_t n){
+    if(!p)return malloc(n);
+    if(!n){free(p);return NULL;}
+    Region *r=NULL;Block *b=find(p,&r);if(!b)return NULL;
+    if(n<=b->span){b->requested=n;return p;}
+    void *q=malloc(n);if(!q)return NULL;
+    memcpy(q,p,b->requested);free(p);return q;
+}
+
+/* Called from the real CPL3 worker after the original mapping/IPC tests. */
+int hi5_libc_probe(void){
+    unsigned char v[16];memset(v,0x31,sizeof v);
+    memcpy(v,"abcdef",6);memmove(v+1,v,6);
+    if(memcmp(v,"aabcdef",7)||v[7]!=0x31)return 0;
+    memmove(v,v+1,6);
+    if(memcmp(v,"abcdef",6)||strlen("Hi5OS")!=5||strcmp("Hi5OS","Hi5OS")||strcmp("a","b")>=0)return 0;
+    unsigned char *p[96];
+    for(size_t i=0;i<96;i++){
+        size_t n=17*i+1;p[i]=malloc(n);
+        if(!p[i]||((uintptr_t)p[i]&15))return 0;
+        memset(p[i],(int)(i+1),n);
+    }
+    for(size_t i=0;i<96;i++)for(size_t j=0;j<17*i+1;j++)if(p[i][j]!=(unsigned char)(i+1))return 0;
+    for(size_t i=0;i<96;i+=2)free(p[i]);
+    for(size_t i=1;i<96;i+=2){if(p[i][17*i]!=(unsigned char)(i+1))return 0;free(p[i]);}
+    unsigned char *a=calloc(256,1024);
+    if(!a)return 0;
+    for(size_t i=0;i<256*1024;i++)if(a[i])return 0;
+    a[0]=13;a[256*1024-1]=79;
+    if(realloc(a,SIZE_MAX)!=NULL||a[0]!=13||a[256*1024-1]!=79)return 0;
+    unsigned char *b=realloc(a,512*1024);
+    if(!b||b[0]!=13||b[256*1024-1]!=79)return 0;
+    free(b);free(NULL);
+    volatile size_t huge=SIZE_MAX;
+    if(calloc(huge,2)!=NULL||malloc(huge)!=NULL)return 0;
+    for(size_t i=0;i<REGIONS;i++)if(regions[i].base)return 0;
+    uint64_t t=h5_call(8,0);if(h5_call(8,0)<t)return 0;
+    return 1;
+}
