@@ -1,4 +1,4 @@
-//! Hi5Script 0.7 development: bounded Promise reactions and FIFO microtasks.
+//! Hi5Script 0.8 development: trusted document snapshot and bounded DOM bridge.
 //! Trusted fixtures only until a user-mode worker and broker are qualified.
 //! Deliberately limited ECMAScript subset; unsupported grammar fails closed.
 //! No JIT, external engine, ambient capabilities, or automatic semicolon insertion.
@@ -17,6 +17,8 @@ const HANDLER_MAX:usize=24;
 const JOB_MAX:usize=128;
 const JOB_TOTAL:usize=512;
 const REACTION_MAX:usize=32;
+const DOM_MAX:usize=64;
+const LISTENER_MAX:usize=32;
 
 #[derive(Debug,Clone,PartialEq)]
 pub enum Value{Undefined,Null,Number(f64),Bool(bool),Text(Vec<u16>),Array,Object,Function,Promise}
@@ -24,14 +26,91 @@ pub enum Value{Undefined,Null,Number(f64),Bool(bool),Text(Vec<u16>),Array,Object
 pub enum Error{Syntax,Unsupported,UnknownName,DuplicateName,ReadOnly,Uninitialized,Type,Limit,Fuel,Bytecode,Thrown}
 type Res<T>=Result<T,Error>;
 #[derive(Debug,Clone,Copy,PartialEq)]
-enum Atom{Uninitialized,Undefined,Null,Number(f64),Bool(bool),Ref(usize),Native(Native)}
+enum Atom{Uninitialized,Undefined,Null,Number(f64),Bool(bool),Ref(usize),Native(Native),Dom(usize),DomMethod(usize,DomOp)}
 #[derive(Debug,Clone,Copy,PartialEq,Eq)]
-enum Native{Object,Array,Math,Number,Promise,Resolve,Reject,QueueMicrotask,Create,GetPrototypeOf,SetPrototypeOf,HasOwn,IsArray,Abs,Min,Max,IsFinite,IsNaN}
+enum Native{Object,Array,Math,Number,Promise,Resolve,Reject,QueueMicrotask,Create,GetPrototypeOf,SetPrototypeOf,HasOwn,IsArray,Abs,Min,Max,IsFinite,IsNaN,Document,GetById,QuerySelector,CreateElement}
 impl Native{
     fn namespace(n:&str)->Option<Self>{
-        match n{"Object"=>Some(Self::Object),"Array"=>Some(Self::Array),"Math"=>Some(Self::Math),"Number"=>Some(Self::Number),"Promise"=>Some(Self::Promise),"queueMicrotask"=>Some(Self::QueueMicrotask),_=>None}
+        match n{"Object"=>Some(Self::Object),"Array"=>Some(Self::Array),"Math"=>Some(Self::Math),"Number"=>Some(Self::Number),"Promise"=>Some(Self::Promise),"queueMicrotask"=>Some(Self::QueueMicrotask),"document"=>Some(Self::Document),_=>None}
     }
-    fn is_namespace(self)->bool{matches!(self,Self::Object|Self::Array|Self::Math|Self::Number|Self::Promise)}
+    fn is_namespace(self)->bool{matches!(self,Self::Object|Self::Array|Self::Math|Self::Number|Self::Promise|Self::Document)}
+}
+// A deliberately small, inert snapshot of a single document. Handles are
+// indices local to this evaluation, never kernel addresses. Only flat text
+// elements and body append are supported. No HTML injection, URL attributes,
+// script creation, arbitrary host calls, or actual OS input.
+#[derive(Debug,Clone,Copy,PartialEq,Eq)]
+enum DomOp{Append,SetAttr,GetAttr,Listen}
+#[derive(Clone,Copy)]
+enum Field{Id,Class,Title,Text}
+fn unit_eq(v:&[u16],s:&str)->bool{v.iter().copied().eq(s.encode_utf16())}
+fn copy_units(s:&[u16])->Res<Vec<u16>>{
+    if s.len()>STRING_MAX{return Err(Error::Limit);}
+    let mut v=Vec::new();v.try_reserve_exact(s.len()).map_err(|_|Error::Limit)?;
+    v.extend_from_slice(s);Ok(v)
+}
+fn utf16(s:&str)->Res<Vec<u16>>{
+    let n=s.encode_utf16().count();if n>STRING_MAX{return Err(Error::Limit);}
+    let mut v=Vec::new();v.try_reserve_exact(n).map_err(|_|Error::Limit)?;
+    v.extend(s.encode_utf16());Ok(v)
+}
+fn attr_field(key:&[u16])->Res<Field>{
+    if unit_eq(key,"id"){Ok(Field::Id)}
+    else if unit_eq(key,"class"){Ok(Field::Class)}
+    else if unit_eq(key,"title"){Ok(Field::Title)}
+    else{Err(Error::Unsupported)}
+}
+fn allowed_tag(s:&[u16])->Res<&'static str>{
+    for t in ["P","DIV","SPAN","H1","BUTTON"]{
+        if s.len()==t.len()&&s.iter().zip(t.bytes()).all(|(&u,b)|u==b as u16||u==b.to_ascii_lowercase()as u16){return Ok(t);}
+    }
+    Err(Error::Unsupported)
+}
+struct DomNode{tag:&'static str,id:Option<Vec<u16>>,class:Option<Vec<u16>>,title:Option<Vec<u16>>,text:Vec<u16>,attached:bool}
+impl DomNode{
+    fn new(tag:&'static str)->Self{Self{tag,id:None,class:None,title:None,text:Vec::new(),attached:false}}
+    fn field(&self,f:Field)->Option<&[u16]>{
+        match f{Field::Id=>self.id.as_deref(),Field::Class=>self.class.as_deref(),Field::Title=>self.title.as_deref(),Field::Text=>Some(&self.text)}
+    }
+    fn write(&mut self,f:Field,v:Vec<u16>){
+        match f{Field::Id=>self.id=Some(v),Field::Class=>self.class=Some(v),Field::Title=>self.title=Some(v),Field::Text=>self.text=v}
+    }
+}
+pub struct Dom{nodes:Vec<DomNode>,order:Vec<usize>}
+impl Dom{
+    pub fn new()->Res<Self>{
+        let mut nodes=Vec::new();let mut order=Vec::new();
+        nodes.try_reserve_exact(DOM_MAX).map_err(|_|Error::Limit)?;
+        order.try_reserve_exact(DOM_MAX).map_err(|_|Error::Limit)?;
+        let mut body=DomNode::new("BODY");body.attached=true;nodes.push(body);
+        Ok(Self{nodes,order})
+    }
+    fn node(&self,i:usize)->Res<&DomNode>{self.nodes.get(i).ok_or(Error::Bytecode)}
+    fn create(&mut self,tag:&'static str)->Res<usize>{
+        if self.nodes.len()>=DOM_MAX{return Err(Error::Limit);}
+        let i=self.nodes.len();self.nodes.push(DomNode::new(tag));Ok(i)
+    }
+    fn append(&mut self,parent:usize,child:usize)->Res<()>{
+        if parent!=0||child==0{return Err(Error::Unsupported);}
+        let c=self.nodes.get_mut(child).ok_or(Error::Bytecode)?;
+        // Existing children cannot be moved in this first bridge.
+        if c.attached{return Err(Error::Unsupported);}
+        c.attached=true;self.order.push(child);Ok(())
+    }
+    pub fn seed(&mut self,tag:&str,id:&str,text:&str)->Res<usize>{
+        let tag=allowed_tag(&utf16(tag)?)?;
+        let i=self.create(tag)?;
+        if !id.is_empty(){self.nodes[i].id=Some(utf16(id)?);}
+        self.nodes[i].text=utf16(text)?;self.append(0,i)?;Ok(i)
+    }
+    fn by_id(&self,id:&[u16])->Option<usize>{
+        if id.is_empty(){return None;}
+        self.order.iter().copied().find(|&i|self.nodes[i].id.as_deref()==Some(id))
+    }
+    pub fn text(&self,i:usize)->Option<&[u16]>{self.nodes.get(i).map(|n|n.text.as_slice())}
+    pub fn id(&self,i:usize)->Option<&[u16]>{self.nodes.get(i)?.id.as_deref()}
+    pub fn tag(&self,i:usize)->Option<&'static str>{self.nodes.get(i).map(|n|n.tag)}
+    pub fn order(&self)->&[usize]{&self.order}
 }
 const HEAP_MAX:usize=256;
 const STRING_MAX:usize=2048;
@@ -493,10 +572,11 @@ impl Cell{
 }
 struct CallFrame{resume:usize,base:usize,saved:Vec<Atom>,completion:Atom,handlers:usize}
 struct Handler{target:usize,depth:usize,base:usize,vars:Vec<Atom>,completion:Atom}
-struct Machine{
+struct Machine<'d>{
     vars:[Atom;VAR_MAX],stack:[Atom;STACK_MAX],sp:usize,completion:Atom,
     heap:Vec<Option<Cell>>,calls:Vec<CallFrame>,handlers:Vec<Handler>,object_proto:Atom,
-    jobs:VecDeque<Job>,job_count:usize,active_job:Option<Job>
+    jobs:VecDeque<Job>,job_count:usize,active_job:Option<Job>,
+    dom:Option<&'d mut Dom>,listeners:Vec<(usize,Atom)>,click:Option<usize>
 }
 fn mark(a:Atom,seen:&mut [bool;HEAP_MAX],queue:&mut [usize;HEAP_MAX],tail:&mut usize){
     if let Atom::Ref(i)=a{
@@ -512,7 +592,7 @@ fn text_index(s:&[u16])->Option<usize>{
     for &c in s{if !(48..=57).contains(&c){return None;}n=n.checked_mul(10)?.checked_add((c-48)as usize)?;}
     if n<=u32::MAX as usize{Some(n)}else{None}
 }
-impl Machine{
+impl<'d> Machine<'d>{
     fn push(&mut self,v:Atom)->Res<()>{
         if self.sp==STACK_MAX{return Err(Error::Limit);}
         self.stack[self.sp]=v;self.sp+=1;Ok(())
@@ -532,6 +612,7 @@ impl Machine{
         for &a in self.vars.iter().chain(self.stack[..self.sp].iter()){mark(a,&mut seen,&mut queue,&mut tail);}
         mark(self.completion,&mut seen,&mut queue,&mut tail);
         mark(self.object_proto,&mut seen,&mut queue,&mut tail);
+        for &(_,callback) in &self.listeners{mark(callback,&mut seen,&mut queue,&mut tail);}
         for j in self.jobs.iter().chain(self.active_job.iter()){
             mark(j.callback,&mut seen,&mut queue,&mut tail);
             mark(j.value,&mut seen,&mut queue,&mut tail);
@@ -561,7 +642,7 @@ impl Machine{
         Ok(match a{
             Atom::Uninitialized=>return Err(Error::Uninitialized),
             Atom::Undefined|Atom::Null=>false,Atom::Bool(b)=>b,Atom::Number(n)=>n!=0.0&&!n.is_nan(),
-            Atom::Native(_)=>true,
+            Atom::Native(_)|Atom::Dom(_)|Atom::DomMethod(..)=>true,
             Atom::Ref(i)=>match self.cell(i)?{Cell::Text(s)=>!s.is_empty(),_=>true}
         })
     }
@@ -573,6 +654,7 @@ impl Machine{
             Atom::Uninitialized=>return Err(Error::Uninitialized),
             Atom::Undefined=>Value::Undefined,Atom::Null=>Value::Null,Atom::Bool(b)=>Value::Bool(b),Atom::Number(n)=>Value::Number(n),
             Atom::Native(n)=>if n.is_namespace(){Value::Object}else{Value::Function},
+            Atom::Dom(_)=>Value::Object,Atom::DomMethod(..)=>Value::Function,
             Atom::Ref(i)=>match self.cell(i)?{
                 Cell::Text(s)=>{let mut out=Vec::new();out.try_reserve_exact(s.len()).map_err(|_|Error::Limit)?;out.extend_from_slice(s);Value::Text(out)},
                 Cell::Array(_)=>Value::Array,Cell::Object(..)=>Value::Object,Cell::Function(..)|Cell::PromiseMethod(..)=>Value::Function,Cell::Promise(_)=>Value::Promise,Cell::Binding(_)=>return Err(Error::Bytecode)
@@ -581,6 +663,7 @@ impl Machine{
     }
     fn get(&mut self,base:Atom,key:Atom)->Res<Atom>{
         if let Atom::Native(n)=base{return self.native_property(n,key);}
+        if let Atom::Dom(i)=base{return self.dom_get(i,key);}
         let Atom::Ref(i)=base else{return Err(Error::Type);};
         let k=self.text(key);
         let length=k.is_some_and(|s|s.iter().copied().eq("length".encode_utf16()));
@@ -623,6 +706,7 @@ impl Machine{
         }
     }
     fn set(&mut self,base:Atom,key:Atom,value:Atom)->Res<()>{
+        if let Atom::Dom(i)=base{return self.dom_set(i,key,value);}
         let Atom::Ref(i)=base else{return Err(Error::Type);};
         let k=self.text(key);
         let index=match key{Atom::Number(n)=>number_index(n),_=>k.and_then(text_index)};
@@ -657,6 +741,11 @@ impl Machine{
         let k=self.text(key).ok_or(Error::Unsupported)?;
         let eq=|s:&str|k.iter().copied().eq(s.encode_utf16());
         let method=match n{
+            Native::Document if self.dom.is_none()=>return Err(Error::Unsupported),
+            Native::Document if eq("body")=>return Ok(Atom::Dom(0)),
+            Native::Document if eq("getElementById")=>Native::GetById,
+            Native::Document if eq("querySelector")=>Native::QuerySelector,
+            Native::Document if eq("createElement")=>Native::CreateElement,
             Native::Object if eq("prototype")=>return Ok(self.object_proto),
             Native::Object if eq("create")=>Native::Create,
             Native::Object if eq("getPrototypeOf")=>Native::GetPrototypeOf,
@@ -674,6 +763,63 @@ impl Machine{
             _=>return Ok(Atom::Undefined)
         };
         Ok(Atom::Native(method))
+    }
+    fn dom(&self)->Res<&Dom>{self.dom.as_deref().ok_or(Error::Unsupported)}
+    fn dom_mut(&mut self)->Res<&mut Dom>{self.dom.as_deref_mut().ok_or(Error::Unsupported)}
+    fn dom_get(&mut self,i:usize,key:Atom)->Res<Atom>{
+        let k=self.text(key).ok_or(Error::Unsupported)?;
+        let n=self.dom()?.node(i)?;
+        let field=if unit_eq(k,"id"){Field::Id}
+            else if unit_eq(k,"className"){Field::Class}
+            else if unit_eq(k,"title"){Field::Title}
+            else if unit_eq(k,"textContent"){if i==0{return Err(Error::Unsupported);}Field::Text}
+            else if unit_eq(k,"tagName"){let v=utf16(n.tag)?;return self.allocate(Cell::Text(v));}
+            else if unit_eq(k,"appendChild"){return Ok(Atom::DomMethod(i,DomOp::Append));}
+            else if unit_eq(k,"setAttribute"){return Ok(Atom::DomMethod(i,DomOp::SetAttr));}
+            else if unit_eq(k,"getAttribute"){return Ok(Atom::DomMethod(i,DomOp::GetAttr));}
+            else if unit_eq(k,"addEventListener"){return Ok(Atom::DomMethod(i,DomOp::Listen));}
+            else{return Ok(Atom::Undefined);};
+        let v=copy_units(n.field(field).unwrap_or(&[]))?;
+        self.allocate(Cell::Text(v))
+    }
+    fn dom_set(&mut self,i:usize,key:Atom,value:Atom)->Res<()>{
+        if i==0{return Err(Error::Unsupported);}
+        let k=self.text(key).ok_or(Error::Unsupported)?;
+        let f=if unit_eq(k,"textContent"){Field::Text}
+            else if unit_eq(k,"id"){Field::Id}
+            else if unit_eq(k,"className"){Field::Class}
+            else if unit_eq(k,"title"){Field::Title}
+            else{return Err(Error::Unsupported);};
+        let v=copy_units(self.text(value).ok_or(Error::Unsupported)?)?;
+        self.dom_mut()?.nodes.get_mut(i).ok_or(Error::Bytecode)?.write(f,v);Ok(())
+    }
+    fn dom_call(&mut self,i:usize,op:DomOp,args:&[Atom])->Res<Atom>{
+        self.dom()?.node(i)?;
+        let a=args.first().copied().unwrap_or(Atom::Undefined);
+        let b=args.get(1).copied().unwrap_or(Atom::Undefined);
+        match op{
+            DomOp::Append=>{
+                let Atom::Dom(child)=a else{return Err(Error::Type);};
+                self.dom_mut()?.append(i,child)?;Ok(a)
+            }
+            DomOp::SetAttr=>{
+                if i==0{return Err(Error::Unsupported);}
+                let f=attr_field(self.text(a).ok_or(Error::Unsupported)?)?;
+                let v=copy_units(self.text(b).ok_or(Error::Unsupported)?)?;
+                self.dom_mut()?.nodes.get_mut(i).ok_or(Error::Bytecode)?.write(f,v);Ok(Atom::Undefined)
+            }
+            DomOp::GetAttr=>{
+                let f=attr_field(self.text(a).ok_or(Error::Unsupported)?)?;
+                let Some(v)=self.dom()?.node(i)?.field(f)else{return Ok(Atom::Null);};
+                let v=copy_units(v)?;self.allocate(Cell::Text(v))
+            }
+            DomOp::Listen=>{
+                if self.dom()?.node(i)?.tag!="BUTTON"||!self.text(a).is_some_and(|s|unit_eq(s,"click"))||!self.is_script_function(b){return Err(Error::Unsupported);}
+                if self.listeners.iter().any(|&(target,f)|target==i&&f==b){return Ok(Atom::Undefined);}
+                if self.listeners.len()>=LISTENER_MAX{return Err(Error::Limit);}
+                self.listeners.push((i,b));Ok(Atom::Undefined)
+            }
+        }
     }
     fn ordinary(&self,a:Atom)->Res<usize>{
         let Atom::Ref(i)=a else{return Err(Error::Type);};
@@ -695,7 +841,7 @@ impl Machine{
         if self.is_script_function(a){return Ok(a);}
         // Non-callables are ignored by then/catch. Native callable values
         // are not yet supported as reactions; fail rather than silently ignore.
-        if matches!(a,Atom::Native(n) if !n.is_namespace())||
+        if matches!(a,Atom::DomMethod(..))||matches!(a,Atom::Native(n) if !n.is_namespace())||
            matches!(a,Atom::Ref(i) if matches!(self.cell(i),Ok(Cell::PromiseMethod(..)))){return Err(Error::Unsupported);}
         Ok(Atom::Undefined)
     }
@@ -760,6 +906,18 @@ impl Machine{
         let a=args.first().copied().unwrap_or(Atom::Undefined);
         let b=args.get(1).copied().unwrap_or(Atom::Undefined);
         match n{
+            GetById|QuerySelector=>{
+                let id=self.text(a).ok_or(Error::Unsupported)?;
+                let id=if n==QuerySelector{
+                    if id.first()!=Some(&35)||id.len()<2||id[1..].iter().any(|&c|!(c==45||c==95||(48..=57).contains(&c)||(65..=90).contains(&c)||(97..=122).contains(&c))){return Err(Error::Unsupported);}
+                    &id[1..]
+                }else{id};
+                Ok(self.dom()?.by_id(id).map(Atom::Dom).unwrap_or(Atom::Null))
+            }
+            CreateElement=>{
+                let tag=allowed_tag(self.text(a).ok_or(Error::Unsupported)?)?;
+                Ok(Atom::Dom(self.dom_mut()?.create(tag)?))
+            }
             Resolve|Reject=>{
                 if n==Resolve&&self.promise_index(a).is_some(){return Ok(a);}
                 let p=self.new_promise()?;self.settle(p,n==Reject,a)?;Ok(p)
@@ -809,7 +967,7 @@ impl Machine{
                 }
                 Ok(Atom::Number(out))
             }
-            Object|Array|Math|Number|Promise=>Err(Error::Unsupported)
+            Object|Array|Math|Number|Promise|Document=>Err(Error::Unsupported)
         }
     }
     fn binding_ref(&self,i:usize)->Res<usize>{
@@ -856,13 +1014,18 @@ impl Machine{
         if let Some(child)=j.child{self.settle(child,bad,value)}
         else if bad{Err(Error::Thrown)}else{Ok(())}
     }
-    fn run(code:&[Op<'_>],mut fuel:u32,probe:Option<usize>)->Res<Value>{
+    fn run(code:&[Op<'_>],mut fuel:u32,probe:Option<usize>,dom:Option<&'d mut Dom>,click:Option<usize>)->Res<Value>{
         let mut heap=Vec::new();heap.try_reserve_exact(HEAP_MAX).map_err(|_|Error::Limit)?;
         heap.resize_with(HEAP_MAX,||None);
         let mut calls=Vec::new();calls.try_reserve_exact(CALL_MAX).map_err(|_|Error::Limit)?;
         let mut handlers=Vec::new();handlers.try_reserve_exact(HANDLER_MAX).map_err(|_|Error::Limit)?;
         let mut jobs=VecDeque::new();jobs.try_reserve_exact(JOB_MAX).map_err(|_|Error::Limit)?;
-        let mut m=Self{vars:[Atom::Uninitialized;VAR_MAX],stack:[Atom::Undefined;STACK_MAX],sp:0,completion:Atom::Undefined,heap,calls,handlers,object_proto:Atom::Null,jobs,job_count:0,active_job:None};
+        let mut listeners=Vec::new();listeners.try_reserve_exact(LISTENER_MAX).map_err(|_|Error::Limit)?;
+        if let Some(i)=click{
+            let n=dom.as_deref().ok_or(Error::Unsupported)?.node(i)?;
+            if !n.attached||n.tag!="BUTTON"{return Err(Error::Unsupported);}
+        }
+        let mut m=Self{vars:[Atom::Uninitialized;VAR_MAX],stack:[Atom::Undefined;STACK_MAX],sp:0,completion:Atom::Undefined,heap,calls,handlers,object_proto:Atom::Null,jobs,job_count:0,active_job:None,dom,listeners,click};
         m.object_proto=m.allocate(Cell::Object(Vec::new(),Atom::Null))?;
         let mut pc=0;
         loop{
@@ -904,6 +1067,13 @@ impl Machine{
                 }
                 Op::Call(argc)=>{
                     let base=m.sp.checked_sub(argc+1).ok_or(Error::Bytecode)?;
+                    if let Atom::DomMethod(i,method)=m.stack[base]{
+                        if argc>ARG_MAX{return Err(Error::Bytecode);}
+                        let mut args=[Atom::Undefined;ARG_MAX];
+                        args[..argc].copy_from_slice(&m.stack[base+1..m.sp]);
+                        let value=m.dom_call(i,method,&args[..argc])?;
+                        m.sp=base;m.push(value)?;continue;
+                    }
                     if let Atom::Native(n)=m.stack[base]{
                         // Keep operands rooted on the VM stack during any allocation.
                         if argc>ARG_MAX{return Err(Error::Bytecode);}
@@ -971,6 +1141,15 @@ impl Machine{
                             let argc=if j.child.is_some(){m.push(j.value)?;1}else{0};
                             pc=m.enter_call(argc,pc,code.len())?;
                         }
+                    }else if let Some(target)=m.click.take(){
+                        // Only a trusted caller may supply one simulated click.
+                        // Snapshot the listener list, enqueue in registration
+                        // order, then drain the bounded callback queue.
+                        for i in 0..m.listeners.len(){
+                            let (id,callback)=m.listeners[i];
+                            if id==target{m.enqueue(Job{callback,value:Atom::Undefined,child:None,rejected:false})?;}
+                        }
+                        pc-=1;
                     }else{
                         let value=if let Some(i)=probe{m.load(i)?}else{m.completion};
                         return m.result(value);
@@ -1009,7 +1188,15 @@ impl Machine{
 }
 pub fn evaluate(source:&str,fuel:u32)->Res<Value>{
     let (code,probe)=Compiler::new(lex(source)?)?.compile(None)?;
-    Machine::run(&code,fuel.min(FUEL_MAX),probe)
+    Machine::run(&code,fuel.min(FUEL_MAX),probe,None,None)
+}
+// Ownership is transactional: on any error the snapshot is dropped, and
+// the caller receives no mutations. Only fixed qualification fixtures use
+// this entry point today; the desktop browser does not call it on websites.
+pub fn evaluate_dom(source:&str,fuel:u32,mut dom:Dom,click:Option<usize>)->Res<(Value,Dom)>{
+    let (code,probe)=Compiler::new(lex(source)?)?.compile(None)?;
+    let value=Machine::run(&code,fuel.min(FUEL_MAX),probe,Some(&mut dom),click)?;
+    Ok((value,dom))
 }
 // Called at boot with trusted fixed scripts. No untrusted HTML or network input.
 pub fn self_test()->bool{
@@ -1030,7 +1217,7 @@ pub fn self_test()->bool{
     evaluate("fetch(1);",100)==Err(Error::UnknownName)&&
     evaluate("1 == 1;",100)==Err(Error::Unsupported)&&
     evaluate("let x = 3; x;",100)==Ok(Number(3.0))&&
-    expanded_test()&&function_test()&&closure_exception_test()&&prototype_library_test()&&promise_test()
+    expanded_test()&&function_test()&&closure_exception_test()&&prototype_library_test()&&promise_test()&&dom_test()
 }
 // Fixed trusted tests exercise the heap, TDZ, object identity and lazy logic.
 pub fn expanded_test()->bool{
@@ -1119,7 +1306,7 @@ pub fn prototype_library_test()->bool{
 // Script completion itself remains the pre-checkpoint completion value.
 fn after_jobs(source:&str,name:&str,fuel:u32)->Res<Value>{
     let (code,slot)=Compiler::new(lex(source)?)?.compile(Some(name))?;
-    Machine::run(&code,fuel.min(FUEL_MAX),slot)
+    Machine::run(&code,fuel.min(FUEL_MAX),slot,None,None)
 }
 pub fn promise_test()->bool{
     use Value::{Number,Text,Promise,Bool};
@@ -1161,6 +1348,25 @@ pub fn promise_test()->bool{
     check!(evaluate("let catch=1;",100),Err(Error::Syntax));
     true
 }
+pub fn dom_test()->bool{dom_cases().unwrap_or(false)}
+fn dom_cases()->Res<bool>{
+    let mut d=Dom::new()?;let status=d.seed("p","status","Before")?;let button=d.seed("button","go","Go")?;
+    let (v,d)=evaluate_dom(
+        "let s=document.getElementById('status'); let b=document.querySelector('#go'); let p=document.createElement('p'); p.id='new'; p.setAttribute('class','message'); p.textContent='Added'; let detached=document.getElementById('new')===null; document.body.appendChild(p); Promise.resolve('Ready').then(v=>{s.textContent=v;}); b.addEventListener('click',()=>{s.textContent=s.textContent+' clicked';}); detached && document.getElementById('new')===p && p.getAttribute('class')==='message' && p.tagName==='P';",
+        5000,d,Some(button))?;
+    let ok=v==Value::Bool(true)&&d.text(status).is_some_and(|s|unit_eq(s,"Ready clicked"))&&
+        d.order().len()==3&&d.text(d.order()[2]).is_some_and(|s|unit_eq(s,"Added"));
+    if !ok{return Ok(false);}
+    let mut d=Dom::new()?;d.seed("p","status","Before")?;
+    if !matches!(evaluate_dom("document.getElementById('status').textContent='changed'; document.createElement('script');",500,d,None),Err(Error::Unsupported)){return Ok(false);}
+    let mut d=Dom::new()?;d.seed("p","status","Before")?;
+    if !matches!(evaluate_dom("document.getElementById('status').setAttribute('onclick','bad');",500,d,None),Err(Error::Unsupported)){return Ok(false);}
+    let d=Dom::new()?;
+    if !matches!(evaluate_dom("let i=0; while(i<70){let n=document.createElement('p'); i=i+1;}",5000,d,None),Err(Error::Limit)){return Ok(false);}
+    let mut d=Dom::new()?;let s=d.seed("p","s","Before")?;let b=d.seed("button","b","Go")?;
+    let (_,d)=evaluate_dom("let s=document.getElementById('s'); {let x='kept'; document.getElementById('b').addEventListener('click',()=>{s.textContent=x;});} let i=0; while(i<600){let x={y:i}; i=i+1;}",50_000,d,Some(b))?;
+    Ok(d.text(s).is_some_and(|s|unit_eq(s,"kept"))&&evaluate("document.body;",100)==Err(Error::Unsupported))
+}
 #[cfg(test)]
 mod tests{
     use super::*;
@@ -1178,6 +1384,7 @@ mod tests{
     #[test]fn closures_exceptions(){assert!(closure_exception_test());}
     #[test]fn prototypes_library(){assert!(prototype_library_test());}
     #[test]fn promises_microtasks(){assert!(promise_test());}
+    #[test]fn dom_bridge(){assert!(dom_test());}
     #[test]fn syntax_and_math(){
         assert_eq!(evaluate("10 - 3 - 2;",100),Ok(Value::Number(5.0)));
         assert_eq!(evaluate("-(2 + 3) * 2;",100),Ok(Value::Number(-10.0)));

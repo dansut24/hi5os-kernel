@@ -63,6 +63,7 @@ pub fn on_stack(info:BootInfo)->! {
     serial::line("H5K: HI5SCRIPT_CLOSURES_EXCEPTIONS_OK");
     serial::line("H5K: HI5SCRIPT_PROTOTYPES_LIBRARY_OK");
     serial::line("H5K: HI5SCRIPT_PROMISES_MICROTASKS_OK");
+    serial::line("H5K: HI5SCRIPT_DOM_MODEL_OK");
     if !crate::compositor::self_test(){fail(&mut screen,"COMPOSITOR_MODEL_TEST");}
     serial::line("H5K: COMPOSITOR_MODEL_OK");
     if !crate::desktop::window_refinement_test(){fail(&mut screen,"WINDOW_REFINEMENT_TEST");}

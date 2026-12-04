@@ -588,6 +588,38 @@ fn u32at(b:&[u8],n:usize)->Option<u32>{Some(u32::from_le_bytes(b.get(n..n+4)?.tr
 impl<'a> Bitmap<'a>{pub fn parse(b:&'a[u8])->Option<Self>{if b.get(..2)?!=b"BM"||u32at(b,14)?<40||b.get(26..30)?!=[1,0,24,0]||u32at(b,30)?!=0{return None;}let w=u32at(b,18)?as i32;let h=u32at(b,22)?as i32;if !(1..=2048).contains(&w)||h==0||h==i32::MIN||h.abs()>2048{return None;}let(w,hgt)=(w as usize,h.unsigned_abs()as usize);let stride=(w*3+3)&!3;let offset=u32at(b,10)?as usize;if offset<54||offset.checked_add(stride*hgt)?>b.len(){return None;}Some(Self{bytes:b,offset,stride,w,h:hgt,bottom:h>0})}
     pub fn draw(&self,c:&Canvas,x:usize,y:usize,maxw:usize,maxh:usize){if maxw==0||maxh==0{return;}let w=self.w.min(maxw).min(maxh*self.w/self.h);if w==0{return;}let h=(w*self.h/self.w).max(1);for j in 0..h{let sy=j*self.h/h;let sy=if self.bottom{self.h-1-sy}else{sy};for i in 0..w{let at=self.offset+sy*self.stride+(i*self.w/w)*3;c.pixel(x+i,y+j,[self.bytes[at+2],self.bytes[at+1],self.bytes[at]]);}}}
 }
+// Exercise the actual parsed native page model with a fixed trusted script.
+// The snapshot is intentionally flat and the mapping is fixture-only; no
+// arbitrary website scripts are passed into the kernel-resident VM.
+fn hi5script_page_fixture(p:&mut Page)->bool{
+    fn test(p:&mut Page)->Result<bool,crate::hi5script::Error>{
+        use crate::hi5script::{Dom,Error,Value,evaluate_dom};
+        p.parse(b"<html><body><p id='status'>Before</p><button id='go'>Go</button></body></html>");
+        if p.count!=2{return Ok(false);}
+        let mut dom=Dom::new()?;
+        let mut map=[0usize;2];
+        for (i,b) in p.blocks[..p.count].iter().enumerate(){
+            let id=core::str::from_utf8(&b.id[..b.id_len]).map_err(|_|Error::Unsupported)?;
+            let text=core::str::from_utf8(&b.buf[..b.len]).map_err(|_|Error::Unsupported)?;
+            if id!=["status","go"][i]{return Ok(false);}
+            map[i]=dom.seed(if i==0{"p"}else{"button"},id,text)?;
+        }
+        let (value,dom)=evaluate_dom("let s=document.getElementById('status'); let b=document.getElementById('go'); Promise.resolve('Ready').then(v=>{s.textContent=v;}); b.addEventListener('click',()=>{s.textContent=s.textContent+' clicked';}); let n=document.createElement('p'); n.textContent='Hi5Script added'; document.body.appendChild(n); true;",5000,dom,Some(map[1]))?;
+        if value!=Value::Bool(true)||dom.order().len()!=3||dom.order()[..2]!=map{return Ok(false);}
+        // Convert validated text only; never reparse it as HTML. Validate all
+        // three results before applying any changes to the renderer blocks.
+        let mut staged=[([0u8;TEXT],0usize);3];
+        for (i,&node) in dom.order().iter().enumerate(){
+            let text=alloc::string::String::from_utf16(dom.text(node).ok_or(Error::Bytecode)?).map_err(|_|Error::Unsupported)?;
+            if text.len()>TEXT{return Ok(false);}
+            staged[i].1=js_text(text.as_bytes(),&mut staged[i].0);
+        }
+        for (i,(buf,len)) in staged[..2].iter().enumerate(){p.blocks[i].buf=*buf;p.blocks[i].len=*len;}
+        let mut block=EMPTY;block.buf=staged[2].0;block.len=staged[2].1;p.push(&mut block);
+        Ok(p.count==3&&&p.blocks[0].buf[..p.blocks[0].len]==b"Ready clicked"&&&p.blocks[1].buf[..p.blocks[1].len]==b"Go"&&&p.blocks[2].buf[..p.blocks[2].len]==b"Hi5Script added"&&p.rows(600)>=2)
+    }
+    test(p).unwrap_or(false)
+}
 pub fn self_test()->bool{
     let p=unsafe{&mut *core::ptr::addr_of_mut!(PAGE)};
     let s=b"<html><head><title>Hi5 test</title></head><body><h1 style='color:#112233'>Headline</h1><p id='demo'>Before</p><img alt='photo'><script>document.getElementById('demo').textContent = 'After';</script></body></html>";
@@ -630,5 +662,5 @@ pub fn self_test()->bool{
         p.cache_save(3);p.clear();let cleared=last.as_ref().is_some_and(|b|Page::photo(b).is_none());Page::cache_move(3,2);p.cache_load(2);let restored=p.loaded_images==cap&&last.as_ref().is_some_and(pixel);p.clear();Page::cache_discard(2);Page::cache_discard(3);
         let ok=decoded&&before&&cleared&&restored;if ok{crate::serial::metric("H5K: WEB_CORE_HIGH_IMAGE_TEST_COUNT=",cap as u64);}ok
     }else{true};
-    p.clear();images_ok&&lexical_ok&&modern_ok&&cascade_ok&&inline_ok&&flex_ok&&mixed_grid_ok&&media_ok&&tracks_ok&&ok&&css_ok&&form_ok&&result_ok&&interstitial_ok&&empty_ok&&layout_ok&&script_ok&&responsive_ok&&wide_ok&&box_ok&&child_ok&&grid_ok&&entity_ok&&rgb_ok&&coreweb::self_test()&&Bitmap::parse(b"BM").is_none()
+    let hi5script_ok=hi5script_page_fixture(p);p.clear();hi5script_ok&&images_ok&&lexical_ok&&modern_ok&&cascade_ok&&inline_ok&&flex_ok&&mixed_grid_ok&&media_ok&&tracks_ok&&ok&&css_ok&&form_ok&&result_ok&&interstitial_ok&&empty_ok&&layout_ok&&script_ok&&responsive_ok&&wide_ok&&box_ok&&child_ok&&grid_ok&&entity_ok&&rgb_ok&&coreweb::self_test()&&Bitmap::parse(b"BM").is_none()
 }
