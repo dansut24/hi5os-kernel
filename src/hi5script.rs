@@ -335,6 +335,28 @@ impl<'a> Compiler<'a>{
         }
         Ok(())
     }
+    // ECMAScript property names are IdentifierNames, not just variable
+    // identifiers. In particular 'catch' must work after a dot even though
+    // it is reserved as a statement keyword. Other supported keywords are
+    // accepted here only where the existing lexer/parser can disambiguate
+    // them; unsupported reserved words remain a separate language gap.
+    fn property_name(&mut self)->Res<&'a str>{
+        match self.take(){
+            Token::Name(n)=>Ok(n),
+            Token::Catch=>Ok("catch"),
+            Token::Try=>Ok("try"),
+            Token::Throw=>Ok("throw"),
+            Token::Return=>Ok("return"),
+            Token::If=>Ok("if"),
+            Token::Else=>Ok("else"),
+            Token::While=>Ok("while"),
+            Token::True=>Ok("true"),
+            Token::False=>Ok("false"),
+            Token::Null=>Ok("null"),
+            Token::Undefined=>Ok("undefined"),
+            _=>Err(Error::Unsupported)
+        }
+    }
     fn paren_arrow(&self)->bool{
         if self.peek()!=Token::LParen{return false;}
         let mut i=self.pos+1;
@@ -381,7 +403,7 @@ impl<'a> Compiler<'a>{
                 let mut n=0;
                 if self.peek()!=Token::RBrace{loop{
                     if n==COLLECTION_MAX{return Err(Error::Limit);}
-                    let raw=match self.take(){Token::Name(n)|Token::Text(n)=>n,_=>return Err(Error::Unsupported)};
+                    let raw=if let Token::Text(n)=self.peek(){self.take();n}else{self.property_name()?};
                     // __proto__ literal semantics require prototypes; reject it.
                     if decode(raw)?.iter().copied().eq("__proto__".encode_utf16()){return Err(Error::Unsupported);}
                     self.emit(Op::Text(raw))?;self.expect(Token::Colon)?;self.expr(0,d+1)?;n+=1;
@@ -401,7 +423,7 @@ impl<'a> Compiler<'a>{
         }
         loop{
             if self.peek()==Token::Dot{
-                self.take();let Token::Name(n)=self.take()else{return Err(Error::Unsupported);};
+                self.take();let n=self.property_name()?;
                 self.emit(Op::Text(n))?;
                 if min==0&&self.eat(Token::Assign){
                     self.expr(0,d+1)?;self.emit(Op::Set)?;break;
@@ -1101,24 +1123,43 @@ fn after_jobs(source:&str,name:&str,fuel:u32)->Res<Value>{
 }
 pub fn promise_test()->bool{
     use Value::{Number,Text,Promise,Bool};
-    after_jobs("let n=0; Promise.resolve(3).then(v=>{n=v+2;}); n=1;","n",1000)==Ok(Number(5.0))&&
-    after_jobs("let n=0; Promise.resolve(3).then(v=>v+2).then(v=>{n=v*2;});","n",1000)==Ok(Number(10.0))&&
-    after_jobs("let n=0; Promise.reject(7).then(v=>1).catch(e=>{n=e;});","n",1000)==Ok(Number(7.0))&&
-    after_jobs("let n=0; Promise.resolve(1).then(v=>{throw v+4;}).catch(e=>e+2).then(v=>{n=v;});","n",1500)==Ok(Number(7.0))&&
-    after_jobs("let n=0; function f(){throw 8;} Promise.resolve(1).then(v=>f()).catch(e=>{n=e;});","n",1500)==Ok(Number(8.0))&&
-    after_jobs("let n=0; Promise.resolve(1).then(v=>Promise.resolve(v+3)).then(v=>{n=v;});","n",1500)==Ok(Number(4.0))&&
-    after_jobs("let n=0; let p=Promise.resolve(2).then(v=>v+1); Promise.resolve(1).then(v=>p).then(v=>{n=v;});","n",2000)==Ok(Number(3.0))&&
-    after_jobs("let n=''; queueMicrotask(()=>{n=n+'a'; queueMicrotask(()=>{n=n+'c';});}); Promise.resolve(1).then(v=>{n=n+'b';});","n",2000)==Ok(Text("abc".encode_utf16().collect()))&&
-    after_jobs("let n=0; let p=Promise.resolve(3); p.then(v=>{n=n+v;}); p.then(v=>{n=n+v*2;});","n",2000)==Ok(Number(9.0))&&
-    after_jobs("let n=''; {let s='kept'; Promise.resolve(s).then(v=>{n=v+s;});} let i=0; while(i<600){let x={y:i}; i=i+1;}","n",50_000)==Ok(Text("keptkept".encode_utf16().collect()))&&
-    after_jobs("let n=0; let p=Promise.resolve(1).then(v=>p); p.catch(e=>{n=1;});","n",2000)==Ok(Number(1.0))&&
-    evaluate("let p=Promise.resolve(2); Promise.resolve(p)===p;",500)==Ok(Bool(true))&&
-    evaluate("Promise.resolve(2);",500)==Ok(Promise)&&
-    evaluate("let n=1; queueMicrotask(()=>{n=2;}); n;",500)==Ok(Number(1.0))&&
-    evaluate("Promise.resolve({then:()=>1});",500)==Err(Error::Unsupported)&&
-    evaluate("function loop(){queueMicrotask(loop);} queueMicrotask(loop);",50_000)==Err(Error::Limit)&&
-    evaluate("queueMicrotask(()=>{while(true){}});",100)==Err(Error::Fuel)&&
-    evaluate("queueMicrotask(()=>{throw 1;});",500)==Err(Error::Thrown)
+    // Keep every previous fixture and report the exact failing expression
+    // and observed value on the Rust host. Guest failures still return false
+    // and block the boot qualification marker.
+    macro_rules! check {
+        ($actual:expr,$expected:expr)=>{
+            {
+                let actual=$actual;let expected=$expected;
+                #[cfg(test)]
+                assert_eq!(actual,expected,"Hi5Script fixture: {}",stringify!($actual));
+                if actual!=expected{return false;}
+            }
+        }
+    }
+    check!(after_jobs("let n=0; Promise.resolve(3).then(v=>{n=v+2;}); n=1;","n",1000),Ok(Number(5.0)));
+    check!(after_jobs("let n=0; Promise.resolve(3).then(v=>v+2).then(v=>{n=v*2;});","n",1000),Ok(Number(10.0)));
+    check!(after_jobs("let n=0; Promise.reject(7).then(v=>1).catch(e=>{n=e;});","n",1000),Ok(Number(7.0)));
+    check!(after_jobs("let n=0; Promise.resolve(1).then(v=>{throw v+4;}).catch(e=>e+2).then(v=>{n=v;});","n",1500),Ok(Number(7.0)));
+    check!(after_jobs("let n=0; function f(){throw 8;} Promise.resolve(1).then(v=>f()).catch(e=>{n=e;});","n",1500),Ok(Number(8.0)));
+    check!(after_jobs("let n=0; Promise.resolve(1).then(v=>Promise.resolve(v+3)).then(v=>{n=v;});","n",1500),Ok(Number(4.0)));
+    check!(after_jobs("let n=0; let p=Promise.resolve(2).then(v=>v+1); Promise.resolve(1).then(v=>p).then(v=>{n=v;});","n",2000),Ok(Number(3.0)));
+    check!(after_jobs("let n=''; queueMicrotask(()=>{n=n+'a'; queueMicrotask(()=>{n=n+'c';});}); Promise.resolve(1).then(v=>{n=n+'b';});","n",2000),Ok(Text("abc".encode_utf16().collect())));
+    check!(after_jobs("let n=0; let p=Promise.resolve(3); p.then(v=>{n=n+v;}); p.then(v=>{n=n+v*2;});","n",2000),Ok(Number(9.0)));
+    check!(after_jobs("let n=''; {let s='kept'; Promise.resolve(s).then(v=>{n=v+s;});} let i=0; while(i<600){let x={y:i}; i=i+1;}","n",50_000),Ok(Text("keptkept".encode_utf16().collect())));
+    check!(after_jobs("let n=0; let p=Promise.resolve(1).then(v=>p); p.catch(e=>{n=1;});","n",2000),Ok(Number(1.0)));
+    check!(evaluate("let p=Promise.resolve(2); Promise.resolve(p)===p;",500),Ok(Bool(true)));
+    check!(evaluate("Promise.resolve(2);",500),Ok(Promise));
+    check!(evaluate("let n=1; queueMicrotask(()=>{n=2;}); n;",500),Ok(Number(1.0)));
+    check!(evaluate("Promise.resolve({then:()=>1});",500),Err(Error::Unsupported));
+    check!(evaluate("function loop(){queueMicrotask(loop);} queueMicrotask(loop);",50_000),Err(Error::Limit));
+    check!(evaluate("queueMicrotask(()=>{while(true){}});",100),Err(Error::Fuel));
+    check!(evaluate("queueMicrotask(()=>{throw 1;});",500),Err(Error::Thrown));
+    check!(after_jobs("let n=0; Promise.reject(9)['catch'](e=>{n=e;});","n",1000),Ok(Number(9.0)));
+    check!(evaluate("let a={catch:4}; a.catch;",500),Ok(Number(4.0)));
+    check!(evaluate("let a={}; a.catch=7; a['catch'];",500),Ok(Number(7.0)));
+    check!(evaluate("let a={return:3,true:5}; a.return+a.true;",500),Ok(Number(8.0)));
+    check!(evaluate("let catch=1;",100),Err(Error::Syntax));
+    true
 }
 #[cfg(test)]
 mod tests{
