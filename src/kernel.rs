@@ -58,6 +58,7 @@ pub fn on_stack(info:BootInfo)->! {
     serial::line("H5K: BROWSER_ENGINE_NATIVE_ONLY_OK");
     if !crate::hi5script::self_test(){fail(&mut screen,"HI5SCRIPT_CORE_TEST");}
     serial::line("H5K: HI5SCRIPT_CORE_OK");
+    serial::line("H5K: HI5SCRIPT_VALUES_GC_OK");
     if !crate::compositor::self_test(){fail(&mut screen,"COMPOSITOR_MODEL_TEST");}
     serial::line("H5K: COMPOSITOR_MODEL_OK");
     if !crate::desktop::window_refinement_test(){fail(&mut screen,"WINDOW_REFINEMENT_TEST");}

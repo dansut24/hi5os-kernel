@@ -1,4 +1,4 @@
-//! Hi5Script 0.1: original Rust lexer, compiler and bytecode interpreter.
+//! Hi5Script 0.2: original Rust bytecode engine with bounded traced values.
 //! Trusted fixtures only until a user-mode worker and broker are qualified.
 //! Deliberately limited ECMAScript subset; unsupported grammar fails closed.
 //! No JIT, external engine, ambient capabilities, or automatic semicolon insertion.
@@ -12,16 +12,21 @@ const STACK_MAX:usize=128;
 const DEPTH_MAX:usize=32;
 const FUEL_MAX:u32=50_000;
 
-#[derive(Debug,Clone,Copy,PartialEq)]
-pub enum Value{Undefined,Number(f64),Bool(bool)}
+#[derive(Debug,Clone,PartialEq)]
+pub enum Value{Undefined,Null,Number(f64),Bool(bool),Text(Vec<u16>),Array,Object}
 #[derive(Debug,Clone,Copy,PartialEq,Eq)]
-pub enum Error{Syntax,Unsupported,UnknownName,DuplicateName,ReadOnly,Type,Limit,Fuel,Bytecode}
+pub enum Error{Syntax,Unsupported,UnknownName,DuplicateName,ReadOnly,Uninitialized,Type,Limit,Fuel,Bytecode}
 type Res<T>=Result<T,Error>;
 #[derive(Debug,Clone,Copy,PartialEq)]
+enum Atom{Uninitialized,Undefined,Null,Number(f64),Bool(bool),Ref(usize)}
+const HEAP_MAX:usize=256;
+const STRING_MAX:usize=2048;
+const COLLECTION_MAX:usize=64;
+#[derive(Debug,Clone,Copy,PartialEq)]
 enum Token<'a>{
-    Num(f64),Name(&'a str),Let,Const,True,False,If,Else,While,
-    LParen,RParen,LBrace,RBrace,Semi,Assign,Plus,Minus,Star,Slash,Mod,
-    Not,Eq,Ne,Lt,Le,Gt,Ge,Eof
+    Num(f64),Name(&'a str),Text(&'a str),Let,Const,True,False,Null,Undefined,If,Else,While,
+    LParen,RParen,LBrace,RBrace,LBracket,RBracket,Comma,Colon,Dot,Semi,Assign,Plus,Minus,Star,Slash,Mod,
+    Not,Eq,Ne,Lt,Le,Gt,Ge,And,Or,Eof
 }
 fn first(b:u8)->bool{b.is_ascii_alphabetic()||b==b'_'||b==b'$'}
 fn rest(b:u8)->bool{first(b)||b.is_ascii_digit()}
@@ -46,7 +51,8 @@ fn lex(src:&str)->Res<Vec<Token<'_>>>{
             match &src[start..i]{
                 "let"=>Token::Let,"const"=>Token::Const,"true"=>Token::True,"false"=>Token::False,
                 "if"=>Token::If,"else"=>Token::Else,"while"=>Token::While,
-                "var"|"return"|"function"|"class"|"new"|"null"|"undefined"|"for"|"do"|
+                "null"=>Token::Null,"undefined"=>Token::Undefined,
+                "var"|"return"|"function"|"class"|"new"|"for"|"do"|
                 "switch"|"break"|"continue"|"throw"|"try"|"catch"|"finally"|"this"|"delete"|
                 "typeof"|"void"|"instanceof"|"in"|"import"|"export"|"super"|"yield"|"await"|
                 "enum"|"with"|"debugger"|"implements"|"interface"|"package"|"private"|"protected"|
@@ -59,7 +65,18 @@ fn lex(src:&str)->Res<Vec<Token<'_>>>{
             if b[start]==b'0'&&b.get(start+1).is_some_and(|x|x.is_ascii_digit()){return Err(Error::Unsupported);}
             if i<b.len()&&first(b[i]){return Err(Error::Unsupported);}
             Token::Num(src[start..i].parse::<f64>().map_err(|_|Error::Syntax)?)
-        }else if b[i..].starts_with(b"==="){i+=3;Token::Eq}
+        }else if matches!(b[i],b'\''|b'"'){
+            let quote=b[i];i+=1;let start=i;
+            while i<b.len()&&b[i]!=quote{
+                if matches!(b[i],b'\n'|b'\r'){return Err(Error::Syntax);}
+                if b[i]==b'\\'{i+=1;if i>=b.len()||matches!(b[i],b'\n'|b'\r'){return Err(Error::Syntax);}}
+                i+=1;
+            }
+            if i>=b.len(){return Err(Error::Syntax);}
+            let raw=&src[start..i];i+=1;decode(raw)?;Token::Text(raw)
+        }else if b[i..].starts_with(b"&&"){i+=2;Token::And}
+        else if b[i..].starts_with(b"||"){i+=2;Token::Or}
+        else if b[i..].starts_with(b"==="){i+=3;Token::Eq}
         else if b[i..].starts_with(b"!=="){i+=3;Token::Ne}
         else if b[i..].starts_with(b"<="){i+=2;Token::Le}
         else if b[i..].starts_with(b">="){i+=2;Token::Ge}
@@ -69,6 +86,7 @@ fn lex(src:&str)->Res<Vec<Token<'_>>>{
                 .iter().any(|p|b[i..].starts_with(p)){return Err(Error::Unsupported);}
             i+=1;match b[start]{
                 b'('=>Token::LParen,b')'=>Token::RParen,b'{'=>Token::LBrace,b'}'=>Token::RBrace,
+                b'['=>Token::LBracket,b']'=>Token::RBracket,b','=>Token::Comma,b':'=>Token::Colon,b'.'=>Token::Dot,
                 b';'=>Token::Semi,b'='=>Token::Assign,b'+'=>Token::Plus,b'-'=>Token::Minus,
                 b'*'=>Token::Star,b'/'=>Token::Slash,b'%'=>Token::Mod,b'!'=>Token::Not,
                 b'<'=>Token::Lt,b'>'=>Token::Gt,_=>return Err(Error::Unsupported)
@@ -78,58 +96,108 @@ fn lex(src:&str)->Res<Vec<Token<'_>>>{
     }
     out.push(Token::Eof);Ok(out)
 }
+fn decode(raw:&str)->Res<Vec<u16>>{
+    if raw.len()>STRING_MAX*4{return Err(Error::Limit);}
+    let mut out=Vec::new();out.try_reserve_exact(raw.len().min(STRING_MAX)).map_err(|_|Error::Limit)?;
+    let mut it=raw.chars();
+    while let Some(c)=it.next(){
+        let mut units=[0u16;2];
+        let n=if c=='\\'{
+            let e=it.next().ok_or(Error::Syntax)?;
+            units[0]=match e{
+                '\\'=>92,'\''=>39,'"'=>34,'n'=>10,'r'=>13,'t'=>9,'b'=>8,'f'=>12,'v'=>11,
+                'u'=>{let mut v=0u16;for _ in 0..4{v=(v<<4)|it.next().and_then(|c|c.to_digit(16)).ok_or(Error::Syntax)? as u16;}v},
+                _=>return Err(Error::Unsupported)
+            };1
+        }else{
+            if matches!(c,'\u{2028}'|'\u{2029}'){return Err(Error::Unsupported);}
+            c.encode_utf16(&mut units).len()
+        };
+        if out.len()+n>STRING_MAX{return Err(Error::Limit);}
+        out.try_reserve(n).map_err(|_|Error::Limit)?;out.extend_from_slice(&units[..n]);
+    }
+    Ok(out)
+}
 #[derive(Debug,Clone,Copy)]
-enum Op{
-    Push(Value),Load(usize),Store(usize),Complete,Clear,
+enum Op<'a>{
+    Push(Atom),Text(&'a str),Load(usize),Init(usize),Store(usize),Reset(usize),Complete,Clear,Dup,Drop,
+    Array(usize),Object(usize),Get,
     Neg,Not,Add,Sub,Mul,Div,Mod,Eq,Ne,Lt,Le,Gt,Ge,
-    Jump(usize),JumpFalse(usize),Halt
+    Jump(usize),JumpFalse(usize),JumpTrue(usize),Halt
 }
 struct Compiler<'a>{
-    tokens:Vec<Token<'a>>,pos:usize,code:Vec<Op>,names:Vec<(&'a str,bool)>
+    tokens:Vec<Token<'a>>,pos:usize,code:Vec<Op<'a>>,names:Vec<(&'a str,bool,usize)>,next_slot:usize,scope:usize
 }
 impl<'a> Compiler<'a>{
     fn new(tokens:Vec<Token<'a>>)->Res<Self>{
         let mut code=Vec::new();let mut names=Vec::new();
         code.try_reserve_exact(CODE_MAX).map_err(|_|Error::Limit)?;
         names.try_reserve_exact(VAR_MAX).map_err(|_|Error::Limit)?;
-        Ok(Self{tokens,pos:0,code,names})
+        Ok(Self{tokens,pos:0,code,names,next_slot:0,scope:0})
     }
     fn peek(&self)->Token<'a>{self.tokens.get(self.pos).copied().unwrap_or(Token::Eof)}
     fn take(&mut self)->Token<'a>{let t=self.peek();if t!=Token::Eof{self.pos+=1;}t}
     fn eat(&mut self,t:Token<'a>)->bool{if self.peek()==t{self.take();true}else{false}}
     fn expect(&mut self,t:Token<'a>)->Res<()>{if self.eat(t){Ok(())}else{Err(Error::Syntax)}}
-    fn emit(&mut self,op:Op)->Res<usize>{
+    fn emit(&mut self,op:Op<'a>)->Res<usize>{
         if self.code.len()>=CODE_MAX{return Err(Error::Limit);}
         let i=self.code.len();self.code.push(op);Ok(i)
     }
-    fn slot(&self,n:&str)->Res<usize>{self.names.iter().position(|(s,_)|*s==n).ok_or(Error::UnknownName)}
+    fn binding(&self,n:&str)->Res<(usize,bool)>{
+        self.names.iter().rev().find(|(s,_,_)|*s==n).map(|(_,c,i)|(*i,*c)).ok_or(Error::UnknownName)
+    }
+    fn slot(&self,n:&str)->Res<usize>{Ok(self.binding(n)?.0)}
+    // Predeclare direct lexical bindings so an inner declaration shadows an
+    // outer name even before initialization. Braced children are scanned
+    // only when entered by the parser. Fixed slots; no closure capture yet.
+    fn predeclare(&mut self)->Res<()>{
+        let mut nesting=0usize;let mut i=self.pos;
+        loop{
+            let t=*self.tokens.get(i).ok_or(Error::Syntax)?;
+            match t{
+                Token::Eof=>break,
+                Token::RBrace if nesting==0=>break,
+                Token::LBrace=>nesting+=1,
+                Token::RBrace=>nesting-=1,
+                Token::Let|Token::Const if nesting==0=>{
+                    let Some(Token::Name(n))=self.tokens.get(i+1).copied()else{return Err(Error::Syntax);};
+                    if self.names[self.scope..].iter().any(|(s,_,_)|*s==n){return Err(Error::DuplicateName);}
+                    if self.next_slot>=VAR_MAX{return Err(Error::Limit);}
+                    let slot=self.next_slot;self.next_slot+=1;
+                    self.names.push((n,t==Token::Const,slot));self.emit(Op::Reset(slot))?;
+                }
+                _=>{}
+            }
+            i+=1;
+        }
+        Ok(())
+    }
     fn depth(d:usize)->Res<()>{if d>DEPTH_MAX{Err(Error::Limit)}else{Ok(())}}
-    fn compile(mut self)->Res<Vec<Op>>{
+    fn compile(mut self)->Res<Vec<Op<'a>>>{
+        self.predeclare()?;
         while self.peek()!=Token::Eof{self.statement(0)?;}
         self.emit(Op::Halt)?;Ok(self.code)
     }
     fn block(&mut self,d:usize)->Res<()>{
         Self::depth(d)?;self.expect(Token::LBrace)?;
+        let previous=self.scope;let start=self.names.len();self.scope=start;self.predeclare()?;
         while self.peek()!=Token::RBrace{
             if self.peek()==Token::Eof{return Err(Error::Syntax);}
             self.statement(d)?;
         }
-        self.expect(Token::RBrace)
+        self.expect(Token::RBrace)?;
+        for i in start..self.names.len(){let slot=self.names[i].2;self.emit(Op::Reset(slot))?;}
+        self.names.truncate(start);self.scope=previous;Ok(())
     }
     fn statement(&mut self,d:usize)->Res<()>{
         Self::depth(d)?;
         match self.peek(){
             Token::Let|Token::Const=>{
-                // Lexical scope/TDZ/hoisting are not implemented. Declarations
-                // only at top level, with initializer and unique names.
-                if d!=0{return Err(Error::Unsupported);}
-                let constant=self.take()==Token::Const;
+                self.take();
                 let Token::Name(n)=self.take()else{return Err(Error::Syntax);};
-                if self.names.iter().any(|(s,_)|*s==n){return Err(Error::DuplicateName);}
-                if self.names.len()>=VAR_MAX{return Err(Error::Limit);}
+                let i=self.names[self.scope..].iter().find(|(s,_,_)|*s==n).map(|(_,_,i)|*i).ok_or(Error::Syntax)?;
                 self.expect(Token::Assign)?;self.expr(0,0)?;self.expect(Token::Semi)?;
-                let i=self.names.len();self.names.push((n,constant));
-                self.emit(Op::Store(i))?;self.emit(Op::Clear)?;
+                self.emit(Op::Init(i))?;self.emit(Op::Clear)?;
             }
             Token::If=>{
                 self.take();self.expect(Token::LParen)?;self.expr(0,0)?;self.expect(Token::RParen)?;
@@ -150,8 +218,8 @@ impl<'a> Compiler<'a>{
             Token::LBrace=>self.block(d+1)?,
             Token::Semi=>{self.take();}
             Token::Name(n) if self.tokens.get(self.pos+1)==Some(&Token::Assign)=>{
-                self.take();self.take();let i=self.slot(n)?;
-                if self.names[i].1{return Err(Error::ReadOnly);}
+                self.take();self.take();let (i,constant)=self.binding(n)?;
+                if constant{return Err(Error::ReadOnly);}
                 self.expr(0,0)?;self.expect(Token::Semi)?;
                 self.emit(Op::Store(i))?;self.emit(Op::Load(i))?;self.emit(Op::Complete)?;
             }
@@ -164,22 +232,62 @@ impl<'a> Compiler<'a>{
     fn expr(&mut self,min:u8,d:usize)->Res<()>{
         Self::depth(d)?;
         match self.take(){
-            Token::Num(x)=>{self.emit(Op::Push(Value::Number(x)))?;}
-            Token::True=>{self.emit(Op::Push(Value::Bool(true)))?;}
-            Token::False=>{self.emit(Op::Push(Value::Bool(false)))?;}
+            Token::Num(x)=>{self.emit(Op::Push(Atom::Number(x)))?;}
+            Token::True=>{self.emit(Op::Push(Atom::Bool(true)))?;}
+            Token::False=>{self.emit(Op::Push(Atom::Bool(false)))?;}
+            Token::Null=>{self.emit(Op::Push(Atom::Null))?;}
+            Token::Undefined=>{self.emit(Op::Push(Atom::Undefined))?;}
+            Token::Text(raw)=>{self.emit(Op::Text(raw))?;}
+            Token::LBracket=>{
+                let mut n=0;
+                if self.peek()!=Token::RBracket{loop{
+                    if n==COLLECTION_MAX{return Err(Error::Limit);}
+                    self.expr(0,d+1)?;n+=1;
+                    if !self.eat(Token::Comma)||self.peek()==Token::RBracket{break;}
+                }}
+                self.expect(Token::RBracket)?;self.emit(Op::Array(n))?;
+            }
+            Token::LBrace=>{
+                let mut n=0;
+                if self.peek()!=Token::RBrace{loop{
+                    if n==COLLECTION_MAX{return Err(Error::Limit);}
+                    let raw=match self.take(){Token::Name(n)|Token::Text(n)=>n,_=>return Err(Error::Unsupported)};
+                    // __proto__ literal semantics require prototypes; reject it.
+                    if decode(raw)?.iter().copied().eq("__proto__".encode_utf16()){return Err(Error::Unsupported);}
+                    self.emit(Op::Text(raw))?;self.expect(Token::Colon)?;self.expr(0,d+1)?;n+=1;
+                    if !self.eat(Token::Comma)||self.peek()==Token::RBrace{break;}
+                }}
+                self.expect(Token::RBrace)?;self.emit(Op::Object(n))?;
+            }
             Token::Name(n)=>{let slot=self.slot(n)?;self.emit(Op::Load(slot))?;}
             Token::LParen=>{self.expr(0,d+1)?;self.expect(Token::RParen)?;}
-            Token::Minus=>{self.expr(5,d+1)?;self.emit(Op::Neg)?;}
-            Token::Not=>{self.expr(5,d+1)?;self.emit(Op::Not)?;}
+            Token::Minus=>{self.expr(7,d+1)?;self.emit(Op::Neg)?;}
+            Token::Not=>{self.expr(7,d+1)?;self.emit(Op::Not)?;}
             _=>return Err(Error::Syntax)
         }
         loop{
+            if self.peek()==Token::Dot{
+                self.take();let Token::Name(n)=self.take()else{return Err(Error::Unsupported);};
+                self.emit(Op::Text(n))?;self.emit(Op::Get)?;continue;
+            }
+            if self.eat(Token::LBracket){
+                self.expr(0,d+1)?;self.expect(Token::RBracket)?;self.emit(Op::Get)?;continue;
+            }
+            if matches!(self.peek(),Token::And|Token::Or){
+                let and=self.peek()==Token::And;let prec=if and{2}else{1};
+                if prec<min{break;}
+                self.take();self.emit(Op::Dup)?;
+                let j=self.emit(if and{Op::JumpFalse(0)}else{Op::JumpTrue(0)})?;
+                self.emit(Op::Drop)?;self.expr(prec+1,d+1)?;
+                let target=self.code.len();self.code[j]=if and{Op::JumpFalse(target)}else{Op::JumpTrue(target)};
+                continue;
+            }
             let (prec,op)=match self.peek(){
-                Token::Eq=>(1,Op::Eq),Token::Ne=>(1,Op::Ne),
-                Token::Lt=>(2,Op::Lt),Token::Le=>(2,Op::Le),
-                Token::Gt=>(2,Op::Gt),Token::Ge=>(2,Op::Ge),
-                Token::Plus=>(3,Op::Add),Token::Minus=>(3,Op::Sub),
-                Token::Star=>(4,Op::Mul),Token::Slash=>(4,Op::Div),Token::Mod=>(4,Op::Mod),
+                Token::Eq=>(3,Op::Eq),Token::Ne=>(3,Op::Ne),
+                Token::Lt=>(4,Op::Lt),Token::Le=>(4,Op::Le),
+                Token::Gt=>(4,Op::Gt),Token::Ge=>(4,Op::Ge),
+                Token::Plus=>(5,Op::Add),Token::Minus=>(5,Op::Sub),
+                Token::Star=>(6,Op::Mul),Token::Slash=>(6,Op::Div),Token::Mod=>(6,Op::Mod),
                 _=>break
             };
             if prec<min{break;}
@@ -188,53 +296,170 @@ impl<'a> Compiler<'a>{
         Ok(())
     }
 }
+enum Cell{Text(Vec<u16>),Array(Vec<Atom>),Object(Vec<(Atom,Atom)>)}
+impl Cell{
+    fn edges(&self,mut visit:impl FnMut(Atom)){
+        match self{
+            Self::Text(_)=>{},
+            Self::Array(v)=>{for &a in v{visit(a);}},
+            Self::Object(v)=>{for &(k,a) in v{visit(k);visit(a);}}
+        }
+    }
+}
 struct Machine{
-    vars:[Value;VAR_MAX],stack:[Value;STACK_MAX],sp:usize,completion:Value
+    vars:[Atom;VAR_MAX],stack:[Atom;STACK_MAX],sp:usize,completion:Atom,
+    heap:Vec<Option<Cell>>
+}
+fn mark(a:Atom,seen:&mut [bool;HEAP_MAX],queue:&mut [usize;HEAP_MAX],tail:&mut usize){
+    if let Atom::Ref(i)=a{
+        if i<HEAP_MAX&&!seen[i]{seen[i]=true;queue[*tail]=i;*tail+=1;}
+    }
+}
+fn number_index(n:f64)->Option<usize>{
+    if n>=0.0&&n<=u32::MAX as f64&&n==(n as usize)as f64{Some(n as usize)}else{None}
+}
+fn text_index(s:&[u16])->Option<usize>{
+    if s.is_empty()||s.len()>10||(s.len()>1&&s[0]==48){return None;}
+    let mut n=0usize;
+    for &c in s{if !(48..=57).contains(&c){return None;}n=n.checked_mul(10)?.checked_add((c-48)as usize)?;}
+    if n<=u32::MAX as usize{Some(n)}else{None}
 }
 impl Machine{
-    fn push(&mut self,v:Value)->Res<()>{
+    fn push(&mut self,v:Atom)->Res<()>{
         if self.sp==STACK_MAX{return Err(Error::Limit);}
         self.stack[self.sp]=v;self.sp+=1;Ok(())
     }
-    fn pop(&mut self)->Res<Value>{
+    fn pop(&mut self)->Res<Atom>{
         if self.sp==0{return Err(Error::Bytecode);}
         self.sp-=1;Ok(self.stack[self.sp])
     }
-    fn run(code:&[Op],mut fuel:u32)->Res<Value>{
-        let mut m=Self{vars:[Value::Undefined;VAR_MAX],stack:[Value::Undefined;STACK_MAX],sp:0,completion:Value::Undefined};
+    fn cell(&self,i:usize)->Res<&Cell>{self.heap.get(i).and_then(|c|c.as_ref()).ok_or(Error::Bytecode)}
+    fn text(&self,a:Atom)->Option<&[u16]>{
+        if let Atom::Ref(i)=a{if let Ok(Cell::Text(s))=self.cell(i){return Some(s);}}None
+    }
+    // Mark/sweep from live operands, lexical slots and completion. The new
+    // cell's edges are also roots, because operands may already be popped.
+    fn collect(&mut self,new:&Cell){
+        let mut seen=[false;HEAP_MAX];let mut queue=[0;HEAP_MAX];let mut tail=0;let mut head=0;
+        for &a in self.vars.iter().chain(self.stack[..self.sp].iter()){mark(a,&mut seen,&mut queue,&mut tail);}
+        mark(self.completion,&mut seen,&mut queue,&mut tail);
+        new.edges(|a|mark(a,&mut seen,&mut queue,&mut tail));
+        while head<tail{
+            let i=queue[head];head+=1;
+            if let Some(Some(c))=self.heap.get(i){c.edges(|a|mark(a,&mut seen,&mut queue,&mut tail));}
+        }
+        for (i,slot) in self.heap.iter_mut().enumerate(){if !seen[i]{*slot=None;}}
+    }
+    fn allocate(&mut self,c:Cell)->Res<Atom>{
+        if self.heap.iter().all(|c|c.is_some()){self.collect(&c);}
+        let i=self.heap.iter().position(|c|c.is_none()).ok_or(Error::Limit)?;
+        self.heap[i]=Some(c);Ok(Atom::Ref(i))
+    }
+    fn truth(&self,a:Atom)->Res<bool>{
+        Ok(match a{
+            Atom::Uninitialized=>return Err(Error::Uninitialized),
+            Atom::Undefined|Atom::Null=>false,Atom::Bool(b)=>b,Atom::Number(n)=>n!=0.0&&!n.is_nan(),
+            Atom::Ref(i)=>match self.cell(i)?{Cell::Text(s)=>!s.is_empty(),_=>true}
+        })
+    }
+    fn equal(&self,a:Atom,b:Atom)->bool{
+        match (self.text(a),self.text(b)){(Some(x),Some(y))=>x==y,_=>a==b}
+    }
+    fn result(&self,a:Atom)->Res<Value>{
+        Ok(match a{
+            Atom::Uninitialized=>return Err(Error::Uninitialized),
+            Atom::Undefined=>Value::Undefined,Atom::Null=>Value::Null,Atom::Bool(b)=>Value::Bool(b),Atom::Number(n)=>Value::Number(n),
+            Atom::Ref(i)=>match self.cell(i)?{
+                Cell::Text(s)=>{let mut out=Vec::new();out.try_reserve_exact(s.len()).map_err(|_|Error::Limit)?;out.extend_from_slice(s);Value::Text(out)},
+                Cell::Array(_)=>Value::Array,Cell::Object(_)=>Value::Object
+            }
+        })
+    }
+    fn get(&mut self,base:Atom,key:Atom)->Res<Atom>{
+        let Atom::Ref(i)=base else{return Err(Error::Type);};
+        let k=self.text(key);
+        let length=k.is_some_and(|s|s.iter().copied().eq("length".encode_utf16()));
+        let index=match key{Atom::Number(n)=>number_index(n),_=>k.and_then(text_index)};
+        match self.cell(i)?{
+            Cell::Text(s)=>{
+                if length{return Ok(Atom::Number(s.len()as f64));}
+                if let Some(&unit)=index.and_then(|n|s.get(n)){
+                    let mut v=Vec::new();v.try_reserve_exact(1).map_err(|_|Error::Limit)?;v.push(unit);
+                    return self.allocate(Cell::Text(v));
+                }
+                Ok(Atom::Undefined)
+            }
+            Cell::Array(v)=>{
+                if length{Ok(Atom::Number(v.len()as f64))}
+                else{Ok(index.and_then(|n|v.get(n).copied()).unwrap_or(Atom::Undefined))}
+            }
+            Cell::Object(v)=>{
+                if k.is_none(){return Err(Error::Unsupported);}
+                Ok(v.iter().rev().find(|(a,_)|self.equal(*a,key)).map(|(_,v)|*v).unwrap_or(Atom::Undefined))
+            }
+        }
+    }
+    fn run(code:&[Op<'_>],mut fuel:u32)->Res<Value>{
+        let mut heap=Vec::new();heap.try_reserve_exact(HEAP_MAX).map_err(|_|Error::Limit)?;
+        heap.resize_with(HEAP_MAX,||None);
+        let mut m=Self{vars:[Atom::Uninitialized;VAR_MAX],stack:[Atom::Undefined;STACK_MAX],sp:0,completion:Atom::Undefined,heap};
         let mut pc=0;
         loop{
             if fuel==0{return Err(Error::Fuel);}fuel-=1;
             let op=*code.get(pc).ok_or(Error::Bytecode)?;pc+=1;
             match op{
                 Op::Push(v)=>m.push(v)?,
-                Op::Load(i)=>{let v=*m.vars.get(i).ok_or(Error::Bytecode)?;m.push(v)?;}
-                Op::Store(i)=>{let v=m.pop()?;*m.vars.get_mut(i).ok_or(Error::Bytecode)?=v;}
+                Op::Text(raw)=>{let v=m.allocate(Cell::Text(decode(raw)?))?;m.push(v)?;}
+                Op::Load(i)=>{let v=*m.vars.get(i).ok_or(Error::Bytecode)?;if v==Atom::Uninitialized{return Err(Error::Uninitialized);}m.push(v)?;}
+                Op::Reset(i)=>{*m.vars.get_mut(i).ok_or(Error::Bytecode)?=Atom::Uninitialized;}
+                Op::Init(i)=>{let v=m.pop()?;let slot=m.vars.get_mut(i).ok_or(Error::Bytecode)?;if *slot!=Atom::Uninitialized{return Err(Error::Bytecode);}*slot=v;}
+                Op::Store(i)=>{let v=m.pop()?;let slot=m.vars.get_mut(i).ok_or(Error::Bytecode)?;if *slot==Atom::Uninitialized{return Err(Error::Uninitialized);}*slot=v;}
                 Op::Complete=>m.completion=m.pop()?,
-                Op::Clear=>m.completion=Value::Undefined,
-                Op::Jump(t)=>{if t>=code.len(){return Err(Error::Bytecode);}pc=t;}
-                Op::JumpFalse(t)=>{
-                    let Value::Bool(v)=m.pop()?else{return Err(Error::Type);};
-                    if !v{if t>=code.len(){return Err(Error::Bytecode);}pc=t;}
+                Op::Clear=>m.completion=Atom::Undefined,
+                Op::Dup=>{let v=m.pop()?;m.push(v)?;m.push(v)?;}
+                Op::Drop=>{m.pop()?;}
+                Op::Array(n)=>{
+                    let start=m.sp.checked_sub(n).ok_or(Error::Bytecode)?;
+                    let mut v=Vec::new();v.try_reserve_exact(n).map_err(|_|Error::Limit)?;v.extend_from_slice(&m.stack[start..m.sp]);
+                    m.sp=start;let a=m.allocate(Cell::Array(v))?;m.push(a)?;
                 }
-                Op::Halt=>{if m.sp!=0{return Err(Error::Bytecode);}return Ok(m.completion);}
-                Op::Neg=>{let Value::Number(x)=m.pop()?else{return Err(Error::Type);};m.push(Value::Number(-x))?;}
-                Op::Not=>{let Value::Bool(x)=m.pop()?else{return Err(Error::Type);};m.push(Value::Bool(!x))?;}
+                Op::Object(n)=>{
+                    let start=m.sp.checked_sub(n.checked_mul(2).ok_or(Error::Bytecode)?).ok_or(Error::Bytecode)?;
+                    let mut v=Vec::new();v.try_reserve_exact(n).map_err(|_|Error::Limit)?;
+                    for pair in m.stack[start..m.sp].chunks_exact(2){v.push((pair[0],pair[1]));}
+                    m.sp=start;let a=m.allocate(Cell::Object(v))?;m.push(a)?;
+                }
+                Op::Get=>{let key=m.pop()?;let base=m.pop()?;let a=m.get(base,key)?;m.push(a)?;}
+                Op::Jump(t)=>{if t>=code.len(){return Err(Error::Bytecode);}pc=t;}
+                Op::JumpFalse(t)|Op::JumpTrue(t)=>{
+                    let a=m.pop()?;let v=m.truth(a)?;
+                    if v==matches!(op,Op::JumpTrue(_)){if t>=code.len(){return Err(Error::Bytecode);}pc=t;}
+                }
+                Op::Halt=>{if m.sp!=0{return Err(Error::Bytecode);}return m.result(m.completion);}
+                Op::Neg=>{let Atom::Number(x)=m.pop()?else{return Err(Error::Type);};m.push(Atom::Number(-x))?;}
+                Op::Not=>{let x=m.pop()?;let v=m.truth(x)?;m.push(Atom::Bool(!v))?;}
                 Op::Eq|Op::Ne=>{
-                    let b=m.pop()?;let a=m.pop()?;let equal=a==b;
-                    m.push(Value::Bool(if matches!(op,Op::Eq){equal}else{!equal}))?;
+                    let b=m.pop()?;let a=m.pop()?;let equal=m.equal(a,b);
+                    m.push(Atom::Bool(if matches!(op,Op::Eq){equal}else{!equal}))?;
                 }
                 Op::Add|Op::Sub|Op::Mul|Op::Div|Op::Mod|Op::Lt|Op::Le|Op::Gt|Op::Ge=>{
-                    let Value::Number(b)=m.pop()?else{return Err(Error::Type);};
-                    let Value::Number(a)=m.pop()?else{return Err(Error::Type);};
-                    // Rust f64 remainder can lower to a platform fmod symbol;
-                    // keep remainder out of this first freestanding version.
+                    let b=m.pop()?;let a=m.pop()?;
+                    if matches!(op,Op::Add){
+                        if let (Some(x),Some(y))=(m.text(a),m.text(b)){
+                            let n=x.len().checked_add(y.len()).ok_or(Error::Limit)?;
+                            if n>STRING_MAX{return Err(Error::Limit);}
+                            let mut v=Vec::new();v.try_reserve_exact(n).map_err(|_|Error::Limit)?;
+                            v.extend_from_slice(x);v.extend_from_slice(y);
+                            let a=m.allocate(Cell::Text(v))?;m.push(a)?;continue;
+                        }
+                    }
+                    let (Atom::Number(a),Atom::Number(b))=(a,b)else{return Err(Error::Type);};
                     let v=match op{
-                        Op::Add=>Value::Number(a+b),Op::Sub=>Value::Number(a-b),
-                        Op::Mul=>Value::Number(a*b),Op::Div=>Value::Number(a/b),
+                        Op::Add=>Atom::Number(a+b),Op::Sub=>Atom::Number(a-b),
+                        Op::Mul=>Atom::Number(a*b),Op::Div=>Atom::Number(a/b),
                         Op::Mod=>return Err(Error::Unsupported),
-                        Op::Lt=>Value::Bool(a<b),Op::Le=>Value::Bool(a<=b),
-                        Op::Gt=>Value::Bool(a>b),Op::Ge=>Value::Bool(a>=b),
+                        Op::Lt=>Atom::Bool(a<b),Op::Le=>Atom::Bool(a<=b),
+                        Op::Gt=>Atom::Bool(a>b),Op::Ge=>Atom::Bool(a>=b),
                         _=>return Err(Error::Bytecode)
                     };m.push(v)?;
                 }
@@ -264,7 +489,30 @@ pub fn self_test()->bool{
     evaluate("while(true){}",100)==Err(Error::Fuel)&&
     evaluate("fetch(1);",100)==Err(Error::UnknownName)&&
     evaluate("1 == 1;",100)==Err(Error::Unsupported)&&
-    evaluate("let x = 3; x;",100)==Ok(Number(3.0))
+    evaluate("let x = 3; x;",100)==Ok(Number(3.0))&&
+    expanded_test()
+}
+// Fixed trusted tests exercise the heap, TDZ, object identity and lazy logic.
+pub fn expanded_test()->bool{
+    use Value::{Number,Bool,Undefined,Null,Text};
+    evaluate("'Hi' + '5';",100)==Ok(Text("Hi5".encode_utf16().collect()))&&
+    evaluate("'😀'.length;",100)==Ok(Number(2.0))&&
+    evaluate("'abc'[1];",100)==Ok(Text("b".encode_utf16().collect()))&&
+    evaluate("'\\u0041' === 'A';",100)==Ok(Bool(true))&&
+    evaluate("let a=[10,20,30]; a[1] + a.length;",100)==Ok(Number(23.0))&&
+    evaluate("let a=[1]; let b=a; b===a && a!==[1];",100)==Ok(Bool(true))&&
+    evaluate("let a={x:3, nested:{y:[4,5]}}; a.x+a.nested.y[1];",200)==Ok(Number(8.0))&&
+    evaluate("({x:1,x:2}).x;",100)==Ok(Number(2.0))&&
+    evaluate("({x:1}).missing;",100)==Ok(Undefined)&&
+    evaluate("null || null;",100)==Ok(Null)&&
+    evaluate("false && (true + 1);",100)==Ok(Bool(false))&&
+    evaluate("let x=1; {let x=2; x;} x;",100)==Ok(Number(1.0))&&
+    evaluate("let x=1; {x; let x=2;}",100)==Err(Error::Uninitialized)&&
+    evaluate("let x=1; {let x=x;}",100)==Err(Error::Uninitialized)&&
+    evaluate("let n=0; while(n<3){let x=n; n=x+1;} n;",500)==Ok(Number(3.0))&&
+    evaluate("let keep={nested:['kept']}; let i=0; while(i<600){let temp=[i,'discard']; i=i+1;} keep.nested[0];",50_000)==Ok(Text("kept".encode_utf16().collect()))&&
+    evaluate("while(true){let a=[1];}",500)==Err(Error::Fuel)&&
+    evaluate("({__proto__:1});",100)==Err(Error::Unsupported)
 }
 #[cfg(test)]
 mod tests{
@@ -278,12 +526,13 @@ mod tests{
         assert_eq!(evaluate("1;",0),Err(Error::Fuel));
         assert_eq!(evaluate("1;",100),Ok(Value::Number(1.0)));
     }
+    #[test]fn heap_scopes(){assert!(expanded_test());}
     #[test]fn syntax_and_math(){
         assert_eq!(evaluate("10 - 3 - 2;",100),Ok(Value::Number(5.0)));
         assert_eq!(evaluate("-(2 + 3) * 2;",100),Ok(Value::Number(-10.0)));
         assert_eq!(evaluate("0.5 + 0.25;",100),Ok(Value::Number(0.75)));
         assert_eq!(evaluate("2 ** 3;",100),Err(Error::Unsupported));
-        assert_eq!(evaluate("if(true){let x=1;}",100),Err(Error::Unsupported));
+        assert_eq!(evaluate("if(true){let x=1;}",100),Ok(Value::Undefined));
         assert_eq!(evaluate("/*",100),Err(Error::Syntax));
         assert_eq!(evaluate("1",100),Err(Error::Syntax));
         assert_eq!(evaluate("01;",100),Err(Error::Unsupported));

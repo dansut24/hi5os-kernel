@@ -9,6 +9,9 @@ User explicitly chose an original proprietary Rust browser AND JavaScript engine
 
 Baseline: Build 239. Shipping engine remains Hi5WebCore + QuickJS-NG WASM. Google search failure was a Wasmi out-of-fuel trap in the first Promise job (8 billion fuel window). No fuel/security limits are removed.
 
+## Hi5Script expanded language milestone (after initial Build 251)
+Proprietary Hi5Script 0.2 implementation: UTF-16 string literals and selected escapes, string concatenation/length/indexing, dense read-only array and object literals with property lookup and reference identity, null/undefined, short-circuit logical operators and truthiness. Block-scoped let/const with predeclaration and temporal dead zone, fixed bounded variable slots, no closures. Bounded 256-cell mark/sweep tracing GC (live stack, variable and completion roots plus pending object edges); each string max 2048 UTF-16 code units, each collection max 64 entries. Host and actual boot tests retain prior fixtures and add Unicode, object identity, nested property access, shadowing/TDZ, lazy operators, and hundreds of discarded allocations with a retained nested object. Required guest marker HI5SCRIPT_VALUES_GC_OK. No function execution, exception handlers, mutable properties, prototypes, general coercion, standard library beyond basic length/index, Promise/job queue, DOM/Web APIs, isolation or Test262 compatibility qualification yet. Only trusted fixtures; existing QuickJS WASM remains active. Google Images requires independent real-site qualification and accurate DOM/CSS/network/image rendering, not merely engine tests. CI parallelisation remains pending.
+
 ## Stage 1: native QuickJS feasibility
 - Same pinned QuickJS-NG commit as existing WASM adapter, compiled on Linux host without registering std/os JS modules.
 - Required host fixtures: 32 MiB typed array, 128 chained promises and a million-iteration asynchronous job, allocation rejection and execution interruption/recovery.
