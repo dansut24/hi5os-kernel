@@ -15,6 +15,63 @@ static inline u64 transfer(u64 op,u64 off,u64 len){
     register u64 d __asm__("rdx")=len;
     __asm__ volatile("int $0x82":"+a"(a),"+c"(c),"+d"(d)::"memory","cc");return a;
 }
+/* One secondary thread, explicit exit, no concurrent calls to bootstrap libc. */
+static unsigned int sync_word;
+static inline u64 join_poll(u64 *code){
+    register u64 a __asm__("rax")=20;
+    register u64 c __asm__("rcx")=1;
+    register u64 d __asm__("rdx")=0;
+    __asm__ volatile("int $0x82":"+a"(a),"+c"(c),"+d"(d)::"memory","cc");
+    *code=d;return a;
+}
+__attribute__((noreturn,noinline,used)) static void child(u64 arg){
+    volatile unsigned char stack[4096];
+    stack[0]=17;stack[4095]=29;
+    u64 code=81;
+    if((u64)&stack[0]>=0x1001e2000ULL&&(u64)&stack[4095]<0x1001f2000ULL&&arg==0x4835&&
+       call(17,1)==~0ULL&&call(19,0)==~0ULL&&call(20,1)==~0ULL){
+        __atomic_store_n(&sync_word,1,__ATOMIC_RELEASE);
+        for(unsigned i=0;i<20;i++){
+            if(__atomic_load_n(&sync_word,__ATOMIC_ACQUIRE)==2){
+                if(stack[0]==17&&stack[4095]==29){__atomic_store_n(&sync_word,3,__ATOMIC_RELEASE);code=77;}
+                break;
+            }
+            call(3,1);
+        }
+    }
+    call(1,code);__asm__ volatile("ud2");__builtin_unreachable();
+}
+__attribute__((noreturn,noinline,used)) static void child_fault(u64 arg){
+    (void)arg;
+    volatile unsigned char *guard=(volatile unsigned char*)0x1001e1000ULL;
+    call(1,*guard);__asm__ volatile("ud2");__builtin_unreachable();
+}
+static int thread_probe(void){
+    const u64 err=~0ULL;u64 code=0;
+    if(join_poll(&code)!=err||transfer(19,0,0)!=err||transfer(19,0x100180000ULL,0)!=err)return 0;
+    __atomic_store_n(&sync_word,0,__ATOMIC_RELEASE);
+    if(transfer(19,(u64)child,0x4835)!=1||transfer(19,(u64)child,0)!=err)return 0;
+    int saw_ready=0,joined=0;
+    for(unsigned i=0;i<30;i++){
+        if(__atomic_load_n(&sync_word,__ATOMIC_ACQUIRE)==1){
+            if(join_poll(&code)!=0)return 0;
+            __atomic_store_n(&sync_word,2,__ATOMIC_RELEASE);saw_ready=1;
+        }
+        u64 state=join_poll(&code);
+        if(state==1){joined=code==77;break;}
+        if(state!=0)return 0;
+        call(3,1);
+    }
+    if(!saw_ready||!joined||__atomic_load_n(&sync_word,__ATOMIC_ACQUIRE)!=3||join_poll(&code)!=err)return 0;
+    if(transfer(19,(u64)child_fault,0)!=1)return 0;
+    for(unsigned i=0;i<30;i++){
+        u64 state=join_poll(&code);
+        if(state==2)return code==err&&join_poll(&code)==err;
+        if(state!=0)return 0;
+        call(3,1);
+    }
+    return 0;
+}
 /* Actual guest anonymous memory checks; use volatile accesses to force loads/stores. */
 static int mapping_probe(void){
     const u64 err=~0ULL;
@@ -67,7 +124,8 @@ __attribute__((section(".text.entry"),noreturn,used)) void hi5_entry(void){
                                 if(mapping_probe()){
                                     code=256;
                                     if(hi5_libc_probe()){
-                                        marker=0x483542524f575345ULL;code=75;
+                                        code=257;
+                                        if(thread_probe()){marker=0x483542524f575345ULL;code=75;}
                                     }
                                 }
                             }

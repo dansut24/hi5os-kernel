@@ -304,7 +304,10 @@ impl Program{
     pub fn name(self)->&'static str{match self{Self::Counter=>"Counter",Self::Fault=>"Fault probe",Self::Exit=>"Exit probe",Self::Send=>"IPC sender",Self::Receive=>"IPC receiver",Self::File=>"Hi5FS reader",Self::Sleep=>"Sleep probe",Self::NativeElf=>"Native ELF ABI probe",Self::BrowserWorker=>"Browser worker ABI probe"}}
     fn code(self)->&'static[u8]{let(a,b)=match self{Self::Counter=>(h5_counter_start as usize,h5_counter_end as usize),Self::Fault=>(h5_fault_start as usize,h5_fault_end as usize),Self::Exit=>(h5_exit_start as usize,h5_exit_end as usize),Self::Send=>(h5_send_start as usize,h5_send_end as usize),Self::Receive=>(h5_recv_start as usize,h5_recv_end as usize),Self::File=>(h5_file_start as usize,h5_file_end as usize),Self::Sleep=>(h5_sleep_start as usize,h5_sleep_end as usize),Self::NativeElf|Self::BrowserWorker=>return &[]};if b<=a||b-a>PAGE{return &[];}unsafe{core::slice::from_raw_parts(a as *const u8,b-a)}}
 }
-const WORKER_CODE:usize=4;const WORKER_DATA:usize=WORKER_CODE+crate::native_elf::WORKER_CODE_PAGES;const WORKER_STACK:usize=WORKER_DATA+crate::native_elf::WORKER_DATA_PAGES;const WORKER_PAGES:usize=WORKER_STACK+crate::native_elf::WORKER_STACK_PAGES;
+const WORKER_CODE:usize=4;const WORKER_DATA:usize=WORKER_CODE+crate::native_elf::WORKER_CODE_PAGES;const WORKER_STACK:usize=WORKER_DATA+crate::native_elf::WORKER_DATA_PAGES;const WORKER_CHILD_STACK:usize=WORKER_STACK+crate::native_elf::WORKER_STACK_PAGES;
+const WORKER_CHILD_STACK_PAGES:usize=16;
+const WORKER_CHILD_VPAGE:usize=482; // virtual pages 481 and 498 remain guards
+const WORKER_PAGES:usize=WORKER_CHILD_STACK+WORKER_CHILD_STACK_PAGES;
 const ELF_PAGES:usize=68;const ELF_DATA:usize=20;const ELF_STACK:usize=36;const ELF_HEAP:usize=52;
 // Separate, opt-in native arena. Legacy ELF address layout and syscalls 10/11
 // are untouched. Four private page tables permit at most 8 MiB of RW/NX pages.
@@ -389,6 +392,21 @@ impl Space{
     fn data(&self)->&[u8]{unsafe{core::slice::from_raw_parts(self.p.add(self.data_page*PAGE),PAGE)}}
     fn data_mut(&mut self)->&mut[u8]{unsafe{core::slice::from_raw_parts_mut(self.p.add(self.data_page*PAGE),PAGE)}}
     fn map_heap(&mut self,n:u64)->u64{if self.pages!=ELF_PAGES||self.heap_pages!=0||!(1..=16).contains(&n){return ERR;}let n=n as usize;unsafe{ptr::write_bytes(self.p.add(ELF_HEAP*PAGE),0,n*PAGE);for k in 0..n{self.table(3).add(64+k).write(self.addr(ELF_HEAP+k)|7|NX);}}self.heap_pages=n;crate::native_elf::HEAP}
+    // Stack mapped only while the trusted secondary thread exists. No shared
+    // allocator calls from that thread yet; the libc bootstrap is single-threaded.
+    fn worker_child_stack(&mut self,map:bool){
+        if self.pages!=WORKER_PAGES{return;}
+        unsafe{
+            for k in 0..WORKER_CHILD_STACK_PAGES{
+                let pte=self.table(3).add(WORKER_CHILD_VPAGE+k);
+                if !map{pte.write(0);}
+            }
+            ptr::write_bytes(self.p.add(WORKER_CHILD_STACK*PAGE),0,WORKER_CHILD_STACK_PAGES*PAGE);
+            if map{for k in 0..WORKER_CHILD_STACK_PAGES{
+                self.table(3).add(WORKER_CHILD_VPAGE+k).write(self.addr(WORKER_CHILD_STACK+k)|7|NX);
+            }}
+        }
+    }
     fn anonymous_bytes(&self)->usize{
         (self.arena.as_ref().map_or(0,|a|a.pages)+self.regions.iter().flatten().map(|a|a.pages).sum::<usize>())*PAGE
     }
@@ -487,10 +505,28 @@ impl Runtime{
         };
         t.ticks=t.ticks.saturating_add(platform::ticks().saturating_sub(before));t.slices+=1;self.switches+=1;
         match status{TIMER=>{t.preemptions+=1;},SYSCALL=>self.syscall(i,j),FAULT=>{t.state=State::Faulted;t.code=ERR;serial::metric("H5K: NATIVE_FAULT_PID=",p.pid as u64);},_=>{t.state=State::Faulted;t.code=ERR;}}
+        if j==0{
+            let p=self.slots[i].as_mut().unwrap();
+            if p.threads[0].is_some_and(|t|matches!(t.state,State::Exited|State::Faulted)){
+                Self::reap_worker_child(p);
+            }
+        }
         true
+    }
+    // Called with kernel CR3 active, after the user context is saved.
+    fn reap_worker_child(p:&mut Process){
+        if p.program==Program::BrowserWorker&&p.threads[1].is_some(){
+            p.threads[1]=None;p.space.worker_child_stack(false);
+        }
     }
     fn syscall(&mut self,i:usize,j:usize){
         let p=self.slots[i].as_ref().unwrap();let pid=p.pid;let r=p.threads[j].unwrap().frame.r;
+        // Until the libc allocator and broker are thread-safe, secondary
+        // browser threads get only exit, yield/sleep, PID, clock and ABI query.
+        if p.program==Program::BrowserWorker&&j!=0&&!matches!(r[0],1|2|3|6|8|9){
+            self.slots[i].as_mut().unwrap().threads[j].as_mut().unwrap().frame.r[0]=ERR;
+            return;
+        }
         let mut result=ERR;match r[0]{
             1=>{let t=self.slots[i].as_mut().unwrap().threads[j].as_mut().unwrap();t.state=State::Exited;t.code=r[2];serial::metric("H5K: NATIVE_EXIT_PID=",pid as u64);serial::metric("H5K: NATIVE_EXIT_CODE=",r[2]);return;},
             2=>result=0,
@@ -516,6 +552,35 @@ impl Runtime{
             }},
             17=>result=self.slots[i].as_mut().unwrap().space.map_region(r[2]),
             18=>result=self.slots[i].as_mut().unwrap().space.unmap_region(r[2]),
+            19=>{ // trusted worker thread start: RX entry, integer argument in SysV RDI
+                let p=self.slots[i].as_mut().unwrap();
+                if j==0&&p.program==Program::BrowserWorker&&p.threads[1].is_none(){
+                    if let Some(image)=crate::native_elf::parse_worker(crate::native_elf::WORKER_FIXTURE){
+                        if r[2]>=BASE&&r[2]-BASE<image.code.len()as u64{
+                            p.space.worker_child_stack(true);
+                            let mut t=Thread::new(1,0);
+                            t.frame.r[15]=r[2];
+                            t.frame.r[18]=BASE+((WORKER_CHILD_VPAGE+WORKER_CHILD_STACK_PAGES)*PAGE)as u64-8;
+                            t.frame.r[5]=r[3];p.threads[1]=Some(t);result=1;
+                        }
+                    }
+                }
+            },
+            20=>{ // join poll: 0 live, 1 exited, 2 faulted, ERR invalid; RDX exit code
+                let p=self.slots[i].as_mut().unwrap();
+                if j==0&&p.program==Program::BrowserWorker&&r[2]==1{
+                    if let Some(t)=p.threads[1]{
+                        match t.state{
+                            State::Exited|State::Faulted=>{
+                                result=if t.state==State::Exited{1}else{2};
+                                p.threads[0].as_mut().unwrap().frame.r[3]=t.code;
+                                Self::reap_worker_child(p);
+                            },
+                            _=>result=0,
+                        }
+                    }
+                }
+            },
             _=>{}
         }
         self.slots[i].as_mut().unwrap().threads[j].as_mut().unwrap().frame.r[0]=result;
@@ -567,14 +632,17 @@ pub fn self_test()->bool{
         let worker=r.spawn(Program::BrowserWorker,0,&[])?;
         let request:Vec<u8>=(0..WORKER_MESSAGE_CAP).map(|i|((i^(i>>8))&255)as u8).collect();
         if r.worker_send(elf,&request)||r.worker_send(worker,&[])||!r.worker_send(worker,&request)||r.worker_send(worker,&request)||r.worker_take(worker).is_some(){return None;}
-        for _ in 0..100{if !r.run_one(){platform::wait_tick();}if r.info().iter().any(|v|v.pid==worker&&matches!(v.state,State::Exited|State::Faulted)){break;}}
-        let result=r.info().into_iter().find(|v|v.pid==worker)?;if result.state!=State::Exited||result.code!=75||result.value!=0x483542524f575345{serial::metric("H5K: BROWSER_WORKER_FAILURE=",result.code);return None;}
+        for _ in 0..200{if !r.run_one(){platform::wait_tick();}if r.info().iter().any(|v|v.pid==worker&&matches!(v.state,State::Exited|State::Faulted)){break;}}
+        let result=r.info().into_iter().find(|v|v.pid==worker)?;if result.state!=State::Exited||result.threads!=1||result.code!=75||result.value!=0x483542524f575345{serial::metric("H5K: BROWSER_WORKER_FAILURE=",result.code);return None;}
         {let s=&r.slots[r.index(worker)?].as_ref()?.space;
             if s.arena.is_some()||s.regions.iter().any(|a|a.is_some())||s.anonymous_bytes()!=0{return None;}
             for pd in 1..=region_pd(REGION_SLOTS-1)+4{if unsafe{s.table(2).add(pd).read()}!=0{return None;}}
+            for page in WORKER_CHILD_VPAGE-1..=WORKER_CHILD_VPAGE+WORKER_CHILD_STACK_PAGES{if unsafe{s.table(3).add(page).read()}!=0{return None;}}
+            if !(0..WORKER_CHILD_STACK_PAGES*PAGE).all(|n|unsafe{s.p.add(WORKER_CHILD_STACK*PAGE+n).read()}==0){return None;}
         }
         serial::line("H5K: BROWSER_WORKER_MULTI_MAP_OK");
         serial::line("H5K: BROWSER_WORKER_LIBC_OK");
+        serial::line("H5K: BROWSER_WORKER_THREAD_JOIN_OK");
         let reply=r.worker_take(worker)?;if reply.len()!=request.len()||!reply.iter().zip(&request).all(|(&a,&b)|a==b^0xa5)||r.worker_take(worker).is_some(){return None;}
         if !r.terminate(worker){return None;}
         serial::metric("H5K: BROWSER_WORKER_IPC_BYTES=",reply.len()as u64);serial::line("H5K: BROWSER_WORKER_IPC_OK");
