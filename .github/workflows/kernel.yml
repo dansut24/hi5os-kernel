@@ -30,6 +30,11 @@ jobs:
         run: python3 scripts/rmm_host.py
       - name: Native QuickJS host engine qualification (required, not guest)
         run: python3 scripts/native_quickjs_host.py
+      - name: Hi5Script proprietary bytecode engine host qualification (required)
+        run: |
+          mkdir -p target/hi5script-host
+          rustc --edition=2021 --test fixtures/hi5script-host.rs -o target/hi5script-host/tests
+          target/hi5script-host/tests
       - name: Build UEFI image
         run: bash scripts/build.sh
       - name: Qualify 256 MiB VM

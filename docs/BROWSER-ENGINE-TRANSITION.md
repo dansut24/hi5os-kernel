@@ -1,5 +1,12 @@
 # Hi5Browser native engine transition
 
+## Current architecture decision (after Build 250; supersedes historical proposals below)
+User explicitly chose an original proprietary Rust browser AND JavaScript engine. Hi5WebCore remains the shipping rendering engine; build Hi5Script from scratch. Chromium and Servo are reference-only tests; no Blink/V8 or other browser engine shipping target. Existing QuickJS-NG WASM is temporary compatibility backend until Hi5Script is ready; native QuickJS port is no longer a primary milestone. All historical sections below are retained for traceability, not active conflicting requirements.
+- Build 250 green: actual guest BROWSER_WORKER_TLS_OK verified. Reuse the native runtime work for the future isolated renderer/JS worker.
+- First Hi5Script milestone: original bounded lexer, bytecode compiler and interpreter in Rust, tested on host and at actual Hi5OS boot (HI5SCRIPT_CORE_OK). Only trusted fixtures; no arbitrary public JS enabled. Numeric/boolean subset, top-level let/const, assignments, arithmetic (except remainder), strict equality/comparison, if/else and while, explicit semicolons. Unsupported syntax fails; resource bounds and execution fuel tested. No ECMAScript compliance claim, strings, objects, functions, coercion, promises, DOM or native renderer worker integration yet.
+- Next: expand language syntax and value/object model, closures, exceptions, GC, jobs/Promises, standard library and DOM/Web APIs. Use Test262 and Web Platform Tests in incremental subsets, compare Chromium rendering without shipping Chromium. Run actual website tests only once isolated, cancellation, memory and permission gates are qualified.
+- SecureCore, Hi5Shield, media and extension manager remain goals. Chromium extension API compatibility must be independently implemented and qualified, not inherited. CI parallelisation remains a separate pending optimisation; preserve all existing regressions and artifacts.
+
 Baseline: Build 239. Shipping engine remains Hi5WebCore + QuickJS-NG WASM. Google search failure was a Wasmi out-of-fuel trap in the first Promise job (8 billion fuel window). No fuel/security limits are removed.
 
 ## Stage 1: native QuickJS feasibility
