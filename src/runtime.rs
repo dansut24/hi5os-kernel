@@ -312,6 +312,14 @@ const ELF_PAGES:usize=68;const ELF_DATA:usize=20;const ELF_STACK:usize=36;const 
 const ARENA_BASE:u64=BASE+0x200000;
 const ARENA_MAX_PAGES:usize=2048;
 const WORKER_MESSAGE_CAP:usize=1024*1024;
+// Three independent anonymous mapping slots, each separated by an unmapped PDE.
+// PD 1..4 remains the legacy IPC arena; PD 5 is its guard.
+const REGION_SLOTS:usize=3;
+const REGION_FIRST_PD:usize=6;
+const REGION_PD_STRIDE:usize=5;
+const REGION_CAP_BYTES:usize=24*1024*1024;
+fn region_pd(slot:usize)->usize{REGION_FIRST_PD+slot*REGION_PD_STRIDE}
+fn region_base(slot:usize)->u64{BASE+(region_pd(slot) as u64)*0x200000}
 struct Arena{p:*mut u8,pages:usize,tables:usize}
 impl Arena{
     fn new(n:usize)->Option<Self>{
@@ -339,11 +347,11 @@ impl Arena{
     fn write_message(&mut self,off:u64,data:&[u8])->bool{let Some((start,n))=self.transfer_range(off,data.len()as u64)else{return false;};unsafe{ptr::copy_nonoverlapping(data.as_ptr(),self.p.add(start),n);}true}
 }
 impl Drop for Arena{fn drop(&mut self){unsafe{ptr::write_bytes(self.p,0,self.pages*PAGE);dealloc(self.p,Layout::from_size_align_unchecked(self.pages*PAGE,PAGE));}}}
-struct Space{p:*mut u8,pages:usize,data_page:usize,heap_pages:usize,arena:Option<Arena>}
+struct Space{p:*mut u8,pages:usize,data_page:usize,heap_pages:usize,arena:Option<Arena>,regions:[Option<Arena>;REGION_SLOTS]}
 impl Space{
     fn new(program:Program)->Option<Self>{
         let worker=program==Program::BrowserWorker;let image=if worker{Some(crate::native_elf::parse_worker(crate::native_elf::WORKER_FIXTURE)?)}else if program==Program::NativeElf{Some(crate::native_elf::parse(crate::native_elf::FIXTURE)?)}else{None};let code=image.as_ref().map_or_else(||program.code(),|i|i.code);if code.is_empty(){return None;}
-        let pages=if worker{WORKER_PAGES}else if image.is_some(){ELF_PAGES}else{PAGES};let layout=Layout::from_size_align(pages*PAGE,PAGE).ok()?;let p=unsafe{alloc_zeroed(layout)};if p.is_null(){return None;}let s=Self{p,pages,data_page:if worker{WORKER_DATA}else if image.is_some(){ELF_DATA}else{5},heap_pages:0,arena:None};
+        let pages=if worker{WORKER_PAGES}else if image.is_some(){ELF_PAGES}else{PAGES};let layout=Layout::from_size_align(pages*PAGE,PAGE).ok()?;let p=unsafe{alloc_zeroed(layout)};if p.is_null(){return None;}let s=Self{p,pages,data_page:if worker{WORKER_DATA}else if image.is_some(){ELF_DATA}else{5},heap_pages:0,arena:None,regions:core::array::from_fn(|_|None)};
         if p as usize>=0x1_0000_0000-pages*PAGE||!(0..pages).all(|i|cpu::writable_identity(s.addr(i))){return None;}
         unsafe{
             // PML4, PDPT, PD, PT, read-only code, writable NX data,
@@ -381,9 +389,35 @@ impl Space{
     fn data(&self)->&[u8]{unsafe{core::slice::from_raw_parts(self.p.add(self.data_page*PAGE),PAGE)}}
     fn data_mut(&mut self)->&mut[u8]{unsafe{core::slice::from_raw_parts_mut(self.p.add(self.data_page*PAGE),PAGE)}}
     fn map_heap(&mut self,n:u64)->u64{if self.pages!=ELF_PAGES||self.heap_pages!=0||!(1..=16).contains(&n){return ERR;}let n=n as usize;unsafe{ptr::write_bytes(self.p.add(ELF_HEAP*PAGE),0,n*PAGE);for k in 0..n{self.table(3).add(64+k).write(self.addr(ELF_HEAP+k)|7|NX);}}self.heap_pages=n;crate::native_elf::HEAP}
+    fn anonymous_bytes(&self)->usize{
+        (self.arena.as_ref().map_or(0,|a|a.pages)+self.regions.iter().flatten().map(|a|a.pages).sum::<usize>())*PAGE
+    }
+    fn can_map(&self,n:usize)->bool{
+        if !(1..=ARENA_MAX_PAGES).contains(&n){return false;}
+        let bytes=(n+n.div_ceil(512))*PAGE;
+        self.anonymous_bytes().checked_add(bytes).is_some_and(|total|total<=REGION_CAP_BYTES&&total<=crate::heap::capacity()/4)
+    }
+    fn map_region(&mut self,n:u64)->u64{
+        if self.pages!=WORKER_PAGES{return ERR;}
+        let Ok(n)=usize::try_from(n)else{return ERR;};
+        if !self.can_map(n){return ERR;}
+        let Some(slot)=self.regions.iter().position(|a|a.is_none())else{return ERR;};
+        let Some(a)=Arena::new(n)else{return ERR;};
+        unsafe{for k in 0..a.tables{self.table(2).add(region_pd(slot)+k).write(a.addr(k)|7);}}
+        self.regions[slot]=Some(a);region_base(slot)
+    }
+    fn unmap_region(&mut self,addr:u64)->u64{
+        if self.pages!=WORKER_PAGES{return ERR;}
+        let Some(slot)=(0..REGION_SLOTS).find(|&slot|region_base(slot)==addr)else{return ERR;};
+        let Some(a)=self.regions[slot].take()else{return ERR;};
+        // Kernel CR3 is active; clear mappings before scrubbing/freeing pages.
+        unsafe{for k in 0..a.tables{self.table(2).add(region_pd(slot)+k).write(0);}}
+        drop(a);0
+    }
     fn map_arena(&mut self,n:u64)->u64{
         if !matches!(self.pages,ELF_PAGES|WORKER_PAGES)||self.arena.is_some(){return ERR;}
         let Ok(n)=usize::try_from(n)else{return ERR;};
+        if !self.can_map(n){return ERR;}
         let Some(a)=Arena::new(n)else{return ERR;};
         // The old heap and stack remain in PD entry zero; arena starts at entry one.
         unsafe{for k in 0..a.tables{self.table(2).add(1+k).write(a.addr(k)|7);}}
@@ -433,7 +467,7 @@ impl Runtime{
     pub fn resume(&mut self,pid:u32)->bool{let Some(i)=self.index(pid)else{return false;};let mut ok=false;for t in self.slots[i].as_mut().unwrap().threads.iter_mut().flatten(){if t.state==State::Suspended{t.state=t.prior;ok=true;}}ok}
     pub fn terminate(&mut self,pid:u32)->bool{let Some(i)=self.index(pid)else{return false;};self.slots[i]=None;for p in self.slots.iter_mut().flatten(){p.mail.retain(|(from,_)|*from!=pid);}true}
     pub fn clear(&mut self){for slot in &mut self.slots{*slot=None;}}
-    pub fn info(&self)->Vec<Info>{self.slots.iter().flatten().map(|p|{let t=p.threads[0].unwrap();let state=if p.threads.iter().flatten().any(|t|t.state==State::Ready){State::Ready}else if p.threads.iter().flatten().any(|t|t.state==State::Sleeping){State::Sleeping}else if p.threads.iter().flatten().any(|t|t.state==State::Suspended){State::Suspended}else if p.threads.iter().flatten().any(|t|t.state==State::Faulted){State::Faulted}else{State::Exited};Info{pid:p.pid,name:p.program.name(),threads:p.threads.iter().flatten().count(),state,ticks:p.threads.iter().flatten().map(|t|t.ticks).sum(),slices:p.threads.iter().flatten().map(|t|t.slices).sum(),preemptions:p.threads.iter().flatten().map(|t|t.preemptions).sum(),value:u64::from_le_bytes(p.space.data()[..8].try_into().unwrap()),code:t.code,bytes:(p.space.pages+p.space.arena.as_ref().map_or(0,|a|a.pages))*PAGE+p.file.capacity()+p.worker_request.as_ref().map_or(0,|b|b.capacity())+p.worker_reply.as_ref().map_or(0,|b|b.capacity())}}).collect()}
+    pub fn info(&self)->Vec<Info>{self.slots.iter().flatten().map(|p|{let t=p.threads[0].unwrap();let state=if p.threads.iter().flatten().any(|t|t.state==State::Ready){State::Ready}else if p.threads.iter().flatten().any(|t|t.state==State::Sleeping){State::Sleeping}else if p.threads.iter().flatten().any(|t|t.state==State::Suspended){State::Suspended}else if p.threads.iter().flatten().any(|t|t.state==State::Faulted){State::Faulted}else{State::Exited};Info{pid:p.pid,name:p.program.name(),threads:p.threads.iter().flatten().count(),state,ticks:p.threads.iter().flatten().map(|t|t.ticks).sum(),slices:p.threads.iter().flatten().map(|t|t.slices).sum(),preemptions:p.threads.iter().flatten().map(|t|t.preemptions).sum(),value:u64::from_le_bytes(p.space.data()[..8].try_into().unwrap()),code:t.code,bytes:p.space.pages*PAGE+p.space.anonymous_bytes()+p.file.capacity()+p.worker_request.as_ref().map_or(0,|b|b.capacity())+p.worker_reply.as_ref().map_or(0,|b|b.capacity())}}).collect()}
     pub fn run_one(&mut self)->bool{
         let now=platform::ticks();
         for p in self.slots.iter_mut().flatten(){for t in p.threads.iter_mut().flatten(){if t.state==State::Sleeping&&now>=t.due{t.state=State::Ready;}}}
@@ -480,6 +514,8 @@ impl Runtime{
             16=>{let p=self.slots[i].as_mut().unwrap();if p.program==Program::BrowserWorker&&p.worker_received&&p.worker_reply.is_none(){
                 if let Some(data)=p.space.arena.as_ref().and_then(|a|a.read_message(r[2],r[3])){let mut reply=Vec::new();if reply.try_reserve_exact(data.len()).is_ok(){reply.extend_from_slice(data);result=reply.len()as u64;p.worker_reply=Some(reply);}}
             }},
+            17=>result=self.slots[i].as_mut().unwrap().space.map_region(r[2]),
+            18=>result=self.slots[i].as_mut().unwrap().space.unmap_region(r[2]),
             _=>{}
         }
         self.slots[i].as_mut().unwrap().threads[j].as_mut().unwrap().frame.r[0]=result;
@@ -533,7 +569,11 @@ pub fn self_test()->bool{
         if r.worker_send(elf,&request)||r.worker_send(worker,&[])||!r.worker_send(worker,&request)||r.worker_send(worker,&request)||r.worker_take(worker).is_some(){return None;}
         for _ in 0..100{if !r.run_one(){platform::wait_tick();}if r.info().iter().any(|v|v.pid==worker&&matches!(v.state,State::Exited|State::Faulted)){break;}}
         let result=r.info().into_iter().find(|v|v.pid==worker)?;if result.state!=State::Exited||result.code!=75||result.value!=0x483542524f575345{serial::metric("H5K: BROWSER_WORKER_FAILURE=",result.code);return None;}
-        if r.slots[r.index(worker)?].as_ref()?.space.arena.is_some(){return None;}
+        {let s=&r.slots[r.index(worker)?].as_ref()?.space;
+            if s.arena.is_some()||s.regions.iter().any(|a|a.is_some())||s.anonymous_bytes()!=0{return None;}
+            for pd in 1..=region_pd(REGION_SLOTS-1)+4{if unsafe{s.table(2).add(pd).read()}!=0{return None;}}
+        }
+        serial::line("H5K: BROWSER_WORKER_MULTI_MAP_OK");
         let reply=r.worker_take(worker)?;if reply.len()!=request.len()||!reply.iter().zip(&request).all(|(&a,&b)|a==b^0xa5)||r.worker_take(worker).is_some(){return None;}
         if !r.terminate(worker){return None;}
         serial::metric("H5K: BROWSER_WORKER_IPC_BYTES=",reply.len()as u64);serial::line("H5K: BROWSER_WORKER_IPC_OK");

@@ -14,6 +14,23 @@ static inline u64 transfer(u64 op,u64 off,u64 len){
     register u64 d __asm__("rdx")=len;
     __asm__ volatile("int $0x82":"+a"(a),"+c"(c),"+d"(d)::"memory","cc");return a;
 }
+/* Actual guest anonymous memory checks; use volatile accesses to force loads/stores. */
+static int mapping_probe(void){
+    const u64 err=~0ULL;
+    if(call(17,0)!=err||call(17,2049)!=err||call(18,0)!=err)return 0;
+    u64 a=call(17,513),b=call(17,17),c=call(17,1);
+    if(a!=0x100c00000ULL||b!=0x101600000ULL||c!=0x102000000ULL||call(17,1)!=err)return 0;
+    volatile unsigned char *x=(volatile unsigned char*)a,*y=(volatile unsigned char*)b,*z=(volatile unsigned char*)c;
+    if(x[0]||x[513*4096-1]||y[0]||y[17*4096-1]||z[0])return 0;
+    x[0]=0x17;x[513*4096-1]=0x42;y[0]=0x68;y[17*4096-1]=0x91;z[0]=0x32;
+    if(call(18,b+4096)!=err||call(18,b)!=0||call(18,b)!=err)return 0;
+    u64 d=call(17,17);
+    if(d!=b)return 0;
+    volatile unsigned char *w=(volatile unsigned char*)d;
+    for(u64 i=0;i<17*4096;i++)if(w[i])return 0;
+    if(x[0]!=0x17||x[513*4096-1]!=0x42||z[0]!=0x32)return 0;
+    return call(18,a)==0&&call(18,d)==0&&call(18,c)==0;
+}
 __attribute__((section(".far_text"),noinline,used)) static u64 far_probe(volatile unsigned char *s){
     s[0]=11;s[73727]=22;return (u64)s[0]+s[73727];
 }
@@ -45,7 +62,11 @@ __attribute__((section(".text.entry"),noreturn,used)) void hi5_entry(void){
                             if(i==n && transfer(16,~0ULL,n)==~0ULL &&
                                transfer(16,0,n+1)==~0ULL && transfer(16,0,n)==n &&
                                transfer(16,0,n)==~0ULL && call(13,addr)==0){
+                                code=255;
+                                if(mapping_probe()){
+
                                 marker=0x483542524f575345ULL;code=75;
+                                }
                             }
                         }
                     }
