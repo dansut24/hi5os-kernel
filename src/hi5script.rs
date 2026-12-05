@@ -1264,9 +1264,10 @@ fn wire_u32(b:&[u8],at:usize)->Res<u32>{
     let v=b.get(at..at+4).ok_or(Error::Bytecode)?;
     Ok(u32::from_le_bytes(v.try_into().map_err(|_|Error::Bytecode)?))
 }
-fn parse_worker_request(b:&[u8])->Res<WorkerRequest<'_>>{
+fn parse_worker_request(b:&[u8])->Res<WorkerRequest<'_>>{parse_worker_request_kind(b,1)}
+fn parse_worker_request_kind(b:&[u8],kind:u8)->Res<WorkerRequest<'_>>{
     if b.len()<WIRE_HEADER||b.len()>WIRE_HEADER+SOURCE_MAX{return Err(Error::Limit);}
-    if &b[..4]!=b"H5JS"||b[4]!=1||b[5]!=1||b[6]!=0||b[7]!=0{return Err(Error::Unsupported);}
+    if &b[..4]!=b"H5JS"||b[4]!=1||b[5]!=kind||b[6]!=0||b[7]!=0{return Err(Error::Unsupported);}
     let id=wire_u32(b,8)?;let fuel=wire_u32(b,12)?;let len=wire_u32(b,16)? as usize;
     if id==0||fuel==0||fuel>FUEL_MAX||len==0||len>SOURCE_MAX{return Err(Error::Limit);}
     if b.len()!=WIRE_HEADER+len{return Err(Error::Bytecode);}
@@ -1280,6 +1281,15 @@ fn worker_fixture_eval(b:&[u8],cancel:&mut dyn FnMut()->bool)->Res<(u32,Value)>{
     let value=evaluate_controlled(req.source,req.fuel,cancel)?;
     match value{
         Value::Undefined|Value::Null|Value::Number(_)|Value::Bool(_)|Value::Text(_)=>Ok((req.id,value)),
+        _=>Err(Error::Unsupported)
+    }
+}
+// Operation 2 executes the same Rust engine in the native worker fixture.
+// Only finite numeric results cross this initial ABI; no handles or host calls.
+pub fn worker_execute_numeric(b:&[u8],cancel:&mut dyn FnMut()->bool)->Res<(u32,u64)>{
+    let req=parse_worker_request_kind(b,2)?;
+    match evaluate_controlled(req.source,req.fuel,cancel)?{
+        Value::Number(n) if n.is_finite()=>Ok((req.id,n.to_bits())),
         _=>Err(Error::Unsupported)
     }
 }
@@ -1306,6 +1316,8 @@ fn isolation_foundations_test()->bool{
         packet[20..].copy_from_slice(src);
         if worker_fixture_eval(&packet,&mut ||false)!=Ok((7,Value::Number(42.0))){return Ok(false);}
         if worker_fixture_eval(&packet,&mut ||true)!=Err(Error::Cancelled){return Ok(false);}
+        let mut exec=packet;exec[5]=2;
+        if worker_execute_numeric(&exec,&mut ||false)!=Ok((7,42.0f64.to_bits()))||worker_execute_numeric(&packet,&mut ||false)!=Err(Error::Unsupported)||worker_execute_numeric(&exec,&mut ||true)!=Err(Error::Cancelled){return Ok(false);}
         for i in 0..packet.len(){if parse_worker_request(&packet[..i]).is_ok(){return Ok(false);}}
         let mut bad=packet;bad[4]=2;if parse_worker_request(&bad).is_ok(){return Ok(false);}
         bad=packet;bad[6]=1;if parse_worker_request(&bad).is_ok(){return Ok(false);}
