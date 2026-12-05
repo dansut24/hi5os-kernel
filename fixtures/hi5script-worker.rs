@@ -78,3 +78,21 @@ pub unsafe extern "C" fn hi5script_worker_scalar(input:*const u8,len:usize,heap:
         Err(_)=>3
     }
 }
+
+// Operation 4: execute a bounded document snapshot in the private VM.
+// The entire reply is either a validated flat snapshot or no payload.
+#[no_mangle]
+pub unsafe extern "C" fn hi5script_worker_dom(input:*const u8,len:usize,heap:usize,bytes:usize,out:*mut u8,cap:usize,written:*mut u32)->u32{
+    if input.is_null()||out.is_null()||written.is_null()||len>hi5script::WORKER_DOM_REQUEST_CAP||heap==0||heap&4095!=0||bytes!=1024*1024||cap!=hi5script::WORKER_DOM_CAP||BASE.load(Ordering::Relaxed)!=0{return 3;}
+    let Some(end)=heap.checked_add(bytes)else{return 3;};
+    BASE.store(heap,Ordering::Relaxed);END.store(end,Ordering::Relaxed);NEXT.store(heap,Ordering::Relaxed);
+    written.write(0);
+    let request=core::slice::from_raw_parts(input,len);
+    let result=core::slice::from_raw_parts_mut(out,cap);
+    match hi5script::worker_execute_dom(request,result,&mut ||false){
+        Ok(n)=>{written.write(n as u32);7}
+        Err(hi5script::Error::Fuel)=>4,
+        Err(hi5script::Error::Cancelled)=>5,
+        Err(_)=>3
+    }
+}
