@@ -23,7 +23,7 @@ const LISTENER_MAX:usize=32;
 #[derive(Debug,Clone,PartialEq)]
 pub enum Value{Undefined,Null,Number(f64),Bool(bool),Text(Vec<u16>),Array,Object,Function,Promise}
 #[derive(Debug,Clone,Copy,PartialEq,Eq)]
-pub enum Error{Syntax,Unsupported,UnknownName,DuplicateName,ReadOnly,Uninitialized,Type,Limit,Fuel,Bytecode,Thrown}
+pub enum Error{Syntax,Unsupported,UnknownName,DuplicateName,ReadOnly,Uninitialized,Type,Limit,Fuel,Cancelled,Bytecode,Thrown}
 type Res<T>=Result<T,Error>;
 #[derive(Debug,Clone,Copy,PartialEq)]
 enum Atom{Uninitialized,Undefined,Null,Number(f64),Bool(bool),Ref(usize),Native(Native),Dom(usize),DomMethod(usize,DomOp)}
@@ -1034,9 +1034,18 @@ impl Machine{
         let v=m.execute(code,0,fuel,probe)?;
         Ok((v,m.dom))
     }
-    fn execute(&mut self,code:&[Op<'_>],mut pc:usize,mut fuel:u32,probe:Option<usize>)->Res<Value>{
+    fn execute(&mut self,code:&[Op<'_>],pc:usize,fuel:u32,probe:Option<usize>)->Res<Value>{
+        self.execute_controlled(code,pc,fuel,probe,&mut ||false)
+    }
+    fn execute_controlled(&mut self,code:&[Op<'_>],mut pc:usize,mut fuel:u32,probe:Option<usize>,cancel:&mut dyn FnMut()->bool)->Res<Value>{
         let m=self;
+        let mut until_poll=0u8;
         loop{
+            if until_poll==0{
+                if cancel(){return Err(Error::Cancelled);}
+                until_poll=64;
+            }
+            until_poll-=1;
             if fuel==0{return Err(Error::Fuel);}fuel-=1;
             let op=*code.get(pc).ok_or(Error::Bytecode)?;pc+=1;
             match op{
@@ -1159,6 +1168,7 @@ impl Machine{
                         }
                         pc-=1;
                     }else{
+                        if cancel(){return Err(Error::Cancelled);}
                         let value=if let Some(i)=probe{m.load(i)?}else{m.completion};
                         return m.result(value);
                     }
@@ -1195,8 +1205,15 @@ impl Machine{
     }
 }
 pub fn evaluate(source:&str,fuel:u32)->Res<Value>{
+    evaluate_controlled(source,fuel,&mut ||false)
+}
+// A host/worker-controlled cancellation flag is never exposed to script code.
+// Lexing and compilation remain bounded by SOURCE_MAX/TOKEN_MAX/CODE_MAX.
+pub fn evaluate_controlled(source:&str,fuel:u32,cancel:&mut dyn FnMut()->bool)->Res<Value>{
+    if cancel(){return Err(Error::Cancelled);}
     let (code,probe)=Compiler::new(lex(source)?)?.compile(None)?;
-    Machine::run(&code,fuel.min(FUEL_MAX),probe,None,None).map(|(value,_)|value)
+    let mut machine=Machine::new(None,None)?;
+    machine.execute_controlled(&code,0,fuel.min(FUEL_MAX),probe,cancel)
 }
 // Ownership is transactional: on any error the snapshot is dropped, and
 // the caller receives no mutations. Only fixed qualification fixtures use
@@ -1219,6 +1236,9 @@ impl TrustedSession{
     }
     pub fn dom(&self)->Option<&Dom>{self.machine.as_ref()?.dom.as_ref()}
     pub fn click(&mut self,target:usize,fuel:u32)->Res<()>{
+        self.click_controlled(target,fuel,&mut ||false)
+    }
+    pub fn click_controlled(&mut self,target:usize,fuel:u32,cancel:&mut dyn FnMut()->bool)->Res<()>{
         // Any execution error discards this realm: partial changes must never
         // be presented as a successful event or reused by a later callback.
         let mut machine=self.machine.take().ok_or(Error::Unsupported)?;
@@ -1228,10 +1248,76 @@ impl TrustedSession{
         if !matches!(self.code.get(checkpoint),Some(Op::Halt)){return Err(Error::Bytecode);}
         machine.job_count=0;
         machine.click=Some(target);
-        machine.execute(&self.code,checkpoint,fuel.min(FUEL_MAX),None)?;
+        machine.execute_controlled(&self.code,checkpoint,fuel.min(FUEL_MAX),None,cancel)?;
         self.machine=Some(machine);
         Ok(())
     }
+}
+// Future worker wire boundary, version 1. This parser is deliberately not
+// connected to runtime IPC or public website input in this build.
+// All integers little-endian, no pointers, no capability-bearing fields.
+// Header: magic H5JS, version u8, operation u8, reserved u16, request id u32,
+// instruction budget u32, UTF-8 source length u32, exact source bytes.
+const WIRE_HEADER:usize=20;
+struct WorkerRequest<'a>{id:u32,fuel:u32,source:&'a str}
+fn wire_u32(b:&[u8],at:usize)->Res<u32>{
+    let v=b.get(at..at+4).ok_or(Error::Bytecode)?;
+    Ok(u32::from_le_bytes(v.try_into().map_err(|_|Error::Bytecode)?))
+}
+fn parse_worker_request(b:&[u8])->Res<WorkerRequest<'_>>{
+    if b.len()<WIRE_HEADER||b.len()>WIRE_HEADER+SOURCE_MAX{return Err(Error::Limit);}
+    if &b[..4]!=b"H5JS"||b[4]!=1||b[5]!=1||b[6]!=0||b[7]!=0{return Err(Error::Unsupported);}
+    let id=wire_u32(b,8)?;let fuel=wire_u32(b,12)?;let len=wire_u32(b,16)? as usize;
+    if id==0||fuel==0||fuel>FUEL_MAX||len==0||len>SOURCE_MAX{return Err(Error::Limit);}
+    if b.len()!=WIRE_HEADER+len{return Err(Error::Bytecode);}
+    let source=core::str::from_utf8(&b[WIRE_HEADER..]).map_err(|_|Error::Syntax)?;
+    Ok(WorkerRequest{id,fuel,source})
+}
+// Only trusted test callers use this adapter. Scalar results can cross a
+// future broker boundary; live heap/DOM references cannot.
+fn worker_fixture_eval(b:&[u8],cancel:&mut dyn FnMut()->bool)->Res<(u32,Value)>{
+    let req=parse_worker_request(b)?;
+    let value=evaluate_controlled(req.source,req.fuel,cancel)?;
+    match value{
+        Value::Undefined|Value::Null|Value::Number(_)|Value::Bool(_)|Value::Text(_)=>Ok((req.id,value)),
+        _=>Err(Error::Unsupported)
+    }
+}
+fn isolation_foundations_test()->bool{
+    fn test()->Res<bool>{
+        let mut polls=0;
+        if evaluate_controlled("while(true){}",FUEL_MAX,&mut ||{polls+=1;polls>=3})!=Err(Error::Cancelled)||polls!=3{return Ok(false);}
+        if evaluate_controlled("try{while(true){}}catch(e){1;}",FUEL_MAX,&mut ||true)!=Err(Error::Cancelled){return Ok(false);}
+        let mut polls=0;
+        if evaluate_controlled("queueMicrotask(()=>{while(true){}});",FUEL_MAX,&mut ||{polls+=1;polls>=4})!=Err(Error::Cancelled){return Ok(false);}
+        if evaluate_controlled("while(true){}",100,&mut ||false)!=Err(Error::Fuel){return Ok(false);}
+        let mut dom=Dom::new()?;let b=dom.seed("button","go","Go")?;dom.seed("p","status","Before")?;
+        let mut realm=TrustedSession::start("let s=document.getElementById('status'); document.getElementById('go').addEventListener('click',()=>{s.textContent='Partial'; while(true){}});",5000,dom)?;
+        let mut polls=0;
+        if realm.click_controlled(b,5000,&mut ||{polls+=1;polls>=2})!=Err(Error::Cancelled)||realm.dom().is_some()||realm.click(b,5000)!=Err(Error::Unsupported){return Ok(false);}
+        // The real worker adapter is not installed yet. Qualify the exact
+        // packet contract here without accepting any external input.
+        let src=b"6*7;";
+        let mut packet=[0u8;WIRE_HEADER+4];
+        packet[..4].copy_from_slice(b"H5JS");packet[4]=1;packet[5]=1;
+        packet[8..12].copy_from_slice(&7u32.to_le_bytes());
+        packet[12..16].copy_from_slice(&100u32.to_le_bytes());
+        packet[16..20].copy_from_slice(&(src.len() as u32).to_le_bytes());
+        packet[20..].copy_from_slice(src);
+        if worker_fixture_eval(&packet,&mut ||false)!=Ok((7,Value::Number(42.0))){return Ok(false);}
+        if worker_fixture_eval(&packet,&mut ||true)!=Err(Error::Cancelled){return Ok(false);}
+        for i in 0..packet.len(){if parse_worker_request(&packet[..i]).is_ok(){return Ok(false);}}
+        let mut bad=packet;bad[4]=2;if parse_worker_request(&bad).is_ok(){return Ok(false);}
+        bad=packet;bad[6]=1;if parse_worker_request(&bad).is_ok(){return Ok(false);}
+        bad=packet;bad[8..12].fill(0);if parse_worker_request(&bad).is_ok(){return Ok(false);}
+        bad=packet;bad[12..16].copy_from_slice(&(FUEL_MAX+1).to_le_bytes());if parse_worker_request(&bad).is_ok(){return Ok(false);}
+        bad=packet;bad[16..20].copy_from_slice(&u32::MAX.to_le_bytes());if parse_worker_request(&bad).is_ok(){return Ok(false);}
+        bad=packet;bad[20]=0xff;if parse_worker_request(&bad).is_ok(){return Ok(false);}
+        bad=packet;bad[20..].copy_from_slice(b"[]; ");if worker_fixture_eval(&bad,&mut ||false)!=Err(Error::Unsupported){return Ok(false);}
+        let mut trailing=[0u8;WIRE_HEADER+5];trailing[..packet.len()].copy_from_slice(&packet);
+        Ok(parse_worker_request(&trailing).is_err()&&evaluate("6*7;",100)==Ok(Value::Number(42.0)))
+    }
+    test().unwrap_or(false)
 }
 // Called at boot with trusted fixed scripts. No untrusted HTML or network input.
 pub fn self_test()->bool{
@@ -1383,7 +1469,7 @@ pub fn promise_test()->bool{
     check!(evaluate("let catch=1;",100),Err(Error::Syntax));
     true
 }
-pub fn dom_test()->bool{dom_cases().unwrap_or(false)&&persistent_dom_cases().unwrap_or(false)}
+pub fn dom_test()->bool{dom_cases().unwrap_or(false)&&persistent_dom_cases().unwrap_or(false)&&isolation_foundations_test()}
 fn persistent_dom_cases()->Res<bool>{
     let mut dom=Dom::new()?;
     let status=dom.seed("p","status","Before")?;
@@ -1438,6 +1524,7 @@ mod tests{
     #[test]fn prototypes_library(){assert!(prototype_library_test());}
     #[test]fn promises_microtasks(){assert!(promise_test());}
     #[test]fn dom_bridge(){assert!(dom_test());}
+    #[test]fn cancellation_and_worker_protocol(){assert!(isolation_foundations_test());}
     #[test]fn syntax_and_math(){
         assert_eq!(evaluate("10 - 3 - 2;",100),Ok(Value::Number(5.0)));
         assert_eq!(evaluate("-(2 + 3) * 2;",100),Ok(Value::Number(-10.0)));
