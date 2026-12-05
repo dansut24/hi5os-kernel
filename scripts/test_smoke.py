@@ -45,10 +45,12 @@ class MarkerTests(unittest.TestCase):
     def test_valid(self): validate(b'\r\n'.join(REQUIRED))
     def test_native_runtime_real_boot_order(self):
         # Independent of REQUIRED: this is the order emitted in the
-        # retained Build 107 boot evidence, plus Build 115 ELF gate.
+        # retained Build 107 boot evidence, plus Build 115 ELF gate
+        # and the Build 265 worker handshake emitted by runtime::self_test.
         native = [
             b'H5K: NATIVE_ELF_MEMORY_OK',
             b'H5K: NATIVE_ELF_ABI_OK',
+            b'H5K: HI5SCRIPT_WORKER_WIRE_CPL3_OK',
             b'H5K: NATIVE_PREEMPTION_OK',
             b'H5K: NATIVE_ADDRESS_SPACE_OK',
             b'H5K: NATIVE_IPC_OK',
@@ -63,6 +65,11 @@ class MarkerTests(unittest.TestCase):
         # Overall success must not precede its individual qualification gates.
         with self.assertRaises(ValueError):
             validate(b'\r\n'.join(prefix + [native[-1]] + native[:-1] + suffix))
+        # Worker handshake must precede native runtime completion gates.
+        wrong = native.copy()
+        wrong[2], wrong[3] = wrong[3], wrong[2]
+        with self.assertRaises(ValueError):
+            validate(b'\r\n'.join(prefix + wrong + suffix))
         # Every runtime gate is mandatory; a generic success is insufficient.
         for missing in native:
             with self.subTest(missing=missing):
