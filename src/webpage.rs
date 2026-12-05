@@ -591,10 +591,16 @@ impl<'a> Bitmap<'a>{pub fn parse(b:&'a[u8])->Option<Self>{if b.get(..2)?!=b"BM"|
 // Exercise the actual parsed native page model with a fixed trusted script.
 // The snapshot is intentionally flat and the mapping is fixture-only; no
 // arbitrary website scripts are passed into the kernel-resident VM.
-fn hi5script_page_fixture(p:&mut Page)->bool{
-    fn test(p:&mut Page)->Result<bool,crate::hi5script::Error>{
+pub const HI5SCRIPT_DEMO_HTML:&[u8]=b"<html><body><p id='status'>Before</p><button id='go'>Go</button></body></html>";
+impl Page{
+    // Fixed local fixture only; no website source or network input reaches Hi5Script.
+    // Clicks replay this fixed script with a simulated event; not a persistent JS realm.
+    pub fn hi5script_demo(&mut self,click:bool)->bool{
+        Self::run_hi5script_demo(self,click).unwrap_or(false)
+    }
+    fn run_hi5script_demo(p:&mut Page,click:bool)->Result<bool,crate::hi5script::Error>{
         use crate::hi5script::{Dom,Error,Value,evaluate_dom};
-        p.parse(b"<html><body><p id='status'>Before</p><button id='go'>Go</button></body></html>");
+        p.parse(HI5SCRIPT_DEMO_HTML);
         if p.count!=2{return Ok(false);}
         let mut dom=Dom::new()?;
         let mut map=[0usize;2];
@@ -604,7 +610,7 @@ fn hi5script_page_fixture(p:&mut Page)->bool{
             if id!=["status","go"][i]{return Ok(false);}
             map[i]=dom.seed(if i==0{"p"}else{"button"},id,text)?;
         }
-        let (value,dom)=evaluate_dom("let s=document.getElementById('status'); let b=document.getElementById('go'); Promise.resolve('Ready').then(v=>{s.textContent=v;}); b.addEventListener('click',()=>{s.textContent=s.textContent+' clicked';}); let n=document.createElement('p'); n.textContent='Hi5Script added'; document.body.appendChild(n); true;",5000,dom,Some(map[1]))?;
+        let (value,dom)=evaluate_dom("let s=document.getElementById('status'); let b=document.getElementById('go'); Promise.resolve('Ready').then(v=>{s.textContent=v;}); b.addEventListener('click',()=>{s.textContent=s.textContent+' clicked';}); let n=document.createElement('p'); n.textContent='Hi5Script added'; document.body.appendChild(n); true;",5000,dom,if click{Some(map[1])}else{None})?;
         if value!=Value::Bool(true)||dom.order().len()!=3||dom.order()[..2]!=map{return Ok(false);}
         // Convert validated text only; never reparse it as HTML. Validate all
         // three results before applying any changes to the renderer blocks.
@@ -616,9 +622,14 @@ fn hi5script_page_fixture(p:&mut Page)->bool{
         }
         for (i,(buf,len)) in staged[..2].iter().enumerate(){p.blocks[i].buf=*buf;p.blocks[i].len=*len;}
         let mut block=EMPTY;block.buf=staged[2].0;block.len=staged[2].1;p.push(&mut block);
-        Ok(p.count==3&&&p.blocks[0].buf[..p.blocks[0].len]==b"Ready clicked"&&&p.blocks[1].buf[..p.blocks[1].len]==b"Go"&&&p.blocks[2].buf[..p.blocks[2].len]==b"Hi5Script added"&&p.rows(600)>=2)
+        Ok(p.count==3&&&p.blocks[0].buf[..p.blocks[0].len]==(if click{&b"Ready clicked"[..]}else{&b"Ready"[..]})&&&p.blocks[1].buf[..p.blocks[1].len]==b"Go"&&&p.blocks[2].buf[..p.blocks[2].len]==b"Hi5Script added"&&p.rows(600)>=2)
     }
-    test(p).unwrap_or(false)
+}
+fn hi5script_page_fixture(p:&mut Page)->bool{
+    if !p.hi5script_demo(false){return false;}
+    let Some((id,n))=p.first_button()else{return false;};
+    if &id[..n]!=b"go"{return false;}
+    p.hi5script_demo(true)
 }
 pub fn self_test()->bool{
     let p=unsafe{&mut *core::ptr::addr_of_mut!(PAGE)};
