@@ -592,44 +592,71 @@ impl<'a> Bitmap<'a>{pub fn parse(b:&'a[u8])->Option<Self>{if b.get(..2)?!=b"BM"|
 // The snapshot is intentionally flat and the mapping is fixture-only; no
 // arbitrary website scripts are passed into the kernel-resident VM.
 pub const HI5SCRIPT_DEMO_HTML:&[u8]=b"<html><body><p id='status'>Before</p><button id='go'>Go</button></body></html>";
+pub struct Hi5ScriptDemo{
+    realm:crate::hi5script::TrustedSession,
+    map:[usize;2],
+}
 impl Page{
-    // Fixed local fixture only; no website source or network input reaches Hi5Script.
-    // Clicks replay this fixed script with a simulated event; not a persistent JS realm.
-    pub fn hi5script_demo(&mut self,click:bool)->bool{
-        Self::run_hi5script_demo(self,click).unwrap_or(false)
-    }
-    fn run_hi5script_demo(p:&mut Page,click:bool)->Result<bool,crate::hi5script::Error>{
-        use crate::hi5script::{Dom,Error,Value,evaluate_dom};
-        p.parse(HI5SCRIPT_DEMO_HTML);
-        if p.count!=2{return Ok(false);}
+    // The only script accepted here is a compiled-in trusted fixture.
+    pub fn start_hi5script_demo(&mut self)->Result<Hi5ScriptDemo,crate::hi5script::Error>{
+        use crate::hi5script::{Dom,Error,TrustedSession};
+        self.parse(HI5SCRIPT_DEMO_HTML);
+        if self.count!=2{return Err(Error::Bytecode);}
         let mut dom=Dom::new()?;
         let mut map=[0usize;2];
-        for (i,b) in p.blocks[..p.count].iter().enumerate(){
+        for (i,b) in self.blocks[..self.count].iter().enumerate(){
             let id=core::str::from_utf8(&b.id[..b.id_len]).map_err(|_|Error::Unsupported)?;
             let text=core::str::from_utf8(&b.buf[..b.len]).map_err(|_|Error::Unsupported)?;
-            if id!=["status","go"][i]{return Ok(false);}
+            if id!=["status","go"][i]{return Err(Error::Bytecode);}
             map[i]=dom.seed(if i==0{"p"}else{"button"},id,text)?;
         }
-        let (value,dom)=evaluate_dom("let s=document.getElementById('status'); let b=document.getElementById('go'); Promise.resolve('Ready').then(v=>{s.textContent=v;}); b.addEventListener('click',()=>{s.textContent=s.textContent+' clicked';}); let n=document.createElement('p'); n.textContent='Hi5Script added'; document.body.appendChild(n); true;",5000,dom,if click{Some(map[1])}else{None})?;
-        if value!=Value::Bool(true)||dom.order().len()!=3||dom.order()[..2]!=map{return Ok(false);}
-        // Convert validated text only; never reparse it as HTML. Validate all
-        // three results before applying any changes to the renderer blocks.
+        let realm=TrustedSession::start("let s=document.getElementById('status'); let b=document.getElementById('go'); let count=0; Promise.resolve('Ready - 0 clicks').then(v=>{s.textContent=v;}); b.addEventListener('click',()=>{count=count+1; if(count===1){s.textContent='1 click';}else{if(count===2){s.textContent='2 clicks';}else{if(count===3){s.textContent='3 clicks';}else{s.textContent='4 or more clicks';}}}}); let n=document.createElement('p'); n.textContent='Hi5Script added once'; document.body.appendChild(n);",5000,dom)?;
+        let demo=Hi5ScriptDemo{realm,map};
+        self.project_hi5script_demo(&demo)?;
+        Ok(demo)
+    }
+    pub fn click_hi5script_demo(&mut self,demo:&mut Hi5ScriptDemo)->Result<(),crate::hi5script::Error>{
+        demo.realm.click(demo.map[1],5000)?;
+        self.project_hi5script_demo(demo)
+    }
+    fn project_hi5script_demo(&mut self,demo:&Hi5ScriptDemo)->Result<(),crate::hi5script::Error>{
+        use crate::hi5script::Error;
+        let dom=demo.realm.dom().ok_or(Error::Bytecode)?;
+        if dom.order().len()!=3||dom.order()[..2]!=demo.map||!(2..=3).contains(&self.count){return Err(Error::Bytecode);}
+        for (i,b) in self.blocks[..2].iter().enumerate(){
+            if &b.id[..b.id_len]!=[&b"status"[..],&b"go"[..]][i]{return Err(Error::Bytecode);}
+        }
+        // Stage validated plain text before touching the native renderer.
         let mut staged=[([0u8;TEXT],0usize);3];
         for (i,&node) in dom.order().iter().enumerate(){
             let text=alloc::string::String::from_utf16(dom.text(node).ok_or(Error::Bytecode)?).map_err(|_|Error::Unsupported)?;
-            if text.len()>TEXT{return Ok(false);}
+            if text.len()>TEXT||text.is_empty(){return Err(Error::Limit);}
             staged[i].1=js_text(text.as_bytes(),&mut staged[i].0);
+            if staged[i].1==0{return Err(Error::Bytecode);}
         }
-        for (i,(buf,len)) in staged[..2].iter().enumerate(){p.blocks[i].buf=*buf;p.blocks[i].len=*len;}
-        let mut block=EMPTY;block.buf=staged[2].0;block.len=staged[2].1;p.push(&mut block);
-        Ok(p.count==3&&&p.blocks[0].buf[..p.blocks[0].len]==(if click{&b"Ready clicked"[..]}else{&b"Ready"[..]})&&&p.blocks[1].buf[..p.blocks[1].len]==b"Go"&&&p.blocks[2].buf[..p.blocks[2].len]==b"Hi5Script added"&&p.rows(600)>=2)
+        for (i,(buf,len)) in staged[..2].iter().enumerate(){self.blocks[i].buf=*buf;self.blocks[i].len=*len;}
+        if self.count==2{let mut block=EMPTY;block.buf=staged[2].0;block.len=staged[2].1;self.push(&mut block);}
+        else{self.blocks[2].buf=staged[2].0;self.blocks[2].len=staged[2].1;}
+        Ok(())
     }
 }
 fn hi5script_page_fixture(p:&mut Page)->bool{
-    if !p.hi5script_demo(false){return false;}
-    let Some((id,n))=p.first_button()else{return false;};
-    if &id[..n]!=b"go"{return false;}
-    p.hi5script_demo(true)
+    fn test(p:&mut Page)->Result<bool,crate::hi5script::Error>{
+        let mut session=p.start_hi5script_demo()?;
+        for (i,want) in ["Ready - 0 clicks","1 click","2 clicks","3 clicks","4 or more clicks"].iter().enumerate(){
+            if i>0{p.click_hi5script_demo(&mut session)?;}
+            let Some((id,n))=p.first_button()else{return Ok(false);};
+            if &id[..n]!=b"go"||p.count!=3||&p.blocks[0].buf[..p.blocks[0].len]!=want.as_bytes()||&p.blocks[2].buf[..p.blocks[2].len]!=b"Hi5Script added once"{return Ok(false);}
+        }
+        // A new document gets a new session; the original realm is independent.
+        let mut fresh=p.start_hi5script_demo()?;
+        if &p.blocks[0].buf[..p.blocks[0].len]!=b"Ready - 0 clicks"{return Ok(false);}
+        p.click_hi5script_demo(&mut fresh)?;
+        if &p.blocks[0].buf[..p.blocks[0].len]!=b"1 click"{return Ok(false);}
+        p.project_hi5script_demo(&session)?;
+        Ok(p.count==3&&&p.blocks[0].buf[..p.blocks[0].len]==b"4 or more clicks"&&p.rows(600)>=2)
+    }
+    test(p).unwrap_or(false)
 }
 pub fn self_test()->bool{
     let p=unsafe{&mut *core::ptr::addr_of_mut!(PAGE)};
