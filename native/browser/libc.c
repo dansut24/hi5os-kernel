@@ -50,6 +50,11 @@ int memcmp(const void *a,const void *b,size_t n) {
     for(size_t i=0;i<n;i++)if(x[i]!=y[i])return (int)x[i]-(int)y[i];
     return 0;
 }
+/* LLVM/Rust may lower slice equality to bcmp. Only zero/nonzero is
+ * promised; use the existing freestanding byte comparison implementation. */
+int bcmp(const void *a,const void *b,size_t n){
+    return memcmp(a,b,n);
+}
 size_t strlen(const char *s){size_t n=0;while(s[n])n++;return n;}
 int strcmp(const char *a,const char *b){
     while(*a && *a==*b){a++;b++;}
@@ -178,6 +183,14 @@ void *realloc(void *p,size_t n){
 
 /* Called from the real CPL3 worker after the original mapping/IPC tests. */
 int hi5_libc_probe(void){
+    /* Test equal, unequal, embedded NUL and zero-length comparisons. */
+    static const unsigned char equal_a[]={0,1,0,255};
+    static const unsigned char equal_b[]={0,1,0,255};
+    static const unsigned char different[]={0,1,0,254};
+    if(bcmp(equal_a,equal_b,sizeof equal_a)!=0||
+       bcmp(equal_a,different,sizeof equal_a)==0||
+       bcmp(equal_a,different,3)!=0||
+       bcmp(equal_a,different,0)!=0)return 0;
     unsigned char v[16];memset(v,0x31,sizeof v);
     memcpy(v,"abcdef",6);memmove(v+1,v,6);
     if(memcmp(v,"aabcdef",7)||v[7]!=0x31)return 0;
