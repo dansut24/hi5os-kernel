@@ -53,6 +53,7 @@ class MarkerTests(unittest.TestCase):
             b'H5K: HI5SCRIPT_WORKER_WIRE_CPL3_OK',
             b'H5K: HI5SCRIPT_WORKER_EXEC_CPL3_OK',
             b'H5K: HI5SCRIPT_WORKER_SCALAR_CPL3_OK',
+            b'H5K: HI5SCRIPT_WORKER_DOM_CPL3_OK',
             b'H5K: NATIVE_PREEMPTION_OK',
             b'H5K: NATIVE_ADDRESS_SPACE_OK',
             b'H5K: NATIVE_IPC_OK',
