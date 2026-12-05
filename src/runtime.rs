@@ -844,6 +844,65 @@ pub fn self_test()->bool{
             if r.worker_take(pid).is_some()||!r.terminate(pid){return None;}
         }
         serial::line("H5K: HI5SCRIPT_WORKER_SCALAR_CPL3_OK");
+        // Operation 4: independently construct and verify document bytes.
+        // Do not use the worker's encoder to derive expected guest results.
+        fn dom_bytes(nodes:&[(u8,Option<&str>,Option<&str>,Option<&str>,&str)])->Vec<u8>{
+            let mut bytes=Vec::new();bytes.extend_from_slice(&(nodes.len()as u16).to_le_bytes());bytes.extend_from_slice(&[0,0]);
+            for &(tag,id,class,title,text) in nodes{
+                bytes.extend_from_slice(&[tag,0]);
+                for field in [id,class,title,Some(text)]{
+                    if let Some(v)=field{
+                        bytes.extend_from_slice(&(v.encode_utf16().count()as u16).to_le_bytes());
+                        for unit in v.encode_utf16(){bytes.extend_from_slice(&unit.to_le_bytes());}
+                    }else{bytes.extend_from_slice(&u16::MAX.to_le_bytes());}
+                }
+            }
+            bytes
+        }
+        let initial=dom_bytes(&[(1,Some("status"),None,None,"Before"),(5,Some("go"),None,None,"Go")]);
+        let updated=dom_bytes(&[(1,Some("status"),None,None,"Ready"),(5,Some("go"),None,None,"Go"),(1,None,Some("message"),Some("title"),"Added")]);
+        let clicked=dom_bytes(&[(1,Some("status"),None,None,"Clicked"),(5,Some("go"),None,None,"Go")]);
+        let mut bad_tag=initial.clone();bad_tag[4]=99;
+        let source=b"let s=document.getElementById('status'); Promise.resolve('Ready').then(v=>{s.textContent=v;}); let p=document.createElement('p'); p.setAttribute('class','message'); p.setAttribute('title','title'); p.textContent='Added'; document.body.appendChild(p);";
+        let click_source=b"let s=document.getElementById('status'); document.getElementById('go').addEventListener('click',()=>{s.textContent='Clicked';});";
+        let dom_cases:[(&[u8],u32,u16,&[u8],u8,&[u8]);7]=[
+            (source,5000,0,&initial,7,&updated),
+            (click_source,5000,2,&initial,7,&clicked),
+            (click_source,5000,1,&initial,3,&[]),
+            (source,5000,0,&bad_tag,3,&[]),
+            (source,5000,0,&initial[..initial.len()-1],3,&[]),
+            (b"document.getElementById('status').textContent='Partial'; document.createElement('script');",5000,0,&initial,3,&[]),
+            (b"while(true){}",100,0,&initial,4,&[]),
+        ];
+        for (index,(source,fuel,click,snapshot,status,payload)) in dom_cases.iter().enumerate(){
+            let id=300+index as u32;
+            let mut req=Vec::new();req.try_reserve_exact(22+source.len()+snapshot.len()).ok()?;
+            req.extend_from_slice(b"H5JS");req.extend_from_slice(&[1,4,0,0]);
+            req.extend_from_slice(&id.to_le_bytes());req.extend_from_slice(&fuel.to_le_bytes());
+            req.extend_from_slice(&(source.len()as u32).to_le_bytes());req.extend_from_slice(source);
+            req.extend_from_slice(&click.to_le_bytes());req.extend_from_slice(snapshot);
+            let pid=r.spawn(Program::BrowserWorker,0,&[])?;
+            if !r.worker_send(pid,&req){return None;}
+            for _ in 0..200{
+                if !r.run_one(){platform::wait_tick();}
+                if r.info().iter().any(|v|v.pid==pid&&matches!(v.state,State::Exited|State::Faulted)){break;}
+            }
+            let info=r.info().into_iter().find(|v|v.pid==pid)?;
+            if info.state!=State::Exited||info.code!=77{
+                serial::metric("H5K: HI5SCRIPT_WORKER_DOM_FAILURE_CASE=",index as u64);
+                serial::metric("H5K: HI5SCRIPT_WORKER_DOM_FAILURE_CODE=",info.code);
+                r.terminate(pid);return None;
+            }
+            let p=r.slots[r.index(pid)?].as_ref()?;
+            if p.space.arena.is_some()||p.space.regions.iter().any(|a|a.is_some())||p.space.anonymous_bytes()!=0{return None;}
+            let reply=r.worker_take(pid)?;
+            let mut expected=Vec::new();expected.extend_from_slice(b"H5JR");
+            expected.extend_from_slice(&[1,*status,0,0]);expected.extend_from_slice(&id.to_le_bytes());
+            expected.extend_from_slice(&(payload.len()as u32).to_le_bytes());expected.extend_from_slice(payload);
+            if reply!=expected{serial::metric("H5K: HI5SCRIPT_WORKER_DOM_REPLY_MISMATCH=",index as u64);return None;}
+            if r.worker_take(pid).is_some()||!r.terminate(pid){return None;}
+        }
+        serial::line("H5K: HI5SCRIPT_WORKER_DOM_CPL3_OK");
         serial::line("H5K: NATIVE_PREEMPTION_OK");serial::line("H5K: NATIVE_ADDRESS_SPACE_OK");serial::line("H5K: NATIVE_IPC_OK");serial::line("H5K: NATIVE_FAULT_ISOLATION_OK");serial::line("H5K: NATIVE_FILE_HANDLE_OK");serial::line("H5K: NATIVE_THREAD_LIFECYCLE_OK");Some(())
     };test().is_some()
 }
