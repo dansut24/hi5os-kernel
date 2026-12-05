@@ -1293,6 +1293,46 @@ pub fn worker_execute_numeric(b:&[u8],cancel:&mut dyn FnMut()->bool)->Res<(u32,u
         _=>Err(Error::Unsupported)
     }
 }
+// Operation 3: tagged scalar payload, bounded and independent of the VM.
+// UTF-16 code units are preserved exactly, including lone surrogates.
+// 0 undefined, 1 null, 2 boolean, 3 finite f64 LE, 4 UTF-16 LE.
+pub const WORKER_SCALAR_CAP:usize=1+STRING_MAX*2;
+pub fn worker_execute_scalar(b:&[u8],out:&mut [u8],cancel:&mut dyn FnMut()->bool)->Res<usize>{
+    let req=parse_worker_request_kind(b,3)?;
+    let value=evaluate_controlled(req.source,req.fuel,cancel)?;
+    let (tag,n)=match &value{
+        Value::Undefined=>(0,1),Value::Null=>(1,1),Value::Bool(_)=>(2,2),
+        Value::Number(v) if v.is_finite()=>(3,9),
+        Value::Text(v) if v.len()<=STRING_MAX=>(4,1+2*v.len()),
+        _=>return Err(Error::Unsupported),
+    };
+    if n>out.len(){return Err(Error::Limit);}
+    out[0]=tag;
+    match value{
+        Value::Bool(v)=>out[1]=u8::from(v),
+        Value::Number(v)=>out[1..9].copy_from_slice(&v.to_bits().to_le_bytes()),
+        Value::Text(v)=>for (dst,unit) in out[1..n].chunks_exact_mut(2).zip(v){dst.copy_from_slice(&unit.to_le_bytes());},
+        _=>{}
+    }
+    Ok(n)
+}
+fn scalar_wire_test()->bool{
+    let cases:[(&str,&[u8]);6]=[
+        ("undefined;",&[0]),("null;",&[1]),("false;",&[2,0]),("true;",&[2,1]),
+        ("42;",&[3,0,0,0,0,0,0,69,64]),("'A\\u0042';",&[4,65,0,66,0]),
+    ];
+    for (src,want) in cases{
+        let mut req=Vec::new();req.extend_from_slice(b"H5JS");req.extend_from_slice(&[1,3,0,0]);
+        req.extend_from_slice(&7u32.to_le_bytes());req.extend_from_slice(&500u32.to_le_bytes());
+        req.extend_from_slice(&(src.len()as u32).to_le_bytes());req.extend_from_slice(src.as_bytes());
+        let mut out=[0xa5;16];
+        if worker_execute_scalar(&req,&mut out,&mut ||false)!=Ok(want.len())||&out[..want.len()]!=want||out[want.len()]!=0xa5{return false;}
+        let mut short=[0xa5;16];
+        if worker_execute_scalar(&req,&mut short[..want.len()-1],&mut ||false)!=Err(Error::Limit)||short!=[0xa5;16]{return false;}
+        if worker_execute_scalar(&req,&mut out,&mut ||true)!=Err(Error::Cancelled){return false;}
+    }
+    true
+}
 fn isolation_foundations_test()->bool{
     fn test()->Res<bool>{
         let mut polls=0;
@@ -1481,7 +1521,7 @@ pub fn promise_test()->bool{
     check!(evaluate("let catch=1;",100),Err(Error::Syntax));
     true
 }
-pub fn dom_test()->bool{dom_cases().unwrap_or(false)&&persistent_dom_cases().unwrap_or(false)&&isolation_foundations_test()}
+pub fn dom_test()->bool{dom_cases().unwrap_or(false)&&persistent_dom_cases().unwrap_or(false)&&isolation_foundations_test()&&scalar_wire_test()}
 fn persistent_dom_cases()->Res<bool>{
     let mut dom=Dom::new()?;
     let status=dom.seed("p","status","Before")?;
