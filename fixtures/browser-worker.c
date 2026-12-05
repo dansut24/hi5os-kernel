@@ -215,6 +215,7 @@ __attribute__((section(".far_text"),noinline,used)) static u64 far_probe(volatil
  * invokes the original Rust Hi5Script engine in this private process. */
 extern unsigned int hi5script_worker_eval(const unsigned char *,size_t,size_t,size_t,u64 *);
 extern unsigned int hi5script_worker_scalar(const unsigned char *,size_t,size_t,size_t,unsigned char *,size_t,unsigned int *);
+extern unsigned int hi5script_worker_dom(const unsigned char *,size_t,size_t,size_t,unsigned char *,size_t,unsigned int *);
 static unsigned int wire32(const unsigned char *p){
     return (unsigned int)p[0]|((unsigned int)p[1]<<8)|((unsigned int)p[2]<<16)|((unsigned int)p[3]<<24);
 }
@@ -223,8 +224,8 @@ static void put32(unsigned char *p,unsigned int n){
 }
 __attribute__((noreturn,noinline)) static void script_wire_probe(u64 n){
     u64 code=76;
-    if(n>0&&n<=8212){
-        u64 addr=call(12,4);
+    if(n>0&&n<=24598){
+        u64 addr=call(12,11);
         if(addr==0x100200000ULL){
             unsigned char *p=(unsigned char*)addr;
             if(transfer(15,0,n)==n){
@@ -237,7 +238,7 @@ __attribute__((noreturn,noinline)) static void script_wire_probe(u64 n){
                 unsigned int status=valid?0:1;
                 u64 bits=0,out_len=16;
                 unsigned int scalar_len=0;
-                unsigned char *scalar=p+8320;
+                unsigned char *scalar=p+24640;
                 if(n>=6&&p[5]==2){
                     u64 heap=call(17,256);
                     if(heap==~0ULL){call(1,79);__builtin_unreachable();}
@@ -253,11 +254,20 @@ __attribute__((noreturn,noinline)) static void script_wire_probe(u64 n){
                         if(scalar_len==0||scalar_len>4097){call(1,79);__builtin_unreachable();}
                         out_len=16+scalar_len;
                     }else if(scalar_len!=0){call(1,79);__builtin_unreachable();}
+                }else if(n>=6&&p[5]==4){
+                    u64 heap=call(17,256);
+                    if(heap==~0ULL){call(1,79);__builtin_unreachable();}
+                    status=hi5script_worker_dom(p,(size_t)n,(size_t)heap,1024*1024,scalar,16384,&scalar_len);
+                    if(call(18,heap)!=0){call(1,79);__builtin_unreachable();}
+                    if(status==7){
+                        if(scalar_len<4||scalar_len>16384){call(1,79);__builtin_unreachable();}
+                        out_len=16+scalar_len;
+                    }else if(scalar_len!=0){call(1,79);__builtin_unreachable();}
                 }
                 p[0]='H';p[1]='5';p[2]='J';p[3]='R';p[4]=1;p[5]=(unsigned char)status;p[6]=0;p[7]=0;
                 put32(p+8,id);put32(p+12,(unsigned int)(out_len-16));
                 if(status==2)for(unsigned i=0;i<8;i++)p[16+i]=(unsigned char)(bits>>(8*i));
-                if(status==6)for(unsigned i=0;i<scalar_len;i++)p[16+i]=scalar[i];
+                if(status==6||status==7)for(unsigned i=0;i<scalar_len;i++)p[16+i]=scalar[i];
                 if(transfer(16,0,out_len)==out_len&&transfer(16,0,out_len)==~0ULL&&call(13,addr)==0)code=77;
             }
         }
