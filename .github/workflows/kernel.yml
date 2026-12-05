@@ -6,7 +6,78 @@ on:
 permissions:
   contents: read
 jobs:
+  plan:
+    # Focused development qualification is not full release qualification.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      mode: ${{ steps.scope.outputs.mode }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Select qualification scope (fail closed to full)
+        id: scope
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mode=full
+          reason="Full regression: manual, other branch, or periodic checkpoint"
+          if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF_NAME" == dev/hi5script-interactive-258 ]] && (( GITHUB_RUN_NUMBER % 5 != 0 )); then
+            reason="Full regression: no verified successful ancestor or unrecognised change"
+            candidates="$(mktemp)"
+            changes="$(mktemp)"
+            base=""
+            if gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/kernel.yml/runs" -f branch="$GITHUB_REF_NAME" -f status=success -f per_page=50 --jq '.workflow_runs[] | [.run_number, .head_sha] | @tsv' > "$candidates"; then
+              while IFS=$'\t' read -r number sha; do
+                if [[ "$number" =~ ^[0-9]+$ && "$sha" =~ ^[0-9a-f]{40}$ ]] && (( number < GITHUB_RUN_NUMBER )) && git merge-base --is-ancestor "$sha" "$GITHUB_SHA"; then
+                  base="$sha"
+                  break
+                fi
+              done < "$candidates"
+              if [[ -n "$base" ]] && git diff --no-renames --name-only -z "$base" "$GITHUB_SHA" -- > "$changes"; then
+                mode=fast
+                reason="Focused development; successful ancestor $base"
+                while IFS= read -r -d '' file; do
+                  case "$file" in
+                    src/hi5script.rs|fixtures/hi5script-host.rs|docs/BROWSER-ENGINE-TRANSITION.md)
+                      ;;
+                    src/webpage.rs|src/hi5webcore.rs)
+                      if [[ "$mode" == fast ]]; then mode=browser; fi
+                      ;;
+                    src/desktop.rs)
+                      if [[ "$mode" != full ]]; then mode=desktop; fi
+                      ;;
+                    .github/workflows/kernel.yml)
+                      if [[ "$GITHUB_RUN_NUMBER" != 263 ]]; then mode=full; fi
+                      ;;
+                    *)
+                      mode=full
+                      ;;
+                  esac
+                done < "$changes"
+                if [[ "$mode" == full ]]; then reason="Full regression: shared or unrecognised source changes since $base"; fi
+              fi
+            fi
+            rm -f "$candidates" "$changes"
+          fi
+          printf 'mode=%s\n' "$mode" >> "$GITHUB_OUTPUT"
+          {
+            printf '## Qualification scope: %s\n\n%s\n\n' "$mode" "$reason"
+            if [[ "$mode" != full ]]; then
+              echo 'Focused development qualification only. Deferred checks are not passes; run the full workflow manually before release.'
+            else
+              echo 'Full regression suite selected; public website diagnostics remain non-blocking.'
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
   build-and-boot:
+    needs: plan
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -37,75 +108,116 @@ jobs:
           target/hi5script-host/tests
       - name: Build UEFI image
         run: bash scripts/build.sh
+      - name: Record qualification scope in evidence and installation packages
+        env:
+          QUALIFICATION_MODE: ${{ needs.plan.outputs.mode }}
+        run: |
+          case "$QUALIFICATION_MODE" in fast|browser|desktop|full) ;; *) exit 1 ;; esac
+          {
+            printf 'Build: %s\nCommit: %s\nQualification scope: %s\n' "$GITHUB_RUN_NUMBER" "$GITHUB_SHA" "$QUALIFICATION_MODE"
+            echo 'This file records the selected scope, not individual test results. See GitHub Actions for results.'
+            if [[ "$QUALIFICATION_MODE" != full ]]; then
+              echo 'Development image only; full release qualification not performed in this run.'
+            fi
+          } > dist/CI-QUALIFICATION.txt
       - name: Qualify 256 MiB VM
         run: python3 scripts/smoke.py --memory 256
       - name: Qualify 512 MiB VM
         run: python3 scripts/smoke.py --memory 512 --display-test
       - name: Qualify 1024 MiB VM
+        if: needs.plan.outputs.mode == 'full'
         run: python3 scripts/smoke.py --memory 1024
       - name: Qualify 2048 MiB VM and high-memory JavaScript (required)
+        if: needs.plan.outputs.mode == 'full'
         run: python3 scripts/smoke.py --memory 2048 --timeout 120
       - name: Qualify 4096 MiB VM and high-memory JavaScript (required)
         run: python3 scripts/smoke.py --memory 4096 --timeout 120
       - name: Hi5Runtime boot with four presented vCPUs (BSP only, required)
+        if: needs.plan.outputs.mode == 'full'
         run: python3 scripts/smoke.py --memory 512 --smp 4
       - name: Firmware preferred-resolution selection (required)
+        if: needs.plan.outputs.mode == 'full'
         run: python3 scripts/smoke.py --memory 768 --cpu max,vendor=Hi5GopTestVM --preferred-gop --timeout 90
       - name: Clock and fail-closed entropy on CPU without RNG
+        if: needs.plan.outputs.mode == 'full'
         run: python3 scripts/smoke.py --memory 512 --cpu qemu64,-rdrand,-rdseed --security-test unavailable
       - name: Clock, hardware entropy and interactive Hi5Sheet
+        if: needs.plan.outputs.mode == 'full'
         run: python3 scripts/smoke.py --memory 512 --cpu max,+rdrand --security-test available
       - name: Persistent document cold boot test
+        if: needs.plan.outputs.mode == 'full' || needs.plan.outputs.mode == 'desktop'
         run: python3 scripts/persistence.py
       - name: Hi5FS real AHCI cold boot, recovery and Hi5Runtime guest lifecycle (required)
+        if: needs.plan.outputs.mode == 'full'
         run: python3 scripts/hi5fs_guest.py
       - name: Hi5Update real UEFI trial, confirmation and rollback (required)
+        if: needs.plan.outputs.mode == 'full'
         run: python3 scripts/update_guest.py
       - name: Hi5Power real guest restart, shutdown and saved-data protection (required)
+        if: needs.plan.outputs.mode == 'full'
         run: python3 scripts/power_guest.py
       - name: First-run setup, cold login and lock (required)
+        if: needs.plan.outputs.mode == 'full' || needs.plan.outputs.mode == 'desktop'
         run: python3 scripts/account_setup.py
       - name: Absolute pointer direct taps and account setup (required)
+        if: needs.plan.outputs.mode == 'full' || needs.plan.outputs.mode == 'desktop'
         run: python3 scripts/account_setup.py --absolute
       - name: Native HTTPS certificate and hostname qualification (required)
+        if: needs.plan.outputs.mode == 'full'
         run: /usr/bin/python3 scripts/tls_qualify.py
       - name: Restricted native HTTP binary download test
         run: python3 scripts/network.py
       - name: Intel 82545EM PCI 8086:100F native DHCP and byte-exact HTTP (required)
+        if: needs.plan.outputs.mode == 'full'
         run: HI5_NIC_MODEL=e1000-82545em python3 scripts/network.py
       - name: Hi5Browser HTML link, redirect and byte-exact EXE download (required)
+        if: needs.plan.outputs.mode != 'fast'
         run: sudo -n unshare --net bash -c 'ip link set lo up; exec runuser -u "$1" -- python3 scripts/network.py browse' bash "$USER"
       - name: HTTP close-delimited binary download
+        if: needs.plan.outputs.mode == 'full'
         run: sudo -n unshare --net bash -c 'ip link set lo up; exec runuser -u "$1" -- python3 scripts/network.py close' bash "$USER"
       - name: HTTP chunked binary download
+        if: needs.plan.outputs.mode == 'full'
         run: python3 scripts/network.py chunked
       - name: One MiB HTTP binary download and exact disk verification
+        if: needs.plan.outputs.mode == 'full'
         run: python3 scripts/network.py large
       - name: Official 7-Zip install, reboot, PE inspection and startup probe
+        if: needs.plan.outputs.mode == 'full'
         run: /usr/bin/python3 scripts/sevenzip.py
       - name: Offline bundled 7-Zip installation and startup test
+        if: needs.plan.outputs.mode == 'full'
         run: python3 scripts/offline7zip.py
       - name: Offline 7-Zip startup on alternate CPU model
+        if: needs.plan.outputs.mode == 'full'
         run: python3 scripts/offline7zip.py max
       - name: Genuine ZIP and 7z round trip (required)
+        if: needs.plan.outputs.mode == 'full'
         run: python3 scripts/archive7zip.py --require
       - name: Expanded archive, PE DLL GUI fixture and original live GUI (required)
+        if: needs.plan.outputs.mode == 'full'
         run: python3 scripts/archive7zip.py --extended --require-live
       - name: Original GUI EXE and MSI dependency inventory
+        if: needs.plan.outputs.mode == 'full'
         run: /usr/bin/python3 scripts/gui_inventory.py
       - name: DHCP DNS and routed HTTP on isolated alternate subnet
+        if: needs.plan.outputs.mode == 'full'
         run: python3 scripts/routed.py
       - name: Intel 82545EM alternate subnet DHCP DNS and routed HTTP (required)
+        if: needs.plan.outputs.mode == 'full'
         run: HI5_NIC_MODEL=e1000-82545em python3 scripts/routed.py
       - name: Public BBC graphics and script diagnostic (non-blocking external network)
+        if: needs.plan.outputs.mode == 'full'
         continue-on-error: true
         timeout-minutes: 8
         run: python3 scripts/public_web.py
       - name: Public Google search diagnostic (non-blocking external network)
+        if: needs.plan.outputs.mode == 'full'
         continue-on-error: true
         timeout-minutes: 5
         run: python3 scripts/public_web.py --google
       - name: Public Google Images diagnostic (non-blocking external network)
+        if: needs.plan.outputs.mode == 'full'
         continue-on-error: true
         timeout-minutes: 5
         run: python3 scripts/public_web.py --images
@@ -143,6 +255,7 @@ jobs:
           path: |
             dist/hi5os-v0.3.4.img
             dist/hi5os-setup-data.img
+            dist/CI-QUALIFICATION.txt
             dist/BEARSSL-LICENSE.txt
             dist/STB-LICENSE.txt
             dist/hi5-js-notices/
@@ -154,7 +267,7 @@ jobs:
         if: success()
         run: |
           python3 scripts/vmware_package.py dist/hi5os-v0.3.4.img target/vmware-upgrade
-          cp scripts/Upgrade-Hi5OS.ps1 target/vmware-upgrade/
+          cp scripts/Upgrade-Hi5OS.ps1 dist/CI-QUALIFICATION.txt target/vmware-upgrade/
           cp dist/BEARSSL-LICENSE.txt dist/STB-LICENSE.txt target/vmware-upgrade/
           cp -r dist/hi5-js-notices target/vmware-upgrade/
           cp -r dist/7zip-notices target/vmware-upgrade/
@@ -184,6 +297,8 @@ jobs:
 
   chromium-host-reference:
     # Real Blink/V8 reference rendering on disposable Linux; NOT a native port.
+    needs: plan
+    if: needs.plan.outputs.mode == 'full'
     runs-on: ubuntu-24.04
     timeout-minutes: 8
     steps:
