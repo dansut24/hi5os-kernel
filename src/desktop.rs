@@ -635,7 +635,8 @@ impl Ui{
                     c.rect(x,top,right.saturating_sub(x),floor.saturating_sub(top),q.sub);c.text_limit(x+10,top+3,"Browser settings",q.ink,false,right);
                     for (i,label,on) in [(0,"Automatic images and CSS",self.auto_graphics),(1,"JavaScript (automatic)",self.auto_script),(2,"Show technical diagnostics",self.browser_diagnostics)]{let ty=top+27+i*32;if ty+29<=floor{c.text_limit(x+10,ty+5,label,q.ink,false,right-88);self.button(Rect{x:right-78,y:ty,w:68,h:27},if on{"On"}else{"Off"},if on{BLUE}else{q.panel},if on{WHITE}else{q.ink});}}
                     if top+151<=floor{c.text_limit(x+10,top+127,crate::browser_engine::status(),q.muted,false,right);}
-                    if top+175<=floor{c.text_limit(x+10,top+151,"Native Hi5 engine | JavaScript remains experimental.",q.muted,false,right);}
+                    if top+175<=floor{c.text_limit(x+10,top+151,"Websites: QuickJS | Hi5Script: trusted local test only.",q.muted,false,right);}
+                    if top+207<=floor{self.button(Rect{x:x+10,y:top+178,w:180,h:28},"Hi5Script local test",BLUE,WHITE);}
                 }else if self.web_ok{
                     let mut top=top;if self.browser_diagnostics{c.text(x,top,"HTTP",q.muted);c.num(x+48,top,self.web_status as u64,q.ink);c.text(x+100,top,"Bytes",q.muted);c.num(x+155,top,self.web_len as u64,q.ink);c.text(x+252,top,"DOM",q.muted);c.num(x+298,top,self.page.dom_nodes as u64,q.ink);top+=24;}
                     let kind=match crate::compat::classify(&self.web[..self.web_len]){crate::compat::Kind::Pe64=>"PE64 executable candidate",crate::compat::Kind::Pe32=>"PE32 executable candidate",crate::compat::Kind::Compound=>"OLE compound-file candidate",_=>"Text or unknown binary"};
@@ -1309,7 +1310,41 @@ impl Ui{
             serial::metric("H5K: WEB_CORE_JS_EXECUTED=",r.executed as u64);serial::metric("H5K: WEB_CORE_JS_DOM_UPDATES=",r.changes as u64);serial::metric("H5K: WEB_CORE_JS_EXTERNAL=",r.external as u64);serial::metric("H5K: WEB_CORE_JS_SKIPPED=",r.skipped as u64);serial::metric("H5K: WEB_CORE_JS_ERRORS=",r.errors as u64);serial::metric("H5K: WEB_CORE_JS_MODULES=",r.modules as u64);serial::metric("H5K: WEB_CORE_JS_MODULE_ERRORS=",r.module_errors as u64);
         },Err(e)=>{self.web_msg=e;serial::line("H5K: WEB_CORE_JS_FAILED");serial::line(e);}}self.draw();
     }
+    fn is_hi5script_demo(&self)->bool{
+        self.web_ok&&self.web_text&& &self.source[..self.source_len]==b"hi5:script"&& &self.web[..self.web_len]==crate::webpage::HI5SCRIPT_DEMO_HTML
+    }
+    fn browser_hi5script_demo(&mut self){
+        let html=crate::webpage::HI5SCRIPT_DEMO_HTML;
+        self.web_photo=None;self.live_js[self.tab_index]=None;
+        crate::webpage::Page::cache_discard(self.tab_index);
+        unsafe{(*ptr::addr_of_mut!(WEB_CACHE))[self.tab_index]=EMPTY_WEB;}
+        self.browser_settings=false;self.web_scroll=0;self.web_link_count=0;
+        self.url.fill(0);self.url[..10].copy_from_slice(b"hi5:script");self.url_len=10;
+        self.source=self.url;self.source_len=self.url_len;
+        self.web[..html.len()].copy_from_slice(html);self.web_len=html.len();
+        self.web_ok=true;self.web_text=true;self.web_status=200;
+        if self.page.hi5script_demo(false){
+            self.web_msg="Hi5Script local fixture - click Go";
+            serial::line("H5K: HI5SCRIPT_BROWSER_LOCAL_READY");
+        }else{
+            self.page.parse(html);self.web_msg="Hi5Script fixture failed - static page retained";
+            serial::line("H5K: HI5SCRIPT_BROWSER_LOCAL_FAILED");
+        }
+        self.remember_page();self.tab_save();self.draw();
+    }
     fn browser_click_script(&mut self,id:&[u8])->bool{
+        if self.is_hi5script_demo(){
+            if id!=b"go"{return false;}
+            if self.page.hi5script_demo(true){
+                self.web_msg="Hi5Script local click replay passed";
+                serial::line("H5K: HI5SCRIPT_BROWSER_LOCAL_CLICK");
+            }else{
+                self.page.parse(crate::webpage::HI5SCRIPT_DEMO_HTML);
+                self.web_msg="Hi5Script click failed - static page retained";
+                serial::line("H5K: HI5SCRIPT_BROWSER_LOCAL_FAILED");
+            }
+            self.draw();return true;
+        }
         let Some(mut live)=self.live_js[self.tab_index].take()else{return false;};
         self.browser_busy_begin();let result=self.page.dispatch_click(&mut live,id);let cancelled=self.browser_busy_end();
         if cancelled{self.web_msg="JavaScript stopped - static page retained";self.draw();return true;}
@@ -1375,7 +1410,9 @@ impl Ui{
     fn tab_close_at(&mut self,index:usize){if self.tab_count<=1||index>=self.tab_count{return;}self.tab_save();self.tab_cache_save();let active=self.tab_index;self.live_js[index]=None;self.live_used[index]=0;let histories=unsafe{&mut *ptr::addr_of_mut!(TAB_HISTORIES)};for i in index..self.tab_count-1{let moved=self.live_js[i+1].take();self.live_js[i]=moved;self.live_used[i]=self.live_used[i+1];self.tabs[i]=self.tabs[i+1];histories[i]=histories[i+1];crate::webpage::Page::cache_move(i+1,i);unsafe{(*ptr::addr_of_mut!(WEB_CACHE))[i]=(*ptr::addr_of!(WEB_CACHE))[i+1];ptr::copy_nonoverlapping(ptr::addr_of!(WEB_CACHE_BYTES).cast::<[u8;CACHE_CAP]>().add(i+1),ptr::addr_of_mut!(WEB_CACHE_BYTES).cast::<[u8;CACHE_CAP]>().add(i),1);}}self.tab_count-=1;crate::webpage::Page::cache_discard(self.tab_count);self.live_js[self.tab_count]=None;self.live_used[self.tab_count]=0;self.tabs[self.tab_count]=crate::http::EMPTY_LINK;histories[self.tab_count]=EMPTY_HISTORY;unsafe{(*ptr::addr_of_mut!(WEB_CACHE))[self.tab_count]=EMPTY_WEB;}self.tab_index=if index<active{active-1}else{active.min(self.tab_count-1)};if index==active{self.tab_open();}else{serial::metric("H5K: BROWSER_TAB_COUNT=",self.tab_count as u64);self.draw();}}
     fn submit_form(&mut self){let Some(l)=self.page.form.target()else{self.web_msg="Search URL too long or unsupported form";self.draw();return;};self.page.form_focus=false;self.url=l.url;self.url_len=l.len;serial::line("H5K: WEB_CORE_FORM_SUBMITTED");self.fetch_web();}
     fn fetch_web(&mut self){self.script_nav_depth=0;self.fetch_web_inner();}
-    fn fetch_web_inner(&mut self){self.web_photo=None;
+    fn fetch_web_inner(&mut self){
+        if &self.url[..self.url_len]==b"hi5:script"{self.browser_hi5script_demo();return;}
+        self.web_photo=None;
         crate::webpage::Page::cache_discard(self.tab_index);self.page.clear();self.live_js[self.tab_index]=None;
         // Native renderer remains active until the advanced backend is actually linked and qualified.
         debug_assert!(crate::browser_engine::select(crate::browser_engine::Request::Automatic)==crate::browser_engine::Engine::Native);
@@ -1416,7 +1453,7 @@ impl Ui{
     }
     fn save_web(&mut self){if self.web_photo.is_some()&&self.web_ok&&!self.web_text{self.save_web_photo(false);return;}if self.web_ok&&self.web_status==200{if self.web_len>crate::disk::DL_CAP{self.web_msg="Save limit 1 MiB - preview only";self.draw();return;}self.web_msg=if self.store.save_download(&self.web[..self.web_len],&self.source[..self.source_len]){"Saved binary download to data disk"}else{"Save failed - data disk required"};self.draw();}}
     fn browser_key(&mut self,key:u8){
-        if self.ctrl&&self.term.shift&&key==0x1f&&!self.browser_settings{self.save_web_photo(true);return;}if self.ctrl&&key==0x1f{self.browser_settings_toggle();return;}if self.browser_settings{if key==0x01{self.browser_settings_toggle();}else if (0x02..=0x04).contains(&key){self.browser_toggle((key-2)as usize);}return;}
+        if self.ctrl&&self.term.shift&&key==0x1f&&!self.browser_settings{self.save_web_photo(true);return;}if self.ctrl&&key==0x1f{self.browser_settings_toggle();return;}if self.browser_settings{if key==0x01{self.browser_settings_toggle();}else if (0x02..=0x04).contains(&key){self.browser_toggle((key-2)as usize);}else if key==0x05{self.browser_hi5script_demo();}return;}
         if key==0x1c{if self.page.form_focus{self.submit_form();}else{self.fetch_web();}return;}if key==0x43{self.save_web();return;}if key==0x44{self.reopen_web();return;}
         if self.ctrl{if key==0x26{self.page.form_focus=false;self.url_len=0;self.draw();}else if key==0x14{self.tab_new();}else if key==0x0f{self.tab_next();}else if key==0x11{self.tab_close();}else if key==0x22&&self.page.form.ready{self.page.form_focus=true;self.draw();}else if key==0x17&&self.term.shift{self.auto_graphics=!self.auto_graphics;self.persist_browser_settings();self.web_msg=if self.auto_graphics{"Automatic graphics enabled"}else{"Automatic graphics disabled"};self.draw();}else if key==0x24{if self.term.shift{self.literal_preview();}else{self.dynamic_preview();}}else if key==0x25{if let Some((id,n))=self.page.first_button(){self.browser_click_script(&id[..n]);}}else if key==0x32&&self.web_text{if let Some(l)=self.page.first_image(){if self.term.shift{self.image_menu(l);}else{self.open_web_image(l);}}}else if key==0x17{self.load_graphics();}else if key==0x30{self.history_go(false);}else if key==0x21{self.history_go(true);}else if key==0x13{self.fetch_web();}else if key==0x20{self.previous_download();}else if (0x02..=0x09).contains(&key){self.follow_link((key-2)as usize);}return;}
         if key==0x0f&&self.page.form.ready{self.page.form_focus=!self.page.form_focus;self.draw();return;}
@@ -1551,7 +1588,7 @@ impl Ui{
                 if y>=yy&&y<yy+28&&x>=bx{let tw=self.tab_width();let offset=x-bx;let i=offset/tw;if i<self.tab_count{if offset%tw>=tw-24{self.tab_close_at(i);}else{self.tab_switch(i);}}else if offset<self.tab_count*tw+35{self.tab_new();}return;}
                 if y>=yy+33&&y<yy+63&&x>=bx{let ox=x-bx;match ox{0..=34=>self.history_go(false),39..=73=>self.history_go(true),78..=142=>self.fetch_web(),147..=205=>self.browser_home(),210..=290=>self.load_graphics(),295..=374=>self.browser_settings_toggle(),379..=468 if r.w>=540=>self.previous_download(),_=>{}}return;}
                 if y>=yy+69&&y<yy+101&&x>=bx{if x>=r.x+r.w-95{self.fetch_web();}else{self.browser_settings=false;self.page.form_focus=false;self.url_len=0;self.draw();}return;}
-                if self.browser_settings{if x>=bx&&x<right&&y>=top+27&&y<top+123{self.browser_toggle((y-top-27)/32);}return;}
+                if self.browser_settings{if x>=bx&&x<right&&y>=top+27&&y<top+123{self.browser_toggle((y-top-27)/32);}else if top+207<=floor&&x>=bx+10&&x<bx+190&&y>=top+178&&y<top+206{self.browser_hi5script_demo();}return;}
                 let top=top+if self.web_ok&&self.browser_diagnostics{24}else{0};
                 if self.web_text&&y>=top&&y<floor&&x>=bx&&x<right{let w=right.saturating_sub(bx+13);if x>=right-10{let rows=self.page.rows(w).max(1);self.web_scroll=((y-top)*rows/floor.saturating_sub(top).max(1)).min(rows-1);self.draw();return;}let control=self.page.control_hit_xy(w,top+3,floor,self.web_scroll,x-bx,y);if control==3{self.page.form_focus=true;self.draw();return;}if control==4{self.submit_form();return;}if let Some((id,n))=self.page.click_id(w,top+3,floor,self.web_scroll,x-bx,y){if self.browser_click_script(&id[..n]){return;}}if let Some(l)=self.page.image_hit(w,top+3,floor,self.web_scroll,x-bx,y){self.open_web_image(l);return;}if let Some(l)=self.page.hit_xy(w,top+3,floor,self.web_scroll,x-bx,y){self.url=l.url;self.url_len=l.len;serial::line("H5K: BROWSER_INLINE_LINK");self.fetch_web();return;}}
                 if self.web_ok&&!self.web_text&&self.web_status==200&&self.web_photo.is_some(){let bw=(r.w.saturating_sub(50)/2).min(170);if y>=top+2&&y<top+32{if x>=bx&&x<bx+bw{self.save_web_photo(false);}else if x>=bx+bw+6&&x<bx+2*bw+6{self.save_web_photo(true);}}return;}
