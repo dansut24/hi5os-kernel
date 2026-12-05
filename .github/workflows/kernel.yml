@@ -48,8 +48,12 @@ jobs:
                   case "$file" in
                     src/hi5script.rs|fixtures/hi5script-host.rs|docs/BROWSER-ENGINE-TRANSITION.md)
                       ;;
+                    fixtures/hi5script-worker.rs|fixtures/browser-worker.c|fixtures/browser-worker.ld|native/browser/libc.c|scripts/browser_worker_check.py)
+                      # Worker-specific files do not grant new kernel privileges.
+                      if [[ "$mode" == fast ]]; then mode=worker; fi
+                      ;;
                     src/webpage.rs|src/hi5webcore.rs)
-                      if [[ "$mode" == fast ]]; then mode=browser; fi
+                      if [[ "$mode" == fast || "$mode" == worker ]]; then mode=browser; fi
                       ;;
                     src/desktop.rs)
                       if [[ "$mode" != full ]]; then mode=desktop; fi
@@ -112,7 +116,7 @@ jobs:
         env:
           QUALIFICATION_MODE: ${{ needs.plan.outputs.mode }}
         run: |
-          case "$QUALIFICATION_MODE" in fast|browser|desktop|full) ;; *) exit 1 ;; esac
+          case "$QUALIFICATION_MODE" in fast|worker|browser|desktop|full) ;; *) exit 1 ;; esac
           {
             printf 'Build: %s\nCommit: %s\nQualification scope: %s\n' "$GITHUB_RUN_NUMBER" "$GITHUB_SHA" "$QUALIFICATION_MODE"
             echo 'This file records the selected scope, not individual test results. See GitHub Actions for results.'
@@ -125,21 +129,21 @@ jobs:
       - name: Qualify 512 MiB VM
         run: python3 scripts/smoke.py --memory 512 --display-test
       - name: Qualify 1024 MiB VM
-        if: needs.plan.outputs.mode == 'full'
+        if: needs.plan.outputs.mode != 'fast'
         run: python3 scripts/smoke.py --memory 1024
       - name: Qualify 2048 MiB VM and high-memory JavaScript (required)
-        if: needs.plan.outputs.mode == 'full'
+        if: needs.plan.outputs.mode != 'fast'
         run: python3 scripts/smoke.py --memory 2048 --timeout 120
       - name: Qualify 4096 MiB VM and high-memory JavaScript (required)
         run: python3 scripts/smoke.py --memory 4096 --timeout 120
       - name: Hi5Runtime boot with four presented vCPUs (BSP only, required)
-        if: needs.plan.outputs.mode == 'full'
+        if: needs.plan.outputs.mode != 'fast'
         run: python3 scripts/smoke.py --memory 512 --smp 4
       - name: Firmware preferred-resolution selection (required)
-        if: needs.plan.outputs.mode == 'full'
+        if: needs.plan.outputs.mode != 'fast'
         run: python3 scripts/smoke.py --memory 768 --cpu max,vendor=Hi5GopTestVM --preferred-gop --timeout 90
       - name: Clock and fail-closed entropy on CPU without RNG
-        if: needs.plan.outputs.mode == 'full'
+        if: needs.plan.outputs.mode != 'fast'
         run: python3 scripts/smoke.py --memory 512 --cpu qemu64,-rdrand,-rdseed --security-test unavailable
       - name: Clock, hardware entropy and interactive Hi5Sheet
         if: needs.plan.outputs.mode == 'full'
@@ -171,7 +175,7 @@ jobs:
         if: needs.plan.outputs.mode == 'full'
         run: HI5_NIC_MODEL=e1000-82545em python3 scripts/network.py
       - name: Hi5Browser HTML link, redirect and byte-exact EXE download (required)
-        if: needs.plan.outputs.mode != 'fast'
+        if: needs.plan.outputs.mode == 'browser' || needs.plan.outputs.mode == 'desktop' || needs.plan.outputs.mode == 'full'
         run: sudo -n unshare --net bash -c 'ip link set lo up; exec runuser -u "$1" -- python3 scripts/network.py browse' bash "$USER"
       - name: HTTP close-delimited binary download
         if: needs.plan.outputs.mode == 'full'
