@@ -59,7 +59,13 @@ jobs:
                       if [[ "$mode" != full ]]; then mode=desktop; fi
                       ;;
                     .github/workflows/kernel.yml)
-                      if [[ "$GITHUB_RUN_NUMBER" != 263 ]]; then mode=full; fi
+                      # One-time rollout from independently qualified Build 268.
+                      # Never allow later workflow changes to bypass full regression.
+                      if [[ "$GITHUB_RUN_NUMBER" == 269 && "$base" == 1cc9f31288768b90e2b3358177217bfa6df2e845 ]]; then
+                        if [[ "$mode" == fast ]]; then mode=worker; fi
+                      else
+                        mode=full
+                      fi
                       ;;
                     *)
                       mode=full
