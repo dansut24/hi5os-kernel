@@ -801,6 +801,49 @@ pub fn self_test()->bool{
             if r.worker_take(pid).is_some()||!r.terminate(pid){return None;}
         }
         serial::line("H5K: HI5SCRIPT_WORKER_EXEC_CPL3_OK");
+        // Operation 3: independently verify exact typed scalar bytes from
+        // a fresh CPL3 interpreter, never accept a heap pointer or handle.
+        let scalar_cases:[(&[u8],u32,u8,&[u8]);11]=[
+            (b"undefined;",500,6,&[0]),
+            (b"null;",500,6,&[1]),
+            (b"false;",500,6,&[2,0]),
+            (b"true;",500,6,&[2,1]),
+            (b"42;",500,6,&[3,0,0,0,0,0,0,69,64]),
+            (b"'Hello'+'!';",500,6,&[4,72,0,101,0,108,0,108,0,111,0,33,0]),
+            (b"'\\u0041\\u03a9';",500,6,&[4,65,0,169,3]),
+            (b"'';",500,6,&[4]),
+            (b"[];",500,3,&[]),
+            (b"1/0;",500,3,&[]),
+            (b"while(true){}",100,4,&[]),
+        ];
+        for (index,(source,fuel,status,payload)) in scalar_cases.iter().enumerate(){
+            let id=200+index as u32;
+            let mut req=Vec::new();req.try_reserve_exact(20+source.len()).ok()?;
+            req.extend_from_slice(b"H5JS");req.extend_from_slice(&[1,3,0,0]);
+            req.extend_from_slice(&id.to_le_bytes());req.extend_from_slice(&fuel.to_le_bytes());
+            req.extend_from_slice(&(source.len()as u32).to_le_bytes());req.extend_from_slice(source);
+            let pid=r.spawn(Program::BrowserWorker,0,&[])?;
+            if !r.worker_send(pid,&req){return None;}
+            for _ in 0..200{
+                if !r.run_one(){platform::wait_tick();}
+                if r.info().iter().any(|v|v.pid==pid&&matches!(v.state,State::Exited|State::Faulted)){break;}
+            }
+            let info=r.info().into_iter().find(|v|v.pid==pid)?;
+            if info.state!=State::Exited||info.code!=77{
+                serial::metric("H5K: HI5SCRIPT_WORKER_SCALAR_FAILURE_CASE=",index as u64);
+                serial::metric("H5K: HI5SCRIPT_WORKER_SCALAR_FAILURE_CODE=",info.code);
+                r.terminate(pid);return None;
+            }
+            let p=r.slots[r.index(pid)?].as_ref()?;
+            if p.space.arena.is_some()||p.space.regions.iter().any(|a|a.is_some())||p.space.anonymous_bytes()!=0{return None;}
+            let reply=r.worker_take(pid)?;
+            let mut expected=Vec::new();expected.extend_from_slice(b"H5JR");
+            expected.extend_from_slice(&[1,*status,0,0]);expected.extend_from_slice(&id.to_le_bytes());
+            expected.extend_from_slice(&(payload.len()as u32).to_le_bytes());expected.extend_from_slice(payload);
+            if reply!=expected{serial::metric("H5K: HI5SCRIPT_WORKER_SCALAR_REPLY_MISMATCH=",index as u64);return None;}
+            if r.worker_take(pid).is_some()||!r.terminate(pid){return None;}
+        }
+        serial::line("H5K: HI5SCRIPT_WORKER_SCALAR_CPL3_OK");
         serial::line("H5K: NATIVE_PREEMPTION_OK");serial::line("H5K: NATIVE_ADDRESS_SPACE_OK");serial::line("H5K: NATIVE_IPC_OK");serial::line("H5K: NATIVE_FAULT_ISOLATION_OK");serial::line("H5K: NATIVE_FILE_HANDLE_OK");serial::line("H5K: NATIVE_THREAD_LIFECYCLE_OK");Some(())
     };test().is_some()
 }
