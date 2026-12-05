@@ -572,11 +572,11 @@ impl Cell{
 }
 struct CallFrame{resume:usize,base:usize,saved:Vec<Atom>,completion:Atom,handlers:usize}
 struct Handler{target:usize,depth:usize,base:usize,vars:Vec<Atom>,completion:Atom}
-struct Machine<'d>{
+struct Machine{
     vars:[Atom;VAR_MAX],stack:[Atom;STACK_MAX],sp:usize,completion:Atom,
     heap:Vec<Option<Cell>>,calls:Vec<CallFrame>,handlers:Vec<Handler>,object_proto:Atom,
     jobs:VecDeque<Job>,job_count:usize,active_job:Option<Job>,
-    dom:Option<&'d mut Dom>,listeners:Vec<(usize,Atom)>,click:Option<usize>
+    dom:Option<Dom>,listeners:Vec<(usize,Atom)>,click:Option<usize>
 }
 fn mark(a:Atom,seen:&mut [bool;HEAP_MAX],queue:&mut [usize;HEAP_MAX],tail:&mut usize){
     if let Atom::Ref(i)=a{
@@ -592,7 +592,7 @@ fn text_index(s:&[u16])->Option<usize>{
     for &c in s{if !(48..=57).contains(&c){return None;}n=n.checked_mul(10)?.checked_add((c-48)as usize)?;}
     if n<=u32::MAX as usize{Some(n)}else{None}
 }
-impl<'d> Machine<'d>{
+impl Machine{
     fn push(&mut self,v:Atom)->Res<()>{
         if self.sp==STACK_MAX{return Err(Error::Limit);}
         self.stack[self.sp]=v;self.sp+=1;Ok(())
@@ -764,8 +764,8 @@ impl<'d> Machine<'d>{
         };
         Ok(Atom::Native(method))
     }
-    fn dom(&self)->Res<&Dom>{self.dom.as_deref().ok_or(Error::Unsupported)}
-    fn dom_mut(&mut self)->Res<&mut Dom>{self.dom.as_deref_mut().ok_or(Error::Unsupported)}
+    fn dom(&self)->Res<&Dom>{self.dom.as_ref().ok_or(Error::Unsupported)}
+    fn dom_mut(&mut self)->Res<&mut Dom>{self.dom.as_mut().ok_or(Error::Unsupported)}
     fn dom_get(&mut self,i:usize,key:Atom)->Res<Atom>{
         let k=self.text(key).ok_or(Error::Unsupported)?;
         let n=self.dom()?.node(i)?;
@@ -1014,7 +1014,7 @@ impl<'d> Machine<'d>{
         if let Some(child)=j.child{self.settle(child,bad,value)}
         else if bad{Err(Error::Thrown)}else{Ok(())}
     }
-    fn run(code:&[Op<'_>],mut fuel:u32,probe:Option<usize>,dom:Option<&'d mut Dom>,click:Option<usize>)->Res<Value>{
+    fn new(dom:Option<Dom>,click:Option<usize>)->Res<Self>{
         let mut heap=Vec::new();heap.try_reserve_exact(HEAP_MAX).map_err(|_|Error::Limit)?;
         heap.resize_with(HEAP_MAX,||None);
         let mut calls=Vec::new();calls.try_reserve_exact(CALL_MAX).map_err(|_|Error::Limit)?;
@@ -1022,12 +1022,20 @@ impl<'d> Machine<'d>{
         let mut jobs=VecDeque::new();jobs.try_reserve_exact(JOB_MAX).map_err(|_|Error::Limit)?;
         let mut listeners=Vec::new();listeners.try_reserve_exact(LISTENER_MAX).map_err(|_|Error::Limit)?;
         if let Some(i)=click{
-            let n=dom.as_deref().ok_or(Error::Unsupported)?.node(i)?;
+            let n=dom.as_ref().ok_or(Error::Unsupported)?.node(i)?;
             if !n.attached||n.tag!="BUTTON"{return Err(Error::Unsupported);}
         }
         let mut m=Self{vars:[Atom::Uninitialized;VAR_MAX],stack:[Atom::Undefined;STACK_MAX],sp:0,completion:Atom::Undefined,heap,calls,handlers,object_proto:Atom::Null,jobs,job_count:0,active_job:None,dom,listeners,click};
         m.object_proto=m.allocate(Cell::Object(Vec::new(),Atom::Null))?;
-        let mut pc=0;
+        Ok(m)
+    }
+    fn run(code:&[Op<'_>],fuel:u32,probe:Option<usize>,dom:Option<Dom>,click:Option<usize>)->Res<(Value,Option<Dom>)>{
+        let mut m=Self::new(dom,click)?;
+        let v=m.execute(code,0,fuel,probe)?;
+        Ok((v,m.dom))
+    }
+    fn execute(&mut self,code:&[Op<'_>],mut pc:usize,mut fuel:u32,probe:Option<usize>)->Res<Value>{
+        let m=self;
         loop{
             if fuel==0{return Err(Error::Fuel);}fuel-=1;
             let op=*code.get(pc).ok_or(Error::Bytecode)?;pc+=1;
@@ -1188,15 +1196,42 @@ impl<'d> Machine<'d>{
 }
 pub fn evaluate(source:&str,fuel:u32)->Res<Value>{
     let (code,probe)=Compiler::new(lex(source)?)?.compile(None)?;
-    Machine::run(&code,fuel.min(FUEL_MAX),probe,None,None)
+    Machine::run(&code,fuel.min(FUEL_MAX),probe,None,None).map(|(value,_)|value)
 }
 // Ownership is transactional: on any error the snapshot is dropped, and
 // the caller receives no mutations. Only fixed qualification fixtures use
 // this entry point today; the desktop browser does not call it on websites.
-pub fn evaluate_dom(source:&str,fuel:u32,mut dom:Dom,click:Option<usize>)->Res<(Value,Dom)>{
+pub fn evaluate_dom(source:&str,fuel:u32,dom:Dom,click:Option<usize>)->Res<(Value,Dom)>{
     let (code,probe)=Compiler::new(lex(source)?)?.compile(None)?;
-    let value=Machine::run(&code,fuel.min(FUEL_MAX),probe,Some(&mut dom),click)?;
-    Ok((value,dom))
+    let (value,dom)=Machine::run(&code,fuel.min(FUEL_MAX),probe,Some(dom),click)?;
+    Ok((value,dom.ok_or(Error::Bytecode)?))
+}
+// Retain a single compiled, trusted static script and its own VM/DOM.
+// An event resumes at the final Halt checkpoint, never at script entry.
+// No public website source, desktop integration or host capabilities yet.
+pub struct TrustedSession{code:Vec<Op<'static>>,machine:Option<Machine>}
+impl TrustedSession{
+    pub fn start(source:&'static str,fuel:u32,dom:Dom)->Res<Self>{
+        let (code,probe)=Compiler::new(lex(source)?)?.compile(None)?;
+        let mut machine=Machine::new(Some(dom),None)?;
+        machine.execute(&code,0,fuel.min(FUEL_MAX),probe)?;
+        Ok(Self{code,machine:Some(machine)})
+    }
+    pub fn dom(&self)->Option<&Dom>{self.machine.as_ref()?.dom.as_ref()}
+    pub fn click(&mut self,target:usize,fuel:u32)->Res<()>{
+        // Any execution error discards this realm: partial changes must never
+        // be presented as a successful event or reused by a later callback.
+        let mut machine=self.machine.take().ok_or(Error::Unsupported)?;
+        let node=machine.dom()?.node(target)?;
+        if !node.attached||node.tag!="BUTTON"{return Err(Error::Unsupported);}
+        let checkpoint=self.code.len().checked_sub(1).ok_or(Error::Bytecode)?;
+        if !matches!(self.code.get(checkpoint),Some(Op::Halt)){return Err(Error::Bytecode);}
+        machine.job_count=0;
+        machine.click=Some(target);
+        machine.execute(&self.code,checkpoint,fuel.min(FUEL_MAX),None)?;
+        self.machine=Some(machine);
+        Ok(())
+    }
 }
 // Called at boot with trusted fixed scripts. No untrusted HTML or network input.
 pub fn self_test()->bool{
@@ -1306,7 +1341,7 @@ pub fn prototype_library_test()->bool{
 // Script completion itself remains the pre-checkpoint completion value.
 fn after_jobs(source:&str,name:&str,fuel:u32)->Res<Value>{
     let (code,slot)=Compiler::new(lex(source)?)?.compile(Some(name))?;
-    Machine::run(&code,fuel.min(FUEL_MAX),slot,None,None)
+    Machine::run(&code,fuel.min(FUEL_MAX),slot,None,None).map(|(value,_)|value)
 }
 pub fn promise_test()->bool{
     use Value::{Number,Text,Promise,Bool};
@@ -1348,7 +1383,25 @@ pub fn promise_test()->bool{
     check!(evaluate("let catch=1;",100),Err(Error::Syntax));
     true
 }
-pub fn dom_test()->bool{dom_cases().unwrap_or(false)}
+pub fn dom_test()->bool{dom_cases().unwrap_or(false)&&persistent_dom_cases().unwrap_or(false)}
+fn persistent_dom_cases()->Res<bool>{
+    let mut dom=Dom::new()?;
+    let status=dom.seed("p","status","Before")?;
+    let button=dom.seed("button","go","Go")?;
+    let mut realm=TrustedSession::start("let s=document.getElementById('status'); let n=0; let p=document.createElement('p'); p.textContent='Created once'; document.body.appendChild(p); Promise.resolve('Ready').then(v=>{s.textContent=v;}); document.getElementById('go').addEventListener('click',()=>{n=n+1; if(n===1){s.textContent='First';}else{if(n===2){s.textContent='Second';}else{s.textContent='Later';}}});",5000,dom)?;
+    for (count,want) in ["Ready","First","Second","Later"].iter().enumerate(){
+        if count>0{realm.click(button,5000)?;}
+        let d=realm.dom().ok_or(Error::Bytecode)?;
+        if d.order().len()!=3||!d.text(status).is_some_and(|s|unit_eq(s,want))||!d.text(d.order()[2]).is_some_and(|s|unit_eq(s,"Created once")){return Ok(false);}
+    }
+    let mut dom=Dom::new()?;let b=dom.seed("button","b","Go")?;
+    let mut bad=TrustedSession::start("document.getElementById('b').addEventListener('click',()=>{while(true){}});",5000,dom)?;
+    if bad.click(b,100)!=Err(Error::Fuel)||bad.dom().is_some()||bad.click(b,100)!=Err(Error::Unsupported){return Ok(false);}
+    let mut dom=Dom::new()?;let s=dom.seed("p","s","Before")?;let b=dom.seed("button","b","Go")?;
+    let mut independent=TrustedSession::start("let s=document.getElementById('s'); document.getElementById('b').addEventListener('click',()=>{s.textContent='Other';});",5000,dom)?;
+    independent.click(b,5000)?;
+    Ok(independent.dom().and_then(|d|d.text(s)).is_some_and(|t|unit_eq(t,"Other"))&&realm.dom().and_then(|d|d.text(status)).is_some_and(|t|unit_eq(t,"Later")))
+}
 fn dom_cases()->Res<bool>{
     let mut d=Dom::new()?;let status=d.seed("p","status","Before")?;let button=d.seed("button","go","Go")?;
     let (v,d)=evaluate_dom(
