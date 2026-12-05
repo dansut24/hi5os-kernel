@@ -724,6 +724,44 @@ pub fn self_test()->bool{
         if !r.terminate(worker){return None;}
         serial::metric("H5K: BROWSER_WORKER_IPC_BYTES=",reply.len()as u64);serial::line("H5K: BROWSER_WORKER_IPC_OK");
         serial::line("H5K: BROWSER_WORKER_NATIVE_ABI_OK");
+        // Exercise actual versioned H5JS bytes through the existing CPL3
+        // request/reply transport. The worker acknowledges framing only.
+        // No script interpreter or public content executes across it yet.
+        let mut packet=[0u8;24];packet[..4].copy_from_slice(b"H5JS");
+        packet[4]=1;packet[5]=1;
+        packet[8..12].copy_from_slice(&7u32.to_le_bytes());
+        packet[12..16].copy_from_slice(&100u32.to_le_bytes());
+        packet[16..20].copy_from_slice(&4u32.to_le_bytes());
+        packet[20..].copy_from_slice(b"6*7;");
+        let mut bad_version=packet;bad_version[4]=2;
+        let mut bad_budget=packet;bad_budget[12..16].copy_from_slice(&50001u32.to_le_bytes());
+        let mut bad_utf8=packet;bad_utf8[20]=0xff;
+        let mut bad_length=packet;bad_length[16..20].copy_from_slice(&u32::MAX.to_le_bytes());
+        for (bytes,status) in [(&packet[..],0u8),(&bad_version[..],1),(&bad_budget[..],1),(&bad_utf8[..],1),(&bad_length[..],1),(&packet[..23],1)]{
+            let pid=r.spawn(Program::BrowserWorker,0,&[])?;
+            if !r.worker_send(pid,bytes)||r.worker_send(pid,bytes)||r.worker_take(pid).is_some(){return None;}
+            for _ in 0..100{
+                if !r.run_one(){platform::wait_tick();}
+                if r.info().iter().any(|v|v.pid==pid&&matches!(v.state,State::Exited|State::Faulted)){break;}
+            }
+            let info=r.info().into_iter().find(|v|v.pid==pid)?;
+            if info.state!=State::Exited||info.code!=77||r.worker_send(pid,bytes){
+                serial::metric("H5K: HI5SCRIPT_WORKER_WIRE_FAILURE=",info.code);
+                r.terminate(pid);return None;
+            }
+            let p=r.slots[r.index(pid)?].as_ref()?;
+            if p.space.arena.is_some()||p.worker_request.is_some(){return None;}
+            let reply=r.worker_take(pid)?;
+            let mut expected=[0u8;16];expected[..4].copy_from_slice(b"H5JR");expected[4]=1;expected[5]=status;expected[8..12].copy_from_slice(&7u32.to_le_bytes());
+            if reply.as_slice()!=expected.as_slice()||r.worker_take(pid).is_some()||!r.terminate(pid){return None;}
+        }
+        // Terminating a pending transaction must make its request and reply
+        // unreachable, including after the next worker reuses the slot.
+        let cancelled=r.spawn(Program::BrowserWorker,0,&[])?;
+        if !r.worker_send(cancelled,&packet)||!r.terminate(cancelled)||r.worker_take(cancelled).is_some()||r.worker_send(cancelled,&packet){return None;}
+        let fresh=r.spawn(Program::BrowserWorker,0,&[])?;
+        if fresh==cancelled||r.worker_take(fresh).is_some()||!r.worker_send(fresh,&packet)||!r.terminate(fresh){return None;}
+        serial::line("H5K: HI5SCRIPT_WORKER_WIRE_CPL3_OK");
         serial::line("H5K: NATIVE_PREEMPTION_OK");serial::line("H5K: NATIVE_ADDRESS_SPACE_OK");serial::line("H5K: NATIVE_IPC_OK");serial::line("H5K: NATIVE_FAULT_ISOLATION_OK");serial::line("H5K: NATIVE_FILE_HANDLE_OK");serial::line("H5K: NATIVE_THREAD_LIFECYCLE_OK");Some(())
     };test().is_some()
 }
