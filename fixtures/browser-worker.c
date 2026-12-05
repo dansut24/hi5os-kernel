@@ -211,9 +211,9 @@ static int mapping_probe(void){
 __attribute__((section(".far_text"),noinline,used)) static u64 far_probe(volatile unsigned char *s){
     s[0]=11;s[73727]=22;return (u64)s[0]+s[73727];
 }
-/* H5JS transport probe, not an interpreter. Accept only the bounded ASCII
- * fixture subset in this initial CPL3 handshake. H5JR status 0 means header
- * accepted, NOT script executed; status 1 means rejected. */
+/* H5JS operation 1 remains the ASCII framing-only handshake. Operation 2
+ * invokes the original Rust Hi5Script engine in this private process. */
+extern unsigned int hi5script_worker_eval(const unsigned char *,size_t,size_t,size_t,u64 *);
 static unsigned int wire32(const unsigned char *p){
     return (unsigned int)p[0]|((unsigned int)p[1]<<8)|((unsigned int)p[2]<<16)|((unsigned int)p[3]<<24);
 }
@@ -233,20 +233,25 @@ __attribute__((noreturn,noinline)) static void script_wire_probe(u64 n){
                     wire32(p+12)>0&&wire32(p+12)<=50000&&wire32(p+16)>0&&
                     wire32(p+16)<=8192&&n==20ULL+wire32(p+16);
                 if(valid)for(u64 i=20;i<n;i++)if(p[i]>=128||p[i]==0){valid=0;break;}
-                p[0]='H';p[1]='5';p[2]='J';p[3]='R';p[4]=1;p[5]=valid?0:1;p[6]=0;p[7]=0;
-                put32(p+8,id);put32(p+12,0);
-                if(transfer(16,0,16)==16&&transfer(16,0,16)==~0ULL&&call(13,addr)==0)code=77;
+                unsigned int status=valid?0:1;
+                u64 bits=0,out_len=16;
+                if(n>=6&&p[5]==2){
+                    u64 heap=call(17,256);
+                    if(heap==~0ULL){call(1,79);__builtin_unreachable();}
+                    status=hi5script_worker_eval(p,(size_t)n,(size_t)heap,1024*1024,&bits);
+                    if(call(18,heap)!=0){call(1,79);__builtin_unreachable();}
+                    if(status==2)out_len=24;
+                }
+                p[0]='H';p[1]='5';p[2]='J';p[3]='R';p[4]=1;p[5]=(unsigned char)status;p[6]=0;p[7]=0;
+                put32(p+8,id);put32(p+12,(unsigned int)(out_len-16));
+                if(out_len==24)for(unsigned i=0;i<8;i++)p[16+i]=(unsigned char)(bits>>(8*i));
+                if(transfer(16,0,out_len)==out_len&&transfer(16,0,out_len)==~0ULL&&call(13,addr)==0)code=77;
             }
         }
     }
     call(1,code);__asm__ volatile("ud2");__builtin_unreachable();
 }
-__attribute__((section(".text.entry"),noreturn,used)) void hi5_entry(void){
-    /* Existing 1 MiB ABI qualification stays unchanged. Small messages use
-     * the independent versioned transport probe. */
-    u64 request_len=call(14,0);
-    if(request_len!=1024*1024)script_wire_probe(request_len);
-
+__attribute__((noreturn,noinline)) static void legacy_probe(void){
     volatile unsigned char stack[73728];
     u64 code=250;
     if(marker==0x12345678ULL&&bss[0]==0&&bss[sizeof(bss)-1]==0&&call(9,0)==2&&call(999,0)==~0ULL){
@@ -296,4 +301,10 @@ __attribute__((section(".text.entry"),noreturn,used)) void hi5_entry(void){
         }
     }
     call(1,code);__asm__ volatile("ud2");__builtin_unreachable();
+}
+
+__attribute__((section(".text.entry"),noreturn,used)) void hi5_entry(void){
+    u64 request_len=call(14,0);
+    if(request_len!=1024*1024)script_wire_probe(request_len);
+    legacy_probe();
 }
