@@ -1316,6 +1316,110 @@ pub fn worker_execute_scalar(b:&[u8],out:&mut [u8],cancel:&mut dyn FnMut()->bool
     }
     Ok(n)
 }
+// Operation 4: bounded flat DOM snapshot, with optional click.
+// Request: common header, UTF-8 source, click u16 (0=no event), snapshot.
+// Snapshot: count u16, reserved u16=0, then attached elements in order.
+// Each record: tag u8 (1=P,2=DIV,3=SPAN,4=H1,5=BUTTON), reserved u8,
+// id/class/title/text each prefixed by UTF-16 unit count u16;
+// 0xffff denotes absent optional attribute; text must always be present.
+pub const WORKER_DOM_CAP:usize=16384;
+pub const WORKER_DOM_REQUEST_CAP:usize=WIRE_HEADER+SOURCE_MAX+2+WORKER_DOM_CAP;
+fn read16(b:&[u8],pos:&mut usize)->Res<u16>{
+    let end=pos.checked_add(2).ok_or(Error::Limit)?;
+    let value=u16::from_le_bytes(b.get(*pos..end).ok_or(Error::Bytecode)?.try_into().map_err(|_|Error::Bytecode)?);
+    *pos=end;Ok(value)
+}
+fn read_dom_field(b:&[u8],pos:&mut usize,optional:bool)->Res<Option<Vec<u16>>>{
+    let n=read16(b,pos)?;
+    if n==u16::MAX{return if optional{Ok(None)}else{Err(Error::Bytecode)};}
+    let n=n as usize;if n>STRING_MAX{return Err(Error::Limit);}
+    let end=pos.checked_add(n*2).ok_or(Error::Limit)?;
+    let bytes=b.get(*pos..end).ok_or(Error::Bytecode)?;
+    let mut v=Vec::new();v.try_reserve_exact(n).map_err(|_|Error::Limit)?;
+    for pair in bytes.chunks_exact(2){v.push(u16::from_le_bytes([pair[0],pair[1]]));}
+    *pos=end;Ok(Some(v))
+}
+fn dom_tag(n:u8)->Res<&'static str>{match n{1=>Ok("P"),2=>Ok("DIV"),3=>Ok("SPAN"),4=>Ok("H1"),5=>Ok("BUTTON"),_=>Err(Error::Unsupported)}}
+fn dom_tag_code(tag:&str)->Res<u8>{match tag{"P"=>Ok(1),"DIV"=>Ok(2),"SPAN"=>Ok(3),"H1"=>Ok(4),"BUTTON"=>Ok(5),_=>Err(Error::Unsupported)}}
+pub fn decode_worker_dom(b:&[u8])->Res<Dom>{
+    if b.len()>WORKER_DOM_CAP{return Err(Error::Limit);}
+    let mut pos=0;let count=read16(b,&mut pos)? as usize;
+    if count>=DOM_MAX||read16(b,&mut pos)?!=0{return Err(Error::Limit);}
+    let mut dom=Dom::new()?;
+    for _ in 0..count{
+        let tag=dom_tag(*b.get(pos).ok_or(Error::Bytecode)?)?;
+        if b.get(pos+1)!=Some(&0){return Err(Error::Bytecode);}pos+=2;
+        let id=read_dom_field(b,&mut pos,true)?;
+        let class=read_dom_field(b,&mut pos,true)?;
+        let title=read_dom_field(b,&mut pos,true)?;
+        let text=read_dom_field(b,&mut pos,false)?.ok_or(Error::Bytecode)?;
+        let i=dom.create(tag)?;
+        let node=&mut dom.nodes[i];node.id=id;node.class=class;node.title=title;node.text=text;
+        dom.append(0,i)?;
+    }
+    if pos!=b.len(){return Err(Error::Bytecode);}
+    Ok(dom)
+}
+fn write_dom_field(out:&mut [u8],pos:&mut usize,v:Option<&[u16]>){
+    let n=v.map_or(u16::MAX,|s|s.len()as u16);
+    out[*pos..*pos+2].copy_from_slice(&n.to_le_bytes());*pos+=2;
+    if let Some(s)=v{for &u in s{out[*pos..*pos+2].copy_from_slice(&u.to_le_bytes());*pos+=2;}}
+}
+pub fn encode_worker_dom(dom:&Dom,out:&mut [u8])->Res<usize>{
+    // Body changes are not represented in this flat protocol. Fail closed
+    // instead of silently discarding a mutation of the body itself.
+    let body=dom.node(0)?;
+    if !body.text.is_empty()||body.id.is_some()||body.class.is_some()||body.title.is_some(){return Err(Error::Unsupported);}
+    let mut size=4;
+    for &i in dom.order(){
+        let n=dom.node(i)?;dom_tag_code(n.tag)?;
+        size+=10;
+        for f in [Field::Id,Field::Class,Field::Title,Field::Text]{
+            if let Some(v)=n.field(f){if v.len()>STRING_MAX{return Err(Error::Limit);}size+=2*v.len();}
+        }
+    }
+    if size>WORKER_DOM_CAP||size>out.len(){return Err(Error::Limit);}
+    out[..2].copy_from_slice(&(dom.order().len()as u16).to_le_bytes());out[2..4].fill(0);
+    let mut pos=4;
+    for &i in dom.order(){
+        let n=dom.node(i)?;out[pos]=dom_tag_code(n.tag)?;out[pos+1]=0;pos+=2;
+        for f in [Field::Id,Field::Class,Field::Title,Field::Text]{write_dom_field(out,&mut pos,n.field(f));}
+    }
+    Ok(pos)
+}
+pub fn worker_execute_dom(b:&[u8],out:&mut [u8],cancel:&mut dyn FnMut()->bool)->Res<usize>{
+    if b.len()<WIRE_HEADER+2+4||b.len()>WORKER_DOM_REQUEST_CAP{return Err(Error::Limit);}
+    if &b[..4]!=b"H5JS"||b[4..8]!=[1,4,0,0]||wire_u32(b,8)?==0{return Err(Error::Unsupported);}
+    let fuel=wire_u32(b,12)?;let n=wire_u32(b,16)? as usize;
+    if n==0||n>SOURCE_MAX||fuel==0||fuel>FUEL_MAX{return Err(Error::Limit);}
+    let end=WIRE_HEADER+n;
+    let source=core::str::from_utf8(b.get(WIRE_HEADER..end).ok_or(Error::Bytecode)?).map_err(|_|Error::Syntax)?;
+    let mut pos=end;let click=read16(b,&mut pos)? as usize;
+    let dom=decode_worker_dom(b.get(pos..).ok_or(Error::Bytecode)?)?;
+    if cancel(){return Err(Error::Cancelled);}
+    let (code,probe)=Compiler::new(lex(source)?)?.compile(None)?;
+    let mut vm=Machine::new(Some(dom),if click==0{None}else{Some(click)})?;
+    vm.execute_controlled(&code,0,fuel,probe,cancel)?;
+    encode_worker_dom(vm.dom.as_ref().ok_or(Error::Bytecode)?,out)
+}
+fn dom_wire_test()->Res<bool>{
+    let mut dom=Dom::new()?;dom.seed("p","status","Before")?;dom.seed("button","go","Go")?;
+    let mut input=[0u8;128];let n=encode_worker_dom(&dom,&mut input)?;
+    let copy=decode_worker_dom(&input[..n])?;
+    if copy.order().len()!=2||!copy.text(1).is_some_and(|t|unit_eq(t,"Before")){return Ok(false);}
+    for k in 0..n{if decode_worker_dom(&input[..k]).is_ok(){return Ok(false);}}
+    let source="let s=document.getElementById('status'); Promise.resolve('Ready').then(v=>{s.textContent=v;}); document.getElementById('go').addEventListener('click',()=>{s.textContent='Clicked';}); let p=document.createElement('p'); p.className='message'; p.textContent='Added'; document.body.appendChild(p);";
+    let mut req=Vec::new();req.extend_from_slice(b"H5JS");req.extend_from_slice(&[1,4,0,0]);req.extend_from_slice(&7u32.to_le_bytes());req.extend_from_slice(&5000u32.to_le_bytes());req.extend_from_slice(&(source.len()as u32).to_le_bytes());req.extend_from_slice(source.as_bytes());req.extend_from_slice(&0u16.to_le_bytes());req.extend_from_slice(&input[..n]);
+    let mut out=[0xa5;256];let used=worker_execute_dom(&req,&mut out,&mut ||false)?;
+    let result=decode_worker_dom(&out[..used])?;
+    if result.order().len()!=3||!result.text(1).is_some_and(|t|unit_eq(t,"Ready"))||!result.text(3).is_some_and(|t|unit_eq(t,"Added"))||out[used]!=0xa5{return Ok(false);}
+    let mut short=[0xa5;4];
+    if worker_execute_dom(&req,&mut short,&mut ||false)!=Err(Error::Limit)||short!=[0xa5;4]{return Ok(false);}
+    if worker_execute_dom(&req,&mut short,&mut ||true)!=Err(Error::Cancelled){return Ok(false);}
+    let pos=WIRE_HEADER+source.len()+2;req[pos+4]=99;
+    if worker_execute_dom(&req,&mut out,&mut ||false)!=Err(Error::Unsupported){return Ok(false);}
+    Ok(true)
+}
 fn scalar_wire_test()->bool{
     let cases:[(&str,&[u8]);6]=[
         ("undefined;",&[0]),("null;",&[1]),("false;",&[2,0]),("true;",&[2,1]),
@@ -1521,7 +1625,7 @@ pub fn promise_test()->bool{
     check!(evaluate("let catch=1;",100),Err(Error::Syntax));
     true
 }
-pub fn dom_test()->bool{dom_cases().unwrap_or(false)&&persistent_dom_cases().unwrap_or(false)&&isolation_foundations_test()&&scalar_wire_test()}
+pub fn dom_test()->bool{dom_cases().unwrap_or(false)&&persistent_dom_cases().unwrap_or(false)&&isolation_foundations_test()&&scalar_wire_test()&&dom_wire_test().unwrap_or(false)}
 fn persistent_dom_cases()->Res<bool>{
     let mut dom=Dom::new()?;
     let status=dom.seed("p","status","Before")?;
