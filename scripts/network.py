@@ -165,10 +165,46 @@ def main():
                     for ch in f"http://10.0.2.2:{server.server_port}/hello.exe":
                         key({":":"shift-semicolon","/":"slash",".":"dot"}.get(ch,ch))
                 if MODE=="browse":
+                    # Real desktop input against the protected native worker.
+                    # A fresh log offset prevents boot fixtures or earlier events from passing a test.
+                    def fresh(mark,action,timeout=30):
+                        prior=len(log.read_bytes());action()
+                        deadline=time.monotonic()+timeout
+                        while time.monotonic()<deadline:
+                            tail=log.read_bytes()[prior:]
+                            if mark in tail:return tail
+                            if proc.poll() is not None or b"H5K: FAIL " in tail or b"H5K: PANIC" in tail or b"HI5SCRIPT_BROWSER_WORKER_FAILED" in tail:raise RuntimeError(f"Isolated browser failed: {tail!r}")
+                            time.sleep(.1)
+                        raise RuntimeError(f"Missing live browser evidence {mark!r}: {tail!r}")
+                    def metric(name,n):return name+f"0x{n:016x}".encode()
+                    rendered=b"HI5SCRIPT_BROWSER_RENDERED_COUNT="
+                    restored=b"HI5SCRIPT_BROWSER_RESTORED_COUNT="
+                    def demo():
+                        key("ctrl-l")
+                        for ch in "hi5:script":key({":":"shift-semicolon"}.get(ch,ch))
+                        key("ret")
+                    fresh(metric(rendered,0),demo)
+                    for count in (1,2):fresh(metric(rendered,count),lambda:key("ctrl-k"))
+                    fresh(metric(b"BROWSER_TAB_ACTIVE=",1),lambda:key("ctrl-t"))
+                    fresh(metric(rendered,0),demo)
+                    fresh(metric(rendered,1),lambda:key("ctrl-k"))
+                    fresh(metric(restored,2),lambda:key("ctrl-tab"))
+                    fresh(metric(rendered,3),lambda:key("ctrl-k"))
+                    fresh(metric(restored,1),lambda:key("ctrl-tab"))
+                    fresh(metric(rendered,2),lambda:key("ctrl-k"))
+                    tail=fresh(metric(rendered,0),lambda:key("ctrl-r"))
+                    assert b"HI5SCRIPT_BROWSER_WORKER_CANCELLED" in tail,"Reload leaked worker"
+                    fresh(metric(rendered,1),lambda:key("ctrl-k"))
+                    tail=fresh(metric(restored,3),lambda:key("ctrl-w"))
+                    assert b"HI5SCRIPT_BROWSER_WORKER_CANCELLED" in tail,"Tab close leaked worker"
+                    fresh(metric(rendered,4),lambda:key("ctrl-k"))
+                    call("screendump",{"filename":str(ROOT/"dist"/"browser-isolated-worker-512m.ppm")})
+                    print("PASS: live isolated browser worker, independent tab counts, reload and close")
                     # Default-on JavaScript must execute without Ctrl+J.
                     key("ctrl-l")
                     for ch in f"http://10.0.2.2:{server.server_port}/auto.html":key({":":"shift-semicolon","/":"slash",".":"dot"}.get(ch,ch))
-                    key("ret");wait(b"WEB_CORE_JS_DOM_UPDATES=0x0000000000000001",45)
+                    tail=fresh(b"WEB_CORE_JS_DOM_UPDATES=0x0000000000000001",lambda:key("ret"),45)
+                    assert b"HI5SCRIPT_BROWSER_WORKER_CANCELLED" in tail,"Navigation leaked worker"
                     key("ctrl-s");key("2");wait(b"BROWSER_AUTO_SCRIPT=0x0000000000000000",5);key("1");wait(b"BROWSER_AUTO_GRAPHICS=0x0000000000000000",5);key("ctrl-s")
                     key("ctrl-l")
                     for ch in f"http://10.0.2.2:{server.server_port}/slow.html":key({":":"shift-semicolon","/":"slash",".":"dot"}.get(ch,ch))

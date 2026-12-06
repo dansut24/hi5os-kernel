@@ -727,6 +727,11 @@ impl Page{
         if !rt.worker_send(pid,&req){rt.terminate(pid);return Err(Error::Unsupported);}
         Ok(IsolatedDemo{pid:Some(pid),pending:Some((1,crate::platform::ticks().saturating_add(500))),ready:None,next:2})
     }
+    // Evidence is derived from the actual projected document, not a separate counter.
+    pub fn isolated_demo_count(&self)->Option<u64>{
+        if self.count!=3||&self.blocks[2].buf[..self.blocks[2].len]!=b"Hi5Script added once"{return None;}
+        match &self.blocks[0].buf[..self.blocks[0].len]{b"Ready - 0 clicks"=>Some(0),b"1 click"=>Some(1),b"2 clicks"=>Some(2),b"3 clicks"=>Some(3),b"4 or more clicks"=>Some(4),_=>None}
+    }
     pub fn poll_isolated_demo(&mut self,rt:&mut crate::runtime::Runtime,session:&mut IsolatedDemo)->Result<bool,crate::hi5script::Error>{
         session.collect(rt)?;
         let Some(dom)=session.ready.take()else{return Ok(false);};
