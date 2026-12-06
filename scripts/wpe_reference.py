@@ -1,0 +1,177 @@
+#!/usr/bin/env python3
+"""Host reference only; never identify these results as native Hi5OS execution."""
+import base64
+import contextlib
+import http.server
+import json
+import os
+from pathlib import Path
+import shutil
+import socket
+import subprocess
+import sys
+import threading
+import time
+import urllib.error
+import urllib.request
+
+OUT = Path(sys.argv[1])
+OUT.mkdir(parents=True, exist_ok=True)
+FIXTURE = b"""<!doctype html><html><head><meta charset="utf-8"><title>Hi5 WPE reference</title>
+<style>body{font:18px sans-serif;background:#fff;color:#182536}
+#grid{display:grid;grid-template-columns:120px 180px;gap:12px}
+#grid div{background:#216b60;color:white;padding:12px}
+#flex{display:flex;justify-content:space-between;width:312px}
+</style></head><body><h1>Hi5Browser WebKit reference</h1>
+<div id="grid"><div>First</div><div>Second</div></div>
+<div id="flex"><span>Left</span><span>Right</span></div>
+<svg width="64" height="32"><rect width="64" height="32" fill="green"/></svg>
+<canvas id="canvas" width="64" height="32"></canvas>
+<button id="go">Run</button><p id="result">Waiting</p>
+<script>
+document.cookie="hi5fixture=verified; SameSite=Lax; Path=/";
+localStorage.setItem("hi5fixture","verified");
+const c=document.querySelector("#canvas").getContext("2d");
+c.fillStyle="#ff0000";c.fillRect(0,0,64,32);
+document.querySelector("#go").addEventListener("click",async()=>{
+ const r=await fetch("/data");
+ const v=await r.json();
+ document.querySelector("#result").textContent="Result "+v.value;
+});
+</script></body></html>"""
+
+class Fixture(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        if self.path == "/":
+            body, mime = FIXTURE, "text/html; charset=utf-8"
+        elif self.path == "/data":
+            body, mime = b'{"value":42}', "application/json"
+        else:
+            self.send_error(404)
+            return
+        self.send_response(200)
+        self.send_header("Content-Type", mime)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+def free_port():
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+def main():
+    driver = shutil.which("WPEWebDriver")
+    browsers = sorted(Path("/usr/lib").glob("*/wpe-webkit-*/MiniBrowser"))
+    if not driver or not browsers:
+        raise RuntimeError("Actual WPEWebDriver and WPE MiniBrowser required")
+    browser = browsers[-1]
+    (OUT/"dependencies.txt").write_text(subprocess.check_output(["ldd",str(browser)],text=True))
+    (OUT/"browser-version.txt").write_text(subprocess.check_output([str(browser),"--version"],text=True))
+    port = free_port()
+    base = f"http://127.0.0.1:{port}"
+    report = {"scope":"LINUX_HOST_REFERENCE_ONLY","engine":"WPE WebKit","fixture":"NOT_RUN","public":{}}
+    session = None
+    with open(OUT/"webdriver.log","w") as log, http.server.ThreadingHTTPServer(("127.0.0.1",0),Fixture) as fixture:
+        worker=threading.Thread(target=fixture.serve_forever,daemon=True)
+        worker.start()
+        process = subprocess.Popen([driver,f"--port={port}"],stdout=log,stderr=subprocess.STDOUT)
+        def request(method,path,data=None,timeout=60):
+            raw=None if data is None else json.dumps(data).encode()
+            req=urllib.request.Request(base+path,data=raw,method=method,headers={"Content-Type":"application/json"})
+            try:
+                with urllib.request.urlopen(req,timeout=timeout) as response:
+                    result=json.load(response)
+            except urllib.error.HTTPError as e:
+                raise RuntimeError(f"WebDriver {path}: {e.read().decode(errors='replace')}") from e
+            return result["value"]
+        def call(method,path,data=None):
+            return request(method,"/session/"+session+path,data)
+        def js(script,*args):
+            return call("POST","/execute/sync",{"script":script,"args":list(args)})
+        def screenshot(name):
+            data=base64.b64decode(call("GET","/screenshot"),validate=True)
+            if not data.startswith(b"\x89PNG\r\n\x1a\n") or len(data)<1000:
+                raise RuntimeError("Invalid screenshot")
+            (OUT/(name+".png")).write_bytes(data)
+        def navigate(url):
+            call("POST","/url",{"url":url})
+        try:
+            for _ in range(100):
+                if process.poll() is not None:
+                    raise RuntimeError("WPEWebDriver exited")
+                try:
+                    request("GET","/status",timeout=1)
+                    break
+                except (OSError,RuntimeError):
+                    time.sleep(.2)
+            else:
+                raise RuntimeError("WPEWebDriver did not start")
+            info=request("POST","/session",{"capabilities":{"alwaysMatch":{
+                "browserName":"MiniBrowser","acceptInsecureCerts":False,
+                "wpe:browserOptions":{"binary":str(browser),"args":["--headless"]}}}})
+            session=info["sessionId"]
+            report["capabilities"]=info["capabilities"]
+            call("POST","/timeouts",{"pageLoad":30000,"script":15000})
+            navigate(f"http://127.0.0.1:{fixture.server_port}/")
+            actual=js("""const a=document.querySelector('#grid').children;
+                const x=a[0].getBoundingClientRect(),y=a[1].getBoundingClientRect();
+                return {grid:Math.round(x.width)===120&&Math.round(y.width)===180&&Math.round(y.x-x.right)===12,
+                 flex:getComputedStyle(document.querySelector('#flex')).display==='flex',
+                 canvas:document.querySelector('#canvas').getContext('2d').getImageData(1,1,1,1).data[0]===255,
+                 svg:document.querySelector('svg rect').getBoundingClientRect().width===64,
+                 cookie:document.cookie.includes('hi5fixture=verified'),storage:localStorage.getItem('hi5fixture')==='verified'};""")
+            report["fixture_checks"]=actual
+            if not actual or not all(actual.values()):
+                raise RuntimeError(f"Fixture layout/DOM check failed: {actual}")
+            element=call("POST","/element",{"using":"css selector","value":"#go"})
+            eid=element["element-6066-11e4-a52e-4f735466cecf"]
+            call("POST","/element/"+eid+"/click",{})
+            for _ in range(50):
+                if js("return document.querySelector('#result').textContent")== "Result 42":
+                    break
+                time.sleep(.1)
+            else:
+                raise RuntimeError("Click/fetch/Promise failed")
+            screenshot("fixture")
+            report["fixture"]="PASS"
+            print("PASS: actual WPE WebKit layout, DOM, input, JS, Fetch, Canvas, SVG, cookies and local storage")
+            # Public websites can vary or return consent/challenge pages. Capture
+            # evidence and record observations, never mark them visually qualified.
+            for name,url in [
+                ("google-home","https://www.google.com/"),
+                ("google-search","https://www.google.com/search?q=bbc+news"),
+                ("google-images","https://www.google.com/search?q=mountains&tbm=isch"),
+                ("bbc","https://www.bbc.com/news"),
+            ]:
+                result={"requested_url":url,"status":"OBSERVATION_ONLY"}
+                try:
+                    navigate(url)
+                    result.update(js("""return {url:location.href,title:document.title,
+                     ready:document.readyState,viewport:[innerWidth,innerHeight],
+                     images:document.images.length,decodedImages:Array.from(document.images).filter(i=>i.complete&&i.naturalWidth>0).length,
+                     links:document.links.length,text:(document.body?.innerText||'').slice(0,2000)}"""))
+                    screenshot(name)
+                except Exception as e:
+                    result.update(status="UNQUALIFIED",error=str(e))
+                report["public"][name]=result
+        except Exception as e:
+            if report["fixture"]!="PASS":
+                report["fixture"]="FAIL"
+            report["error"]=str(e)
+            raise
+        finally:
+            (OUT/"report.json").write_text(json.dumps(report,indent=2))
+            if session:
+                with contextlib.suppress(Exception):
+                    call("DELETE","")
+            process.terminate()
+            try:
+                process.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait()
+            fixture.shutdown()
+
+if __name__=="__main__":
+    main()
