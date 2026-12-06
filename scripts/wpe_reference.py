@@ -40,10 +40,24 @@ document.querySelector("#go").addEventListener("click",async()=>{
 });
 </script></body></html>"""
 
+# The remote lab has deterministic colours for independent guest pixel checks.
+CLOUD_FIXTURE=b"""<!doctype html><html><head><meta charset="utf-8"><title>Hi5 Cloud Lab</title>
+<style>html,body{margin:0;min-height:100%;background:#d12e57;color:white;font:24px sans-serif}
+main{display:grid;grid-template-columns:1fr 1fr;gap:12px;padding:24px}
+button{font:24px sans-serif;padding:16px}p{padding:12px}</style></head>
+<body><main><button id="go">Remote action</button><p id="result">Waiting</p></main>
+<script>document.querySelector('#go').addEventListener('click',async()=>{
+ const data=await (await fetch('/data')).json();
+ document.querySelector('#result').textContent='Result '+data.value;
+ document.documentElement.style.background='#2a9d58';document.body.style.background='#2a9d58';
+});</script></body></html>"""
+
 class Fixture(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path == "/":
             body, mime = FIXTURE, "text/html; charset=utf-8"
+        elif self.path == "/cloud":
+            body, mime = CLOUD_FIXTURE, "text/html; charset=utf-8"
         elif self.path == "/data":
             body, mime = b'{"value":42}', "application/json"
         else:
@@ -188,6 +202,11 @@ def main():
             screenshot("fixture")
             report["fixture"]="PASS"
             print("PASS: actual WPE WebKit layout, DOM, input, JS, Fetch, Canvas, SVG, cookies and local storage")
+            if os.environ.get("HI5_CLOUD_PROOF")=="1":
+                if not fixture_only:raise RuntimeError("Cloud proof is offline only")
+                import hi5_cloud_proof
+                navigate(f"http://127.0.0.1:{fixture.server_port}/cloud")
+                report["cloud_proof"]=hi5_cloud_proof.run(call,js,OUT)
             if fixture_only:
                 report["public"]={"status":"DEFERRED","reason":"Universal bundle browser sandbox not independently qualified; local network only"}
                 return

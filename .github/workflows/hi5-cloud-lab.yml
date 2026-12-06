@@ -1,0 +1,56 @@
+name: Hi5Browser Cloud live guest proof
+on:
+  push:
+    branches: ['web-engine/hi5-cloud-lab']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  guest-image:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install existing guest build dependencies
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends mtools dosfstools python3-pil fonts-dejavu-core clang lld p7zip-full python3-pefile python3-olefile python3-cryptography ca-certificates curl msitools
+      - name: Build preserved Hi5OS guest
+        run: |
+          rustup target add x86_64-unknown-uefi
+          bash scripts/build.sh
+      - name: Transfer disposable test images (not release)
+        uses: actions/upload-artifact@v4
+        with:
+          name: hi5-cloud-lab-guest-input
+          path: |
+            dist/hi5os-v0.3.4.img
+            dist/hi5os-data-v1.img
+          if-no-files-found: error
+          retention-days: 1
+  live-proof:
+    needs: guest-image
+    runs-on: ubuntu-22.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: hi5-cloud-lab-guest-input
+          path: dist
+      - name: Install VM and pixel verification tools
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends qemu-system-x86 ovmf python3-pil
+      - name: Actual WebKit and actual guest in isolated local network
+        run: |
+          mkdir -p "$RUNNER_TEMP/cloud-proof"
+          bash scripts/wpe_reference_bundle.sh "$RUNNER_TEMP/cloud-proof" "$RUNNER_TEMP/wpe-bundle"
+      - name: Retain remote and guest evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: hi5-cloud-live-proof
+          path: ${{ runner.temp }}/cloud-proof/
+          if-no-files-found: warn
+          retention-days: 14

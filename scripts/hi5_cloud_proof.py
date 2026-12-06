@@ -1,0 +1,144 @@
+"""Live WPE frame transport to a real Hi5OS guest, local fixture only.
+
+No arbitrary URLs, uploads, credentials, remote service or production exposure.
+One disposable WebDriver session; QEMU restricted SLIRP guestfwd and isolated
+network namespace are mandatory. This is a snapshot/control proof, not streaming.
+"""
+import base64, http.server, io, json, pathlib, shutil, socket, subprocess, tempfile, threading, time
+from PIL import Image
+from smoke import firmware, validate
+
+WORK=pathlib.Path("/work")
+BEFORE=(209,46,87)
+AFTER=(42,157,88)
+SIZE=(480,320)
+
+def color_count(image,color):
+    return sum(n for n,p in (image.convert("RGB").getcolors(image.width*image.height) or []) if p==color)
+
+def run(call,js,out):
+    report={"scope":"OFFLINE_LIVE_WPE_GUEST_FRAME_PROOF","native_webkit":"NOT_TESTED","public_web":"NOT_TESTED","streaming":"NOT_TESTED","state":"FAIL"}
+    seen=[]
+    state={"clicked":False}
+    def frame(label,color):
+        raw=base64.b64decode(call("GET","/screenshot"),validate=True)
+        with Image.open(io.BytesIO(raw)) as im:
+            im=im.convert("RGB")
+            if color_count(im,color)<1000:raise RuntimeError("Expected real WebKit rendered colour missing")
+            im.save(out/(label+"-webkit.png"))
+            im=im.resize(SIZE,Image.NEAREST)
+            buf=io.BytesIO();im.save(buf,format="PNG");data=buf.getvalue()
+        if len(data)>512*1024:raise RuntimeError("Frame exceeds lab byte limit")
+        (out/(label+"-transport.png")).write_bytes(data)
+        return data
+    class Handler(http.server.BaseHTTPRequestHandler):
+        protocol_version="HTTP/1.1"
+        def do_GET(self):
+            seen.append(self.path)
+            try:
+                if self.path=="/frame.png" and not state["clicked"]:
+                    body=frame("before",BEFORE);mime="image/png"
+                elif self.path=="/control" and not state["clicked"]:
+                    body=b"<html><body><h1>Hi5Browser Cloud Lab</h1><p>Offline remote WebKit action</p><a href='/click'>Run remote button (Ctrl+1)</a></body></html>";mime="text/html"
+                elif self.path=="/click" and not state["clicked"]:
+                    element=call("POST","/element",{"using":"css selector","value":"#go"})
+                    eid=element["element-6066-11e4-a52e-4f735466cecf"]
+                    call("POST","/element/"+eid+"/click",{})
+                    for _ in range(80):
+                        if js("return document.querySelector('#result').textContent")=="Result 42":break
+                        time.sleep(.1)
+                    else:raise RuntimeError("Remote JS fetch/click did not complete")
+                    state["clicked"]=True
+                    body=frame("after",AFTER);mime="image/png"
+                else:self.send_error(404);return
+                self.send_response(200);self.send_header("Content-Type",mime)
+                self.send_header("Content-Length",str(len(body)));self.send_header("Cache-Control","no-store")
+                self.send_header("Connection","close");self.end_headers();self.wfile.write(body)
+                self.close_connection=True
+            except Exception as e:
+                report["server_error"]=str(e)
+                self.send_error(500)
+    log=out/"cloud-guest-serial.log"
+    proc=None
+    try:
+        assert js("return document.title")=="Hi5 Cloud Lab"
+        assert js("return document.querySelector('#result').textContent")=="Waiting"
+        assert "AppleWebKit/" in js("return navigator.userAgent")
+        code,var=firmware()
+        with http.server.HTTPServer(("127.0.0.1",0),Handler) as server, tempfile.TemporaryDirectory(prefix="hi5-cloud-guest-") as temp:
+            thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()
+            try:
+                tmp=pathlib.Path(temp);data=tmp/"data.img";vars=tmp/"vars.fd";qmp=tmp/"qmp.sock"
+                shutil.copyfile(WORK/"dist/hi5os-data-v1.img",data);shutil.copyfile(var,vars)
+                cmd=["qemu-system-x86_64","-machine","q35,accel=tcg","-cpu","qemu64","-m","512","-smp","1",
+                    "-drive",f"if=pflash,format=raw,readonly=on,file={code}","-drive",f"if=pflash,format=raw,file={vars}",
+                    "-drive",f"if=none,id=os,format=raw,readonly=on,file={WORK/'dist/hi5os-v0.3.4.img'}","-device","qemu-xhci","-device","usb-storage,drive=os,bootindex=1",
+                    "-drive",f"if=none,id=data,format=raw,file={data}","-device","ide-hd,bus=ide.1,drive=data,bootindex=2",
+                    "-netdev",f"user,id=n0,restrict=on,guestfwd=tcp:10.0.2.200:8080-tcp:127.0.0.1:{server.server_port}","-device","e1000,netdev=n0,mac=52:54:00:12:34:56",
+                    "-vga","std","-monitor","none","-no-reboot","-serial",f"file:{log}","-display","none","-qmp",f"unix:{qmp},server=on,wait=off"]
+                (out/"cloud-qemu-command.json").write_text(json.dumps(cmd,indent=2))
+                with (out/"cloud-qemu.log").open("wb") as qlog:
+                    proc=subprocess.Popen(cmd,stdout=qlog,stderr=subprocess.STDOUT)
+                    def wait(marker,prior=0,timeout=60):
+                        end=time.monotonic()+timeout
+                        while time.monotonic()<end:
+                            content=log.read_bytes() if log.exists() else b""
+                            if marker in content[prior:]:return content
+                            if proc.poll() is not None or b"H5K: FAIL " in content or b"H5K: PANIC" in content:
+                                raise RuntimeError(f"Guest failed before {marker!r}")
+                            if report.get("server_error"):raise RuntimeError(report["server_error"])
+                            time.sleep(.1)
+                        raise RuntimeError(f"Missing guest marker {marker!r}")
+                    validate(wait(b"H5K: KERNEL_READY",timeout=100))
+                    with socket.socket(socket.AF_UNIX) as sock:
+                        sock.settimeout(10);sock.connect(str(qmp));stream=sock.makefile("rwb");json.loads(stream.readline())
+                        def qcall(name,args=None):
+                            stream.write((json.dumps({"execute":name,**({"arguments":args} if args else {})})+"\n").encode());stream.flush()
+                            while True:
+                                line=stream.readline()
+                                if not line:raise RuntimeError("QMP disconnected")
+                                reply=json.loads(line)
+                                if "error" in reply:raise RuntimeError(reply["error"])
+                                if "return" in reply:return reply["return"]
+                        qcall("qmp_capabilities")
+                        def key(k):
+                            result=qcall("human-monitor-command",{"command-line":"sendkey "+k})
+                            if result and any(v in result.lower() for v in ("invalid","unknown","error")):raise RuntimeError(result)
+                            time.sleep(.3)
+                        def go(path,marker):
+                            key("ctrl-l")
+                            for ch in "http://10.0.2.200:8080"+path:
+                                key({":":"shift-semicolon","/":"slash",".":"dot","-":"minus"}.get(ch,ch))
+                            prior=len(log.read_bytes());key("ret");wait(marker,prior)
+                        def pixels(label,color):
+                            time.sleep(1)
+                            f=out/(label+"-guest.ppm")
+                            qcall("screendump",{"filename":str(f)})
+                            with Image.open(f) as im:
+                                count=color_count(im,color)
+                                if count<300:raise RuntimeError(f"Guest framebuffer did not contain expected remote pixels: {count}")
+                                im.save(out/(label+"-guest.png"))
+                            return count
+                        key("6");wait(b"GUI_BROWSER_OPEN",timeout=10)
+                        marker=b"BROWSER_IMAGE_READY=480x320"
+                        go("/frame.png",marker)
+                        report["before_guest_pixels"]=pixels("before",BEFORE)
+                        go("/control",b"BROWSER_PAGE_RENDERED")
+                        prior=len(log.read_bytes());key("ctrl-1");wait(marker,prior)
+                        report["after_guest_pixels"]=pixels("after",AFTER)
+                        assert b"BROWSER_LINK_OPENED" in log.read_bytes()[prior:]
+                        assert seen.count("/click")==1 and state["clicked"] and "/frame.png" in seen and "/control" in seen
+                        assert js("return document.querySelector('#result').textContent")=="Result 42"
+                        qcall("quit");proc.wait(timeout=10)
+                        report["state"]="PASS"
+                        print("PASS: real WPE remote rendering -> Hi5OS guest frame -> guest input -> actual remote JS -> updated guest frame",flush=True)
+            finally:
+                if proc is not None and proc.poll() is None:
+                    proc.terminate()
+                    try:proc.wait(timeout=10)
+                    except subprocess.TimeoutExpired:proc.kill();proc.wait()
+                server.shutdown();thread.join(timeout=5)
+    finally:
+        report["guest_http_requests"]=seen
+        (out/"cloud-proof.json").write_text(json.dumps(report,indent=2))
+    return report
