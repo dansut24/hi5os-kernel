@@ -15,3 +15,6 @@ The first prototype is live-only: changes are lost at reboot, no disk installati
 ## CI scope
 
 Only the linux branch uses this new workflow; the existing custom-kernel CI branch filters are unchanged. The workflow is a new experimental path, not a replacement for the qualified Build 283 image.
+
+## Linux Build 2 correction
+Build 1 booted Debian 13 kernel 6.12 and reached the desktop-session Wine initialization. Guest logs show a supervisor read fault in user-mode IRET during wineboot.exe/start.exe on QEMU 8.2 TCG, consistent with the upstream QEMU IRET/SMAP fix (0bd385e7e3c33e987d7a8879918be6df7b111ac4). Run qualification on Debian 13's newer QEMU (minimum 9.1) with the same guest CPU features enabled, not a guest mitigation bypass. Record emulator version and screenshots on failures, emit independent markers immediately, and suppress optional Wine Mono/Gecko downloads only for the isolated offline fixture prefix. Actual public websites, official 7-Zip and UTM SE still require manual tests; older UTM QEMU versions may exhibit the same issue.

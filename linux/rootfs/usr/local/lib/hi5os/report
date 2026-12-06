@@ -2,16 +2,30 @@
 set -eu
 echo "HI5LINUX: KERNEL_BOOT_OK $(uname -r)"
 state=/home/hi5os/.cache/hi5os
+declare -A seen=()
+# Report independent test results immediately; do not hide browser evidence
+# when Wine fails or hangs. Read user files as that user, not as root.
+read_user(){ runuser -u hi5os -- cat "$1" 2>/dev/null; }
 for ((i=0;i<300;i++)); do
- if [[ -s "$state/browser.result" && -s "$state/exe.result" && -s "$state/msi.result" ]]; then
-  for check in browser exe msi; do
-   if grep -Fxq PASS "$state/$check.result"; then
-    echo "HI5LINUX: $(echo "$check" | tr '[:lower:]' '[:upper:]')_OK"
-   else
-    echo "HI5LINUX: $(echo "$check" | tr '[:lower:]' '[:upper:]')_FAILED"
-   fi
+ for check in session browser exe msi; do
+  [[ -z "${seen[$check]:-}" ]] || continue
+  result="$(read_user "$state/$check.result")" || continue
+  case "$result" in
+   STARTED) [[ "$check" == session ]] || continue; echo "HI5LINUX: SESSION_STARTED";;
+   PASS) [[ "$check" != session ]] || continue; echo "HI5LINUX: ${check^^}_OK";;
+   FAIL) [[ "$check" != session ]] || continue; echo "HI5LINUX: ${check^^}_FAILED";;
+   *) continue;;
+  esac
+  seen[$check]="$result"
+ done
+ if [[ -n "${seen[browser]:-}" && -n "${seen[exe]:-}" && -n "${seen[msi]:-}" ]]; then
+  for log in browser wine; do
+   echo "HI5LINUX: LOG_BEGIN $log"
+   runuser -u hi5os -- tail -c 8000 "$state/$log.log" 2>/dev/null || true
+   echo "HI5LINUX: LOG_END $log"
   done
-  exit 0
+  [[ "${seen[browser]}" == PASS && "${seen[exe]}" == PASS && "${seen[msi]}" == PASS ]]
+  exit
  fi
  sleep 2
 done

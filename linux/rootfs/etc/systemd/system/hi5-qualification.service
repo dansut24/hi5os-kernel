@@ -2,10 +2,10 @@
 Description=Hi5OS Linux Lab serial qualification report
 After=systemd-user-sessions.service
 [Service]
-Type=oneshot
+Type=simple
 ExecStart=/usr/local/lib/hi5os/report
 StandardOutput=tty
 TTYPath=/dev/ttyS0
-TimeoutStartSec=650
+RuntimeMaxSec=650
 [Install]
 WantedBy=multi-user.target

@@ -23,12 +23,16 @@ jobs:
           mkdir -p "$RUNNER_TEMP/hi5-linux"
           docker run --rm --privileged --platform linux/amd64 -v "$PWD:/src:ro" -v "$RUNNER_TEMP/hi5-linux:/out" debian:13 bash /src/linux/build-live.sh /src /out
           sudo chown -R "$(id -u):$(id -g)" "$RUNNER_TEMP/hi5-linux"
-      - name: Install QEMU and UEFI firmware
+      - name: Boot actual ISO using newer Debian 13 QEMU TCG
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends qemu-system-x86 ovmf
-      - name: Boot actual ISO and qualify WebKit and Windows binaries
-        run: python3 linux/qualify-vm.py "$RUNNER_TEMP/hi5-linux"
+          # Ubuntu's QEMU 8.2 predates the user-mode IRET/SMAP fix.
+          # Keep guest security features enabled and use the newer emulator.
+          docker run --rm --platform linux/amd64 \
+            -v "$PWD:/src:ro" -v "$RUNNER_TEMP/hi5-linux:/out" debian:13 \
+            bash -ec 'apt-get update; apt-get install -y --no-install-recommends qemu-system-x86 ovmf python3; python3 /src/linux/qualify-vm.py /out'
+      - name: Restore qualification evidence ownership
+        if: always()
+        run: sudo chown -R "$(id -u):$(id -g)" "$RUNNER_TEMP/hi5-linux"
       - name: Retain qualification evidence
         if: always()
         uses: actions/upload-artifact@v4
