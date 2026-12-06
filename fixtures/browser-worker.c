@@ -216,11 +216,40 @@ __attribute__((section(".far_text"),noinline,used)) static u64 far_probe(volatil
 extern unsigned int hi5script_worker_eval(const unsigned char *,size_t,size_t,size_t,u64 *);
 extern unsigned int hi5script_worker_scalar(const unsigned char *,size_t,size_t,size_t,unsigned char *,size_t,unsigned int *);
 extern unsigned int hi5script_worker_dom(const unsigned char *,size_t,size_t,size_t,unsigned char *,size_t,unsigned int *);
+extern unsigned int hi5script_worker_session(const unsigned char *,size_t,size_t,size_t,unsigned char *,size_t,unsigned int *);
 static unsigned int wire32(const unsigned char *p){
     return (unsigned int)p[0]|((unsigned int)p[1]<<8)|((unsigned int)p[2]<<16)|((unsigned int)p[3]<<24);
 }
 static void put32(unsigned char *p,unsigned int n){
     for(unsigned i=0;i<4;i++)p[i]=(unsigned char)(n>>(8*i));
+}
+/* Keep the same address space and allocator alive for the local demo.
+ * No new request is accepted by the kernel until its previous reply is taken.
+ * The kernel owns the lifetime and may terminate this worker at any point. */
+__attribute__((noreturn,noinline)) static void persistent_probe(u64 addr,u64 n){
+    unsigned char *p=(unsigned char*)addr;
+    unsigned char *out=p+24640;
+    u64 heap=call(17,256),code=79;
+    if(heap!=~0ULL){
+        for(;;){
+            unsigned int id=n>=12?wire32(p+8):0,written=0;
+            unsigned int status=hi5script_worker_session(p,(size_t)n,(size_t)heap,1024*1024,out,16384,&written);
+            if((status==7&&(written<4||written>16384))||(status!=7&&written!=0))break;
+            p[0]='H';p[1]='5';p[2]='J';p[3]='R';p[4]=1;p[5]=(unsigned char)status;p[6]=0;p[7]=0;
+            put32(p+8,id);put32(p+12,written);
+            for(unsigned int i=0;i<written;i++)p[16+i]=out[i];
+            if(transfer(16,0,16+written)!=16+written)break;
+            if(status!=7){code=77;break;}
+            do{
+                n=call(14,0);
+                if(n==~0ULL)call(3,1);
+            }while(n==~0ULL);
+            if(n<20||n>16404||transfer(15,0,n)!=n)break;
+        }
+        if(call(18,heap)!=0)code=79;
+    }
+    if(call(13,addr)!=0)code=79;
+    call(1,code);__asm__ volatile("ud2");__builtin_unreachable();
 }
 __attribute__((noreturn,noinline)) static void script_wire_probe(u64 n){
     u64 code=76;
@@ -229,6 +258,7 @@ __attribute__((noreturn,noinline)) static void script_wire_probe(u64 n){
         if(addr==0x100200000ULL){
             unsigned char *p=(unsigned char*)addr;
             if(transfer(15,0,n)==n){
+                if(n>=20&&p[5]==5)persistent_probe(addr,n);
                 unsigned int id=n>=12?wire32(p+8):0;
                 int valid=n>=20&&p[0]=='H'&&p[1]=='5'&&p[2]=='J'&&p[3]=='S'&&
                     p[4]==1&&p[5]==1&&p[6]==0&&p[7]==0&&id!=0&&
