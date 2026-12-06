@@ -31,12 +31,16 @@ for line in deps.splitlines():
     elif line.startswith("/"):
         path=Path(line.split()[0]);name=path.name
     else:continue
-    if not re.fullmatch(r"[A-Za-z0-9_.-]{1,40}",name) or not path.is_file():raise RuntimeError(line)
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.+-]{0,39}",name):raise RuntimeError("Invalid bundle SONAME: "+name)
+    if not path.is_file():raise RuntimeError("Dependency file unavailable: "+str(path))
+    if name in files and files[name].resolve()!=path.resolve():raise RuntimeError("Conflicting SONAME: "+name)
     files[name]=path
 if not {"probe","ld-linux-x86-64.so.2","libjavascriptcoregtk-4.1.so.0"}<=files.keys():raise RuntimeError("Missing real interpreter or engine")
 manifest={k:{"bytes":v.stat().st_size,"sha256":hashlib.sha256(v.read_bytes()).hexdigest()} for k,v in files.items()}
 if len(files)>64 or sum(x["bytes"] for x in manifest.values())>256*1024*1024 or any(x["bytes"]>64*1024*1024 for x in manifest.values()):raise RuntimeError("Bundle exceeds guest safety limits")
 (OUT/"bundle-manifest.json").write_text(json.dumps({"engine_version":version,"files":manifest},indent=2))
+(OUT/"loader-elf.txt").write_text(subprocess.check_output(["readelf","-W","-l","-d",str(files["ld-linux-x86-64.so.2"])],text=True))
+print("Dependency bundle accepted:",len(files),"ELF files,",sum(x["bytes"] for x in manifest.values()),"bytes",flush=True)
 env={**os.environ,"JSC_useJIT":"false"}
 host=subprocess.run([str(probe)],env=env,capture_output=True,timeout=60)
 (OUT/"host-stdout.txt").write_bytes(host.stdout);(OUT/"host-stderr.txt").write_bytes(host.stderr)

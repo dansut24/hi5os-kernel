@@ -38,7 +38,7 @@ impl Session{
             let mut entry=[0;64];read_port(&mut entry);
             let name=&entry[8..];let end=name.iter().position(|&b|b==0).unwrap_or(name.len());
             let Some(suffix)=name[..end].strip_prefix(PREFIX)else{continue;};
-            if suffix.is_empty()||suffix.len()>40||!suffix.iter().all(|b|b.is_ascii_alphanumeric()||matches!(*b,b'.'|b'-'|b'_')){return None;}
+            if suffix.is_empty()||suffix.len()>40||!suffix[0].is_ascii_alphanumeric()||!suffix.iter().all(|b|b.is_ascii_alphanumeric()||matches!(*b,b'.'|b'-'|b'_'|b'+')){return None;}
             let size=u32::from_be_bytes(entry[..4].try_into().ok()?)as usize;
             let key=u16::from_be_bytes(entry[4..6].try_into().ok()?);
             if size==0||size>MAX_FILE||key<0x20||files.len()>=64{return None;}
