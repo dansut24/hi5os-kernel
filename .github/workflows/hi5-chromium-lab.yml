@@ -121,3 +121,32 @@ jobs:
           path: ${{ runner.temp }}/public-guest-evidence/
           if-no-files-found: warn
           retention-days: 14
+
+  manual-kit:
+    needs: [guest-image, public-reference, guest-proof, public-guest]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: chromium-lab-guest-input
+          path: manual-kit/dist
+      - name: Assemble disposable Linux QEMU manual test package
+        run: |
+          mkdir -p manual-kit/scripts
+          cp scripts/hi5_chromium_public_guest.py scripts/hi5_chromium_guest.py scripts/smoke.py manual-kit/scripts/
+          cp docs/HI5BROWSER-CHROMIUM-MANUAL.md manual-kit/README.md
+          cp scripts/hi5_chromium_manual.sh manual-kit/launch.sh
+          python3 -m py_compile manual-kit/scripts/*.py
+          bash -n manual-kit/launch.sh
+          rm -rf manual-kit/scripts/__pycache__
+          (cd manual-kit && sha256sum dist/*.img scripts/*.py launch.sh README.md > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: hi5browser-chromium-manual-linux-qemu
+          path: manual-kit/
+          if-no-files-found: error
+          retention-days: 14

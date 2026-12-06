@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
 """Disposable public Chromium -> Hi5OS proof. No public proxy or production credentials."""
-import concurrent.futures, http.server, io, json, pathlib, re, shutil, socket, subprocess, sys, tempfile, threading, time
+import argparse, concurrent.futures, http.server, io, json, pathlib, re, shutil, socket, subprocess, sys, tempfile, threading, time
 from urllib.parse import urlsplit
 from PIL import Image, ImageChops
 from playwright.sync_api import sync_playwright
 from smoke import firmware,validate
 
 ROOT=pathlib.Path(__file__).resolve().parents[1]
-OUT=pathlib.Path(sys.argv[1]).resolve()
+OUT=None
+MANUAL=False
 SITES={
     "google":"https://www.google.com/",
     "search":"https://www.google.com/search?q=bbc+news",
@@ -32,7 +33,14 @@ def run():
             browser=pw.chromium.launch(headless=True,chromium_sandbox=True);state["browser"]=browser
             context=browser.new_context(viewport={"width":960,"height":640},ignore_https_errors=False,accept_downloads=False,service_workers="block")
             state["context"]=context
-            context.route("**/*",lambda route: route.continue_() if permitted(route.request.url) else route.abort())
+            def route_policy(route):
+                url=route.request.url
+                host=urlsplit(url).hostname or ""
+                # Keep the interactive lab read-only and disallow account/payment hosts.
+                blocked=host.split(".")[0] in ("accounts","myaccount","payments","pay","signin","login")
+                allowed=permitted(url) and (not MANUAL or (not blocked and route.request.method in ("GET","HEAD")))
+                route.continue_() if allowed else route.abort()
+            context.route("**/*",route_policy)
             page=context.new_page();page.set_default_timeout(15000);state["page"]=page
             report["browser_version"]=browser.version
         def capture(label):
@@ -64,6 +72,39 @@ def run():
             return capture(name)
         def action(path):
             page=state["page"]
+            if MANUAL:
+                if not state.get("name"):raise RuntimeError("Navigate to an approved website first")
+                if not permitted(page.url):raise RuntimeError("Page left approved origins; navigate again")
+                if path.startswith("/v/click/"):
+                    x,y=map(int,path.split("/")[-2:])
+                    if not (0<=x<480 and 0<=y<320):raise RuntimeError("Pointer bounds")
+                    # Avoid interactive credential fields and form submissions in this local lab.
+                    allowed=page.evaluate("""([x,y]) => {
+                      const e=document.elementFromPoint(x,y);if(!e)return false;
+                      const f=e.closest('input,textarea,select,button,[contenteditable],a');
+                      if(!f)return true;
+                      if(f.matches('a'))return !f.hasAttribute('download');
+                      if(f.matches('input,textarea'))return f.name==='q'&&(f.type==='text'||f.type==='search'||f.tagName==='TEXTAREA');
+                      return !f.closest('form')||!!f.closest('form')?.querySelector('[name=q]');
+                    }""",[x*2+1,y*2+1])
+                    if not allowed:raise RuntimeError("Sensitive or unsupported input control blocked")
+                    page.mouse.click(x*2+1,y*2+1)
+                elif path.startswith("/v/key/"):
+                    active=page.evaluate("""() => {const e=document.activeElement;return !!e&&e.name==='q'&&e.matches('textarea,input[type=text],input[type=search],input:not([type])')}""")
+                    if not active or not (urlsplit(page.url).hostname or "").endswith("google.com"):
+                        raise RuntimeError("Only the Google search field accepts text in this lab")
+                    key=path.rsplit("/",1)[1]
+                    if key in ("backspace","enter","tab"):page.keyboard.press({"backspace":"Backspace","enter":"Enter","tab":"Tab"}[key])
+                    else:
+                        n=int(key,16)
+                        if not 32<=n<=126:raise RuntimeError("Key bounds")
+                        page.keyboard.type(chr(n))
+                elif path in ("/v/scroll/down","/v/scroll/up"):
+                    page.mouse.move(700,400);page.mouse.wheel(0,640 if path.endswith("/down") else -640)
+                else:raise RuntimeError("Manual command not allowed")
+                page.wait_for_timeout(350)
+                if not permitted(page.url):raise RuntimeError("Navigation outside approved origins blocked")
+                return capture("manual-latest")
             if state.get("name")!="news":raise RuntimeError("Only BBC News input trial permitted")
             if path.startswith("/v/click/"):
                 # For qualification, focus by clicking an inert point only. No remote
@@ -84,7 +125,7 @@ def run():
                 try:
                     if self.path.startswith("/site/") and self.path[6:] in SITES:
                         body=executor.submit(navigate,self.path[6:]).result(timeout=50)
-                    elif re.fullmatch(r"/v/click/\d{1,3}/\d{1,3}",self.path) or self.path=="/v/scroll/down":
+                    elif re.fullmatch(r"/v/click/\d{1,3}/\d{1,3}",self.path) or self.path=="/v/scroll/down" or (MANUAL and (self.path=="/v/scroll/up" or re.fullmatch(r"/v/key/(?:[0-9a-f]{2}|backspace|enter|tab)",self.path))):
                         body=executor.submit(action,self.path).result(timeout=25)
                     else:self.send_error(404);return
                     self.send_response(200);self.send_header("Content-Type","image/png")
@@ -112,6 +153,10 @@ def run():
                          "-drive",f"if=none,id=data,format=raw,file={data}","-device","ide-hd,bus=ide.1,drive=data,bootindex=2",
                          "-netdev",f"user,id=n0,restrict=on,guestfwd=tcp:10.0.2.200:8080-{relay}","-device","e1000,netdev=n0,mac=52:54:00:12:34:56",
                          "-vga","std","-monitor","none","-no-reboot","-serial",f"file:{log}","-display","none","-qmp",f"unix:{qmp},server=on,wait=off"]
+                    if MANUAL:
+                        cmd[cmd.index("-display")+1]="gtk"
+                        cmd[cmd.index("-m")+1]="2048"
+                        cmd[cmd.index("-smp")+1]="2"
                     (OUT/"qemu-command.json").write_text(json.dumps(cmd,indent=2))
                     with (OUT/"qemu.log").open("wb") as qlog:
                         proc=subprocess.Popen(cmd,stdout=qlog,stderr=subprocess.STDOUT)
@@ -126,6 +171,11 @@ def run():
                                 time.sleep(.1)
                             raise RuntimeError(f"Missing marker {marker!r}")
                         validate(wait(b"H5K: KERNEL_READY",timeout=100))
+                        if MANUAL and not MANUAL_SMOKE:
+                            print("Hi5OS ready. Open Hi5Browser; enter an approved URL. Close QEMU to end the disposable session.",flush=True)
+                            proc.wait()
+                            report["state"]="MANUAL_SESSION_ENDED"
+                            return
                         with socket.socket(socket.AF_UNIX) as sock:
                             sock.settimeout(10);sock.connect(str(qmp));stream=sock.makefile("rwb");json.loads(stream.readline())
                             def qcall(name,args=None):
@@ -200,4 +250,12 @@ def run():
             (OUT/"public-guest-report.json").write_text(json.dumps(report,indent=2))
             executor.submit(close).result(timeout=30)
 
-if __name__=="__main__":run()
+if __name__=="__main__":
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("output",type=pathlib.Path)
+    parser.add_argument("--manual",action="store_true",help="open local graphical QEMU test VM")
+    args=parser.parse_args()
+    OUT=args.output.resolve();MANUAL=args.manual
+    if MANUAL and (" " in str(ROOT) or "," in str(ROOT)):
+        parser.error("Extract the lab to a directory without spaces or commas")
+    run()
