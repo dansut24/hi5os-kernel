@@ -556,6 +556,23 @@ impl Space{
         }}
         true
     }
+    // Private file mappings copy from an immutable bundled capability; the
+    // backing is never shared with the kernel file or another process.
+    fn linux_file_map(&mut self,len:u64,prot:u64,offset:u64)->u64{
+        let file=crate::native_elf::HLR_SERVICES;
+        let Ok(off)=usize::try_from(offset)else{return (-22i64)as u64;};
+        let Ok(n)=usize::try_from(len)else{return (-22i64)as u64;};
+        let Some(end)=off.checked_add(n)else{return (-22i64)as u64;};
+        // First subset: whole file-backed pages only. Do not silently emulate
+        // SIGBUS semantics for pages beyond EOF.
+        if off%PAGE!=0||n==0||n%PAGE!=0||end>file.len()||!matches!(prot,1|3){return (-22i64)as u64;}
+        let addr=self.map_region(len/PAGE as u64);
+        if addr==ERR{return (-12i64)as u64;}
+        let Some((dst,_))=self.linux_region_range(addr,n,true)else{self.unmap_region(addr);return (-14i64)as u64;};
+        unsafe{ptr::copy_nonoverlapping(file[off..end].as_ptr(),dst,n);}
+        if !self.linux_protect(addr,len,prot){self.unmap_region(addr);return (-22i64)as u64;}
+        addr
+    }
     fn linux_copy_in(&self,addr:u64,dst:&mut[u8])->bool{
         if self.pages!=ELF_PAGES||dst.len()>256{return false;}
         if dst.is_empty(){return true;}
@@ -680,7 +697,7 @@ impl Drop for Space{fn drop(&mut self){unsafe{ptr::write_bytes(self.p,0,self.pag
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]pub enum State{Ready,Sleeping,Suspended,Exited,Faulted}
 #[derive(Clone,Copy)]struct Thread{frame:Frame,fx:Fx,linux_fs:u64,linux_tid:u32,linux_futex:Option<u64>,linux_clear_tid:u64,state:State,prior:State,due:u64,ticks:u64,slices:u64,preemptions:u64,code:u64}
 impl Thread{fn new(slot:usize,arg:u64)->Self{Self{frame:Frame::new(BASE,BASE+(4+slot as u64*2)*4096-16,arg),fx:Fx::fresh(),linux_fs:0,linux_tid:0,linux_futex:None,linux_clear_tid:0,state:State::Ready,prior:State::Ready,due:0,ticks:0,slices:0,preemptions:0,code:0}}}
-struct Process{pid:u32,program:Program,space:Space,linux_fds:[Option<usize>;4],linux_wakes:u64,threads:[Option<Thread>;THREADS],mail:Vec<(u32,u64)>,file:Vec<u8>,worker_request:Option<Vec<u8>>,worker_reply:Option<Vec<u8>>,worker_received:bool,allocator_owner:Option<usize>,allocator_poisoned:bool}
+struct Process{pid:u32,program:Program,space:Space,linux_fds:[Option<usize>;4],linux_events:[Option<u64>;4],linux_wakes:u64,threads:[Option<Thread>;THREADS],mail:Vec<(u32,u64)>,file:Vec<u8>,worker_request:Option<Vec<u8>>,worker_reply:Option<Vec<u8>>,worker_received:bool,allocator_owner:Option<usize>,allocator_poisoned:bool}
 #[derive(Clone,Copy)]pub struct Info{pub pid:u32,pub name:&'static str,pub threads:usize,pub state:State,pub ticks:u64,pub slices:u64,pub preemptions:u64,pub value:u64,pub code:u64,pub bytes:usize}
 pub struct Runtime{slots:Vec<Option<Process>>,next:u32,cursor:usize,pub switches:u64}
 impl Runtime{
@@ -690,7 +707,7 @@ impl Runtime{
         let slot=self.slots.iter().position(|p|p.is_none())?;let pid=self.next;self.next=self.next.checked_add(1)?;
         let mut space=Space::new(program)?;let mut initial=Thread::new(0,arg);if program==Program::NativeElf{initial.frame.r[15]=crate::native_elf::parse(crate::native_elf::FIXTURE)?.entry;initial.frame.r[18]=crate::native_elf::STACK_TOP-8;}else if program==Program::LinuxElf{let entry=crate::native_elf::parse(crate::native_elf::LINUX_FIXTURE)?.entry;initial.frame=Frame::new(entry,space.linux_stack(entry)?,0);}else if program==Program::BrowserWorker{initial.frame.r[15]=crate::native_elf::parse_worker(crate::native_elf::WORKER_FIXTURE)?.entry;initial.frame.r[18]=crate::native_elf::WORKER_STACK_TOP-8;}let mut payload=Vec::new();payload.try_reserve_exact(file.len()).ok()?;payload.extend_from_slice(file);
         let mut mail=Vec::new();mail.try_reserve_exact(8).ok()?;
-        self.slots[slot]=Some(Process{pid,program,space,linux_fds:[None;4],linux_wakes:0,threads:[Some(initial),None],mail,file:payload,worker_request:None,worker_reply:None,worker_received:false,allocator_owner:None,allocator_poisoned:false});Some(pid)
+        self.slots[slot]=Some(Process{pid,program,space,linux_fds:[None;4],linux_events:[None;4],linux_wakes:0,threads:[Some(initial),None],mail,file:payload,worker_request:None,worker_reply:None,worker_received:false,allocator_owner:None,allocator_poisoned:false});Some(pid)
     }
     // Kernel-side broker: one request/reply transaction at a time. No raw user
     // pointers, cross-process memory handles, ambient sockets or filesystem authority.
@@ -806,17 +823,63 @@ impl Runtime{
                     p.linux_wakes+=count;count
                 }else{(-38i64)as u64}
             },
+            290=>{ // eventfd2: nonblocking, process-private 64-bit counter.
+                if r[5]>u32::MAX as u64||!matches!(r[4],0x800|0x80800){(-22i64)as u64}
+                else if let Some(fd)=p.linux_events.iter().position(|v|v.is_none()){
+                    p.linux_events[fd]=Some(r[5]);(fd+7)as u64
+                }else{(-24i64)as u64}
+            },
+            7|271=>{ // poll/ppoll immediate readiness subset, never fake blocking.
+                let zero=if r[0]==7{r[3]==0}else{
+                    let mut ts=[0u8;16];
+                    r[3]!=0&&r[9]==0&&p.space.linux_copy_in(r[3],&mut ts)&&ts==[0;16]
+                };
+                if !zero||r[4]>8{(-22i64)as u64}
+                else{
+                    let n=r[4]as usize*8;
+                    let mut fds=[0u8;64];
+                    if !p.space.linux_copy_in(r[5],&mut fds[..n]){(-14i64)as u64}
+                    else{
+                        let mut ready=0u64;
+                        for fd in fds[..n].chunks_exact_mut(8){
+                            let number=i32::from_le_bytes(fd[..4].try_into().unwrap());
+                            let events=u16::from_le_bytes(fd[4..6].try_into().unwrap());
+                            let value=if number<0{0u16}
+                            else if let Some(Some(v))=number.checked_sub(7).and_then(|v|usize::try_from(v).ok()).and_then(|v|p.linux_events.get(v)){
+                                (if *v>0{events&1}else{0})|(if *v<u64::MAX-1{events&4}else{0})
+                            }else if number.checked_sub(3).and_then(|v|usize::try_from(v).ok()).and_then(|v|p.linux_fds.get(v)).is_some_and(|v|v.is_some()){events&1}
+                            else{0x20};
+                            fd[6..8].copy_from_slice(&value.to_le_bytes());
+                            if value!=0{ready+=1;}
+                        }
+                        if p.space.linux_copy_out(r[5],&fds[..n]){ready}else{(-14i64)as u64}
+                    }
+                }
+            },
             257=>{ // openat: only a single bundled read-only file capability.
-                if r[5]as i64 != -100||r[3]!=0{(-22i64)as u64}
+                if r[5]as i32 != -100||!matches!(r[3],0|0x8000){(-22i64)as u64}
                 else if !p.space.linux_fixture_path(r[4]){(-2i64)as u64}
                 else if let Some(fd)=p.linux_fds.iter().position(|f|f.is_none()){
                     p.linux_fds[fd]=Some(0);(fd+3)as u64
                 }else{(-24i64)as u64}
             },
             3=>{
-                if let Some(fd)=r[5].checked_sub(3).and_then(|x|p.linux_fds.get_mut(x as usize)){
+                if let Some(fd)=r[5].checked_sub(7).and_then(|x|p.linux_events.get_mut(x as usize)){
+                    if fd.take().is_some(){0}else{(-9i64)as u64}
+                }else if let Some(fd)=r[5].checked_sub(3).and_then(|x|p.linux_fds.get_mut(x as usize)){
                     if fd.take().is_some(){0}else{(-9i64)as u64}
                 }else{(-9i64)as u64}
+            },
+            0 if (7..11).contains(&r[5])=>{
+                let slot=(r[5]-7)as usize;
+                match p.linux_events[slot]{
+                    None=>(-9i64)as u64,
+                    Some(_) if r[3]<8=>(-22i64)as u64,
+                    Some(0)=>(-11i64)as u64,
+                    Some(v)=>if p.space.linux_copy_out(r[4],&v.to_le_bytes()){
+                        p.linux_events[slot]=Some(0);8
+                    }else{(-14i64)as u64},
+                }
             },
             0|17=>{ // read / pread64, independent per-open offsets.
                 let Some(slot)=r[5].checked_sub(3).and_then(|x|usize::try_from(x).ok()).filter(|&x|x<p.linux_fds.len())else{
@@ -871,6 +934,10 @@ impl Runtime{
             },
             60=>{let clear=p.threads[j].unwrap().linux_clear_tid;if clear!=0{let _=p.space.linux_copy_out(clear,&[0;4]);}let t=p.threads[j].as_mut().unwrap();t.state=State::Exited;t.linux_futex=None;t.code=r[5]&255;return;},
             231=>{for t in p.threads.iter_mut().flatten(){if !matches!(t.state,State::Exited|State::Faulted){if t.linux_clear_tid!=0{let _=p.space.linux_copy_out(t.linux_clear_tid,&[0;4]);}t.state=State::Exited;t.linux_futex=None;t.code=r[5]&255;}}return;},
+            9 if r[9]==2=>{ // MAP_PRIVATE file-backed mapping, no executable pages.
+                if r[5]!=0||!r[7].checked_sub(3).and_then(|x|p.linux_fds.get(x as usize)).is_some_and(|fd|fd.is_some()){(-9i64)as u64}
+                else{p.space.linux_file_map(r[4],r[3],r[8])}
+            },
             9=>{ // mmap(NULL, whole pages, RW or R, PRIVATE|ANONYMOUS, -1, 0)
                 if r[5]!=0||r[4]==0||r[4]%PAGE as u64!=0||!matches!(r[3],1|3)||r[9]!=0x22||r[7]!=u64::MAX||r[8]!=0{(-22i64)as u64}
                 else{
@@ -907,6 +974,23 @@ impl Runtime{
                     child.linux_fs=r[7];child.linux_tid=tid;
                     p.threads[1]=Some(child);tid as u64
                 }else{(-11i64)as u64}
+            },
+            1 if (7..11).contains(&r[5])=>{
+                let slot=(r[5]-7)as usize;
+                if let Some(v)=p.linux_events[slot]{
+                    if r[3]<8{(-22i64)as u64}
+                    else{
+                        let mut b=[0u8;8];
+                        if !p.space.linux_copy_in(r[4],&mut b){(-14i64)as u64}
+                        else{
+                            let add=u64::from_le_bytes(b);
+                            if add==u64::MAX{(-22i64)as u64}
+                            else if let Some(sum)=v.checked_add(add).filter(|&sum|sum<u64::MAX){
+                                p.linux_events[slot]=Some(sum);8
+                            }else{(-11i64)as u64}
+                        }
+                    }
+                }else{(-9i64)as u64}
             },
             1=>{ // write(fd,buf,count)
                 if !matches!(r[5],1|2){(-9i64)as u64}
@@ -1113,11 +1197,12 @@ pub fn self_test()->bool{
             for _ in 0..400{if !r.run_one(){platform::wait_tick();}if r.info().iter().any(|v|v.pid==libc&&matches!(v.state,State::Exited|State::Faulted)){break;}}
             let li=r.info().into_iter().find(|v|v.pid==libc)?;
             let lp=r.slots[r.index(libc)?].as_ref()?;
-            if li.state!=State::Exited||li.code!=42||lp.file.as_slice()!=b"Hi5OS genuine musl\n"||lp.threads[0]?.linux_fs==0{
+            if li.state!=State::Exited||li.code!=42||lp.file.as_slice()!=b"Hi5OS genuine musl\n"||lp.threads[0]?.linux_fs==0||lp.linux_events.iter().any(|v|v.is_some())||lp.linux_fds.iter().any(|v|v.is_some())||lp.space.regions.iter().any(|v|v.is_some()){
                 serial::metric("H5K: HLR_MUSL_FAILURE=",li.code);return None;
             }
             if !r.terminate(libc){return None;}
             serial::line("H5K: HLR_MUSL_CPL3_OK");
+            serial::line("H5K: HLR_MUSL_FILEMAP_EVENT_CPL3_OK");
         }
         serial::line("H5K: HLR_MUSL_POLICY_OK");
         // Keep the pinned legacy fixture unchanged. Install a small trusted

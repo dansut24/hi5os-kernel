@@ -87,7 +87,7 @@ class MarkerTests(unittest.TestCase):
                     validate(b'\r\n'.join(prefix + [m for m in native if m != missing] + suffix))
     def test_musl_entropy_policy(self):
         data=b'\n'.join(REQUIRED)
-        for mode,marker in ((b'H5K: ENTROPY_RDRAND',b'H5K: HLR_MUSL_CPL3_OK'),(b'H5K: ENTROPY_UNAVAILABLE',b'H5K: HLR_MUSL_ENTROPY_BLOCKED')):
+        for mode,marker in ((b'H5K: ENTROPY_RDRAND',b'H5K: HLR_MUSL_CPL3_OK\nH5K: HLR_MUSL_FILEMAP_EVENT_CPL3_OK'),(b'H5K: ENTROPY_UNAVAILABLE',b'H5K: HLR_MUSL_ENTROPY_BLOCKED')):
             with self.assertRaises(ValueError): validate(data+b'\n'+mode)
             validate(data+b'\n'+mode+b'\n'+marker)
     def test_missing_handoff(self):

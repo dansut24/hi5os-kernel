@@ -21,9 +21,9 @@ def validate(data):
         if found < 0:
             raise ValueError(f'Missing/out-of-order marker: {marker.decode()}')
         pos = found + len(marker)
-    if any(m in data for m in (b'H5K: ENTROPY_RDSEED',b'H5K: ENTROPY_RDRAND')) and b'H5K: HLR_MUSL_CPL3_OK' not in data:
+    if any(m in data for m in (b'H5K: ENTROPY_RDSEED',b'H5K: ENTROPY_RDRAND')) and not all(m in data for m in (b'H5K: HLR_MUSL_CPL3_OK',b'H5K: HLR_MUSL_FILEMAP_EVENT_CPL3_OK')):
         raise ValueError('Native musl execution required when entropy available')
-    if b'H5K: ENTROPY_UNAVAILABLE' in data and (b'H5K: HLR_MUSL_ENTROPY_BLOCKED' not in data or b'H5K: HLR_MUSL_CPL3_OK' in data):
+    if b'H5K: ENTROPY_UNAVAILABLE' in data and (b'H5K: HLR_MUSL_ENTROPY_BLOCKED' not in data or b'H5K: HLR_MUSL_CPL3_OK' in data or b'H5K: HLR_MUSL_FILEMAP_EVENT_CPL3_OK' in data):
         raise ValueError('Musl must fail closed without entropy')
     if b'H5K: PANIC' in data or b'H5K: EFI_STATUS=' in data or b'H5K: FAIL ' in data:
         raise ValueError('Kernel or boot failure marker present')
