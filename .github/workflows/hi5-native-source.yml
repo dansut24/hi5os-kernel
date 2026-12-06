@@ -1,0 +1,29 @@
+name: Hi5Browser native source-port laboratory
+on:
+  push:
+    branches: ['web-engine/hi5-native-source']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  source-port:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install source-build toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang lld cmake ninja-build ruby perl python3 python3-packaging bison flex gperf libicu-dev pkg-config libatomic1 binutils curl xz-utils
+      - name: Compile upstream platform identification for actual freestanding target and build JSCOnly source reference
+        run: bash scripts/hi5_native_source.sh "$RUNNER_TEMP/hi5-native-source"
+      - name: Retain source-port diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: hi5-native-source-evidence
+          path: ${{ runner.temp }}/hi5-native-source/evidence/
+          if-no-files-found: warn
+          retention-days: 14
