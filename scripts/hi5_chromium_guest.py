@@ -4,7 +4,7 @@ No arbitrary URLs, uploads, credentials, remote service or production exposure.
 One disposable WebDriver session; QEMU restricted SLIRP guestfwd and isolated
 network namespace are mandatory. This is a snapshot/control proof, not streaming.
 """
-import base64, http.server, io, json, pathlib, shutil, socket, subprocess, tempfile, threading, time
+import base64, http.server, io, json, pathlib, re, shutil, socket, subprocess, tempfile, threading, time
 from PIL import Image
 from smoke import firmware, validate
 
@@ -14,6 +14,9 @@ AFTER=(42,157,88)
 NAVIGATED=(36,85,164)
 TYPED=(99,69,160)
 SCROLLED=(184,107,36)
+DIRECT=(24,88,130)
+FOCUSED=(67,126,67)
+DIRECT_TYPED=(120,64,153)
 SIZE=(480,320)
 
 def color_count(image,color):
@@ -73,6 +76,28 @@ def run(call,js,out):
                     report["remote_scroll_y"]=js("return window.scrollY")
                     assert report["remote_scroll_y"]>=600
                     body=frame("scrolled",SCROLLED);mime="image/png";state["stage"]="scrolled"
+                elif self.path=="/viewport" and state["stage"]=="scrolled":
+                    call("POST","/direct",{})
+                    assert js("return document.title")=="Hi5 Direct Viewport"
+                    body=frame("viewport",DIRECT);mime="image/png";state["stage"]="direct"
+                elif re.fullmatch(r"/v/click/\d{1,3}/\d{1,3}",self.path) and state["stage"]=="direct":
+                    x,y=map(int,self.path.split("/")[-2:])
+                    call("POST","/pointer",{"x":x,"y":y})
+                    assert js("return document.activeElement.id")=="direct"
+                    report["direct_pointer"]=[x,y]
+                    body=frame("direct-focused",FOCUSED);mime="image/png";state["stage"]="focused"
+                elif re.fullmatch(r"/v/key/(?:[0-9a-f]{2}|backspace|enter|tab)",self.path) and state["stage"] in ("focused","direct-typed"):
+                    key=self.path.rsplit("/",1)[1]
+                    call("POST","/key",{"key":key})
+                    value=js("return document.querySelector('#direct').value")
+                    assert js("return document.querySelector('#echo').textContent")==value
+                    report["direct_typed"]=value
+                    body=frame("direct-typed-"+str(len(value)),DIRECT_TYPED);mime="image/png";state["stage"]="direct-typed"
+                elif self.path in ("/v/scroll/down","/v/scroll/up") and state["stage"]=="direct-typed":
+                    call("POST","/direct-scroll",{"dy":640 if self.path.endswith("/down") else -640})
+                    report["direct_scroll_y"]=js("return scrollY")
+                    assert report["direct_scroll_y"]>=600
+                    body=frame("direct-scrolled",SCROLLED);mime="image/png";state["stage"]="direct-scrolled"
                 else:self.send_error(404);return
                 self.send_response(200);self.send_header("Content-Type",mime)
                 self.send_header("Content-Length",str(len(body)));self.send_header("Cache-Control","no-store")
@@ -166,6 +191,35 @@ def run(call,js,out):
                         assert state["stage"]=="scrolled"
                         assert seen==["/frame.png","/control","/click","/navigate","/type/hi5browser","/scroll"],seen
                         print("PASS: guest-driven Chromium navigation, actual keyboard input and mouse wheel with independent framebuffer checks",flush=True)
+                        go("/viewport",marker)
+                        geometry=re.findall(rb"CHROMIUM_VIEWPORT=(\d+),(\d+),(\d+),(\d+),(\d+),(\d+)",log.read_bytes())
+                        if not geometry:raise RuntimeError("Missing native viewport geometry")
+                        vx,vy,vw,vh,mx,my=map(int,geometry[-1])
+                        report["direct_initial_pixels"]=pixels("viewport",DIRECT)
+                        tx,ty=vx+vw//2,vy+vh//2
+                        # Actual guest PS/2 pointer movement, not an address-bar action.
+                        for _ in range(20):
+                            if abs(mx-tx)<=3 and abs(my-ty)<=3:break
+                            dx=max(-80,min(80,tx-mx));dy=max(-80,min(80,ty-my))
+                            prior=len(log.read_bytes())
+                            qcall("human-monitor-command",{"command-line":f"mouse_move {dx} {dy}"})
+                            data=wait(b"CHROMIUM_POINTER_POS=",prior,timeout=5);time.sleep(.2)
+                            mx,my=map(int,re.findall(rb"CHROMIUM_POINTER_POS=(\d+),(\d+)",log.read_bytes())[-1])
+                        else:raise RuntimeError(f"Pointer not positioned: {(mx,my)} target {(tx,ty)}")
+                        prior=len(log.read_bytes())
+                        qcall("human-monitor-command",{"command-line":"mouse_button 1"})
+                        time.sleep(.2);qcall("human-monitor-command",{"command-line":"mouse_button 0"})
+                        wait(b"CHROMIUM_FRAME_UPDATED",prior)
+                        assert b"CHROMIUM_POINTER_FORWARDED" in log.read_bytes()[prior:]
+                        report["direct_focus_pixels"]=pixels("direct-focused",FOCUSED)
+                        for k in "hi5":
+                            prior=len(log.read_bytes());key(k);wait(b"CHROMIUM_FRAME_UPDATED",prior)
+                        assert report["direct_typed"]=="hi5"
+                        report["direct_typed_pixels"]=pixels("direct-typed-final",DIRECT_TYPED)
+                        prior=len(log.read_bytes());key("pgdn");wait(b"CHROMIUM_FRAME_UPDATED",prior)
+                        report["direct_scroll_pixels"]=pixels("direct-scrolled",SCROLLED)
+                        assert seen[-6:]==["/viewport",next(p for p in seen if p.startswith("/v/click/")),"/v/key/68","/v/key/69","/v/key/35","/v/scroll/down"],seen
+                        print("PASS: native Hi5Browser viewport mouse click, physical guest key events and PageDown drive actual Chromium with pixel verification",flush=True)
                         qcall("quit");proc.wait(timeout=10)
                         report["state"]="PASS"
                         print("PASS: real Chromium remote rendering -> Hi5OS guest frame -> guest input -> actual remote JS -> updated guest frame",flush=True)

@@ -38,7 +38,9 @@ jobs:
           persist-credentials: false
       - name: Install existing guest build dependencies
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends mtools dosfstools python3-pil fonts-dejavu-core clang lld p7zip-full python3-pefile python3-olefile python3-cryptography ca-certificates curl msitools
-      - name: Build preserved Hi5OS guest
+      - name: Build isolated Chromium-enabled Hi5OS guest
+        env:
+          HI5_CHROMIUM_LAB: "1"
         run: |
           rustup target add x86_64-unknown-uefi
           bash scripts/build.sh

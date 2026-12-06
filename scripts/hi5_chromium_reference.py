@@ -28,10 +28,19 @@ document.querySelector('#typed').textContent=e.target.value;
 document.body.style.background='#6345a0';document.documentElement.style.background='#6345a0';
 });</script></body></html>"""
 
+DIRECT=b"""<!doctype html><html><head><meta charset="utf-8"><title>Hi5 Direct Viewport</title>
+<style>html,body{margin:0;background:#185882;color:white;font:24px sans-serif}
+section{height:640px;padding:16px;box-sizing:border-box}
+#direct{display:block;box-sizing:border-box;width:100%;height:84%;border:0;outline:0;background:#185882;color:white;font:32px sans-serif}
+#direct:focus{background:#437e43}#direct.typed{background:#784099}#bottom{background:#b86b24}</style></head>
+<body><section><input id="direct" placeholder="Click and type here" autocomplete="off" aria-label="Direct input"><p id="echo">Waiting</p></section><section id="bottom"><h1>Direct scroll confirmed</h1></section>
+<script>document.querySelector('#direct').addEventListener('input',e=>{e.target.classList.add('typed');document.querySelector('#echo').textContent=e.target.value});</script></body></html>"""
+
 class Fixture(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path=="/cloud": body,mime=FIXTURE,"text/html; charset=utf-8"
         elif self.path=="/second": body,mime=SECOND,"text/html; charset=utf-8"
+        elif self.path=="/direct": body,mime=DIRECT,"text/html; charset=utf-8"
         elif self.path=="/data": body,mime=b'{"value":42}',"application/json"
         else: self.send_error(404);return
         self.send_response(200);self.send_header("Content-Type",mime)
@@ -72,6 +81,26 @@ def guest(out):
                 return {"element-6066-11e4-a52e-4f735466cecf":"go"}
             if method=="POST" and path=="/element/go/click":
                 page.locator("#go").click();return None
+            if method=="POST" and path=="/direct":
+                page.goto(f"http://127.0.0.1:{fixture.server_port}/direct",wait_until="load");return None
+            if method=="POST" and path=="/pointer":
+                x,y=data["x"],data["y"]
+                if not (0<=x<480 and 0<=y<320):raise RuntimeError("Pointer bounds")
+                page.mouse.click(x*2+1,y*2+1);return None
+            if method=="POST" and path=="/key":
+                key=data["key"]
+                if key in ("backspace","enter","tab"):page.keyboard.press({"backspace":"Backspace","enter":"Enter","tab":"Tab"}[key])
+                else:
+                    n=int(key,16)
+                    if not 32<=n<=126:raise RuntimeError("Key bounds")
+                    page.keyboard.type(chr(n))
+                return None
+            if method=="POST" and path=="/direct-scroll":
+                dy=data["dy"]
+                if dy not in (-640,640):raise RuntimeError("Scroll bounds")
+                page.mouse.move(700,400);page.mouse.wheel(0,dy)
+                page.wait_for_function("window.scrollY >= 600" if dy>0 else "window.scrollY === 0")
+                return None
             if method=="POST" and path=="/navigate" and data=={"page":"second"}:
                 page.goto(f"http://127.0.0.1:{fixture.server_port}/second",wait_until="load")
                 return None
