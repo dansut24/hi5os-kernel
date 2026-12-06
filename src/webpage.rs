@@ -657,16 +657,17 @@ impl Page{
 pub struct IsolatedDemo{
     pid:Option<u32>,
     pending:Option<(u32,u64)>,
+    ready:Option<crate::hi5script::Dom>,
     next:u32,
 }
 impl IsolatedDemo{
-    pub fn pending(&self)->bool{self.pending.is_some()}
+    pub fn pending(&self)->bool{self.pending.is_some()||self.ready.is_some()}
     pub fn alive(&self,rt:&crate::runtime::Runtime)->bool{
         self.pid.is_some_and(|pid|rt.info().iter().any(|v|v.pid==pid&&matches!(v.state,crate::runtime::State::Ready|crate::runtime::State::Sleeping)))
     }
     pub fn cancel(&mut self,rt:&mut crate::runtime::Runtime){
         if let Some(pid)=self.pid.take(){rt.terminate(pid);}
-        self.pending=None;
+        self.pending=None;self.ready=None;
     }
     fn request(op:u8,id:u32,payload:&[u8])->Result<alloc::vec::Vec<u8>,crate::hi5script::Error>{
         let mut req=alloc::vec::Vec::new();req.try_reserve_exact(20+payload.len()).map_err(|_|crate::hi5script::Error::Limit)?;
@@ -682,6 +683,15 @@ impl IsolatedDemo{
         let req=Self::request(6,id,&2u16.to_le_bytes())?;
         if !rt.worker_send(pid,&req){self.cancel(rt);return Err(Error::Unsupported);}
         self.next=next;self.pending=Some((id,crate::platform::ticks().saturating_add(500)));Ok(())
+    }
+    // Collect on every scheduler tick, even if this tab is not displayed.
+    // The decoded snapshot remains owned by its session until that tab is restored.
+    pub fn collect(&mut self,rt:&mut crate::runtime::Runtime)->Result<(),crate::hi5script::Error>{
+        use crate::hi5script::Error;
+        if !self.alive(rt){self.cancel(rt);return Err(Error::Unsupported);}
+        let Some((id,deadline))=self.pending else{return Ok(());};
+        let result=if crate::platform::ticks()>=deadline{Err(Error::Cancelled)}else if let Some(reply)=self.pid.and_then(|pid|rt.worker_take(pid)){Self::decode_reply(&reply,id).map(Some)}else{Ok(None)};
+        match result{Ok(Some(dom))=>{self.pending=None;self.ready=Some(dom);Ok(())},Ok(None)=>Ok(()),Err(e)=>{self.cancel(rt);Err(e)}}
     }
     fn decode_reply(reply:&[u8],id:u32)->Result<crate::hi5script::Dom,crate::hi5script::Error>{
         use crate::hi5script::Error;
@@ -715,20 +725,12 @@ impl Page{
         let req=IsolatedDemo::request(5,1,&bytes[..n])?;
         let pid=rt.spawn(crate::runtime::Program::BrowserWorker,0,&[]).ok_or(Error::Limit)?;
         if !rt.worker_send(pid,&req){rt.terminate(pid);return Err(Error::Unsupported);}
-        Ok(IsolatedDemo{pid:Some(pid),pending:Some((1,crate::platform::ticks().saturating_add(500))),next:2})
+        Ok(IsolatedDemo{pid:Some(pid),pending:Some((1,crate::platform::ticks().saturating_add(500))),ready:None,next:2})
     }
     pub fn poll_isolated_demo(&mut self,rt:&mut crate::runtime::Runtime,session:&mut IsolatedDemo)->Result<bool,crate::hi5script::Error>{
-        use crate::hi5script::Error;
-        let Some((id,deadline))=session.pending else{return Ok(false);};
-        let result=if crate::platform::ticks()>=deadline{Err(Error::Cancelled)}
-        else if let Some(reply)=session.pid.and_then(|pid|rt.worker_take(pid)){
-            IsolatedDemo::decode_reply(&reply,id).and_then(|dom|self.project_demo_snapshot(&dom)).map(|_|true)
-        }else if !session.alive(rt){Err(Error::Unsupported)}else{Ok(false)};
-        match result{
-            Ok(true)=>{session.pending=None;Ok(true)},
-            Ok(false)=>Ok(false),
-            Err(e)=>{session.cancel(rt);Err(e)},
-        }
+        session.collect(rt)?;
+        let Some(dom)=session.ready.take()else{return Ok(false);};
+        match self.project_demo_snapshot(&dom){Ok(())=>Ok(true),Err(e)=>{session.cancel(rt);Err(e)}}
     }
 }
 fn isolated_page_fixture(p:&mut Page)->bool{
