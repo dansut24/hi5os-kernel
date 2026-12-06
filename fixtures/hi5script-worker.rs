@@ -96,3 +96,34 @@ pub unsafe extern "C" fn hi5script_worker_dom(input:*const u8,len:usize,heap:usi
         Err(_)=>3
     }
 }
+
+// Persistent operation 5/6: the original VM and its private heap remain
+// alive across IPC transactions. Only the trusted demo can start a realm.
+// The worker entry is single-threaded; no user callbacks enter this adapter.
+static mut SESSION:Option<hi5script::WorkerDomSession>=None;
+#[no_mangle]
+pub unsafe extern "C" fn hi5script_worker_session(input:*const u8,len:usize,heap:usize,bytes:usize,out:*mut u8,cap:usize,written:*mut u32)->u32{
+    if input.is_null()||out.is_null()||written.is_null()||len<20||len>20+hi5script::WORKER_DOM_CAP||heap==0||heap&4095!=0||bytes!=1024*1024||cap!=hi5script::WORKER_DOM_CAP{return 3;}
+    written.write(0);
+    let request=core::slice::from_raw_parts(input,len);
+    let output=core::slice::from_raw_parts_mut(out,cap);
+    let slot=&mut *core::ptr::addr_of_mut!(SESSION);
+    let result=match request[5]{
+        5 if BASE.load(Ordering::Relaxed)==0&&slot.is_none()=>{
+            let Some(end)=heap.checked_add(bytes)else{return 3;};
+            BASE.store(heap,Ordering::Relaxed);END.store(end,Ordering::Relaxed);NEXT.store(heap,Ordering::Relaxed);
+            hi5script::WorkerDomSession::start(request,output)
+        },
+        6 if BASE.load(Ordering::Relaxed)==heap=>{
+            let Some(realm)=slot.take()else{return 3;};
+            realm.click(request,output,&mut ||false)
+        },
+        _=>{*slot=None;return 3;}
+    };
+    match result{
+        Ok((realm,n))=>{*slot=Some(realm);written.write(n as u32);7},
+        Err(hi5script::Error::Fuel)=>4,
+        Err(hi5script::Error::Cancelled)=>5,
+        Err(_)=>3
+    }
+}
