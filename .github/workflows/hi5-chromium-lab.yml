@@ -150,3 +150,39 @@ jobs:
           path: manual-kit/
           if-no-files-found: error
           retention-days: 14
+
+  utm-image:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install existing guest build dependencies
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends mtools dosfstools python3-pil fonts-dejavu-core clang lld p7zip-full python3-pefile python3-olefile python3-cryptography ca-certificates curl msitools qemu-system-x86 ovmf
+      - name: Build UTM-specific guest (no local QEMU relay)
+        env:
+          HI5_CHROMIUM_UTM: "1"
+        run: |
+          rustup target add x86_64-unknown-uefi
+          bash scripts/build.sh
+      - name: Qualify UTM client boot and pairing fail-closed behavior
+        run: python3 scripts/hi5_chromium_utm_smoke.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: hi5browser-chromium-utm-client
+          path: |
+            dist/hi5os-v0.3.4.img
+            dist/hi5os-data-v1.img
+            docs/HI5BROWSER-CHROMIUM-UTM.md
+          if-no-files-found: error
+          retention-days: 14
+  utm-service-contract:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify authenticated service contract without launching a browser
+        run: python3 scripts/test_hi5_chromium_utm_service.py

@@ -222,6 +222,43 @@ impl Nic{
         }})();crate::account::wipe(&mut buf);stream.finish();result
     }
 
+    // UTM lab: explicit fixed HTTPS origin, header-only token, POST, no redirects.
+    pub fn chromium_lab_request(&mut self,path:&[u8],token:&[u8;32],response:&mut[u8;MAX_RESPONSE])->Result<(usize,u16),&'static str>{
+        if !matches!(option_env!("HI5_CHROMIUM_UTM"),Some("1"))||!token.iter().all(|b|b.is_ascii_hexdigit())
+            ||!path.starts_with(b"/hi5browser-lab/v1/")||path.len()>128||!path.iter().all(|b|b.is_ascii_alphanumeric()||matches!(*b,b'/'|b'-')){
+            return Err("Chromium lab request policy");
+        }
+        let host=b"downloads.hi5central.com";
+        let epoch=crate::security::now().ok_or("Chromium lab requires UTC clock")?;
+        let mut name=[0u8;254];name[..host.len()].copy_from_slice(host);
+        let tcp=self.connect_policy(host,443,true)?;
+        let mut seed=[0u8;48];if !crate::security::random(&mut seed){return Err("Chromium lab requires hardware entropy");}
+        let mut req=[0u8;512];let mut len=0;
+        for part in [b"POST ".as_slice(),path,b" HTTP/1.1\r\nHost: downloads.hi5central.com\r\nAuthorization: Bearer ".as_slice(),token.as_slice(),b"\r\nAccept: image/png\r\nAccept-Encoding: identity\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".as_slice()]{
+            req[len..len+part.len()].copy_from_slice(part);len+=part.len();
+        }
+        let budget=6000;
+        let mut tls=TlsSocket{tcp,stash:[0;B],pos:0,len:0,deadline:p::ticks()+budget};
+        let code=unsafe{hi5_tls_request((&mut tls as *mut TlsSocket).cast(),name.as_ptr(),epoch,seed.as_ptr(),req.as_ptr(),len)};
+        crate::account::wipe(&mut req);crate::account::wipe(&mut seed);
+        if code!=0{return Err("Chromium lab TLS verification failed");}
+        serial::line("H5K: CHROMIUM_TLS_VERIFIED");
+        let mut stream=WebStream::Secure(tls);let end=p::ticks()+budget;let mut used=0;let mut buf=[0u8;B];
+        let result=(||{loop{
+            if crate::desktop::browser_poll(){return Err("Chromium lab cancelled");}
+            let(n,fin)=stream.read(&mut buf,end)?;
+            if used+n>640*1024{return Err("Chromium lab frame too large");}
+            response[used..used+n].copy_from_slice(&buf[..n]);used+=n;
+            let status=crate::http::status_code(&response[..used]);
+            if status.is_some_and(|s|(300..400).contains(&s)){return Err("Chromium lab redirects prohibited");}
+            if let Some((len,_))=crate::http::complete(response,used,fin)?{
+                if len>512*1024{return Err("Chromium lab frame too large");}
+                return Ok((len,status.ok_or("Chromium lab invalid status")?));
+            }
+            if fin{return Err("Chromium lab incomplete response");}
+        }})();crate::account::wipe(&mut buf);stream.finish();result
+    }
+
     pub fn get_follow(&mut self,url:&[u8],response:&mut[u8;MAX_RESPONSE])->Result<(usize,[u8;crate::http::URL_CAP],usize,u16),&'static str>{self.get_document(url,response).map(|(n,u,l,s,_)|(n,u,l,s))}
     pub fn get_document(&mut self,url:&[u8],response:&mut[u8;MAX_RESPONSE])->Result<(usize,[u8;crate::http::URL_CAP],usize,u16,crate::http::Metadata),&'static str>{
         if url.len()>crate::http::URL_CAP{return Err("URL too long");}let mut current=[0;crate::http::URL_CAP];current[..url.len()].copy_from_slice(url);let mut n=url.len();
