@@ -222,9 +222,10 @@ impl Nic{
         }})();crate::account::wipe(&mut buf);stream.finish();result
     }
 
-    pub fn get_follow(&mut self,url:&[u8],response:&mut[u8;MAX_RESPONSE])->Result<(usize,[u8;128],usize,u16),&'static str>{
+    pub fn get_follow(&mut self,url:&[u8],response:&mut[u8;MAX_RESPONSE])->Result<(usize,[u8;128],usize,u16),&'static str>{self.get_document(url,response).map(|(n,u,l,s,_)|(n,u,l,s))}
+    pub fn get_document(&mut self,url:&[u8],response:&mut[u8;MAX_RESPONSE])->Result<(usize,[u8;128],usize,u16,crate::http::Metadata),&'static str>{
         if url.len()>128{return Err("URL too long");}let mut current=[0;128];current[..url.len()].copy_from_slice(url);let mut n=url.len();
-        for _ in 0..5{match self.get_once(&current[..n],response,None,false)?{Ok((size,status))=>return Ok((size,current,n,status)),Err((next,len))=>{if current[..n].starts_with(b"https://")&&!next[..len].starts_with(b"https://"){return Err("HTTPS downgrade blocked");}if next[..len]==current[..n]{return Err("HTTP redirect loop");}current=next;n=len;serial::line("H5K: HTTP_REDIRECT_FOLLOWED");}}}Err("HTTP redirect limit")
+        for _ in 0..5{match self.get_once(&current[..n],response,None,false)?{Ok((size,status,meta))=>return Ok((size,current,n,status,meta)),Err((next,len))=>{if current[..n].starts_with(b"https://")&&!next[..len].starts_with(b"https://"){return Err("HTTPS downgrade blocked");}if next[..len]==current[..n]{return Err("HTTP redirect loop");}current=next;n=len;serial::line("H5K: HTTP_REDIRECT_FOLLOWED");}}}Err("HTTP redirect limit")
     }
     // Declared script resources only: cross-origin requires HTTPS, public IPv4,
     // verified TLS, explicit CORS response, JS MIME and same-resource-origin redirects.
@@ -235,7 +236,7 @@ impl Nic{
         let cross=!crate::hi5webcore::same_origin(base,url);
         let origin=if cross{Some(crate::hi5webcore::origin(base).ok_or("Document origin")?)}else{None};
         for _ in 0..3{match self.get_once(&current[..len],response,Some(origin),false)?{
-            Ok((n,200))=>return Ok(n),Ok(_)=>return Err("Script HTTP status"),
+            Ok((n,200,_))=>return Ok(n),Ok(_)=>return Err("Script HTTP status"),
             Err((next,n))=>{if !crate::hi5webcore::same_origin(url,&next[..n])||next[..n]==current[..len]{return Err("Script redirect blocked");}current=next;len=n;}
         }}Err("Script redirect limit")
     }
@@ -244,12 +245,12 @@ impl Nic{
         if url.len()>128||!crate::hi5webcore::same_origin(base,url){return Err("API origin policy");}
         let mut current=[0u8;128];let mut len=url.len();current[..len].copy_from_slice(url);
         for _ in 0..3{match self.get_once(&current[..len],response,None,true)?{
-            Ok((n,status))=>return Ok((n,status)),
+            Ok((n,status,_))=>return Ok((n,status)),
             Err((next,n))=>{if !crate::hi5webcore::same_origin(base,&next[..n])||next[..n]==current[..len]{return Err("API redirect blocked");}current=next;len=n;}
         }}Err("API redirect limit")
     }
     pub fn get(&mut self,url:&[u8],response:&mut[u8;MAX_RESPONSE])->Result<usize,&'static str>{self.get_follow(url,response).and_then(|v|if v.3==200{Ok(v.0)}else{Err("HTTP response not successful")})}
-    fn get_once(&mut self,url:&[u8],response:&mut[u8;MAX_RESPONSE],script:Option<Option<&[u8]>>,api:bool)->Result<Result<(usize,u16),([u8;128],usize)>,&'static str>{
+    fn get_once(&mut self,url:&[u8],response:&mut[u8;MAX_RESPONSE],script:Option<Option<&[u8]>>,api:bool)->Result<Result<(usize,u16,crate::http::Metadata),([u8;128],usize)>,&'static str>{
         if crate::desktop::browser_poll(){return Err("Navigation cancelled");}let secure=url.starts_with(b"https://");let (host,port,path)=parse_url(url).ok_or("Use http:// or https://host/path")?;let scheme=if secure{8}else{7};
         let mut req=[0u8;768];let mut k=0;let cors=script.flatten();
         for part in [b"GET ".as_slice(),path,b" HTTP/1.1\r\nHost: ".as_slice(),&url[scheme..url.iter().enumerate().skip(scheme).find(|(_,b)|**b==b'/').map(|(i,_)|i).unwrap_or(url.len())],b"\r\nUser-Agent: Hi5Browser/0.3.5\r\nAccept: text/html,application/xhtml+xml,application/octet-stream,*/*\r\nAccept-Encoding: identity\r\nConnection: close\r\n".as_slice()]{if k+part.len()>req.len(){return Err("URL too long");}req[k..k+part.len()].copy_from_slice(part);k+=part.len();}
@@ -267,9 +268,10 @@ impl Nic{
             if status==0&&response[..used].windows(2).any(|w|w==b"\r\n"){status=crate::http::status_code(&response[..used]).ok_or("Invalid HTTP status")?;serial::metric("H5K: HTTP_STATUS=",status as u64);}
             if let Some(location)=crate::http::redirect(&response[..used])?{let mut next=[0;128];let n=crate::http::resolve_url(url,location,&mut next).ok_or("Redirect invalid or too long")?;stream.finish();return Ok(Err((next,n)));}
             if let Some(origin)=script{if !headers_checked&&status==200&&response[..used].windows(4).any(|v|v==b"\r\n\r\n"){if !crate::http::script_headers(&response[..used],origin){stream.finish();return Err("Script MIME/CORS policy");}headers_checked=true;}}
+            let meta=crate::http::metadata(&response[..used]);
             if let Some((len,mode))=crate::http::complete(response,used,fin)?{
                 serial::line(match mode{0=>"H5K: HTTP_LENGTH_OK",1=>"H5K: HTTP_CLOSE_OK",_=>"H5K: HTTP_CHUNKED_OK"});
-                serial::metric("H5K: HTTP_DOWNLOAD_BYTES=",len as u64);stream.finish();if status==200{serial::line("H5K: HTTP_DOWNLOAD_OK");}else{serial::line("H5K: HTTP_ERROR_PAGE");}return Ok(Ok((len,status)));
+                serial::metric("H5K: HTTP_DOWNLOAD_BYTES=",len as u64);stream.finish();if status==200{serial::line("H5K: HTTP_DOWNLOAD_OK");}else{serial::line("H5K: HTTP_ERROR_PAGE");}return Ok(Ok((len,status,meta)));
             }
             if fin{return Err("Incomplete HTTP body");}
         }

@@ -4,6 +4,72 @@ const HEADER_LIMIT:usize=16*1024;
 pub fn status_code(b:&[u8])->Option<u16>{let l=b.split(|v|*v==10).next()?;if !(l.starts_with(b"HTTP/1.0 ")||l.starts_with(b"HTTP/1.1 "))||l.get(12).is_some_and(|v|!matches!(*v,b' '|b'\r')){return None;}let n=l.get(9..12)?;if !n.iter().all(u8::is_ascii_digit){return None;}let code=(n[0]-48)as u16*100+(n[1]-48)as u16*10+(n[2]-48)as u16;(100..600).contains(&code).then_some(code)}
 #[derive(Clone,Copy)]enum Frame{Length(usize),Close,Chunked}
 fn trim(mut b:&[u8])->&[u8]{while b.first().is_some_and(|c|*c==b' '||*c==b'\t'){b=&b[1..];}while b.last().is_some_and(|c|*c==b' '||*c==b'\t'){b=&b[..b.len()-1];}b}
+#[derive(Clone,Copy,PartialEq,Eq)]
+pub enum Media{Unknown,Html,Css,Text,Binary}
+#[derive(Clone,Copy,PartialEq,Eq)]
+pub enum Charset{Unspecified,Utf8,Windows1252,Utf16Le,Utf16Be,Unsupported}
+#[derive(Clone,Copy)]
+pub struct Metadata{pub media:Media,pub charset:Charset,pub attachment:bool}
+impl Metadata{pub const UNKNOWN:Self=Self{media:Media::Unknown,charset:Charset::Unspecified,attachment:false};}
+pub fn metadata(b:&[u8])->Metadata{
+    let Some(end)=b.windows(4).position(|v|v==b"\r\n\r\n")else{return Metadata::UNKNOWN;};
+    if end>HEADER_LIMIT{return Metadata::UNKNOWN;}
+    let mut m=Metadata::UNKNOWN;let mut seen=false;
+    for line in b[..end].split(|v|*v==b'\n').skip(1){
+        let line=line.strip_suffix(b"\r").unwrap_or(line);let Some(i)=line.iter().position(|v|*v==b':')else{continue;};
+        let key=&line[..i];let value=trim(&line[i+1..]);
+        if key.eq_ignore_ascii_case(b"content-disposition"){m.attachment|=trim(value.split(|v|*v==b';').next().unwrap_or(&[])).eq_ignore_ascii_case(b"attachment");}
+        if !key.eq_ignore_ascii_case(b"content-type"){continue;}
+        if seen{m.media=Media::Binary;m.charset=Charset::Unsupported;return m;}seen=true;
+        let mut parts=value.split(|v|*v==b';');let mime=trim(parts.next().unwrap_or(&[]));
+        m.media=if mime.eq_ignore_ascii_case(b"text/html")||mime.eq_ignore_ascii_case(b"application/xhtml+xml"){Media::Html}
+        else if mime.eq_ignore_ascii_case(b"text/css"){Media::Css}
+        else if mime.eq_ignore_ascii_case(b"text/plain"){Media::Text}else{Media::Binary};
+        for part in parts{let Some(eq)=part.iter().position(|v|*v==b'=')else{continue;};
+            if !trim(&part[..eq]).eq_ignore_ascii_case(b"charset"){continue;}
+            let mut v=trim(&part[eq+1..]);if v.len()>=2&&v[0]==b'"'&&v[v.len()-1]==b'"'{v=&v[1..v.len()-1];}
+            m.charset=if v.eq_ignore_ascii_case(b"utf-8")||v.eq_ignore_ascii_case(b"utf8"){Charset::Utf8}
+            else if [b"windows-1252".as_slice(),b"iso-8859-1",b"latin1",b"us-ascii"].iter().any(|x|v.eq_ignore_ascii_case(x)){Charset::Windows1252}
+            else if v.eq_ignore_ascii_case(b"utf-16le"){Charset::Utf16Le}
+            else if v.eq_ignore_ascii_case(b"utf-16be"){Charset::Utf16Be}else{Charset::Unsupported};
+        }
+    }m
+}
+// Decode only declared document/style text, never executable or image downloads.
+// Keep a bounded output and leave the original buffer unchanged on failure.
+pub fn decode_text(b:&[u8],charset:Charset,cap:usize)->Result<alloc::vec::Vec<u8>,&'static str>{
+    let (b,charset)=if let Some(v)=b.strip_prefix(&[0xef,0xbb,0xbf]){(v,Charset::Utf8)}
+    else if let Some(v)=b.strip_prefix(&[0xff,0xfe]){(v,Charset::Utf16Le)}
+    else if let Some(v)=b.strip_prefix(&[0xfe,0xff]){(v,Charset::Utf16Be)}else{(b,charset)};
+    if charset==Charset::Unsupported{return Err("Unsupported document character encoding");}
+    let charset=if charset==Charset::Unspecified{if core::str::from_utf8(b).is_ok(){Charset::Utf8}else{Charset::Windows1252}}else{charset};
+    let mut out=alloc::vec::Vec::new();
+    let reserve=b.len().checked_mul(3).ok_or("Document encoding limit")?.min(cap);
+    out.try_reserve_exact(reserve).map_err(|_|"Document encoding allocation failed")?;
+    fn put(out:&mut alloc::vec::Vec<u8>,c:char,cap:usize)->Result<(),&'static str>{
+        let c=if c=='\0'{'\u{fffd}'}else{c};let mut tmp=[0;4];let s=c.encode_utf8(&mut tmp).as_bytes();
+        if out.len().saturating_add(s.len())>cap{return Err("Decoded document exceeds limit");}
+        if out.capacity()-out.len()<s.len(){out.try_reserve_exact(s.len()).map_err(|_|"Document encoding allocation failed")?;}
+        out.extend_from_slice(s);Ok(())
+    }
+    match charset{
+        Charset::Utf8=>{let s=core::str::from_utf8(b).map_err(|_|"Invalid UTF-8 document")?;for c in s.chars(){put(&mut out,c,cap)?;}},
+        Charset::Windows1252=>{const C:[u16;32]=[0x20ac,0x81,0x201a,0x192,0x201e,0x2026,0x2020,0x2021,0x2c6,0x2030,0x160,0x2039,0x152,0x8d,0x17d,0x8f,0x90,0x2018,0x2019,0x201c,0x201d,0x2022,0x2013,0x2014,0x2dc,0x2122,0x161,0x203a,0x153,0x9d,0x17e,0x178];for &v in b{let n=if (0x80..0xa0).contains(&v){C[(v-0x80)as usize]as u32}else{v as u32};put(&mut out,char::from_u32(n).unwrap_or('\u{fffd}'),cap)?;}},
+        Charset::Utf16Le|Charset::Utf16Be=>{if b.len()%2!=0{return Err("Incomplete UTF-16 document");}let units=b.chunks_exact(2).map(|v|if charset==Charset::Utf16Le{u16::from_le_bytes([v[0],v[1]])}else{u16::from_be_bytes([v[0],v[1]])});for c in char::decode_utf16(units){put(&mut out,c.unwrap_or('\u{fffd}'),cap)?;}},
+        _=>return Err("Unsupported document character encoding"),
+    }Ok(out)
+}
+fn document_metadata_test()->bool{
+    let m=metadata(b"HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=windows-1252\r\n\r\n");
+    m.media==Media::Html&&m.charset==Charset::Windows1252&&!m.attachment&&
+    decode_text(b"<p>caf\xe9</p>",m.charset,128).is_ok_and(|v|v=="<p>café</p>".as_bytes())&&
+    decode_text(&[0xff,0xfe,0x41,0,0x42,0],Charset::Unspecified,8).is_ok_and(|v|v==b"AB")&&
+    decode_text(&[0xef,0xbb,0xbf,b'A'],Charset::Unspecified,8).is_ok_and(|v|v==b"A")&&
+    decode_text(&[0xe9],Charset::Windows1252,1).is_err()&&
+    decode_text(&[0xff],Charset::Utf8,8).is_err()&&
+    metadata(b"HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Disposition: attachment\r\n\r\n").attachment&&
+    metadata(b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Type: text/plain\r\n\r\n").media==Media::Binary
+}
 pub fn script_headers(b:&[u8],origin:Option<&[u8]>)->bool{
     let Some(end)=b.windows(4).position(|v|v==b"\r\n\r\n")else{return false;};if end>HEADER_LIMIT{return false;}
     let mut mime=None;let mut cors=None;
@@ -107,7 +173,7 @@ pub fn self_test()->bool{
     test(k,false,Ok(Some((3,2))),b"abc")&&test(&k[..k.len()-1],false,Ok(None),b"")&&
     test(&k[..k.len()-1],true,Err("Incomplete chunked body"),b"")&&
     test(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nContent-Length: 2\r\n\r\n",false,Err("Conflicting HTTP body framing"),b"")&&
-    &text[..n]==b"Hello\nA & B\n"
+    &text[..n]==b"Hello\nA & B\n"&&{let ok=document_metadata_test();crate::serial::line(if ok{"H5K: HTTP_DOCUMENT_METADATA_OK"}else{"H5K: HTTP_DOCUMENT_METADATA_FAILED"});ok}
 }
 
 // Bounded navigation: HTTP only. Never reinterpret HTTPS as plaintext.
