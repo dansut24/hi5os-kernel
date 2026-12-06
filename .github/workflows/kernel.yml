@@ -118,6 +118,21 @@ jobs:
           target/hi5script-host/tests
       - name: Build UEFI image
         run: bash scripts/build.sh
+      - name: Native JavaScriptCore first execution (required on HLR branch)
+        if: github.ref_name == 'custom/hi5linux-runtime'
+        timeout-minutes: 12
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libjavascriptcoregtk-4.1-dev pkg-config
+          python3 scripts/hlr_jsc_attempt.py
+      - name: Retain engine-first guest diagnostics
+        if: always() && github.ref_name == 'custom/hi5linux-runtime'
+        uses: actions/upload-artifact@v4
+        with:
+          name: hi5-jsc-native-attempt
+          path: dist/hlr-jsc-attempt/
+          if-no-files-found: warn
+          retention-days: 14
       - name: Record qualification scope in evidence and installation packages
         env:
           QUALIFICATION_MODE: ${{ needs.plan.outputs.mode }}
@@ -238,6 +253,8 @@ jobs:
           name: hi5os-v0.3.4-vm-evidence
           path: |
             dist/
+            !dist/*.img
+            !dist/*.EFI
             target/native-quickjs-host/qualification.txt
           if-no-files-found: warn
           retention-days: 14

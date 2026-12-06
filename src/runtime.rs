@@ -3,6 +3,7 @@
 use alloc::{alloc::{alloc_zeroed,dealloc,Layout},vec::Vec};
 use core::{arch::{asm,global_asm,x86_64::__cpuid},ptr};
 use crate::{platform,cpu,serial};
+#[path="hlr_jsc.rs"] mod hlr_jsc;
 pub const BASE:u64=0x1_0000_0000;
 pub const DATA:u64=BASE+4096;
 const NX:u64=1<<63;
@@ -404,11 +405,11 @@ const HLR_GLIBC_HEAP_PHYS:usize=4+HLR_GLIBC_IMAGE_PAGES;
 const HLR_GLIBC_STACK_PHYS:usize=HLR_GLIBC_HEAP_PHYS+HLR_GLIBC_HEAP_PAGES;
 const HLR_GLIBC_PAGES:usize=HLR_GLIBC_STACK_PHYS+16;
 const HLR_GLIBC_BRK:u64=BASE+(HLR_GLIBC_IMAGE_PAGES*PAGE)as u64;
-struct Space{p:*mut u8,pages:usize,data_page:usize,heap_pages:usize,arena:Option<Arena>,regions:[Option<Arena>;REGION_SLOTS],linux_brk:u64,linux_relro:Option<(u64,u64)>,linux_relro_sealed:bool}
+struct Space{p:*mut u8,pages:usize,data_page:usize,heap_pages:usize,arena:Option<Arena>,regions:[Option<Arena>;REGION_SLOTS],linux_brk:u64,linux_relro:Option<(u64,u64)>,linux_relro_sealed:bool,jsc_maps:Vec<hlr_jsc::Mapping>}
 impl Space{
     fn new(program:Program)->Option<Self>{
         let worker=program==Program::BrowserWorker;let image=if worker{Some(crate::native_elf::parse_worker(crate::native_elf::WORKER_FIXTURE)?)}else if program==Program::NativeElf{Some(crate::native_elf::parse(crate::native_elf::FIXTURE)?)}else if program==Program::LinuxElf{Some(crate::native_elf::parse(crate::native_elf::LINUX_FIXTURE)?)}else{None};let code=image.as_ref().map_or_else(||program.code(),|i|i.code);if code.is_empty(){return None;}
-        let pages=if worker{WORKER_PAGES}else if image.is_some(){ELF_PAGES}else{PAGES};let layout=Layout::from_size_align(pages*PAGE,PAGE).ok()?;let p=unsafe{alloc_zeroed(layout)};if p.is_null(){return None;}let mut s=Self{p,pages,data_page:if worker{WORKER_DATA}else if image.is_some(){ELF_DATA}else{5},heap_pages:0,arena:None,regions:core::array::from_fn(|_|None),linux_brk:0,linux_relro:None,linux_relro_sealed:false};
+        let pages=if worker{WORKER_PAGES}else if image.is_some(){ELF_PAGES}else{PAGES};let layout=Layout::from_size_align(pages*PAGE,PAGE).ok()?;let p=unsafe{alloc_zeroed(layout)};if p.is_null(){return None;}let mut s=Self{p,pages,data_page:if worker{WORKER_DATA}else if image.is_some(){ELF_DATA}else{5},heap_pages:0,arena:None,regions:core::array::from_fn(|_|None),linux_brk:0,linux_relro:None,linux_relro_sealed:false,jsc_maps:Vec::new()};
         if p as usize>=0x1_0000_0000-pages*PAGE||!(0..pages).all(|i|cpu::writable_identity(s.addr(i))){return None;}
         unsafe{
             // PML4, PDPT, PD, PT, read-only code, writable NX data,
@@ -497,7 +498,7 @@ impl Space{
         let (a,b)=image.relro?;
         let p=unsafe{alloc_zeroed(layout)};
         if p.is_null(){return None;}
-        let s=Self{p,pages,data_page:4,heap_pages:0,arena:None,regions:core::array::from_fn(|_|None),linux_brk:HLR_GLIBC_BRK,linux_relro:Some((a&!4095,b)),linux_relro_sealed:false};
+        let s=Self{p,pages,data_page:4,heap_pages:0,arena:None,regions:core::array::from_fn(|_|None),linux_brk:HLR_GLIBC_BRK,linux_relro:Some((a&!4095,b)),linux_relro_sealed:false,jsc_maps:Vec::new()};
         if p as usize>=0x1_0000_0000-pages*PAGE||!(0..pages).all(|i|cpu::writable_identity(s.addr(i))){return None;}
         let mut next=4usize;
         let sp=BASE+496*PAGE as u64-320;
@@ -653,6 +654,7 @@ impl Space{
     fn linux_copy_in(&self,addr:u64,dst:&mut[u8])->bool{
         if !self.linux_space()||dst.len()>256{return false;}
         if dst.is_empty(){return true;}
+        if let Some(src)=self.jsc_range(addr,dst.len(),false){unsafe{ptr::copy_nonoverlapping(src,dst.as_mut_ptr(),dst.len());}return true;}
         if let Some((src,_))=self.linux_region_range(addr,dst.len(),false){unsafe{ptr::copy_nonoverlapping(src,dst.as_mut_ptr(),dst.len());}return true;}
         let Some(end)=addr.checked_add(dst.len()as u64)else{return false;};
         if addr<BASE||end>BASE+0x200000{return false;}
@@ -671,6 +673,7 @@ impl Space{
     fn linux_copy_out(&mut self,addr:u64,src:&[u8])->bool{
         if !self.linux_space()||src.len()>256{return false;}
         if src.is_empty(){return true;}
+        if let Some(dst)=self.jsc_range(addr,src.len(),true){unsafe{ptr::copy_nonoverlapping(src.as_ptr(),dst,src.len());}return true;}
         if let Some((dst,_))=self.linux_region_range(addr,src.len(),true){
             unsafe{ptr::copy_nonoverlapping(src.as_ptr(),dst,src.len());}
             return true;
@@ -774,7 +777,7 @@ impl Drop for Space{fn drop(&mut self){unsafe{ptr::write_bytes(self.p,0,self.pag
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]pub enum State{Ready,Sleeping,Suspended,Exited,Faulted}
 #[derive(Clone,Copy)]struct Thread{frame:Frame,fx:Fx,linux_fs:u64,linux_tid:u32,linux_futex:Option<u64>,linux_clear_tid:u64,state:State,prior:State,due:u64,ticks:u64,slices:u64,preemptions:u64,code:u64}
 impl Thread{fn new(slot:usize,arg:u64)->Self{Self{frame:Frame::new(BASE,BASE+(4+slot as u64*2)*4096-16,arg),fx:Fx::fresh(),linux_fs:0,linux_tid:0,linux_futex:None,linux_clear_tid:0,state:State::Ready,prior:State::Ready,due:0,ticks:0,slices:0,preemptions:0,code:0}}}
-struct Process{pid:u32,program:Program,space:Space,linux_fds:[Option<usize>;4],linux_events:[Option<u64>;4],linux_wakes:u64,threads:[Option<Thread>;THREADS],mail:Vec<(u32,u64)>,file:Vec<u8>,worker_request:Option<Vec<u8>>,worker_reply:Option<Vec<u8>>,worker_received:bool,allocator_owner:Option<usize>,allocator_poisoned:bool}
+struct Process{pid:u32,program:Program,space:Space,linux_fds:[Option<usize>;4],linux_events:[Option<u64>;4],linux_wakes:u64,jsc:Option<hlr_jsc::Session>,threads:[Option<Thread>;THREADS],mail:Vec<(u32,u64)>,file:Vec<u8>,worker_request:Option<Vec<u8>>,worker_reply:Option<Vec<u8>>,worker_received:bool,allocator_owner:Option<usize>,allocator_poisoned:bool}
 #[derive(Clone,Copy)]pub struct Info{pub pid:u32,pub name:&'static str,pub threads:usize,pub state:State,pub ticks:u64,pub slices:u64,pub preemptions:u64,pub value:u64,pub code:u64,pub bytes:usize}
 pub struct Runtime{slots:Vec<Option<Process>>,next:u32,cursor:usize,pub switches:u64}
 impl Runtime{
@@ -784,7 +787,7 @@ impl Runtime{
         let slot=self.slots.iter().position(|p|p.is_none())?;let pid=self.next;self.next=self.next.checked_add(1)?;
         let mut space=Space::new(program)?;let mut initial=Thread::new(0,arg);if program==Program::NativeElf{initial.frame.r[15]=crate::native_elf::parse(crate::native_elf::FIXTURE)?.entry;initial.frame.r[18]=crate::native_elf::STACK_TOP-8;}else if program==Program::LinuxElf{let entry=crate::native_elf::parse(crate::native_elf::LINUX_FIXTURE)?.entry;initial.frame=Frame::new(entry,space.linux_stack(entry)?,0);}else if program==Program::BrowserWorker{initial.frame.r[15]=crate::native_elf::parse_worker(crate::native_elf::WORKER_FIXTURE)?.entry;initial.frame.r[18]=crate::native_elf::WORKER_STACK_TOP-8;}let mut payload=Vec::new();payload.try_reserve_exact(file.len()).ok()?;payload.extend_from_slice(file);
         let mut mail=Vec::new();mail.try_reserve_exact(8).ok()?;
-        self.slots[slot]=Some(Process{pid,program,space,linux_fds:[None;4],linux_events:[None;4],linux_wakes:0,threads:[Some(initial),None],mail,file:payload,worker_request:None,worker_reply:None,worker_received:false,allocator_owner:None,allocator_poisoned:false});Some(pid)
+        self.slots[slot]=Some(Process{pid,program,space,linux_fds:[None;4],linux_events:[None;4],linux_wakes:0,jsc:None,threads:[Some(initial),None],mail,file:payload,worker_request:None,worker_reply:None,worker_received:false,allocator_owner:None,allocator_poisoned:false});Some(pid)
     }
     // Kernel-side broker: one request/reply transaction at a time. No raw user
     // pointers, cross-process memory handles, ambient sockets or filesystem authority.
@@ -861,6 +864,12 @@ impl Runtime{
     fn linux_syscall(&mut self,i:usize,j:usize){
         let p=self.slots[i].as_mut().unwrap();
         let r=p.threads[j].unwrap().frame.r;
+        if let Some(mut session)=p.jsc.take(){
+            session.trace(&r);
+            let result=session.dispatch(&mut p.space,&r);
+            p.jsc=Some(session);
+            if let Some(value)=result{serial::metric("H5K: JSC_RETURN=",value);p.threads[j].as_mut().unwrap().frame.r[0]=value;return;}
+        }
         let result=match r[0]{
             39=>p.pid as u64, // getpid
             186=>if j==0{p.pid as u64}else{p.threads[j].unwrap().linux_tid as u64},
@@ -1102,6 +1111,7 @@ impl Runtime{
             },
             _=>(-38i64)as u64,
         };
+        if p.jsc.is_some(){serial::metric("H5K: JSC_RETURN=",result);}
         p.threads[j].as_mut().unwrap().frame.r[0]=result;
     }
     fn syscall(&mut self,i:usize,j:usize){
@@ -1620,5 +1630,5 @@ pub fn self_test()->bool{
         if fresh==first||fresh==second||session_exchange(&mut r,fresh,&start)?!=session_reply(1,7,&expected_dom("Ready - 0 clicks"))||!r.terminate(fresh){return None;}
         serial::line("H5K: HI5SCRIPT_WORKER_SESSION_CPL3_OK");
         serial::line("H5K: NATIVE_PREEMPTION_OK");serial::line("H5K: NATIVE_ADDRESS_SPACE_OK");serial::line("H5K: NATIVE_IPC_OK");serial::line("H5K: NATIVE_FAULT_ISOLATION_OK");serial::line("H5K: NATIVE_FILE_HANDLE_OK");serial::line("H5K: NATIVE_THREAD_LIFECYCLE_OK");Some(())
-    };test().is_some()
+    };let passed=test().is_some();if passed{hlr_jsc::attempt();}passed
 }

@@ -1,0 +1,76 @@
+#!/usr/bin/env python3
+"""Actual JavaScriptCore linked ELF + interpreter in custom Hi5OS, offline QEMU."""
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import tempfile
+import time
+from smoke import ROOT, firmware
+
+OUT=ROOT/"dist"/"hlr-jsc-attempt"
+OUT.mkdir(parents=True,exist_ok=True)
+bundle=ROOT/"target"/"hlr-jsc-bundle"
+bundle.mkdir(parents=True,exist_ok=True)
+probe=bundle/"probe"
+flags=subprocess.check_output(["pkg-config","--cflags","--libs","javascriptcoregtk-4.1"],text=True).split()
+subprocess.run(["gcc","-fPIE","-pie","-O2","-Wl,-z,now,-z,noexecstack",str(ROOT/"fixtures/hlr-jsc-probe.c"),"-o",str(probe),*flags],check=True)
+version=subprocess.check_output(["pkg-config","--modversion","javascriptcoregtk-4.1"],text=True).strip()
+deps=subprocess.check_output(["ldd",str(probe)],text=True)
+(OUT/"dependencies.txt").write_text(deps)
+(OUT/"program-elf.txt").write_text(subprocess.check_output(["readelf","-W","-l","-d",str(probe)],text=True))
+files={"probe":probe}
+for line in deps.splitlines():
+    line=line.strip()
+    if "not found" in line:raise RuntimeError(line)
+    if "=>" in line:
+        soname,rest=line.split("=>",1);name=soname.strip();path=Path(rest.strip().split()[0])
+    elif line.startswith("/"):
+        path=Path(line.split()[0]);name=path.name
+    else:continue
+    if not re.fullmatch(r"[A-Za-z0-9_.-]{1,40}",name) or not path.is_file():raise RuntimeError(line)
+    files[name]=path
+if not {"probe","ld-linux-x86-64.so.2","libjavascriptcoregtk-4.1.so.0"}<=files.keys():raise RuntimeError("Missing real interpreter or engine")
+manifest={k:{"bytes":v.stat().st_size,"sha256":hashlib.sha256(v.read_bytes()).hexdigest()} for k,v in files.items()}
+if len(files)>64 or sum(x["bytes"] for x in manifest.values())>256*1024*1024 or any(x["bytes"]>64*1024*1024 for x in manifest.values()):raise RuntimeError("Bundle exceeds guest safety limits")
+(OUT/"bundle-manifest.json").write_text(json.dumps({"engine_version":version,"files":manifest},indent=2))
+env={**os.environ,"JSC_useJIT":"false"}
+host=subprocess.run([str(probe)],env=env,capture_output=True,timeout=60)
+(OUT/"host-stdout.txt").write_bytes(host.stdout);(OUT/"host-stderr.txt").write_bytes(host.stderr)
+expected=b'HI5_JSC_RESULT={"sum":42,"caught":7,"regexp":true}\n'
+if host.returncode!=42 or host.stdout!=expected:raise RuntimeError("Linux reference engine failed")
+print("PASS: actual Linux JavaScriptCore",version,"with",len(files),"ELF files",flush=True)
+code,var=firmware()
+log=OUT/"guest-serial.log"
+log.unlink(missing_ok=True)
+with tempfile.TemporaryDirectory(prefix="hlr-jsc-") as tmp:
+    vars=Path(tmp)/"vars.fd";shutil.copyfile(var,vars)
+    cmd=["qemu-system-x86_64","-machine","q35,accel=tcg","-cpu","max,+rdrand","-m","4096","-smp","1",
+         "-drive",f"if=pflash,format=raw,readonly=on,file={code}","-drive",f"if=pflash,format=raw,file={vars}",
+         "-drive",f"if=none,id=os,format=raw,readonly=on,file={ROOT/'dist/hi5os-v0.3.4.img'}",
+         "-device","qemu-xhci","-device","usb-storage,drive=os,bootindex=1","-vga","std","-nic","none",
+         "-monitor","none","-display","none","-no-reboot","-serial",f"file:{log}"]
+    for name,path in files.items():cmd+=["-fw_cfg",f"name=opt/hi5os/jsc/{name},file={path}"]
+    with (OUT/"qemu.log").open("wb") as qlog:
+        proc=subprocess.Popen(cmd,stdout=qlog,stderr=subprocess.STDOUT)
+        try:
+            deadline=time.monotonic()+360
+            data=b""
+            while time.monotonic()<deadline:
+                data=log.read_bytes() if log.exists() else b""
+                if b"H5K: JSC_ATTEMPT_DONE" in data or b"H5K: PANIC" in data or b"H5K: FAIL " in data or proc.poll() is not None:break
+                time.sleep(.25)
+        finally:
+            if proc.poll() is None:
+                proc.terminate()
+                try:proc.wait(timeout=10)
+                except subprocess.TimeoutExpired:proc.kill();proc.wait()
+data=log.read_bytes() if log.exists() else b""
+print(data.decode("utf-8","replace")[-30000:],flush=True)
+passed=all(x in data for x in (b"H5K: JSC_ATTEMPT_BEGIN",b"H5K: JSC_LOADER_ENTRY=",b"H5K: JSC_SYSCALL=",b"H5K: HLR_NATIVE_JAVASCRIPTCORE_CPL3_OK",b"H5K: JSC_ATTEMPT_DONE"))
+(OUT/"result.json").write_text(json.dumps({"host":"PASS","native_jsc":"PASS" if passed else "BLOCKED","loader_entered":b"H5K: JSC_SYSCALL=" in data,"web_compatibility":"NOT_TESTED"},indent=2))
+if not passed:raise SystemExit("Native JSC not qualified. Inspect actual guest syscall/RIP/stderr trace; no browser-qualified release.")
+print("PASS: native JavaScriptCore inside Hi5OS CPL3")
