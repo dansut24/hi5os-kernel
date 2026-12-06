@@ -143,13 +143,27 @@ def main():
                     time.sleep(.2)
             else:
                 raise RuntimeError("WPEWebDriver did not start")
-            info=request("POST","/session",{"capabilities":{"alwaysMatch":{
-                "browserName":"MiniBrowser","acceptInsecureCerts":False,
-                "wpe:browserOptions":{"binary":str(browser),"args":["--headless"]}}}})
+            # The pinned WPE executable path selects the browser. Do not require
+            # an application-name string that may differ between upstream builds.
+            # Record the negotiated identity and independently verify WebKit in JS.
+            payload={"capabilities":{"alwaysMatch":{
+                "acceptInsecureCerts":False,
+                "wpe:browserOptions":{"binary":str(browser),"args":["--headless"]}},
+                "firstMatch":[{}]}}
+            (OUT/"session-request.json").write_text(json.dumps(payload,indent=2))
+            info=request("POST","/session",payload)
             session=info["sessionId"]
             report["capabilities"]=info["capabilities"]
+            print("PASS: WPE WebDriver session established: "+json.dumps(info["capabilities"]),flush=True)
+            if info["capabilities"].get("acceptInsecureCerts") is not False:
+                raise RuntimeError("Secure certificate policy not confirmed")
             call("POST","/timeouts",{"pageLoad":30000,"script":15000})
             navigate(f"http://127.0.0.1:{fixture.server_port}/")
+            identity=js("return {userAgent:navigator.userAgent,platform:navigator.platform, title:document.title}")
+            report["runtime_identity"]=identity
+            print("Browser runtime identity: "+json.dumps(identity),flush=True)
+            if "AppleWebKit/" not in identity.get("userAgent","") or any(x in identity["userAgent"] for x in ("Chrome/","Chromium/","Edg/")) or identity.get("title")!="Hi5 WPE reference":
+                raise RuntimeError("Actual WebKit fixture identity not verified")
             actual=js("""const a=document.querySelector('#grid').children;
                 const x=a[0].getBoundingClientRect(),y=a[1].getBoundingClientRect();
                 return {grid:Math.round(x.width)===120&&Math.round(y.width)===180&&Math.round(y.x-x.right)===12,
