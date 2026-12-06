@@ -209,7 +209,7 @@ impl Mapping{
     }
 }
 impl Space{
-    fn jsc_range(&self,addr:u64,len:usize,write:bool)->Option<*mut u8>{
+    pub(super) fn jsc_range(&self,addr:u64,len:usize,write:bool)->Option<*mut u8>{
         for m in &self.jsc_maps{
             if let Some(off)=m.locate(addr,len){
                 if (off/PAGE..=(off+len-1)/PAGE).all(|i|matches!(m.states[i],2|4|6)&&(!write||m.states[i]==4)){return Some(m.backing(off));}
