@@ -1402,6 +1402,66 @@ pub fn worker_execute_dom(b:&[u8],out:&mut [u8],cancel:&mut dyn FnMut()->bool)->
     vm.execute_controlled(&code,0,fuel,probe,cancel)?;
     encode_worker_dom(vm.dom.as_ref().ok_or(Error::Bytecode)?,out)
 }
+// Operations 5/6 retain a trusted, compiled-in document script in a
+// dedicated process. Source is not accepted over this persistent ABI yet.
+pub const DEMO_SOURCE:&str="let s=document.getElementById('status'); let b=document.getElementById('go'); let count=0; Promise.resolve('Ready - 0 clicks').then(v=>{s.textContent=v;}); b.addEventListener('click',()=>{count=count+1; if(count===1){s.textContent='1 click';}else{if(count===2){s.textContent='2 clicks';}else{if(count===3){s.textContent='3 clicks';}else{s.textContent='4 or more clicks';}}}}); let n=document.createElement('p'); n.textContent='Hi5Script added once'; document.body.appendChild(n);";
+fn session_header(b:&[u8],kind:u8)->Res<(u32,u32)>{
+    if b.len()<WIRE_HEADER||b.len()>WIRE_HEADER+WORKER_DOM_CAP{return Err(Error::Limit);}
+    if &b[..4]!=b"H5JS"||b[4..8]!=[1,kind,0,0]||wire_u32(b,16)?!=0{return Err(Error::Unsupported);}
+    let id=wire_u32(b,8)?;let fuel=wire_u32(b,12)?;
+    if id==0||fuel==0||fuel>FUEL_MAX{return Err(Error::Limit);}
+    Ok((id,fuel))
+}
+pub struct WorkerDomSession{realm:TrustedSession,last_id:u32,events:u8}
+impl WorkerDomSession{
+    pub fn start(b:&[u8],out:&mut [u8])->Res<(Self,usize)>{
+        let (id,fuel)=session_header(b,5)?;
+        let dom=decode_worker_dom(&b[WIRE_HEADER..])?;
+        // Only the known local demo's two original elements may be seeded.
+        if dom.order().len()!=2||dom.tag(1)!=Some("P")||dom.tag(2)!=Some("BUTTON")||
+           !dom.id(1).is_some_and(|v|unit_eq(v,"status"))||
+           !dom.id(2).is_some_and(|v|unit_eq(v,"go")){return Err(Error::Unsupported);}
+        let realm=TrustedSession::start(DEMO_SOURCE,fuel,dom)?;
+        let n=encode_worker_dom(realm.dom().ok_or(Error::Bytecode)?,out)?;
+        Ok((Self{realm,last_id:id,events:0},n))
+    }
+    // Consume the session so a failed event, stale ID, or oversized reply
+    // can never leave a partially mutated persistent realm available.
+    pub fn click(mut self,b:&[u8],out:&mut [u8],cancel:&mut dyn FnMut()->bool)->Res<(Self,usize)>{
+        let (id,fuel)=session_header(b,6)?;
+        if id<=self.last_id||self.events>=64||b.len()!=WIRE_HEADER+2{return Err(Error::Limit);}
+        let mut pos=WIRE_HEADER;let index=read16(b,&mut pos)? as usize;
+        // Wire indices are 1-based attached document order, never pointers.
+        let target=*self.realm.dom().ok_or(Error::Bytecode)?.order().get(index.checked_sub(1).ok_or(Error::Unsupported)?).ok_or(Error::Unsupported)?;
+        self.realm.click_controlled(target,fuel,cancel)?;
+        let n=encode_worker_dom(self.realm.dom().ok_or(Error::Bytecode)?,out)?;
+        self.last_id=id;self.events+=1;Ok((self,n))
+    }
+}
+fn persistent_wire_test()->Res<bool>{
+    let mut dom=Dom::new()?;dom.seed("p","status","Before")?;dom.seed("button","go","Go")?;
+    let mut snapshot=[0u8;128];let n=encode_worker_dom(&dom,&mut snapshot)?;
+    let mut start=Vec::new();start.extend_from_slice(b"H5JS");start.extend_from_slice(&[1,5,0,0]);start.extend_from_slice(&1u32.to_le_bytes());start.extend_from_slice(&5000u32.to_le_bytes());start.extend_from_slice(&0u32.to_le_bytes());start.extend_from_slice(&snapshot[..n]);
+    let mut out=[0u8;256];
+    let (mut realm,n)=WorkerDomSession::start(&start,&mut out)?;
+    let ready=decode_worker_dom(&out[..n])?;
+    if !ready.text(1).is_some_and(|v|unit_eq(v,"Ready - 0 clicks")){return Ok(false);}
+    let (other,_)=WorkerDomSession::start(&start,&mut out)?;
+    let mut click=[0u8;22];click[..4].copy_from_slice(b"H5JS");click[4..8].copy_from_slice(&[1,6,0,0]);click[12..16].copy_from_slice(&5000u32.to_le_bytes());click[20..].copy_from_slice(&2u16.to_le_bytes());
+    for (index,want) in ["1 click","2 clicks","3 clicks","4 or more clicks"].iter().enumerate(){
+        click[8..12].copy_from_slice(&(index as u32+2).to_le_bytes());
+        let (next,n)=realm.click(&click,&mut out,&mut ||false)?;realm=next;
+        let d=decode_worker_dom(&out[..n])?;
+        if d.order().len()!=3||!d.text(1).is_some_and(|v|unit_eq(v,want))||!d.text(3).is_some_and(|v|unit_eq(v,"Hi5Script added once")){return Ok(false);}
+    }
+    if !matches!(realm.click(&click,&mut out,&mut ||false),Err(Error::Limit)){return Ok(false);}
+    click[8..12].copy_from_slice(&2u32.to_le_bytes());
+    let (other,n)=other.click(&click,&mut out,&mut ||false)?;
+    let d=decode_worker_dom(&out[..n])?;
+    if !d.text(1).is_some_and(|v|unit_eq(v,"1 click")){return Ok(false);}
+    click[8..12].copy_from_slice(&3u32.to_le_bytes());
+    Ok(matches!(other.click(&click,&mut out,&mut ||true),Err(Error::Cancelled)))
+}
 fn dom_wire_test()->Res<bool>{
     let mut dom=Dom::new()?;dom.seed("p","status","Before")?;dom.seed("button","go","Go")?;
     let mut input=[0u8;128];let n=encode_worker_dom(&dom,&mut input)?;
@@ -1625,7 +1685,7 @@ pub fn promise_test()->bool{
     check!(evaluate("let catch=1;",100),Err(Error::Syntax));
     true
 }
-pub fn dom_test()->bool{dom_cases().unwrap_or(false)&&persistent_dom_cases().unwrap_or(false)&&isolation_foundations_test()&&scalar_wire_test()&&dom_wire_test().unwrap_or(false)}
+pub fn dom_test()->bool{dom_cases().unwrap_or(false)&&persistent_dom_cases().unwrap_or(false)&&isolation_foundations_test()&&scalar_wire_test()&&dom_wire_test().unwrap_or(false)&&persistent_wire_test().unwrap_or(false)}
 fn persistent_dom_cases()->Res<bool>{
     let mut dom=Dom::new()?;
     let status=dom.seed("p","status","Before")?;
