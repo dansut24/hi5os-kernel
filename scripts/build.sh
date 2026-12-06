@@ -47,6 +47,11 @@ cp target/hi5-fixture/hello.exe dist/hi5-winhello.exe
 cp target/hi5-fixture/runtime.exe dist/hi5-winruntime.exe
 cp target/hi5-fixture/console.exe dist/hi5-winconsole.exe
 cp target/x86_64-unknown-uefi/release/hi5kernel.efi dist/BASE.EFI
+# Reject images exceeding the existing update/bootloader payload format before starting any VM.
+if (( $(stat -c %s dist/BASE.EFI) > 32*1024*1024 )); then
+  echo "BASE.EFI exceeds the 32 MiB bootloader payload limit" >&2
+  exit 1
+fi
 # Stable, small pre-boot selector; BASE.EFI remains the immutable recovery image.
 H5_BASE_SIZE="$(stat -c %s dist/BASE.EFI)" H5_BASE_HASH="$(sha256sum dist/BASE.EFI | cut -d' ' -f1)" \
   rustc --edition=2021 --target x86_64-unknown-uefi -C panic=abort -C opt-level=2 src/update_loader.rs -o dist/BOOTX64.EFI

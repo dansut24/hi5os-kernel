@@ -3,6 +3,8 @@ use crate::ui::{Canvas,Color};
 use crate::http::{Link,EMPTY_LINK};
 use crate::hi5webcore::{self as coreweb,Form};
 const MAX:usize=4096;
+// Page-local deduplicated URL table; zero is the no-link sentinel.
+const PAGE_LINK_CAP:usize=1024;
 const BASE_IMAGES:usize=16;
 const IMAGE_LIMIT:usize=128;
 const EXTRA_IMAGES:usize=IMAGE_LIMIT-BASE_IMAGES;
@@ -27,9 +29,9 @@ const EMPTY_RULE:Rule=Rule{selector:[0;96],len:0,style:EMPTY,spec:0,important:fa
 const RULE_CAP:usize=3072;
 static mut RULES:[Rule;RULE_CAP]=[EMPTY_RULE;RULE_CAP];
 const TEXT:usize=192;
-#[derive(Clone,Copy)]struct Block{buf:[u8;TEXT],len:usize,kind:u8,color:Option<Color>,bg:Option<Color>,id:[u8;32],id_len:usize,link:Link,image:u8,align:u8,padding:u8,margin:u8,hidden:bool,display:Option<bool>,align_set:bool,layout:u8,columns:u8,tracks:[u16;4],gap:u8,group:u16,item:u16,group_cols:u8,group_tracks:[u16;4],group_gap:u8,flow:u16,node:u16,width_px:u16,width_pct:u8,max_px:u16,min_h:u16,auto_margin:bool,list_none:bool,abs_pos:bool,clip_hidden:bool,button:bool,declared:u32,flex_column:bool,inline_display:bool}
-const EMPTY:Block=Block{buf:[0;TEXT],len:0,kind:0,color:None,bg:None,id:[0;32],id_len:0,link:EMPTY_LINK,image:0,align:0,padding:0,margin:0,hidden:false,display:None,align_set:false,layout:0,columns:0,tracks:[0;4],gap:0,group:0,item:0,group_cols:0,group_tracks:[0;4],group_gap:0,flow:0,node:0,width_px:0,width_pct:0,max_px:0,min_h:0,auto_margin:false,list_none:false,abs_pos:false,clip_hidden:false,button:false,declared:0,flex_column:false,inline_display:false};
-#[derive(Clone,Copy)]pub struct Page{viewport:usize,blocks:[Block;MAX],pub count:usize,pub styled:usize,pub css_rules:usize,pub images:usize,pub scripts:usize,pub stylesheets:[Link;CSS_LIMIT],pub stylesheet_count:usize,pub image_urls:[Link;IMAGE_LIMIT],pub image_count:usize,pub loaded_images:usize,pub dom_nodes:usize,pub requires_js:bool,pub empty_document:bool,pub truncated:bool,pub form:Form,pub form_focus:bool,title:[u8;96],title_len:usize}
+#[derive(Clone,Copy)]struct Block{buf:[u8;TEXT],len:usize,kind:u8,color:Option<Color>,bg:Option<Color>,id:[u8;32],id_len:usize,link:u16,image:u8,align:u8,padding:u8,margin:u8,hidden:bool,display:Option<bool>,align_set:bool,layout:u8,columns:u8,tracks:[u16;4],gap:u8,group:u16,item:u16,group_cols:u8,group_tracks:[u16;4],group_gap:u8,flow:u16,node:u16,width_px:u16,width_pct:u8,max_px:u16,min_h:u16,auto_margin:bool,list_none:bool,abs_pos:bool,clip_hidden:bool,button:bool,declared:u32,flex_column:bool,inline_display:bool}
+const EMPTY:Block=Block{buf:[0;TEXT],len:0,kind:0,color:None,bg:None,id:[0;32],id_len:0,link:0,image:0,align:0,padding:0,margin:0,hidden:false,display:None,align_set:false,layout:0,columns:0,tracks:[0;4],gap:0,group:0,item:0,group_cols:0,group_tracks:[0;4],group_gap:0,flow:0,node:0,width_px:0,width_pct:0,max_px:0,min_h:0,auto_margin:false,list_none:false,abs_pos:false,clip_hidden:false,button:false,declared:0,flex_column:false,inline_display:false};
+#[derive(Clone,Copy)]pub struct Page{viewport:usize,links:[Link;PAGE_LINK_CAP],link_count:usize,blocks:[Block;MAX],pub count:usize,pub styled:usize,pub css_rules:usize,pub images:usize,pub scripts:usize,pub stylesheets:[Link;CSS_LIMIT],pub stylesheet_count:usize,pub image_urls:[Link;IMAGE_LIMIT],pub image_count:usize,pub loaded_images:usize,pub dom_nodes:usize,pub requires_js:bool,pub empty_document:bool,pub truncated:bool,pub form:Form,pub form_focus:bool,title:[u8;96],title_len:usize}
 pub static mut PAGE:Page=Page::new();
 static mut TAB_PAGES:[Page;4]=[Page::new();4];
 static mut TAB_PHOTOS:[[Photo;BASE_IMAGES];4]=[[NO_PHOTO;BASE_IMAGES];4];
@@ -146,12 +148,19 @@ struct LayoutRow{cells:[Cell;4],len:usize,h:usize}
 pub struct LivePage{session:crate::webjs::Session,targets:alloc::vec::Vec<usize>,added:[Option<usize>;8],next_timer:Option<u64>,api_pending:bool,navigation:Option<Link>}
 impl LivePage{pub fn timer_due(&self,now:u64)->bool{self.next_timer.is_some_and(|t|now>=t)}pub fn api_pending(&self)->bool{self.api_pending}pub fn take_navigation(&mut self)->Option<Link>{self.navigation.take()}}
 impl Page{
-    pub const fn new()->Self{Self{viewport:1024,blocks:[EMPTY;MAX],count:0,styled:0,css_rules:0,images:0,scripts:0,stylesheets:[EMPTY_LINK;CSS_LIMIT],stylesheet_count:0,image_urls:[EMPTY_LINK;IMAGE_LIMIT],image_count:0,loaded_images:0,dom_nodes:0,requires_js:false,empty_document:false,truncated:false,form:Form::new(),form_focus:false,title:[0;96],title_len:0}}
-    pub fn clear(&mut self){self.count=0;self.styled=0;self.css_rules=0;self.images=0;self.scripts=0;self.title_len=0;self.stylesheet_count=0;self.image_count=0;self.loaded_images=0;self.dom_nodes=0;self.requires_js=false;self.empty_document=false;self.truncated=false;self.form=Form::new();self.form_focus=false;unsafe{for p in (&mut *core::ptr::addr_of_mut!(PHOTOS)).iter_mut(){p.w=0;p.h=0;}*core::ptr::addr_of_mut!(EXTRA_PHOTOS)=empty_extras();}}
+    pub const fn new()->Self{Self{viewport:1024,links:[EMPTY_LINK;PAGE_LINK_CAP],link_count:0,blocks:[EMPTY;MAX],count:0,styled:0,css_rules:0,images:0,scripts:0,stylesheets:[EMPTY_LINK;CSS_LIMIT],stylesheet_count:0,image_urls:[EMPTY_LINK;IMAGE_LIMIT],image_count:0,loaded_images:0,dom_nodes:0,requires_js:false,empty_document:false,truncated:false,form:Form::new(),form_focus:false,title:[0;96],title_len:0}}
+    pub fn clear(&mut self){self.link_count=0;self.count=0;self.styled=0;self.css_rules=0;self.images=0;self.scripts=0;self.title_len=0;self.stylesheet_count=0;self.image_count=0;self.loaded_images=0;self.dom_nodes=0;self.requires_js=false;self.empty_document=false;self.truncated=false;self.form=Form::new();self.form_focus=false;unsafe{for p in (&mut *core::ptr::addr_of_mut!(PHOTOS)).iter_mut(){p.w=0;p.h=0;}*core::ptr::addr_of_mut!(EXTRA_PHOTOS)=empty_extras();}}
     pub fn cache_save(&self,slot:usize){if slot>=4{return;}unsafe{core::ptr::copy_nonoverlapping(self,core::ptr::addr_of_mut!(TAB_PAGES).cast::<Page>().add(slot),1);core::ptr::copy_nonoverlapping(core::ptr::addr_of!(PHOTOS),core::ptr::addr_of_mut!(TAB_PHOTOS).cast::<[Photo;BASE_IMAGES]>().add(slot),1);(*core::ptr::addr_of_mut!(TAB_EXTRA_PHOTOS))[slot]=(*core::ptr::addr_of!(EXTRA_PHOTOS)).clone();}}
     pub fn cache_load(&mut self,slot:usize){if slot>=4{return;}unsafe{core::ptr::copy_nonoverlapping(core::ptr::addr_of!(TAB_PAGES).cast::<Page>().add(slot),self,1);core::ptr::copy_nonoverlapping(core::ptr::addr_of!(TAB_PHOTOS).cast::<[Photo;BASE_IMAGES]>().add(slot),core::ptr::addr_of_mut!(PHOTOS),1);*core::ptr::addr_of_mut!(EXTRA_PHOTOS)=(*core::ptr::addr_of!(TAB_EXTRA_PHOTOS))[slot].clone();}}
     pub fn cache_move(from:usize,to:usize){if from>=4||to>=4||from==to{return;}unsafe{core::ptr::copy_nonoverlapping(core::ptr::addr_of!(TAB_PAGES).cast::<Page>().add(from),core::ptr::addr_of_mut!(TAB_PAGES).cast::<Page>().add(to),1);core::ptr::copy_nonoverlapping(core::ptr::addr_of!(TAB_PHOTOS).cast::<[Photo;BASE_IMAGES]>().add(from),core::ptr::addr_of_mut!(TAB_PHOTOS).cast::<[Photo;BASE_IMAGES]>().add(to),1);let slots=&mut *core::ptr::addr_of_mut!(TAB_EXTRA_PHOTOS);let moved=core::mem::replace(&mut slots[from],empty_extras());slots[to]=moved;}}
     pub fn cache_discard(slot:usize){if slot<4{unsafe{(*core::ptr::addr_of_mut!(TAB_EXTRA_PHOTOS))[slot]=empty_extras();}}}
+    fn intern_link(&mut self,l:Link)->u16{
+        if l.len==0{return 0;}
+        if let Some(i)=self.links[..self.link_count].iter().position(|v|v.len==l.len&&v.url[..v.len]==l.url[..l.len]){return (i+1) as u16;}
+        if self.link_count==PAGE_LINK_CAP{crate::serial::line("H5K: BROWSER_PAGE_LINK_LIMIT");return 0;}
+        self.links[self.link_count]=l;self.link_count+=1;self.link_count as u16
+    }
+    fn resolve_link(&self,id:u16)->Option<Link>{let i=usize::from(id).checked_sub(1)?;self.links[..self.link_count].get(i).copied()}
     pub fn title(&self)->&str{core::str::from_utf8(&self.title[..self.title_len]).unwrap_or("")}
     fn push(&mut self,b:&mut Block){if b.len>0&&trim(&b.buf[..b.len]).len()>0&&!b.hidden&&self.count<MAX{if b.color.is_some()||b.bg.is_some(){self.styled+=1;}self.blocks[self.count]=*b;self.count+=1;}*b=EMPTY;}
     fn text(&mut self,b:&mut Block,t:&[u8]){
@@ -183,7 +192,7 @@ impl Page{
         self.css_rules=nr;
         // Source-order key makes the in-place O(n log n) sort stable in cascade semantics.
         rules[..nr].sort_unstable_by_key(|r|(r.important,r.spec,r.order));
-        let mut p=0;let mut b=EMPTY;let mut skip=0u8;let mut active=EMPTY_LINK;
+        let mut p=0;let mut b=EMPTY;let mut skip=0u8;let mut active=0u16;
         let dom=unsafe{&mut *core::ptr::addr_of_mut!(coreweb::DOM)};dom.clear();let mut parents=[0usize;coreweb::DEPTH];// Allocate the fixed-depth cascade scratch in the heap, not on the shared kernel stack.
         let mut computed=alloc::vec::Vec::new();if computed.try_reserve_exact(coreweb::DEPTH).is_err(){self.truncated=true;return;}computed.resize(coreweb::DEPTH,EMPTY);let mut tags=[(0usize,0usize);coreweb::DEPTH];let mut depth=1usize;let mut overflow=0usize;let mut in_form=false;let mut submit=false;let mut placeholders=0usize;
         while p<src.len()&&self.count<MAX{crate::desktop::browser_poll();
@@ -211,7 +220,7 @@ impl Page{
             self.push(&mut b);
             if heading||tag.eq_ignore_ascii_case(b"strong"){next.kind=1;}
             if tag.eq_ignore_ascii_case(b"center")||attr(a,b"align").is_some_and(|v|v.eq_ignore_ascii_case(b"center")){next.align=1;}
-            if tag.eq_ignore_ascii_case(b"a"){next.link=attr(a,b"href").and_then(|v|url(base,v)).unwrap_or(EMPTY_LINK);}
+            if tag.eq_ignore_ascii_case(b"a"){next.link=attr(a,b"href").and_then(|v|url(base,v)).map_or(0,|l|self.intern_link(l));}
             // Author normal rules, inline normal, author important rules, inline important.
             for important in [false,true]{
                 for rule in &rules[..nr]{if rule.important==important&&selector_match(&rule.selector[..rule.len],tag,a,src,dom,parents[depth-1]){merge_style(&mut next,&rule.style);}}
@@ -415,7 +424,7 @@ Object.defineProperty(document,'location',{get:()=>__h5location,set:__h5navigate
         let result=(||{let cmd=alloc::format!("__h5runTimers({})",now);let mut out=[0u8;8];let n=live.session.eval(cmd.as_bytes(),&mut out)?;let ran=core::str::from_utf8(&out[..n]).ok().and_then(|v|v.parse::<usize>().ok()).filter(|&v|v<=4).ok_or("Invalid timer result")?;live.session.drain_jobs()?;let changed=if ran>0{self.sync_live(live)?}else{0};Self::refresh_timer(live)?;Ok((ran,changed))})();
         live.session.short_calls(false);result
     }
-    pub fn click_id(&self,width:usize,y:usize,floor:usize,scroll:usize,x:usize,click:usize)->Option<([u8;32],usize)>{let b=self.cell_hit(width,y,floor,scroll,x,click)?;if b.id_len==0||b.hidden||b.kind>=2||b.link.len>0{return None;}Some((b.id,b.id_len))}
+    pub fn click_id(&self,width:usize,y:usize,floor:usize,scroll:usize,x:usize,click:usize)->Option<([u8;32],usize)>{let b=self.cell_hit(width,y,floor,scroll,x,click)?;if b.id_len==0||b.hidden||b.kind>=2||b.link!=0{return None;}Some((b.id,b.id_len))}
     pub fn first_button(&self)->Option<([u8;32],usize)>{self.blocks[..self.count].iter().find(|b|b.button&&b.id_len>0&&b.len>0&&b.kind<2&&!b.hidden).map(|b|(b.id,b.id_len))}
     pub fn dispatch_click(&mut self,live:&mut LivePage,id:&[u8])->Result<(bool,usize),&'static str>{
         if !live.targets.iter().any(|&i|{let b=&self.blocks[i];&b.id[..b.id_len]==id}){return Ok((false,0));}
@@ -475,7 +484,7 @@ Object.defineProperty(document,'location',{get:()=>__h5location,set:__h5navigate
     pub fn control_hit_xy(&self,width:usize,y:usize,floor:usize,scroll:usize,x:usize,click:usize)->u8{self.cell_hit(width,y,floor,scroll,x,click).map_or(0,|b|if matches!(b.kind,3|4){b.kind}else{0})}
     pub fn image_hit(&self,width:usize,y:usize,floor:usize,scroll:usize,x:usize,click:usize)->Option<Link>{let b=self.cell_hit(width,y,floor,scroll,x,click)?;if b.kind!=2||b.image==0{return None;}self.image_urls.get(b.image as usize-1).copied().filter(|l|l.len>0)}
     pub fn first_image(&self)->Option<Link>{self.blocks[..self.count].iter().find_map(|b|if !b.hidden&&b.kind==2&&b.image>0{self.image_urls.get(b.image as usize-1).copied().filter(|l|l.len>0)}else{None})}
-    pub fn hit_xy(&self,width:usize,y:usize,floor:usize,scroll:usize,x:usize,click:usize)->Option<Link>{self.cell_hit(width,y,floor,scroll,x,click).and_then(|b|(b.link.len>0).then_some(b.link))}
+    pub fn hit_xy(&self,width:usize,y:usize,floor:usize,scroll:usize,x:usize,click:usize)->Option<Link>{self.cell_hit(width,y,floor,scroll,x,click).and_then(|b|self.resolve_link(b.link))}
     pub fn hit(&self,width:usize,y:usize,floor:usize,scroll:usize,click:usize)->Option<Link>{self.hit_xy(width,y,floor,scroll,0,click)}
     fn cell_hit(&self,width:usize,mut y:usize,floor:usize,scroll:usize,x:usize,click:usize)->Option<&Block>{
         let(mut i,mut off,mut row)=(0,0,0);
@@ -490,9 +499,9 @@ Object.defineProperty(document,'location',{get:()=>__h5location,set:__h5navigate
         if let Some(p)=Self::photo(b){let(w,h)=Self::image_size(&p,width);let ox=if b.align==1{x+(width-w)/2}else if b.align==2{x+width-w}else{x+3};for j in 0..h.min(floor-y){for k in 0..w{let at=((j*p.h/h)*p.w+k*p.w/w)*3;c.pixel(ox+k,y+j,[p.bytes[at],p.bytes[at+1],p.bytes[at+2]]);}}return;}
         if let Some(bg)=b.bg{c.rect(x,y,width,visible,bg);}else if b.kind==2{c.rect(x,y,width,visible,sub);}else if b.button{c.rect(x,y,width.min(180),visible,[227,231,237]);}
         if y+height>floor{return;}
-        if let Ok(t)=core::str::from_utf8(trim(&b.buf[start..end])){let big=b.kind==1;let mut color=b.color.unwrap_or(if b.link.len>0{[31,97,185]}else{ink});let bg=b.bg.unwrap_or(if b.kind==2{sub}else{[255,255,255]});let lum=|c:Color| (299*c[0]as i32+587*c[1]as i32+114*c[2]as i32)/1000;if (lum(color)-lum(bg)).abs()<45{color=if lum(bg)>128{[30,34,40]}else{[240,243,247]};}let inset=b.padding as usize+b.margin as usize+3;let tw=Canvas::measure_text(t.as_bytes(),big);let tx=if b.align==1{x+width.saturating_sub(tw)/2}else if b.align==2{right.saturating_sub(tw+inset).max(x)}else{x+inset};
+        if let Ok(t)=core::str::from_utf8(trim(&b.buf[start..end])){let big=b.kind==1;let mut color=b.color.unwrap_or(if b.link!=0{[31,97,185]}else{ink});let bg=b.bg.unwrap_or(if b.kind==2{sub}else{[255,255,255]});let lum=|c:Color| (299*c[0]as i32+587*c[1]as i32+114*c[2]as i32)/1000;if (lum(color)-lum(bg)).abs()<45{color=if lum(bg)>128{[30,34,40]}else{[240,243,247]};}let inset=b.padding as usize+b.margin as usize+3;let tw=Canvas::measure_text(t.as_bytes(),big);let tx=if b.align==1{x+width.saturating_sub(tw)/2}else if b.align==2{right.saturating_sub(tw+inset).max(x)}else{x+inset};
             if matches!(b.kind,3|4){let cw=if b.kind==3{width.min(420)}else{width.min(180)};let ox=if b.align==1{x+(width-cw)/2}else{x};if cw<14{return;}c.round(ox+2,y+2,cw-4,height-4,5,if b.kind==3&&self.form_focus{[207,224,247]}else{[227,231,237]});let val=if b.kind==3&&self.form.len>0{core::str::from_utf8(&self.form.value[..self.form.len]).unwrap_or("")}else{t};c.text_limit(ox+10,y+10,val,[30,34,40],false,ox+cw-5);}
-            else{c.text_limit(tx,y+inset,t,color,big,right);if b.link.len>0&&tx<right{c.rect(tx,y+height-3,tw.min(right-tx),1,color);}}
+            else{c.text_limit(tx,y+inset,t,color,big,right);if b.link!=0&&tx<right{c.rect(tx,y+height-3,tw.min(right-tx),1,color);}}
         }
     }
     pub fn draw(&self,c:&Canvas,x:usize,mut y:usize,right:usize,floor:usize,scroll:usize,ink:Color,sub:Color){
@@ -825,7 +834,7 @@ pub fn self_test()->bool{
     let p=unsafe{&mut *core::ptr::addr_of_mut!(PAGE)};
     let s=b"<html><head><title>Hi5 test</title></head><body><h1 style='color:#112233'>Headline</h1><p id='demo'>Before</p><img alt='photo'><script>document.getElementById('demo').textContent = 'After';</script></body></html>";
     p.parse(s);let ok=p.count==3&&p.title()=="Hi5 test"&&p.styled==1&&p.images==1&&p.scripts==1&&p.blocks[0].kind==1&&p.literal_update(s)==1&&&p.blocks[1].buf[..p.blocks[1].len]==b"After"&&p.literal_update(b"<script>document.getElementById('demo').textContent = 'no';alert(1)</script>")==0;
-    p.parse_at(b"<h1 class='headline'>A</h1><p><a href='/news'>News</a></p>",b"https://example.test/",b".headline { color: #123456; }");let css_ok=p.styled==1&&p.blocks[0].color==Some([18,52,86])&&p.blocks[1].link.len>0&&p.hit(400,0,200,0,31).is_some_and(|l|&l.url[..l.len]==b"https://example.test/news");p.parse_at(b"<center><div style='color:#123456'><span>Nested</span></div><form action='/search'><input name='q'><input type='submit' value='Go'></form></center>",b"https://example.test/",&[]);let form_ok=p.dom_nodes>=7&&p.blocks[0].align==1&&p.blocks[0].color==Some([18,52,86])&&p.form.ready&&p.blocks[..p.count].iter().any(|v|v.kind==3)&&p.blocks[..p.count].iter().any(|v|v.kind==4);p.parse_at(b"<head><title>Search</title></head><body><style>div{display:none}.result{display:block}.result a.link{color:#123456} @media print {a{display:none}}</style><div class='result'><a class='link' href='/article?a=1&amp;b=2' aria-hidden='true'>Real result</a></div><div>Hidden</div></body>",b"https://example.test/",&[]);let result_ok=p.count==1&&p.blocks[0].color==Some([18,52,86])&&&p.blocks[0].buf[..p.blocks[0].len]==b"Real result"&&p.hit(400,0,200,0,10).is_some_and(|l|&l.url[..l.len]==b"https://example.test/article?a=1&b=2");
+    p.parse_at(b"<h1 class='headline'>A</h1><p><a href='/news'>News</a></p>",b"https://example.test/",b".headline { color: #123456; }");let css_ok=p.styled==1&&p.blocks[0].color==Some([18,52,86])&&p.blocks[1].link!=0&&p.hit(400,0,200,0,31).is_some_and(|l|&l.url[..l.len]==b"https://example.test/news");p.parse_at(b"<center><div style='color:#123456'><span>Nested</span></div><form action='/search'><input name='q'><input type='submit' value='Go'></form></center>",b"https://example.test/",&[]);let form_ok=p.dom_nodes>=7&&p.blocks[0].align==1&&p.blocks[0].color==Some([18,52,86])&&p.form.ready&&p.blocks[..p.count].iter().any(|v|v.kind==3)&&p.blocks[..p.count].iter().any(|v|v.kind==4);p.parse_at(b"<head><title>Search</title></head><body><style>div{display:none}.result{display:block}.result a.link{color:#123456} @media print {a{display:none}}</style><div class='result'><a class='link' href='/article?a=1&amp;b=2' aria-hidden='true'>Real result</a></div><div>Hidden</div></body>",b"https://example.test/",&[]);let result_ok=p.count==1&&p.blocks[0].color==Some([18,52,86])&&&p.blocks[0].buf[..p.blocks[0].len]==b"Real result"&&p.hit(400,0,200,0,10).is_some_and(|l|&l.url[..l.len]==b"https://example.test/article?a=1&b=2");
     p.parse(b"<html><head><title>Google Search</title></head><body><noscript><style>div{display:none}</style><div style='display:block'>Enable JavaScript <a href='/httpservice/retry/enablejs'>here</a></div></noscript><script>void(0)</script></body></html>");let interstitial_ok=p.requires_js&&p.count>=3&&!p.empty_document;
     p.parse(b"<html><body><div hidden>Not visible</div><script>void(0)</script></body></html>");let empty_ok=p.empty_document&&p.count==2;
     p.parse_at(b"<div style='display:grid;grid-template-columns:1fr 1fr;gap:8px'><a href='/one'>One</a><a href='/two'>Two</a></div>",b"https://example.test/",&[]);let layout_ok=p.count==2&&p.rows(400)==1&&p.hit_xy(400,0,200,0,10,5).is_some_and(|l|&l.url[..l.len]==b"https://example.test/one")&&p.hit_xy(400,0,200,0,300,5).is_some_and(|l|&l.url[..l.len]==b"https://example.test/two");
@@ -869,6 +878,12 @@ pub fn self_test()->bool{
     crate::serial::line(if expanded{"H5K: BROWSER_RESOURCE_DISCOVERY_OK"}else{"H5K: BROWSER_RESOURCE_DISCOVERY_FAILED"});
     let mut long=alloc::vec::Vec::new();long.extend_from_slice(b"<link rel='stylesheet' href='/");long.extend(core::iter::repeat(b'a').take(280));long.extend_from_slice(b".css'><p>Long resource</p>");
     p.parse_at(&long,b"https://example.test/",&[]);let long_ok=p.stylesheet_count==1&&p.stylesheets[0].len>300;
+    let mut anchors=alloc::vec::Vec::new();for _ in 0..2{anchors.extend_from_slice(b"<p><a href='/");anchors.extend(core::iter::repeat(b'a').take(280));anchors.extend_from_slice(b"'>Long link</a></p>");}
+    p.parse_at(&anchors,b"https://example.test/",&[]);
+    let compact_ok=p.link_count==1&&p.count==2&&p.blocks[0].link==p.blocks[1].link&&p.resolve_link(p.blocks[0].link).is_some_and(|l|l.len>300);
+    p.cache_save(3);p.clear();let cleared=p.resolve_link(1).is_none();p.cache_load(3);let restored=p.link_count==1&&p.hit(600,0,200,0,5).is_some_and(|l|l.len>300);p.clear();Page::cache_discard(3);
+    let long_ok=long_ok&&compact_ok&&cleared&&restored;
+    crate::serial::line(if compact_ok&&cleared&&restored{"H5K: BROWSER_COMPACT_LINK_CACHE_OK"}else{"H5K: BROWSER_COMPACT_LINK_CACHE_FAILED"});
     p.parse(b"<p style='width:50%;margin-inline:auto'>Centred</p>");let margin_ok=p.blocks[0].auto_margin&&p.blocks[0].width_pct==50;
     crate::serial::line(if long_ok&&margin_ok{"H5K: BROWSER_LONG_RESOURCE_LAYOUT_OK"}else{"H5K: BROWSER_LONG_RESOURCE_LAYOUT_FAILED"});
     let hi5script_ok=hi5script_page_fixture(p)&&isolated_page_fixture(p);p.clear();long_ok&&margin_ok&&expanded&&hi5script_ok&&images_ok&&lexical_ok&&modern_ok&&cascade_ok&&inline_ok&&flex_ok&&mixed_grid_ok&&media_ok&&tracks_ok&&ok&&css_ok&&form_ok&&result_ok&&interstitial_ok&&empty_ok&&layout_ok&&script_ok&&responsive_ok&&wide_ok&&box_ok&&child_ok&&grid_ok&&entity_ok&&rgb_ok&&coreweb::self_test()&&Bitmap::parse(b"BM").is_none()
