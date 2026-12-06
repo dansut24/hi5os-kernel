@@ -46,3 +46,10 @@ Build uses a separate RX, R/NX and RW/NX ELF layout for the bundled browser work
 - Independently linked x86-64 ET_DYN PIE, with PT_DYNAMIC and real R_X86_64_RELATIVE relocation. A restricted kernel loader validates the input, applies relocations to private RW/NX backing and executes the probe in CPL3. The guest must exit 76 after dereferencing and updating through a relocated pointer. Smoke requires WPE_NATIVE_PIE_RELATIVE_OK and the prior C++ marker.
 - This is a fixed load-bias, two-segment subset; no arbitrary shared libraries, symbol binding, interpreter, TLS relocations, RELRO, general mmap/mprotect, or native WebKit yet. Existing worker and browser remain unchanged.
 - Focused scope now includes the WPE branch for existing allowlisted development files, with periodic/manual full runs and fail-closed full regression for kernel, loader, build and workflow changes. Build 284 itself must take the full path.
+
+## Consolidated browser integration release target (Build 285 candidate)
+Do not request manual installation for foundation-only builds. A browser integration release requires genuine native WPE WebKit/JavaScriptCore execution, isolated renderer processes, a native window/framebuffer and input bridge, working HTTPS and interactive complete Google Search, Google Images and BBC pages. Host reference and fallback rendering do not satisfy this gate.
+- Repair the independent diagnostic boot-order fixture for the PIE and C++ markers. Build 284 stopped before compilation.
+- Add exact-region RW/NX to R/NX protection and back, with a CPL3 child write fault, parent recovery, permission rejection and unmap test. No executable permission, arbitrary ranges or general POSIX mprotect yet.
+- Collect actual ELF dependencies, interpreters, dynamic imports and relocation classes from every regular ELF payload of the pinned WPE bundle. This Linux reference audit is input to the native port, not proof of native dependency resolution.
+- Shared objects, general mmap/mprotect, a complete target C/C++ ABI, POSIX, JavaScriptCore, WPE rendering and desktop integration remain required. Preserve the full regression gates for kernel changes.

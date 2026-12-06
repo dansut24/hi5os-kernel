@@ -50,6 +50,9 @@ class MarkerTests(unittest.TestCase):
         native = [
             b'H5K: NATIVE_ELF_MEMORY_OK',
             b'H5K: NATIVE_ELF_ABI_OK',
+            b'H5K: WPE_NATIVE_PIE_RELATIVE_OK',
+            b'H5K: WPE_NATIVE_CPP_RO_ABI_OK',
+            b'H5K: WPE_NATIVE_REGION_PROTECT_OK',
             b'H5K: HI5SCRIPT_WORKER_WIRE_CPL3_OK',
             b'H5K: HI5SCRIPT_WORKER_EXEC_CPL3_OK',
             b'H5K: HI5SCRIPT_WORKER_SCALAR_CPL3_OK',
@@ -71,7 +74,8 @@ class MarkerTests(unittest.TestCase):
             validate(b'\r\n'.join(prefix + [native[-1]] + native[:-1] + suffix))
         # Worker handshake must precede native runtime completion gates.
         wrong = native.copy()
-        wrong[2], wrong[3] = wrong[3], wrong[2]
+        wire = wrong.index(b'H5K: HI5SCRIPT_WORKER_WIRE_CPL3_OK')
+        wrong[wire], wrong[wire+1] = wrong[wire+1], wrong[wire]
         with self.assertRaises(ValueError):
             validate(b'\r\n'.join(prefix + wrong + suffix))
         # Every runtime gate is mandatory; a generic success is insufficient.

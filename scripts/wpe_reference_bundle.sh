@@ -25,6 +25,8 @@ echo "a2ec170c7c91ab630b3f91de114bb59a9af48bc048901674fe0269e58c736651  $archive
 (cd "$bundle" && sha256sum -c SHA256SUMS) | tee "$out/bundle-checksum.txt"
 mkdir -p "$bundle/extracted"
 tar -xJf "$bundle/$archive" -C "$bundle/extracted"
+# Audit the actual payload, not just the executable wrapper, before host tests.
+python3 scripts/wpe_reference_abi_audit.py "$bundle/extracted" "$out"
 # Upstream bundles expose executable launch wrappers (including static ELF),
 # which configure their bundled library loader. Do not apply host ldd to them.
 browser="$(find "$bundle/extracted" -name MiniBrowser -type f -executable -printf '%d %p\n' | sort -n | head -n1 | cut -d' ' -f2-)"

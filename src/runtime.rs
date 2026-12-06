@@ -474,6 +474,18 @@ impl Space{
         unsafe{for k in 0..a.tables{self.table(2).add(region_pd(slot)+k).write(a.addr(k)|7);}}
         self.regions[slot]=Some(a);region_base(slot)
     }
+    // Whole-region mprotect subset: read-only or read/write, always NX.
+    // Exact base only; the scheduler has switched to kernel CR3.
+    fn protect_region(&mut self,addr:u64,prot:u64)->u64{
+        if self.pages!=WORKER_PAGES||!matches!(prot,1|3){return ERR;}
+        let Some(slot)=(0..REGION_SLOTS).find(|&slot|region_base(slot)==addr)else{return ERR;};
+        let Some(a)=self.regions[slot].as_ref()else{return ERR;};
+        let flags=if prot==1{5|NX}else{7|NX};
+        unsafe{for k in 0..a.pages-a.tables{
+            a.p.add((k/512)*PAGE).cast::<u64>().add(k%512).write(a.addr(a.tables+k)|flags);
+        }}
+        0
+    }
     fn unmap_region(&mut self,addr:u64)->u64{
         if self.pages!=WORKER_PAGES{return ERR;}
         let Some(slot)=(0..REGION_SLOTS).find(|&slot|region_base(slot)==addr)else{return ERR;};
@@ -656,6 +668,10 @@ impl Runtime{
                 }
             },
             23=>{if p.program==Program::BrowserWorker&&r[2]==0{result=worker_tls_base(j);}},
+            24=>{ // exact anonymous region protection; no executable permission
+                let p=self.slots[i].as_mut().unwrap();
+                if j==0&&p.program==Program::BrowserWorker&&p.threads[1].is_none()&&!p.allocator_poisoned&&p.allocator_owner.is_none(){result=p.space.protect_region(r[2],r[3]);}
+            },
             _=>{}
         }
         self.slots[i].as_mut().unwrap().threads[j].as_mut().unwrap().frame.r[0]=result;
@@ -740,6 +756,7 @@ pub fn self_test()->bool{
         serial::line("H5K: BROWSER_WORKER_MULTI_MAP_OK");
         serial::line("H5K: BROWSER_WORKER_LIBC_OK");
         serial::line("H5K: WPE_NATIVE_CPP_RO_ABI_OK");
+        serial::line("H5K: WPE_NATIVE_REGION_PROTECT_OK");
         serial::line("H5K: BROWSER_WORKER_THREAD_JOIN_OK");
         serial::line("H5K: BROWSER_WORKER_ALLOCATOR_LOCK_OK");
         serial::line("H5K: BROWSER_WORKER_TLS_OK");

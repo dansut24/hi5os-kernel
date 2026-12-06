@@ -193,6 +193,34 @@ static int tls_probe(void){
     }
     return 1;
 }
+/* A child must fault on a write into an explicitly read-only mapping.
+ * Then the parent must restore RW, retain the data and cleanly unmap. */
+__attribute__((noreturn,noinline,used)) static void protect_child(u64 addr){
+    volatile unsigned char *p=(volatile unsigned char*)addr;
+    if(p[0]!=0x37||p[8191]!=0x48){call(1,94);__builtin_unreachable();}
+    p[8191]=0x99;
+    call(1,95);__builtin_unreachable();
+}
+static int protection_probe(void){
+    const u64 err=~0ULL;u64 code=0;
+    u64 a=call(17,2);
+    if(a==err)return 0;
+    volatile unsigned char *p=(volatile unsigned char*)a;
+    p[0]=0x37;p[8191]=0x48;
+    if(transfer(24,a+4096,1)!=err||transfer(24,a,0)!=err||
+       transfer(24,a,5)!=err||transfer(24,a,7)!=err||transfer(24,a,1)!=0||
+       p[0]!=0x37||p[8191]!=0x48||transfer(19,(u64)protect_child,a)!=1)return 0;
+    int faulted=0;
+    for(unsigned i=0;i<100;i++){
+        u64 state=join_poll(&code);
+        if(state==2){faulted=code==err;break;}
+        if(state!=0)return 0;
+        call(3,1);
+    }
+    if(!faulted||p[8191]!=0x48||transfer(24,a,3)!=0)return 0;
+    p[8191]=0x59;
+    return p[0]==0x37&&p[8191]==0x59&&call(18,a)==0&&transfer(24,a,1)==err;
+}
 /* Actual guest anonymous memory checks; use volatile accesses to force loads/stores. */
 static int mapping_probe(void){
     const u64 err=~0ULL;
@@ -335,7 +363,7 @@ __attribute__((noreturn,noinline)) static void legacy_probe(void){
                                transfer(16,0,n+1)==~0ULL && transfer(16,0,n)==n &&
                                transfer(16,0,n)==~0ULL && call(13,addr)==0){
                                 code=255;
-                                if(mapping_probe()){
+                                if(mapping_probe()&&protection_probe()){
                                     code=256;
                                     if(hi5_libc_probe()&&hi5_cpp_probe()){
                                         code=257;
