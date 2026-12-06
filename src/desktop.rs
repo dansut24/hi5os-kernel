@@ -1400,22 +1400,30 @@ impl Ui{
         let cancelled=self.browser_busy_end();if cancelled{self.web_msg="Website request stopped - static page retained";self.draw();return;}
         match result{Ok((ok,changed))=>{self.live_js[i]=Some(live);self.touch_script(i);serial::metric("H5K: WEB_CORE_API_RESULT=",ok as u64);serial::metric("H5K: WEB_CORE_API_UPDATES=",changed as u64);if changed>0{self.web_msg="Website API updated page";self.draw();}},Err(e)=>{self.web_msg=e;serial::line("H5K: WEB_CORE_API_FAILED");self.draw();}}
     }
+    // Imported styles are processed before their importing sheet. Bound both depth and requests;
+    // repeated/cyclic imports cannot run without limit. No credentials or HTTPS downgrade.
+    fn load_stylesheet(nic:&mut Nic,l:&crate::http::Link,buffer:&mut[u8;MAX_RESPONSE],css:&mut[u8],used:&mut usize,sheets:&mut usize,attempted:&mut usize,viewport:usize,depth:usize,secure:bool){
+        if browser_poll()||depth>3||*attempted>=48||*used>=css.len().saturating_sub(1){return;}
+        *attempted+=1;
+        let (bytes,final_url,len)=match nic.get_document(&l.url[..l.len],buffer){
+            Ok((n,final_url,len,200,meta)) if (!secure||final_url[..len].starts_with(b"https://"))&&!meta.attachment&&matches!(meta.media,crate::http::Media::Css|crate::http::Media::Unknown)=>{
+                match crate::http::decode_text(&buffer[..n],meta.charset,css.len().saturating_sub(*used+1)){Ok(bytes)=>(bytes,final_url,len),Err(_)=>{serial::line("H5K: BROWSER_STYLESHEET_ENCODING_OR_LIMIT");return;}}
+            },Ok(_)=>{serial::line("H5K: BROWSER_STYLESHEET_STATUS_OR_MIME_REJECTED");return;},
+            Err(e)=>{serial::line("H5K: BROWSER_STYLESHEET_REQUEST_FAILED");serial::line(e);return;}
+        };
+        for child in crate::webpage::stylesheet_imports(&bytes,&final_url[..len],viewport){
+            if browser_poll(){return;}Self::load_stylesheet(nic,&child,buffer,css,used,sheets,attempted,viewport,depth+1,secure);
+        }
+        if bytes.len()<css.len().saturating_sub(*used){css[*used..*used+bytes.len()].copy_from_slice(&bytes);*used+=bytes.len();css[*used]=b'\n';*used+=1;*sheets+=1;serial::line("H5K: BROWSER_STYLESHEET_ACCEPTED");}
+        else{serial::line("H5K: BROWSER_STYLESHEET_ENCODING_OR_LIMIT");}
+    }
     fn load_graphics(&mut self){
         if self.is_hi5script_demo(){return;}
         if !self.web_ok||!self.web_text||self.web_status!=200{return;}self.live_js[self.tab_index]=None;self.web_msg="Loading graphics - Esc to stop";self.draw();if self.nic.is_none(){return;}self.browser_busy_begin();let nic=self.nic.as_mut().unwrap();
         let buffer=unsafe{&mut *ptr::addr_of_mut!(WEB_ASSET)};let mut extra=alloc::vec::Vec::new();let css:&mut[u8]=if crate::heap::capacity()>=512*1024*1024&&extra.try_reserve_exact(8*1024*1024).is_ok(){extra.resize(8*1024*1024,0u8);&mut extra[..]}else{unsafe{&mut *ptr::addr_of_mut!(WEB_CSS)}};let mut used=0;let mut sheets=0;
         self.web_msg="Loading bounded stylesheet and image resources";
-        let list=self.page.stylesheets;for l in &list[..self.page.stylesheet_count]{if browser_poll(){break;}
-            match nic.get_document(&l.url[..l.len],buffer){
-                Ok((n,final_url,len,status,meta)) if status==200&&(!self.source[..self.source_len].starts_with(b"https://")||final_url[..len].starts_with(b"https://"))&&!meta.attachment&&matches!(meta.media,crate::http::Media::Css|crate::http::Media::Unknown)=>{
-                    match crate::http::decode_text(&buffer[..n],meta.charset,css.len().saturating_sub(used+1)){
-                        Ok(bytes) if used+bytes.len()<css.len()=>{css[used..used+bytes.len()].copy_from_slice(&bytes);used+=bytes.len();css[used]=b'\n';used+=1;sheets+=1;serial::line("H5K: BROWSER_STYLESHEET_ACCEPTED");},
-                        _=>serial::line("H5K: BROWSER_STYLESHEET_ENCODING_OR_LIMIT"),
-                    }
-                },Ok(_)=>serial::line("H5K: BROWSER_STYLESHEET_STATUS_OR_MIME_REJECTED"),
-                Err(e)=>{serial::line("H5K: BROWSER_STYLESHEET_REQUEST_FAILED");serial::line(e);}
-            }
-        }
+        let list=self.page.stylesheets;let mut attempted=0usize;let viewport=self.win.w.saturating_sub(57);
+        for l in &list[..self.page.stylesheet_count]{if browser_poll(){break;}Self::load_stylesheet(nic,l,buffer,css,&mut used,&mut sheets,&mut attempted,viewport,0,self.source[..self.source_len].starts_with(b"https://"));}
         serial::metric("H5K: BROWSER_GRAPHICS_STACK_HEADROOM=",crate::cpu::stack_headroom()as u64);serial::line("H5K: BROWSER_EXTERNAL_CSS_PARSE_BEGIN");
         self.page.parse_at_width(&self.web[..self.web_len],&self.source[..self.source_len],&css[..used],self.win.w.saturating_sub(57));serial::line("H5K: BROWSER_EXTERNAL_CSS_PARSE_END");let list=self.page.image_urls;for (i,l) in list[..self.page.image_count].iter().enumerate(){if browser_poll(){break;}if let Ok((n,final_url,len,status))=nic.get_follow(&l.url[..l.len],buffer){if status==200&&(!self.source[..self.source_len].starts_with(b"https://")||final_url[..len].starts_with(b"https://")){self.page.load_image(i,&buffer[..n]);}}}
         let cancelled=self.browser_busy_end();self.web_msg=if cancelled{"Graphics stopped - partial page retained"}else{"Graphics pass complete - limited CSS and images"};if !cancelled{self.web_document_diagnostics();}self.web_scroll=0;serial::metric("H5K: BROWSER_STYLESHEETS_DECLARED=",self.page.stylesheet_count as u64);serial::metric("H5K: BROWSER_CSS_RULES_ACCEPTED=",self.page.css_rules as u64);serial::metric("H5K: BROWSER_CSS_BYTES=",used as u64);serial::metric("H5K: BROWSER_STYLESHEETS_LOADED=",sheets as u64);serial::metric("H5K: BROWSER_STYLE_BLOCKS=",self.page.styled as u64);serial::metric("H5K: BROWSER_IMAGES_LOADED=",self.page.loaded_images as u64);self.draw();

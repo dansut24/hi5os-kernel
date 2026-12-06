@@ -111,7 +111,7 @@ fn style(b:&mut Block,s:&[u8],important:bool){
         if imp.is_some()!=important{continue;}if let Some(n)=imp{v=trim(&v[..n]);}
         let bit=if k.eq_ignore_ascii_case(b"color"){if let Some(c)=rgb(v){b.color=Some(c);COLOR}else{0}}
         else if k.eq_ignore_ascii_case(b"background-color")||k.eq_ignore_ascii_case(b"background"){if v==b"transparent"||v==b"none"{b.bg=None;BG}else if let Some(c)=background(v){b.bg=Some(c);BG}else{0}}
-        else if k.eq_ignore_ascii_case(b"font-weight"){if matches!(v,b"bold"|b"700"){b.kind=1;FONT}else if matches!(v,b"normal"|b"400"){b.kind=0;FONT}else{0}}
+        else if k.eq_ignore_ascii_case(b"font-weight"){if matches!(v,b"bold"|b"bolder"|b"600"|b"700"|b"800"|b"900"){b.kind=1;FONT}else if matches!(v,b"normal"|b"lighter"|b"100"|b"200"|b"300"|b"400"|b"500"){b.kind=0;FONT}else{0}}
         else if k.eq_ignore_ascii_case(b"font-size"){if let Some(n)=length(v){b.kind=if n>=24{1}else{0};FONT}else{0}}
         else if k.eq_ignore_ascii_case(b"text-align"){if matches!(v,b"left"|b"start"|b"center"|b"right"|b"end"){b.align_set=true;b.align=if v==b"center"{1}else if matches!(v,b"right"|b"end"){2}else{0};ALIGN}else{0}}
         else if k.eq_ignore_ascii_case(b"position"){if matches!(v,b"static"|b"relative"|b"absolute"|b"fixed"|b"sticky"){b.abs_pos=matches!(v,b"absolute"|b"fixed");POSITION}else{0}}
@@ -122,9 +122,10 @@ fn style(b:&mut Block,s:&[u8],important:bool){
         else if k.eq_ignore_ascii_case(b"list-style")||k.eq_ignore_ascii_case(b"list-style-type"){if matches!(v,b"none"|b"disc"|b"circle"|b"square"|b"decimal"){b.list_none=v==b"none";LIST}else{0}}
         else if k.eq_ignore_ascii_case(b"padding"){if let Some(n)=spacing(v){b.padding=n;PADDING}else{0}}
         else if k.eq_ignore_ascii_case(b"margin"){if let Some(n)=spacing(v){b.margin=n;b.auto_margin=false;MARGIN}else if v==b"auto"||v.ends_with(b" auto"){b.margin=0;b.auto_margin=true;MARGIN}else{0}}
-        else if k.eq_ignore_ascii_case(b"gap"){if let Some(n)=spacing(v){b.gap=n.min(24);GAP}else{0}}
+        else if k.eq_ignore_ascii_case(b"gap")||k.eq_ignore_ascii_case(b"grid-gap"){if let Some(n)=spacing(v){b.gap=n.min(24);GAP}else{0}}
         else if k.eq_ignore_ascii_case(b"grid-template-columns"){if v==b"none"{b.columns=0;b.tracks=[0;4];GRID}else if let Some((n,t))=grid_tracks(v){b.columns=n;b.tracks=t;GRID}else{0}}
         else if k.eq_ignore_ascii_case(b"flex-direction"){if matches!(v,b"row"|b"column"){b.flex_column=v==b"column";DIRECTION}else{0}}
+        else if k.eq_ignore_ascii_case(b"flex-flow"){if let Some(dir)=v.split(|c|c.is_ascii_whitespace()).find(|p|matches!(*p,b"row"|b"column")){b.flex_column=dir==b"column";DIRECTION}else{0}}
         else if k.eq_ignore_ascii_case(b"display"){if v==b"none"{b.display=Some(false);b.layout=0;b.inline_display=false;DISPLAY}else if [b"block".as_slice(),b"inline",b"inline-block",b"flex",b"inline-flex",b"grid",b"inline-grid",b"table",b"list-item",b"contents"].contains(&v){b.display=Some(true);b.inline_display=matches!(v,b"inline"|b"inline-block"|b"inline-flex"|b"inline-grid");b.layout=if matches!(v,b"flex"|b"inline-flex"){1}else if matches!(v,b"grid"|b"inline-grid"){2}else{0};DISPLAY}else{0}}
         else{0};b.declared|=bit;
     }
@@ -174,8 +175,8 @@ impl Page{
                 let Some(end)=src[scan..].windows(stop.len()).position(|v|v.eq_ignore_ascii_case(stop))else{break;};
                 if t.eq_ignore_ascii_case(b"style"){let cleaned=without_comments(&src[scan..scan+end]);css_rules(&cleaned,rules,&mut nr,viewport,0);}scan+=end;continue;
             }
-            if t.eq_ignore_ascii_case(b"link")&&self.stylesheet_count<css_link_cap()&&attr(a,b"rel").is_some_and(|v|v.eq_ignore_ascii_case(b"stylesheet")){
-                if let Some(h)=attr(a,b"href"){if let Some(l)=url(base,h){self.stylesheets[self.stylesheet_count]=l;self.stylesheet_count+=1;}}
+            if t.eq_ignore_ascii_case(b"link")&&self.stylesheet_count<css_link_cap()&&attr(a,b"rel").is_some_and(|v|v.split(|c|c.is_ascii_whitespace()).any(|x|x.eq_ignore_ascii_case(b"stylesheet")))&&attr(a,b"media").map_or(true,|v|trim(v).is_empty()||media_applies(v,viewport)){
+                if let Some(h)=attr(a,b"href"){if let Some(l)=url(base,h){if !self.stylesheets[..self.stylesheet_count].iter().any(|v|v.url[..v.len]==l.url[..l.len]){self.stylesheets[self.stylesheet_count]=l;self.stylesheet_count+=1;}}else{crate::serial::line("H5K: BROWSER_STYLESHEET_URL_REJECTED");}}
             }
         }
         self.css_rules=nr;
@@ -221,7 +222,7 @@ impl Page{
             next.hidden=computed[depth-1].hidden||next.display==Some(false)||attr(a,b"hidden").is_some()||(next.abs_pos&&(next.clip_hidden||(next.width_px==1&&next.min_h==1)));
             if tag.eq_ignore_ascii_case(b"form")&&!self.form.ready&&!in_form&&!next.hidden{
                 let method=attr(a,b"method").unwrap_or(b"get");let action=match attr(a,b"action"){None|Some(b"")=>url(base,base),Some(v)=>url(base,v)};
-                if method.eq_ignore_ascii_case(b"get"){if let Some(l)=action{if coreweb::same_origin(base,&l.url[..l.len]){self.form=Form::new();self.form.action=l;in_form=true;submit=false;}}}
+                if method.eq_ignore_ascii_case(b"get"){if let Some(l)=action{if coreweb::same_origin(base,&l.url[..l.len])||(base.starts_with(b"https://")&&l.url[..l.len].starts_with(b"https://")){self.form=Form::new();self.form.action=l;in_form=true;submit=false;}}}
             }
             if (tag.eq_ignore_ascii_case(b"input")||tag.eq_ignore_ascii_case(b"textarea"))&&in_form&&!next.hidden&&attr(a,b"disabled").is_none()&&attr(a,b"readonly").is_none(){
                 let typ=if tag.eq_ignore_ascii_case(b"textarea"){b"text".as_slice()}else{attr(a,b"type").unwrap_or(b"text")};
@@ -232,7 +233,7 @@ impl Page{
             if tag.eq_ignore_ascii_case(b"textarea"){if let Some(e)=src[p..].windows(10).position(|v|v.eq_ignore_ascii_case(b"</textarea")){let at=p+e;if let Some(end)=tag_end(&src[at..]){p=at+end+1;}}b=computed[depth-1];active=b.link;continue;}
             if tag.eq_ignore_ascii_case(b"button")&&in_form&&self.form.ready&&!submit&&!next.hidden&&attr(a,b"type").map_or(true,|v|v.eq_ignore_ascii_case(b"submit")){next.kind=4;submit=true;}
             if tag.eq_ignore_ascii_case(b"img"){
-                let mut pic=next;pic.kind=2;if pic.width_px==0&&pic.width_pct==0{pic.width_px=attr(a,b"width").and_then(dim).unwrap_or(0); }if !pic.hidden{self.images+=1;if self.image_count<image_cap(){if let Some(l)=attr(a,b"src").or_else(||attr(a,b"data-src")).and_then(|v|url(base,v)){self.image_urls[self.image_count]=l;self.image_count+=1;pic.image=self.image_count as u8;}}self.text(&mut pic,b"[Image] ");if let Some(v)=attr(a,b"alt"){self.text(&mut pic,v);}self.push(&mut pic);}
+                let mut pic=next;pic.kind=2;if pic.width_px==0&&pic.width_pct==0{pic.width_px=attr(a,b"width").and_then(dim).unwrap_or(0); }if !pic.hidden{self.images+=1;if self.image_count<image_cap(){if let Some(l)=attr(a,b"src").and_then(|v|url(base,v)).or_else(||attr(a,b"data-src").and_then(|v|url(base,v))).or_else(||attr(a,b"srcset").and_then(|v|v.split(|c|*c==b',').next()).and_then(|v|trim(v).split(|c|c.is_ascii_whitespace()).next()).and_then(|v|url(base,v))){self.image_urls[self.image_count]=l;self.image_count+=1;pic.image=self.image_count as u8;}}self.text(&mut pic,b"[Image] ");if let Some(v)=attr(a,b"alt"){self.text(&mut pic,v);}self.push(&mut pic);}
             }
             if !void{
                 tags[depth]=(tag.as_ptr() as usize-src.as_ptr() as usize,tag.len());parents[depth]=node;computed[depth]=next;depth+=1;b=next;active=b.link;
@@ -308,6 +309,8 @@ globalThis.queueMicrotask=f=>{if(typeof f!=='function')throw new TypeError('Micr
         // Timer deadlines use the kernel's 100 Hz monotonic tick counter.
         // At most 16 queued callbacks; interval ticks coalesce, no catch-up bursts.
         bootstrap.extend_from_slice(b"let __h5now=0,__h5timerId=0;const __h5timers=new Map();const __h5advance=t=>{__h5now=Math.max(__h5now,t)};const __h5schedule=(repeat,f,ms,args)=>{if(typeof f!=='function'||__h5timers.size>=16||__h5timerId>=2147483647)return 0;const d=Math.max(10,Math.min(6000,Math.ceil((Number(ms)||0)/10)));const id=++__h5timerId;__h5timers.set(id,{f,args,d,at:__h5now+d,repeat});return id};globalThis.setTimeout=(f,ms,...args)=>__h5schedule(false,f,ms,args);globalThis.setInterval=(f,ms,...args)=>__h5schedule(true,f,ms,args);globalThis.clearTimeout=globalThis.clearInterval=id=>{__h5timers.delete(Number(id))};const __h5next=()=>{let at=-1;for(const t of __h5timers.values())if(at<0||t.at<at)at=t.at;return String(at)};const __h5runTimers=now=>{__h5advance(now);let ran=0;for(const [id,t] of Array.from(__h5timers)){if(ran>=4)break;if(!__h5timers.has(id)||t.at>__h5now)continue;if(t.repeat)t.at=__h5now+t.d;else __h5timers.delete(id);ran++;t.f.apply(window,t.args)}return String(ran)};");
+        // Frame callbacks share the bounded native timer queue and monotonic clock.
+        bootstrap.extend_from_slice(b"globalThis.requestAnimationFrame=f=>{if(typeof f!=='function')throw new TypeError('Animation frame callback required');return __h5schedule(false,()=>f(performance.now()),16,[])};globalThis.cancelAnimationFrame=globalThis.clearTimeout;");
         // Network work is queued, never performed from inside the WASM interpreter.
         bootstrap.extend_from_slice(b"const __h5requests=new Map();let __h5requestId=0;globalThis.fetch=(input,init={})=>new Promise((resolve,reject)=>{if(typeof input!=='string'||input.length>128||!input.length||String(init.method||'GET').toUpperCase()!=='GET'||init.body!=null||init.headers!=null||init.credentials==='include'||init.mode==='no-cors'||__h5requests.size>=8||__h5requestId>=64){reject(new TypeError('Unsupported request or request budget'));return}__h5requests.set(++__h5requestId,{url:input,resolve,reject})});const __h5requestNext=()=>{for(const [id,r] of __h5requests)return String(id)+':'+r.url;return ''};const __h5requestDone=(id,status,body)=>{const r=__h5requests.get(id);if(!r)return;__h5requests.delete(id);if(!status){r.reject(new TypeError('Network or origin policy'));return}r.resolve({status,ok:status>=200&&status<300,text:()=>Promise.resolve(body),json:()=>Promise.resolve().then(()=>JSON.parse(body))})};globalThis.XMLHttpRequest=class{constructor(){this.readyState=0;this.status=0;this.responseText='';this.response=null;this.responseType='';this.onload=null;this.onerror=null;this.onreadystatechange=null;this._listeners={};this._sent=false;this._aborted=false}addEventListener(t,f){if(typeof f==='function'&&['load','error','readystatechange','abort'].includes(t)){const a=this._listeners[t]||(this._listeners[t]=[]);if(a.length<8)a.push(f)}}_fire(t){const e={type:t,target:this};const f=this['on'+t];if(typeof f==='function')f.call(this,e);for(const h of this._listeners[t]||[])h.call(this,e)}open(method,url,async=true){if(String(method).toUpperCase()!=='GET'||async===false||this._sent)throw new TypeError('Only asynchronous GET supported');this._url=String(url);this.readyState=1;this._fire('readystatechange')}send(body=null){if(this.readyState!==1||this._sent||body!=null)throw new TypeError('Unsupported XHR request');this._sent=true;fetch(this._url).then(async r=>{const text=await r.text();if(this._aborted)return;this.status=r.status;this.responseText=text;this.response=this.responseType==='json'?JSON.parse(text):text;this.readyState=4;this._fire('readystatechange');this._fire('load')}).catch(()=>{if(!this._aborted){this.status=0;this.readyState=4;this._fire('readystatechange');this._fire('error')}})}abort(){this._aborted=true;this.readyState=0;this._fire('abort')}setRequestHeader(){throw new TypeError('Custom headers unsupported')}};");
         bootstrap.extend_from_slice(b"document.title=");js_quote(&mut bootstrap,&self.title[..self.title_len]);bootstrap.extend_from_slice(b";globalThis.location={href:");js_quote(&mut bootstrap,base);bootstrap.extend_from_slice(br#"};{const href=location.href;const m=/^(https?):\/\/([^/?#]+)([^?#]*)(\?[^#]*)?(#.*)?$/.exec(href);if(m){location.protocol=m[1]+':';location.host=m[2];location.hostname=m[2].split(':')[0];location.port=m[2].split(':')[1]||'';location.origin=location.protocol+'//'+location.host;location.pathname=m[3]||'/';location.search=m[4]||'';location.hash=m[5]||'';}document.URL=href;document.documentURI=href;document.baseURI=href;globalThis.navigator={userAgent:'Hi5Browser/0.3.5',language:'en',languages:['en'],platform:'Hi5OS',cookieEnabled:false};}
@@ -563,6 +566,26 @@ fn media_clause(s:&[u8],width:usize)->bool{
     for _ in 0..8{let Some(v)=q.strip_prefix(b"(")else{return false;};let Some(end)=v.iter().position(|b|*b==b')')else{return false;};if !media_feature(trim(&v[..end]),width){return false;}q=trim(&v[end+1..]);if q.is_empty(){return true;}let Some(v)=q.strip_prefix(b"and")else{return false;};q=trim(v);}false
 }
 fn media_applies(s:&[u8],width:usize)->bool{s.split(|b|*b==b',').take(8).any(|q|media_clause(q,width))}
+ // Leading CSS imports only; preserve source order and evaluate supported media conditions.
+ // Reject unsupported import clauses rather than accidentally applying them globally.
+pub fn stylesheet_imports(css:&[u8],base:&[u8],viewport:usize)->alloc::vec::Vec<Link>{
+    let cleaned=without_comments(css);let mut rest=trim(&cleaned);let mut out=alloc::vec::Vec::new();
+    if out.try_reserve_exact(16).is_err(){return out;}
+    for _ in 0..32{
+        if rest.starts_with(b"@charset "){let Some(end)=css_delimiter(rest,b';')else{break;};rest=trim(&rest[end+1..]);continue;}
+        if !rest.starts_with(b"@import"){break;}
+        let Some(end)=css_delimiter(rest,b';')else{break;};let item=trim(&rest[7..end]);rest=trim(&rest[end+1..]);
+        let parsed=if item.starts_with(b"url("){
+            let Some(close)=item.iter().position(|v|*v==b')')else{continue;};let mut href=trim(&item[4..close]);
+            if href.len()>=2&&matches!(href[0],b'\''|b'"')&&href[href.len()-1]==href[0]{href=&href[1..href.len()-1];}
+            Some((href,trim(&item[close+1..])))
+        }else if item.first().is_some_and(|v|matches!(*v,b'\''|b'"')){
+            let Some(close)=item[1..].iter().position(|v|*v==item[0])else{continue;};let close=close+1;Some((&item[1..close],trim(&item[close+1..])))
+        }else{None};
+        let Some((href,media))=parsed else{continue;};if !media.is_empty()&&!media_applies(media,viewport){continue;}
+        if let Some(l)=url(base,href){if out.len()==16{break;}out.push(l);}
+    }out
+}
 fn css_rules(mut css:&[u8],out:&mut[Rule],count:&mut usize,viewport:usize,level:usize){
     while !css.is_empty()&&*count<out.len(){crate::desktop::browser_poll();
         css=trim(css);if css.starts_with(b"/*"){let Some(e)=css[2..].windows(2).position(|v|v==b"*/")else{break;};css=&css[e+4..];continue;}
@@ -835,5 +858,9 @@ pub fn self_test()->bool{
         p.cache_save(3);p.clear();let cleared=last.as_ref().is_some_and(|b|Page::photo(b).is_none());Page::cache_move(3,2);p.cache_load(2);let restored=p.loaded_images==cap&&last.as_ref().is_some_and(pixel);p.clear();Page::cache_discard(2);Page::cache_discard(3);
         let ok=decoded&&before&&cleared&&restored;if ok{crate::serial::metric("H5K: WEB_CORE_HIGH_IMAGE_TEST_COUNT=",cap as u64);}ok
     }else{true};
-    let hi5script_ok=hi5script_page_fixture(p)&&isolated_page_fixture(p);p.clear();hi5script_ok&&images_ok&&lexical_ok&&modern_ok&&cascade_ok&&inline_ok&&flex_ok&&mixed_grid_ok&&media_ok&&tracks_ok&&ok&&css_ok&&form_ok&&result_ok&&interstitial_ok&&empty_ok&&layout_ok&&script_ok&&responsive_ok&&wide_ok&&box_ok&&child_ok&&grid_ok&&entity_ok&&rgb_ok&&coreweb::self_test()&&Bitmap::parse(b"BM").is_none()
+    let imports=stylesheet_imports(b"@charset \"UTF-8\"; @import 'a.css'; @import url('/b.css') screen; @import 'print.css' print; p{color:red}",b"https://example.test/css/site.css",800);
+    p.parse_at_width(b"<link rel='stylesheet extra' href='/site.css'><link rel='stylesheet' href='/site.css'><link rel='stylesheet' media='print' href='/print.css'><img src='data:image/png;base64,AA' data-src='/photo.png'><form action='https://search.example.test/find'><input name='q' type='search'></form><div style='display:flex;flex-flow:column;grid-gap:8px'><p>One</p><p>Two</p></div>",b"https://example.test/",b"",800);
+    let expanded=imports.len()==2&&&imports[0].url[..imports[0].len]==b"https://example.test/css/a.css"&&&imports[1].url[..imports[1].len]==b"https://example.test/b.css"&&p.stylesheet_count==1&&p.image_count==1&&&p.image_urls[0].url[..p.image_urls[0].len]==b"https://example.test/photo.png"&&p.form.ready&&&p.form.action.url[..p.form.action.len]==b"https://search.example.test/find";
+    crate::serial::line(if expanded{"H5K: BROWSER_RESOURCE_DISCOVERY_OK"}else{"H5K: BROWSER_RESOURCE_DISCOVERY_FAILED"});
+    let hi5script_ok=hi5script_page_fixture(p)&&isolated_page_fixture(p);p.clear();expanded&&hi5script_ok&&images_ok&&lexical_ok&&modern_ok&&cascade_ok&&inline_ok&&flex_ok&&mixed_grid_ok&&media_ok&&tracks_ok&&ok&&css_ok&&form_ok&&result_ok&&interstitial_ok&&empty_ok&&layout_ok&&script_ok&&responsive_ok&&wide_ok&&box_ok&&child_ok&&grid_ok&&entity_ok&&rgb_ok&&coreweb::self_test()&&Bitmap::parse(b"BM").is_none()
 }
