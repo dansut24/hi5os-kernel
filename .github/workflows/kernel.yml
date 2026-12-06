@@ -29,7 +29,7 @@ jobs:
           set -euo pipefail
           mode=full
           reason="Full regression: manual, other branch, or periodic checkpoint"
-          if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF_NAME" == dev/hi5script-interactive-258 ]] && (( GITHUB_RUN_NUMBER % 5 != 0 )); then
+          if [[ "$GITHUB_EVENT_NAME" == push && ( "$GITHUB_REF_NAME" == dev/hi5script-interactive-258 || "$GITHUB_REF_NAME" == web-engine/wpe-webkit ) ]] && (( GITHUB_RUN_NUMBER % 5 != 0 )); then
             reason="Full regression: no verified successful ancestor or unrecognised change"
             candidates="$(mktemp)"
             changes="$(mktemp)"
@@ -46,7 +46,7 @@ jobs:
                 reason="Focused development; successful ancestor $base"
                 while IFS= read -r -d '' file; do
                   case "$file" in
-                    src/hi5script.rs|fixtures/hi5script-host.rs|docs/BROWSER-ENGINE-TRANSITION.md)
+                    src/hi5script.rs|fixtures/hi5script-host.rs|docs/BROWSER-ENGINE-TRANSITION.md|docs/WPE-WEBKIT-PORT.md)
                       ;;
                     fixtures/hi5script-worker.rs|fixtures/browser-worker.c|fixtures/browser-worker.ld|native/browser/libc.c|scripts/browser_worker_check.py)
                       # Worker-specific files do not grant new kernel privileges.

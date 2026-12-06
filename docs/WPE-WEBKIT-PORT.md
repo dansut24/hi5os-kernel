@@ -41,3 +41,8 @@ https://github.com/web-platform-tests/wpt/blob/master/docs/running-tests/wpewebk
 
 ## Native foundation 1
 Build uses a separate RX, R/NX and RW/NX ELF layout for the bundled browser worker, an isolated C++17 allocation and static-constructor ABI probe, and the existing CPL3 qualification. This does not contain WebKit or a general C++ standard library. Exceptions, RTTI, dynamic ELF, arbitrary threads, OS APIs, full target toolchain and WebKit remain outstanding. Host reference is separate; no browser-engine selection changes until actual native WebKit execution.
+
+## Native foundation 2 (Build 284 candidate)
+- Independently linked x86-64 ET_DYN PIE, with PT_DYNAMIC and real R_X86_64_RELATIVE relocation. A restricted kernel loader validates the input, applies relocations to private RW/NX backing and executes the probe in CPL3. The guest must exit 76 after dereferencing and updating through a relocated pointer. Smoke requires WPE_NATIVE_PIE_RELATIVE_OK and the prior C++ marker.
+- This is a fixed load-bias, two-segment subset; no arbitrary shared libraries, symbol binding, interpreter, TLS relocations, RELRO, general mmap/mprotect, or native WebKit yet. Existing worker and browser remain unchanged.
+- Focused scope now includes the WPE branch for existing allowlisted development files, with periodic/manual full runs and fail-closed full regression for kernel, loader, build and workflow changes. Build 284 itself must take the full path.

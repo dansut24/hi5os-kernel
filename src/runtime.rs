@@ -383,8 +383,10 @@ impl Arena{
 impl Drop for Arena{fn drop(&mut self){unsafe{ptr::write_bytes(self.p,0,self.pages*PAGE);dealloc(self.p,Layout::from_size_align_unchecked(self.pages*PAGE,PAGE));}}}
 struct Space{p:*mut u8,pages:usize,data_page:usize,heap_pages:usize,arena:Option<Arena>,regions:[Option<Arena>;REGION_SLOTS]}
 impl Space{
-    fn new(program:Program)->Option<Self>{
-        let worker=program==Program::BrowserWorker;let image=if worker{Some(crate::native_elf::parse_worker(crate::native_elf::WORKER_FIXTURE)?)}else if program==Program::NativeElf{Some(crate::native_elf::parse(crate::native_elf::FIXTURE)?)}else{None};let code=image.as_ref().map_or_else(||program.code(),|i|i.code);if code.is_empty(){return None;}
+    fn new(program:Program)->Option<Self>{Self::new_with_pie(program,None)}
+    fn new_with_pie(program:Program,pie:Option<&crate::native_elf::Pie<'_>>)->Option<Self>{
+        if pie.is_some()&&program!=Program::NativeElf{return None;}
+        let worker=program==Program::BrowserWorker;let image=if let Some(p)=pie{Some(p.image)}else if worker{Some(crate::native_elf::parse_worker(crate::native_elf::WORKER_FIXTURE)?)}else if program==Program::NativeElf{Some(crate::native_elf::parse(crate::native_elf::FIXTURE)?)}else{None};let code=image.as_ref().map_or_else(||program.code(),|i|i.code);if code.is_empty(){return None;}
         let pages=if worker{WORKER_PAGES}else if image.is_some(){ELF_PAGES}else{PAGES};let layout=Layout::from_size_align(pages*PAGE,PAGE).ok()?;let p=unsafe{alloc_zeroed(layout)};if p.is_null(){return None;}let mut s=Self{p,pages,data_page:if worker{WORKER_DATA}else if image.is_some(){ELF_DATA}else{5},heap_pages:0,arena:None,regions:core::array::from_fn(|_|None)};
         if p as usize>=0x1_0000_0000-pages*PAGE||!(0..pages).all(|i|cpu::writable_identity(s.addr(i))){return None;}
         unsafe{
@@ -412,6 +414,7 @@ impl Space{
                 for n in 0..16{s.table(3).add(33+n).write(s.addr(ELF_STACK+n)|7|NX);}
                 ptr::copy_nonoverlapping(code.as_ptr(),s.p.add(4*PAGE),code.len());
                 ptr::copy_nonoverlapping(i.data.as_ptr(),s.p.add(ELF_DATA*PAGE),i.data.len());
+                if let Some(p)=pie{p.relocate(core::slice::from_raw_parts_mut(s.p.add(ELF_DATA*PAGE),i.data_mem))?;}
             }else{
                 s.table(3).write(s.addr(4)|5);
                 s.table(3).add(1).write(s.addr(5)|7|NX);
@@ -701,6 +704,21 @@ pub fn self_test()->bool{
         serial::metric("H5K: NATIVE_ARENA_TEST_BYTES=",513*PAGE as u64);
         serial::line("H5K: NATIVE_ARENA_CPL3_OK");
         if !r.terminate(elf)||!r.terminate(probe)||!crate::native_elf::worker_test(){return None;}
+        // Independently linked PIE: apply relocations to a fresh private address space, then execute in CPL3.
+        if !crate::native_elf::pie_test(){return None;}
+        let pie=crate::native_elf::parse_pie(crate::native_elf::PIE_FIXTURE)?;
+        let pid=r.spawn(Program::NativeElf,0,&[])?;
+        {
+            let index=r.index(pid)?;let p=r.slots[index].as_mut()?;
+            p.space=Space::new_with_pie(Program::NativeElf,Some(&pie))?;
+            p.threads[0].as_mut()?.frame.r[15]=pie.image.entry;
+            if unsafe{p.space.table(3).read()}&(7|NX)!=5||unsafe{p.space.table(3).add(16).read()}&(7|NX)!=(7|NX){return None;}
+        }
+        for _ in 0..30{if !r.run_one(){platform::wait_tick();}if r.info().iter().any(|v|v.pid==pid&&matches!(v.state,State::Exited|State::Faulted)){break;}}
+        let info=r.info().into_iter().find(|v|v.pid==pid)?;
+        if info.state!=State::Exited||info.code!=76{serial::metric("H5K: WPE_NATIVE_PIE_FAILURE=",info.code);return None;}
+        if !r.terminate(pid){return None;}
+        serial::line("H5K: WPE_NATIVE_PIE_RELATIVE_OK");
         let worker=r.spawn(Program::BrowserWorker,0,&[])?;
         let request:Vec<u8>=(0..WORKER_MESSAGE_CAP).map(|i|((i^(i>>8))&255)as u8).collect();
         if r.worker_send(elf,&request)||r.worker_send(worker,&[])||!r.worker_send(worker,&request)||r.worker_send(worker,&request)||r.worker_take(worker).is_some(){return None;}
