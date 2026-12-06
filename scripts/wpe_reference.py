@@ -66,8 +66,23 @@ def main():
     if not driver or not browsers:
         raise RuntimeError("Actual WPEWebDriver and WPE MiniBrowser required")
     browser = browsers[-1]
-    (OUT/"dependencies.txt").write_text(subprocess.check_output(["ldd",str(browser)],text=True))
-    (OUT/"browser-version.txt").write_text(subprocess.check_output([str(browser),"--version"],text=True))
+    # Check the driver and the browser's actual ELF dependencies, before launching.
+    # ldd can return zero even with unresolved libraries, so check its output too.
+    binaries = [Path(driver), browser]
+    binaries += sorted(x for x in browser.parent.glob("*Process") if x.is_file() and os.access(x, os.X_OK))
+    missing = []
+    with (OUT/"dependencies.txt").open("w") as evidence:
+        for binary in binaries:
+            result = subprocess.run(["ldd",str(binary)],stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True)
+            evidence.write(f"\n=== {binary} ===\n{result.stdout}")
+            if result.returncode or "not found" in result.stdout:
+                missing.append(str(binary))
+    if missing:
+        raise RuntimeError("Unresolved WPE executable dependencies: "+", ".join(missing))
+    version = subprocess.run([str(browser),"--version"],stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True)
+    (OUT/"browser-version.txt").write_text(version.stdout)
+    version.check_returncode()
+    print("PASS: WPE executable dependency preflight")
     port = free_port()
     base = f"http://127.0.0.1:{port}"
     report = {"scope":"LINUX_HOST_REFERENCE_ONLY","engine":"WPE WebKit","fixture":"NOT_RUN","public":{}}
