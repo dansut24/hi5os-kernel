@@ -183,8 +183,26 @@ def main():
         subprocess.run(["/usr/bin/python3",str(ROOT/"scripts/prepare_tls.py"),str(ca)],check=True)
         env=os.environ.copy();env["RUSTFLAGS"]="-Lnative="+str(ROOT/"target/hi5-tls/test")+" -Lnative="+str(ROOT/"target/hi5-image");env["CARGO_TARGET_DIR"]=str(t/"cargo");env["HI5_RMM_FIXTURE"]="1"
         subprocess.run(["cargo","build","--release","--locked","--target","x86_64-unknown-uefi"],cwd=ROOT,env=env,check=True)
-        image=t/"test.img";shutil.copyfile(ROOT/"dist/hi5os-v0.3.4.img",image)
-        subprocess.run(["mcopy","-o","-i",str(image),str(t/"cargo/x86_64-unknown-uefi/release/hi5kernel.efi"),"::/EFI/BOOT/BOOTX64.EFI"],check=True)
+        # The fixture boots the test-CA kernel directly, not the shipping selector.
+        # A fresh FAT32 volume avoids storing two large kernel executables in 64 MiB.
+        # Never modify the shipping image: it is separately tested for CA rejection.
+        image=t/"test.img"
+        kernel=t/"cargo/x86_64-unknown-uefi/release/hi5kernel.efi"
+        if not 512<=kernel.stat().st_size<=32*1024*1024:
+            raise RuntimeError("Test kernel exceeds supported boot payload bounds")
+        with image.open("wb") as out:out.truncate(64*1024*1024)
+        run("mkfs.vfat","-F","32","-n","HI5TLS",str(image))
+        run("mmd","-i",str(image),"::/EFI","::/EFI/BOOT")
+        subprocess.run(["mcopy","-i",str(image),str(kernel),"::/EFI/BOOT/BOOTX64.EFI"],check=True)
+        # Confirm the copied executable is byte-exact before starting any guest.
+        copied=t/"verified-test-kernel.efi"
+        run("mcopy","-i",str(image),"::/EFI/BOOT/BOOTX64.EFI",str(copied))
+        import hashlib
+        def digest(path):
+            with path.open("rb") as data:return hashlib.file_digest(data,"sha256").digest()
+        if digest(kernel)!=digest(copied):raise RuntimeError("TLS fixture boot image verification failed")
+        copied.unlink()
+        print("PASS: isolated TLS fixture boot image, byte-exact kernel")
         ctx=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER);ctx.minimum_version=ctx.maximum_version=ssl.TLSVersion.TLSv1_2;ctx.load_cert_chain(cert,serverkey)
         qualify(image,ctx,"tls.test",True,t);qualify(image,ctx,"wrong.test",False,t)
         qualify(image,ctx,"tls.test",True,t,agent=True)
