@@ -8,3 +8,6 @@ Next: implement a native C/C++ target sysroot and genuine source adaptations for
 
 Upstream release: https://wpewebkit.org/release/wpewebkit-2.54.0.html
 WPEPlatform: https://wpewebkit.org/blog/2026-10-06-wpe-platform.html
+
+## Source laboratory run 2
+Run 1 passed the pinned source checksum and actual freestanding target header compilation; host CMake configuration reached bmalloc then failed because the release archive does not ship Tools/Scripts/hmaptool. Upstream Source/cmake/WebKitHeaderMap.cmake defines USE_HEADER_MAPS and WebKitMacros.cmake guards generation behind that option. Disable this optional Clang include optimisation. Source-built host JavaScript execution and the actual native engine remain unqualified.

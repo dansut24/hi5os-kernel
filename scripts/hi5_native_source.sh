@@ -65,7 +65,7 @@ cmake -S "$src" -B "$build" -G Ninja \
   -DENABLE_JIT=OFF -DENABLE_DFG_JIT=OFF -DENABLE_FTL_JIT=OFF -DENABLE_C_LOOP=ON \
   -DENABLE_SAMPLING_PROFILER=OFF -DENABLE_WEBASSEMBLY=OFF -DUSE_SYSTEM_MALLOC=ON \
   -DENABLE_JSC_GLIB_API=OFF -DEVENT_LOOP_TYPE=Generic -DENABLE_STATIC_JSC=ON \
-  -DENABLE_TOOLS=ON 2>&1 | tee "$out/configure.log"
+  -DENABLE_TOOLS=ON -DUSE_HEADER_MAPS=OFF 2>&1 | tee "$out/configure.log"
 cp "$build/CMakeCache.txt" "$out/CMakeCache.txt"
 for option in ENABLE_JIT:OFF ENABLE_C_LOOP:ON USE_SYSTEM_MALLOC:ON ENABLE_WEBASSEMBLY:OFF ENABLE_STATIC_JSC:ON; do
   name="${option%:*}"; value="${option#*:}"
