@@ -7,21 +7,18 @@ permissions:
   contents: read
 jobs:
   wpe-reference:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-22.04
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Run packaged WPE WebKit on a disposable Linux reference host
+      - name: Run official WPE bundle directly on isolated Linux runner
         shell: bash
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/wpe-reference"
-          docker run --rm --init --shm-size=512m \
-            -v "$GITHUB_WORKSPACE:/work:ro" \
-            -v "$RUNNER_TEMP/wpe-reference:/out" \
-            debian:trixie sh /work/scripts/wpe_reference_host.sh
+          bash scripts/wpe_reference_bundle.sh "$RUNNER_TEMP/wpe-reference" "$RUNNER_TEMP/wpe-bundle"
       - name: Retain actual WPE evidence
         if: always()
         uses: actions/upload-artifact@v4

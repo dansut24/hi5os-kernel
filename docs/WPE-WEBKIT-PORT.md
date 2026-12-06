@@ -6,7 +6,7 @@
 - Existing Hi5WebCore/Hi5Script development is preserved on dev/hi5script-interactive-258 (Build 282 commit 6a8ff118fa9d8e96c184636b4b1e70f60acafc84, qualification not assumed).
 - This isolated integration branch starts from independently qualified Build 281, e30298494e6fc9f16918364d68c03e0d18eb39eb.
 - WPE WebKit is the candidate production renderer, not Chromium. Hi5WebCore remains the native fallback and experimental proprietary engine.
-- Prefer WPEPlatform's newer 2.54+ stable platform API for the actual port. The first reference uses Debian stable's packaged WPE with recorded version; it is not a version lock or a native release.
+- Prefer WPEPlatform's newer 2.54+ stable platform API for the actual port. The initial Debian reference exposed sandbox limitations in Docker. The active reference uses a pinned official upstream universal bundle on a disposable Ubuntu runner, outside Docker. Its recorded version is reference-only, not a native release.
 
 ## Qualification boundaries
 
