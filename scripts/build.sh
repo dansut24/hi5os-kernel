@@ -44,6 +44,17 @@ p=subprocess.run(["target/hi5-fixture/hlr-services.elf"],timeout=10)
 assert p.returncode==42,p.returncode
 print("PASS: Linux read-only ELF file, pread, fstat, clock and private futex fixture")
 PY
+# Use genuine distribution musl, not the restricted in-tree browser libc.
+musl-gcc -static -nostartfiles -fPIE -fno-builtin -fstack-protector-strong -O2 \
+  -Wl,-Ttext-segment=0x100000000,-z,max-page-size=4096,-z,noexecstack,-z,separate-code,--no-relax,-e,_start \
+  fixtures/hlr-musl-start.s fixtures/hlr-musl.c -o target/hi5-fixture/hlr-musl.elf
+readelf -W -l target/hi5-fixture/hlr-musl.elf
+python3 - <<'PY'
+import subprocess
+p=subprocess.run(["target/hi5-fixture/hlr-musl.elf"],capture_output=True,timeout=10)
+assert (p.returncode,p.stdout,p.stderr)==(42,b"Hi5OS genuine musl\n",b""),(p.returncode,p.stdout,p.stderr)
+print("PASS: actual distribution musl startup, TLS, errno, libc mmap and random")
+PY
 clang --target=x86_64-unknown-none-elf -ffreestanding -fno-stack-protector -fpie -fvisibility=hidden -mno-red-zone -mcmodel=small -O2 -c fixtures/browser-worker.c -o target/hi5-fixture/browser-worker.o
 clang --target=x86_64-unknown-none-elf -ffreestanding -fno-builtin -fno-stack-protector -fpie -fvisibility=hidden -mno-red-zone -mcmodel=small -O2 -c native/browser/libc.c -o target/hi5-fixture/browser-libc.o
 # Compile the same no_std Rust interpreter into the protected user-mode ELF.
@@ -73,6 +84,7 @@ lld-link /entry:hi5_entry /subsystem:windows /nodefaultlib /dynamicbase /base:0x
 /usr/bin/python3 scripts/prepare_js.py
 RUSTFLAGS="-Lnative=$PWD/target/hi5-tls -Lnative=$PWD/target/hi5-image" cargo build --release --locked --target x86_64-unknown-uefi
 mkdir -p dist
+cp /usr/share/doc/musl/copyright dist/MUSL-LICENSE.txt
 /usr/bin/python3 scripts/prepare_js.py --notices
 rm -rf dist/hi5-js-notices
 cp -r target/hi5-js/notices dist/hi5-js-notices
@@ -105,6 +117,7 @@ mcopy -i dist/hi5os-v0.3.4.img dist/BOOTX64.EFI ::/EFI/BOOT/BOOTX64.EFI
 mcopy -i dist/hi5os-v0.3.4.img dist/BASE.EFI ::/EFI/BOOT/BASE.EFI
 mcopy -s -i dist/hi5os-v0.3.4.img dist/7zip-notices ::/7ZIP-NOTICES
 mcopy -s -i dist/hi5os-v0.3.4.img dist/hi5-js-notices ::/HI5-JS-NOTICES
+mcopy -i dist/hi5os-v0.3.4.img dist/MUSL-LICENSE.txt ::/MUSL-LICENSE.txt
 rm -f dist/hi5os-data-v1.img
 python3 scripts/data_image.py dist/hi5os-data-v1.img
 rm -f dist/hi5os-setup-data.img

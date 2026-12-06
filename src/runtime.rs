@@ -480,6 +480,42 @@ impl Space{
         }
         BASE.checked_add(main.entry)
     }
+    // New static-libc process image has independent PT_LOAD placements and
+    // a high guarded stack; existing native and HLR fixture layouts unchanged.
+    fn hlr_musl(&mut self,image:&crate::native_elf::HlrStatic<'_>,entropy:&[u8;16])->Option<u64>{
+        if self.pages!=ELF_PAGES{return None;}
+        let mut next=4usize;
+        let top=BASE+496*PAGE as u64;
+        let sp=top-320;
+        unsafe{
+            for i in 0..512{self.table(3).add(i).write(0);}
+            ptr::write_bytes(self.p.add(4*PAGE),0,(ELF_STACK+16-4)*PAGE);
+            for s in &image.segments{
+                let start=usize::try_from(s.va.checked_sub(BASE)?).ok()?;
+                let pages=(start%PAGE+s.mem).div_ceil(PAGE);
+                if next.checked_add(pages)?>ELF_STACK{return None;}
+                for i in 0..pages{
+                    let v=start/PAGE+i;
+                    if v>=64||self.table(3).add(v).read()!=0{return None;}
+                    let va=BASE+(v*PAGE)as u64;
+                    let sealed=image.relro.is_some_and(|(a,b)|va>=a&!4095&&va<b);
+                    let flags=match s.flags{5=>5,4=>5|NX,6 if sealed=>5|NX,6=>7|NX,_=>return None};
+                    self.table(3).add(v).write(self.addr(next+i)|flags);
+                }
+                ptr::copy_nonoverlapping(s.bytes.as_ptr(),self.p.add(next*PAGE+start%PAGE),s.bytes.len());
+                next+=pages;
+            }
+            for n in 0..16{self.table(3).add(480+n).write(self.addr(ELF_STACK+n)|7|NX);}
+            let dst=self.p.add((ELF_STACK+16)*PAGE-320);
+            let words=[1u64,sp+288,0,0,
+                3,image.phdr,4,56,5,image.phnum,6,PAGE as u64,9,image.entry,
+                11,1000,12,1000,13,1000,14,1000,23,0,25,sp+272,31,sp+288,0,0];
+            for (i,w) in words.iter().enumerate(){dst.add(i*8).cast::<u64>().write(*w);}
+            ptr::copy_nonoverlapping(entropy.as_ptr(),dst.add(272),16);
+            ptr::copy_nonoverlapping(b"hlr-musl\0".as_ptr(),dst.add(288),9);
+        }
+        Some(sp)
+    }
     fn linux_stack(&mut self,entry:u64)->Option<u64>{
         if self.pages!=ELF_PAGES{return None;}
         let sp=crate::native_elf::STACK_TOP-128;
@@ -642,8 +678,8 @@ impl Space{
 }
 impl Drop for Space{fn drop(&mut self){unsafe{ptr::write_bytes(self.p,0,self.pages*PAGE);dealloc(self.p,Layout::from_size_align_unchecked(self.pages*PAGE,PAGE));}}}
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]pub enum State{Ready,Sleeping,Suspended,Exited,Faulted}
-#[derive(Clone,Copy)]struct Thread{frame:Frame,fx:Fx,linux_fs:u64,linux_tid:u32,linux_futex:Option<u64>,state:State,prior:State,due:u64,ticks:u64,slices:u64,preemptions:u64,code:u64}
-impl Thread{fn new(slot:usize,arg:u64)->Self{Self{frame:Frame::new(BASE,BASE+(4+slot as u64*2)*4096-16,arg),fx:Fx::fresh(),linux_fs:0,linux_tid:0,linux_futex:None,state:State::Ready,prior:State::Ready,due:0,ticks:0,slices:0,preemptions:0,code:0}}}
+#[derive(Clone,Copy)]struct Thread{frame:Frame,fx:Fx,linux_fs:u64,linux_tid:u32,linux_futex:Option<u64>,linux_clear_tid:u64,state:State,prior:State,due:u64,ticks:u64,slices:u64,preemptions:u64,code:u64}
+impl Thread{fn new(slot:usize,arg:u64)->Self{Self{frame:Frame::new(BASE,BASE+(4+slot as u64*2)*4096-16,arg),fx:Fx::fresh(),linux_fs:0,linux_tid:0,linux_futex:None,linux_clear_tid:0,state:State::Ready,prior:State::Ready,due:0,ticks:0,slices:0,preemptions:0,code:0}}}
 struct Process{pid:u32,program:Program,space:Space,linux_fds:[Option<usize>;4],linux_wakes:u64,threads:[Option<Thread>;THREADS],mail:Vec<(u32,u64)>,file:Vec<u8>,worker_request:Option<Vec<u8>>,worker_reply:Option<Vec<u8>>,worker_received:bool,allocator_owner:Option<usize>,allocator_poisoned:bool}
 #[derive(Clone,Copy)]pub struct Info{pub pid:u32,pub name:&'static str,pub threads:usize,pub state:State,pub ticks:u64,pub slices:u64,pub preemptions:u64,pub value:u64,pub code:u64,pub bytes:usize}
 pub struct Runtime{slots:Vec<Option<Process>>,next:u32,cursor:usize,pub switches:u64}
@@ -735,6 +771,20 @@ impl Runtime{
             39=>p.pid as u64, // getpid
             186=>if j==0{p.pid as u64}else{p.threads[j].unwrap().linux_tid as u64},
             24=>0, // scheduler round-robin on every syscall
+            218=>{ // set_tid_address: retain only a validated writable user address.
+                let mut old=[0u8;4];
+                if r[5]!=0&&(!p.space.linux_copy_in(r[5],&mut old)||!p.space.linux_copy_out(r[5],&old)){(-14i64)as u64}
+                else{let t=p.threads[j].as_mut().unwrap();t.linux_clear_tid=r[5];if j==0{p.pid as u64}else{t.linux_tid as u64}}
+            },
+            318=>{ // getrandom: real existing hardware RNG, never fake entropy.
+                if r[3]>1||r[4]>256{(-22i64)as u64}
+                else{
+                    let mut bytes=[0u8;256];let n=r[4]as usize;
+                    let result=if n==0{0}else if !crate::security::random(&mut bytes[..n]){(-11i64)as u64}
+                    else if !p.space.linux_copy_out(r[5],&bytes[..n]){(-14i64)as u64}else{n as u64};
+                    bytes.fill(0);result
+                }
+            },
             202=>{ // private futex WAIT/WAKE, process-local, no timeout yet.
                 if r[5]%4!=0||p.space.linux_region_range(r[5],4,true).is_none(){(-14i64)as u64}
                 else if r[4]==128&&r[9]==0{
@@ -819,8 +869,8 @@ impl Runtime{
                     if p.space.linux_copy_out(r[4],&ts){0}else{(-14i64)as u64}
                 }
             },
-            60=>{let t=p.threads[j].as_mut().unwrap();t.state=State::Exited;t.linux_futex=None;t.code=r[5]&255;return;},
-            231=>{for t in p.threads.iter_mut().flatten(){if !matches!(t.state,State::Exited|State::Faulted){t.state=State::Exited;t.linux_futex=None;t.code=r[5]&255;}}return;},
+            60=>{let clear=p.threads[j].unwrap().linux_clear_tid;if clear!=0{let _=p.space.linux_copy_out(clear,&[0;4]);}let t=p.threads[j].as_mut().unwrap();t.state=State::Exited;t.linux_futex=None;t.code=r[5]&255;return;},
+            231=>{for t in p.threads.iter_mut().flatten(){if !matches!(t.state,State::Exited|State::Faulted){if t.linux_clear_tid!=0{let _=p.space.linux_copy_out(t.linux_clear_tid,&[0;4]);}t.state=State::Exited;t.linux_futex=None;t.code=r[5]&255;}}return;},
             9=>{ // mmap(NULL, whole pages, RW or R, PRIVATE|ANONYMOUS, -1, 0)
                 if r[5]!=0||r[4]==0||r[4]%PAGE as u64!=0||!matches!(r[3],1|3)||r[9]!=0x22||r[7]!=u64::MAX||r[8]!=0{(-22i64)as u64}
                 else{
@@ -841,8 +891,8 @@ impl Runtime{
                 else{(-22i64)as u64}
             },
             158=>match r[5]{ // arch_prctl: FS only, mapped user memory or zero
-                0x1002=>{if r[4]==0||p.space.linux_region_range(r[4],8,false).is_some(){p.threads[j].as_mut().unwrap().linux_fs=r[4];0}else{(-14i64)as u64}},
-                0x1003=>{if let Some((dst,_))=p.space.linux_region_range(r[4],8,true){let fs=p.threads[j].unwrap().linux_fs;unsafe{dst.cast::<u64>().write_unaligned(fs);}0}else{(-14i64)as u64}},
+                0x1002=>{let mut check=[0u8;8];if r[4]==0||p.space.linux_copy_in(r[4],&mut check){p.threads[j].as_mut().unwrap().linux_fs=r[4];0}else{(-14i64)as u64}},
+                0x1003=>{let fs=p.threads[j].unwrap().linux_fs;if p.space.linux_copy_out(r[4],&fs.to_le_bytes()){0}else{(-14i64)as u64}},
                 _=>(-22i64)as u64,
             },
             56=>{ // constrained clone: one secondary thread, shared VM, explicit TLS
@@ -1043,6 +1093,33 @@ pub fn self_test()->bool{
         }
         if !r.terminate(svc){return None;}
         serial::line("H5K: HLR_FILE_FUTEX_CLOCK_CPL3_OK");
+        // musl uses AT_RANDOM for its stack guard. Reject launch rather than
+        // substituting predictable values on the no-entropy qualification CPU.
+        let image=crate::native_elf::hlr_static(crate::native_elf::HLR_MUSL)?;
+        let mut entropy=[0u8;16];
+        if crate::security::entropy_status()==0{
+            if crate::security::random(&mut entropy)||entropy!=[0;16]{return None;}
+            serial::line("H5K: HLR_MUSL_ENTROPY_BLOCKED");
+        }else{
+            if !crate::security::random(&mut entropy){return None;}
+            let libc=r.spawn(Program::LinuxElf,0,&[])?;
+            {
+                let slot=r.index(libc)?;
+                let p=r.slots[slot].as_mut()?;
+                let stack=p.space.hlr_musl(&image,&entropy)?;
+                p.threads[0].as_mut()?.frame=Frame::new(image.entry,stack,0);
+            }
+            entropy.fill(0);
+            for _ in 0..400{if !r.run_one(){platform::wait_tick();}if r.info().iter().any(|v|v.pid==libc&&matches!(v.state,State::Exited|State::Faulted)){break;}}
+            let li=r.info().into_iter().find(|v|v.pid==libc)?;
+            let lp=r.slots[r.index(libc)?].as_ref()?;
+            if li.state!=State::Exited||li.code!=42||lp.file.as_slice()!=b"Hi5OS genuine musl\n"||lp.threads[0]?.linux_fs==0{
+                serial::metric("H5K: HLR_MUSL_FAILURE=",li.code);return None;
+            }
+            if !r.terminate(libc){return None;}
+            serial::line("H5K: HLR_MUSL_CPL3_OK");
+        }
+        serial::line("H5K: HLR_MUSL_POLICY_OK");
         // Keep the pinned legacy fixture unchanged. Install a small trusted
         // in-tree assembly probe into a fresh, private RX image before entry.
         let probe=r.spawn(Program::NativeElf,0,&[])?;

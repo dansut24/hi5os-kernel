@@ -54,6 +54,7 @@ class MarkerTests(unittest.TestCase):
             b'H5K: HLR_ELF_PIE_SHARED_CPL3_OK',
             b'H5K: HLR_MEMORY_THREAD_TLS_CPL3_OK',
             b'H5K: HLR_FILE_FUTEX_CLOCK_CPL3_OK',
+            b'H5K: HLR_MUSL_POLICY_OK',
             b'H5K: HI5SCRIPT_WORKER_WIRE_CPL3_OK',
             b'H5K: HI5SCRIPT_WORKER_EXEC_CPL3_OK',
             b'H5K: HI5SCRIPT_WORKER_SCALAR_CPL3_OK',
@@ -84,6 +85,11 @@ class MarkerTests(unittest.TestCase):
             with self.subTest(missing=missing):
                 with self.assertRaises(ValueError):
                     validate(b'\r\n'.join(prefix + [m for m in native if m != missing] + suffix))
+    def test_musl_entropy_policy(self):
+        data=b'\n'.join(REQUIRED)
+        for mode,marker in ((b'H5K: ENTROPY_RDRAND',b'H5K: HLR_MUSL_CPL3_OK'),(b'H5K: ENTROPY_UNAVAILABLE',b'H5K: HLR_MUSL_ENTROPY_BLOCKED')):
+            with self.assertRaises(ValueError): validate(data+b'\n'+mode)
+            validate(data+b'\n'+mode+b'\n'+marker)
     def test_missing_handoff(self):
         with self.assertRaises(ValueError): validate(b'\n'.join(m for m in REQUIRED if m != b'H5K: EXIT_BOOT_SERVICES_OK'))
     def test_wrong_order(self):
