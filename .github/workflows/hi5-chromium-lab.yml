@@ -1,0 +1,90 @@
+name: Hi5Browser Chromium qualification
+on:
+  push:
+    branches: ['web-engine/hi5-chromium-lab']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  public-reference:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install pinned Chromium reference engine
+        run: |
+          python3 -m venv "$RUNNER_TEMP/chromium-public-venv"
+          "$RUNNER_TEMP/chromium-public-venv/bin/python" -m pip install playwright==1.65.3
+          "$RUNNER_TEMP/chromium-public-venv/bin/python" -m playwright install --with-deps --only-shell chromium
+      - name: Capture sandboxed public reference observations
+        run: |
+          mkdir -p "$RUNNER_TEMP/chromium-public"
+          "$RUNNER_TEMP/chromium-public-venv/bin/python" scripts/hi5_chromium_reference.py public "$RUNNER_TEMP/chromium-public"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: chromium-public-reference
+          path: ${{ runner.temp }}/chromium-public/
+          if-no-files-found: warn
+          retention-days: 14
+  guest-image:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install existing guest build dependencies
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends mtools dosfstools python3-pil fonts-dejavu-core clang lld p7zip-full python3-pefile python3-olefile python3-cryptography ca-certificates curl msitools
+      - name: Build preserved Hi5OS guest
+        run: |
+          rustup target add x86_64-unknown-uefi
+          bash scripts/build.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: chromium-lab-guest-input
+          path: |
+            dist/hi5os-v0.3.4.img
+            dist/hi5os-data-v1.img
+          if-no-files-found: error
+          retention-days: 1
+  guest-proof:
+    needs: guest-image
+    runs-on: ubuntu-22.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: chromium-lab-guest-input
+          path: dist
+      - name: Install guest and pinned Chromium dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends qemu-system-x86 ovmf python3-pil python3-venv bubblewrap
+          mkdir -p "$RUNNER_TEMP/chromium-engine"
+          /usr/bin/python3 -m venv --system-site-packages "$RUNNER_TEMP/chromium-engine/venv"
+          "$RUNNER_TEMP/chromium-engine/venv/bin/python" -m pip install playwright==1.65.3
+          PLAYWRIGHT_BROWSERS_PATH="$RUNNER_TEMP/chromium-engine/browsers" "$RUNNER_TEMP/chromium-engine/venv/bin/python" -m playwright install --with-deps --only-shell chromium
+      - name: Actual Chromium and guest in isolated local network
+        run: |
+          mkdir -p "$RUNNER_TEMP/chromium-guest"
+          bwrap --unshare-user --unshare-pid --unshare-net --ro-bind / / --proc /proc --dev /dev /bin/true
+          bwrap --die-with-parent --new-session --unshare-user --unshare-pid --unshare-net --unshare-ipc --unshare-uts \
+            --clearenv --ro-bind /usr /usr --ro-bind /bin /bin --ro-bind /lib /lib --ro-bind /lib64 /lib64 \
+            --ro-bind /etc /etc --ro-bind /sys /sys --dev /dev --tmpfs /dev/shm --proc /proc --tmpfs /tmp --tmpfs /run \
+            --ro-bind "$RUNNER_TEMP/chromium-engine" /engine --ro-bind "$PWD/scripts" /tests --ro-bind "$PWD" /work --bind "$RUNNER_TEMP/chromium-guest" /out \
+            --chdir /tmp --setenv PATH /usr/bin:/bin --setenv HOME /tmp/home --setenv XDG_RUNTIME_DIR /tmp/runtime \
+            --setenv HI5_CHROMIUM_OFFLINE 1 --setenv PLAYWRIGHT_BROWSERS_PATH /engine/browsers --setenv PYTHONDONTWRITEBYTECODE 1 \
+            /bin/sh -ec 'mkdir -m 700 "$HOME" "$XDG_RUNTIME_DIR"; exec /engine/venv/bin/python /tests/hi5_chromium_reference.py guest /out'
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: chromium-real-guest-proof
+          path: ${{ runner.temp }}/chromium-guest/
+          if-no-files-found: warn
+          retention-days: 14
