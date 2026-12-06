@@ -1,0 +1,26 @@
+#!/bin/bash
+set -u
+state="$HOME/.cache/hi5os"
+mkdir -p "$state" "$HOME/Desktop"
+# Keep desktop responsive during qualification. Live prototype, no persistence.
+xfconf-query -c xfce4-desktop -l 2>/dev/null | grep '/last-image$' | while IFS= read -r prop; do
+ xfconf-query -c xfce4-desktop -p "$prop" -s /usr/share/backgrounds/hi5os-lab.svg || true
+done
+cp /usr/share/applications/hi5browser.desktop "$HOME/Desktop/Hi5Browser.desktop"
+chmod +x "$HOME/Desktop/Hi5Browser.desktop"
+# Software graphics are appropriate for QEMU; do not disable WebKit sandbox.
+export LIBGL_ALWAYS_SOFTWARE=1
+/usr/local/bin/hi5browser --qualify >"$state/browser.log" 2>&1 &
+(
+ export WINEPREFIX="$HOME/.cache/hi5os/test-wine" WINEARCH=win64 WINEDEBUG=-all
+ fixtures=/usr/local/share/hi5os/fixtures
+ timeout 150 wineboot -u >"$state/wine.log" 2>&1 || { echo FAIL >"$state/exe.result"; echo FAIL >"$state/msi.result"; exit 1; }
+ timeout 60 wine "$fixtures/probe.exe" >>"$state/wine.log" 2>&1
+ rc=$?
+ if [[ "$rc" == 42 ]]; then echo PASS >"$state/exe.result"; else echo FAIL >"$state/exe.result"; fi
+ if timeout 100 wine msiexec /i "$(winepath -w "$fixtures/probe.msi")" /qn /norestart >>"$state/wine.log" 2>&1 &&
+    timeout 30 wineserver -w &&
+    grep -Fxq 'Hi5OS MSI qualification payload' "$WINEPREFIX/drive_c/Program Files/Hi5OSProbe/marker.txt"; then
+    echo PASS >"$state/msi.result"
+ else echo FAIL >"$state/msi.result"; fi
+) &

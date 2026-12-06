@@ -1,0 +1,8 @@
+[Default Applications]
+text/html=hi5browser.desktop
+x-scheme-handler/http=hi5browser.desktop
+x-scheme-handler/https=hi5browser.desktop
+application/x-ms-dos-executable=hi5-installer.desktop
+application/x-msdownload=hi5-installer.desktop
+application/vnd.microsoft.portable-executable=hi5-installer.desktop
+application/x-msi=hi5-installer.desktop

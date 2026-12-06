@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1920" height="1080" viewBox="0 0 1920 1080">
+<defs><linearGradient id="g" x2="1" y2="1"><stop stop-color="#08172d"/><stop offset="1" stop-color="#175a8c"/></linearGradient></defs><rect width="1920" height="1080" fill="url(#g)"/>
+<circle cx="1550" cy="200" r="420" fill="#40bce4" opacity=".08"/><circle cx="1550" cy="200" r="280" fill="#40bce4" opacity=".09"/>
+<text x="100" y="870" font-family="sans-serif" font-size="116" fill="#fff" font-weight="bold">Hi5OS</text>
+<text x="108" y="930" font-family="sans-serif" font-size="32" fill="#c2e5f6">LINUX FOUNDATION · DEVELOPMENT LAB</text>
+</svg>

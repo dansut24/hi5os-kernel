@@ -1,0 +1,52 @@
+name: Hi5OS Linux Lab ISO
+on:
+  push:
+    branches: ['linux/hi5os-foundation']
+    paths: ['linux/**', '.github/workflows/linux-foundation.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  live-image:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check prototype source syntax
+        run: |
+          bash -n linux/build-live.sh linux/rootfs/usr/local/lib/hi5os/qualify-session linux/rootfs/usr/local/lib/hi5os/report linux/rootfs/usr/local/bin/hi5-install
+          python3 -m py_compile linux/qualify-vm.py linux/rootfs/usr/local/bin/hi5browser
+      - name: Build Debian 13 live ISO
+        run: |
+          mkdir -p "$RUNNER_TEMP/hi5-linux"
+          docker run --rm --privileged --platform linux/amd64 -v "$PWD:/src:ro" -v "$RUNNER_TEMP/hi5-linux:/out" debian:13 bash /src/linux/build-live.sh /src /out
+          sudo chown -R "$(id -u):$(id -g)" "$RUNNER_TEMP/hi5-linux"
+      - name: Install QEMU and UEFI firmware
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends qemu-system-x86 ovmf
+      - name: Boot actual ISO and qualify WebKit and Windows binaries
+        run: python3 linux/qualify-vm.py "$RUNNER_TEMP/hi5-linux"
+      - name: Retain qualification evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: hi5os-linux-lab-evidence
+          path: |
+            ${{ runner.temp }}/hi5-linux/*.log
+            ${{ runner.temp }}/hi5-linux/*.txt
+            ${{ runner.temp }}/hi5-linux/*.ppm
+            ${{ runner.temp }}/hi5-linux/*.packages
+          if-no-files-found: warn
+      - name: Publish qualified live ISO
+        uses: actions/upload-artifact@v4
+        with:
+          name: hi5os-linux-lab-amd64
+          path: |
+            ${{ runner.temp }}/hi5-linux/Hi5OS-Linux-Lab-amd64.iso
+            ${{ runner.temp }}/hi5-linux/SHA256SUMS
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14

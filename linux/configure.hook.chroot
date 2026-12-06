@@ -1,0 +1,9 @@
+#!/bin/sh
+set -eu
+chmod 0755 /usr/local/bin/hi5browser /usr/local/bin/hi5-install /usr/local/lib/hi5os/qualify-session /usr/local/lib/hi5os/report
+mkdir -p /etc/systemd/system/multi-user.target.wants
+ln -sf /etc/systemd/system/hi5-qualification.service /etc/systemd/system/multi-user.target.wants/hi5-qualification.service
+systemctl enable lightdm NetworkManager
+systemctl set-default graphical.target
+# This is live media; live-config creates the unprivileged account at boot.
+update-desktop-database /usr/share/applications

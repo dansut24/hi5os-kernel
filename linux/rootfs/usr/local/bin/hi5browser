@@ -1,0 +1,113 @@
+#!/usr/bin/python3
+"""Hi5Browser Linux Lab — actual WebKitGTK 4.1, not an HTML mock."""
+import os, pathlib, sys, urllib.parse
+import gi
+gi.require_version("Gtk", "3.0")
+gi.require_version("WebKit2", "4.1")
+from gi.repository import Gtk, WebKit2, GLib, Gio
+
+HOME = "https://www.google.com/"
+QUALIFY = "--qualify" in sys.argv
+STATE = pathlib.Path.home()/".cache/hi5os"
+STATE.mkdir(parents=True, exist_ok=True)
+
+class Browser(Gtk.Window):
+    def __init__(self):
+        super().__init__(title="Hi5Browser — Linux Lab")
+        self.set_default_size(1150, 760)
+        self.connect("destroy", Gtk.main_quit)
+        layout=Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        self.add(layout)
+        bar=Gtk.Box(spacing=6, margin=8)
+        layout.pack_start(bar,False,False,0)
+        def button(label, action):
+            b=Gtk.Button(label=label)
+            b.connect("clicked", lambda *_: action())
+            bar.pack_start(b,False,False,0)
+            return b
+        button("‹",lambda: self.active().go_back())
+        button("›",lambda: self.active().go_forward())
+        button("Reload",lambda: self.active().reload())
+        button("Home",lambda: self.active().load_uri(HOME))
+        self.entry=Gtk.Entry(placeholder_text="Enter address or search")
+        self.entry.connect("activate",self.navigate)
+        bar.pack_start(self.entry,True,True,0)
+        button("+ Tab",lambda: self.add_tab(HOME))
+        self.tabs=Gtk.Notebook(scrollable=True)
+        layout.pack_start(self.tabs,True,True,0)
+        self.tabs.connect("switch-page",lambda _,view,index: self.entry.set_text(view.get_uri() or ""))
+        self.status=Gtk.Label(label="Powered by WebKitGTK")
+        layout.pack_start(self.status,False,False,4)
+        # Default WebKit context and its security policy; no sandbox bypass or TLS override.
+        self.context=WebKit2.WebContext.get_default()
+        self.context.connect("download-started",self.download)
+        self.result=False
+        if QUALIFY:
+            view=self.add_tab(None)
+            view.connect("notify::title",self.qualification_title)
+            view.load_html("""<!doctype html><html><head><title>Qualifying</title><style>#grid{display:grid;grid-template-columns:100px 100px}#cell{color:rgb(17,34,51)}</style></head>
+<body><h1>Hi5Browser local WebKit test</h1><div id="grid"><span id="cell">Native layout</span><span>JavaScript</span></div><canvas id="c" width="16" height="16"></canvas><script>
+(async()=>{await Promise.resolve(); const c=document.getElementById('c').getContext('2d');c.fillStyle='#123456';c.fillRect(0,0,16,16);const p=c.getImageData(0,0,1,1).data;const g=document.getElementById('grid');if(getComputedStyle(g).display==='grid'&&getComputedStyle(document.getElementById('cell')).color==='rgb(17, 34, 51)'&&p[0]===18&&p[1]===52&&p[2]===86){document.title='HI5_WEBKIT_LOCAL_PASS';}})();
+</script></body></html>""","about:blank")
+            GLib.timeout_add_seconds(75,self.qualification_timeout)
+        else:
+            arg=next((s for s in sys.argv[1:] if not s.startswith("-")),HOME)
+            self.add_tab(arg if urllib.parse.urlsplit(arg).scheme in ("http","https","file") else HOME)
+    def active(self):
+        return self.tabs.get_nth_page(self.tabs.get_current_page())
+    def add_tab(self,uri):
+        view=WebKit2.WebView.new_with_context(self.context)
+        label=Gtk.Label(label="New tab",ellipsize=3,max_width_chars=24)
+        tab=Gtk.Box(spacing=4);tab.pack_start(label,True,True,0)
+        close=Gtk.Button(label="×",relief=Gtk.ReliefStyle.NONE)
+        close.connect("clicked",lambda *_: self.close_tab(view))
+        tab.pack_start(close,False,False,0);tab.show_all()
+        idx=self.tabs.append_page(view,tab)
+        view.connect("notify::title",lambda v,_: label.set_text(v.get_title() or "New tab"))
+        view.connect("notify::uri",lambda v,_: self.entry.set_text(v.get_uri() or "") if v==self.active() else None)
+        view.connect("load-failed",self.load_failed)
+        view.connect("create",lambda *_: self.add_tab(None))
+        view.show();self.tabs.set_current_page(idx)
+        if uri:view.load_uri(uri)
+        return view
+    def close_tab(self,view):
+        if self.tabs.get_n_pages()==1:
+            view.load_uri(HOME)
+        else:self.tabs.remove_page(self.tabs.page_num(view))
+    def navigate(self,entry):
+        s=entry.get_text().strip()
+        if not s:return
+        if not urllib.parse.urlsplit(s).scheme:
+            s=("https://"+s) if "." in s and " " not in s else "https://www.google.com/search?q="+urllib.parse.quote_plus(s)
+        if urllib.parse.urlsplit(s).scheme in ("https","http","file"):
+            self.active().load_uri(s)
+    def load_failed(self,view,event,uri,error):
+        self.status.set_text("Load failed: "+error.message)
+        return False
+    def download(self,context,download):
+        def choose(d,suggested):
+            dlg=Gtk.FileChooserDialog(title="Save download",parent=self,action=Gtk.FileChooserAction.SAVE)
+            dlg.add_buttons("Cancel",Gtk.ResponseType.CANCEL,"Save",Gtk.ResponseType.ACCEPT)
+            dlg.set_do_overwrite_confirmation(True);dlg.set_current_name(os.path.basename(suggested))
+            if dlg.run()==Gtk.ResponseType.ACCEPT:
+                d.set_destination(Gio.File.new_for_path(dlg.get_filename()).get_uri())
+            else:d.cancel()
+            dlg.destroy();return True
+        download.connect("decide-destination",choose)
+    def qualification_title(self,view,_):
+        if self.result or view.get_title()!="HI5_WEBKIT_LOCAL_PASS":return
+        self.result=True
+        tmp=STATE/"browser.tmp"
+        tmp.write_text("PASS\n")
+        tmp.replace(STATE/"browser.result")
+        self.status.set_text("Local WebKit CSS, Promise and Canvas test passed")
+        self.add_tab(HOME)
+    def qualification_timeout(self):
+        if not self.result:
+            (STATE/"browser.result").write_text("FAIL\n")
+            self.status.set_text("Local WebKit qualification failed")
+        return False
+
+win=Browser()
+win.show_all()
+Gtk.main()

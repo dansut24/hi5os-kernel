@@ -1,0 +1,9 @@
+[Desktop Entry]
+Name=Hi5Installer (Experimental)
+Comment=Open Windows installers using Wine
+Exec=/usr/local/bin/hi5-install %f
+Icon=system-software-install
+Type=Application
+Categories=System;
+MimeType=application/x-ms-dos-executable;application/x-msdownload;application/vnd.microsoft.portable-executable;application/x-msi;
+Terminal=false

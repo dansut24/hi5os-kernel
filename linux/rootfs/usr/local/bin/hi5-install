@@ -1,0 +1,15 @@
+#!/bin/bash
+set -euo pipefail
+[[ "$(id -u)" -ne 0 ]] || exit 1
+file="$(realpath -- "$1")"
+[[ -f "$file" ]] || exit 1
+case "$file" in *.[eE][xX][eE]|*.[mM][sS][iI]) ;; *) exit 2;; esac
+zenity --question --title="Hi5Installer — experimental" --no-markup \
+  --text="Run this Windows file with Wine? Only proceed with software you trust. Wine is not a security sandbox and can access your files. This live session is temporary.\n\n$file" || exit 0
+export WINEPREFIX="$HOME/.local/share/hi5os/wine"
+export WINEARCH=win64
+mkdir -p "$(dirname "$WINEPREFIX")"
+case "$file" in
+ *.[mM][sS][iI]) exec wine msiexec /i "$(winepath -w "$file")";;
+ *) exec wine "$file";;
+esac

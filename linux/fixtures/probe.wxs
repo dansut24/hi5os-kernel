@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+ <Product Id="7D22FBCE-2344-4CB8-ADDA-5F03D2DD086B" Name="Hi5OS MSI Probe" Language="1033" Version="1.0.0" Manufacturer="Hi5OS" UpgradeCode="EBD90012-0449-4A40-94EC-C7AE8DB7D9F1">
+  <Package InstallerVersion="200" Compressed="yes" InstallScope="perMachine"/>
+  <Media Id="1" Cabinet="probe.cab" EmbedCab="yes"/>
+  <Directory Id="TARGETDIR" Name="SourceDir">
+   <Directory Id="ProgramFiles64Folder"><Directory Id="INSTALLDIR" Name="Hi5OSProbe">
+    <Component Id="Payload" Guid="B02F7C77-2FB4-4B30-939C-84843736B999" Win64="yes"><File Id="Marker" Name="marker.txt" Source="marker.txt" KeyPath="yes"/></Component>
+   </Directory></Directory>
+  </Directory>
+  <Feature Id="Main" Title="Hi5OS Probe" Level="1"><ComponentRef Id="Payload"/></Feature>
+ </Product>
+</Wix>

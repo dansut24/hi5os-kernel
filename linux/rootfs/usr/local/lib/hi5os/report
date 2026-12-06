@@ -1,0 +1,19 @@
+#!/bin/bash
+set -eu
+echo "HI5LINUX: KERNEL_BOOT_OK $(uname -r)"
+state=/home/hi5os/.cache/hi5os
+for ((i=0;i<300;i++)); do
+ if [[ -s "$state/browser.result" && -s "$state/exe.result" && -s "$state/msi.result" ]]; then
+  for check in browser exe msi; do
+   if grep -Fxq PASS "$state/$check.result"; then
+    echo "HI5LINUX: $(echo "$check" | tr '[:lower:]' '[:upper:]')_OK"
+   else
+    echo "HI5LINUX: $(echo "$check" | tr '[:lower:]' '[:upper:]')_FAILED"
+   fi
+  done
+  exit 0
+ fi
+ sleep 2
+done
+echo 'HI5LINUX: QUALIFICATION_TIMEOUT'
+exit 1

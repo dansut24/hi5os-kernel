@@ -1,0 +1,9 @@
+[Desktop Entry]
+Name=Hi5Browser
+Comment=Hi5OS WebKit browser prototype
+Exec=/usr/local/bin/hi5browser %u
+Icon=web-browser
+Type=Application
+Categories=Network;WebBrowser;
+MimeType=text/html;x-scheme-handler/http;x-scheme-handler/https;
+Terminal=false

@@ -1,0 +1,6 @@
+[Desktop Entry]
+Name=Hi5OS Linux Lab
+Type=Application
+Exec=/usr/local/lib/hi5os/qualify-session
+Terminal=false
+OnlyShowIn=XFCE;
