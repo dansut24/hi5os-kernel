@@ -439,6 +439,15 @@ pub(super) fn attempt(){
     serial::line("H5K: JSC_ATTEMPT_BEGIN");
     serial::metric("H5K: JSC_BUNDLE_FILES=",session.files.len()as u64);
     serial::line("H5K: JSC_OFFLINE_DIAGNOSTIC_JIT_AND_GIGACAGE_DISABLED");
+    // The scheduler currently preserves only x87/SSE state. Never launch
+    // this experiment when CPUID advertises AVX or XSAVE state support.
+    let features=unsafe{core::arch::x86_64::__cpuid(1)};
+    serial::metric("H5K: JSC_CPU_CPUID1_ECX=",features.ecx as u64);
+    if features.ecx&((1<<12)|(1<<26)|(1<<27)|(1<<28)|(1<<29))!=0||features.edx&(1<<26)==0{
+        serial::line("H5K: JSC_CPU_PROFILE_UNSUPPORTED");
+        serial::line("H5K: JSC_ATTEMPT_BLOCKED");serial::line("H5K: JSC_ATTEMPT_DONE");return;
+    }
+    serial::line("H5K: JSC_CPU_SSE_PROFILE_OK");
     let mut r=Runtime::new();
     let Some(pid)=launch(&mut r,session)else{serial::line("H5K: JSC_ATTEMPT_BLOCKED");serial::line("H5K: JSC_ATTEMPT_DONE");return;};
     for _ in 0..4096{
