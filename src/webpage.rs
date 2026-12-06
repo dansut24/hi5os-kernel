@@ -620,9 +620,20 @@ impl Page{
         self.project_hi5script_demo(demo)
     }
     fn project_hi5script_demo(&mut self,demo:&Hi5ScriptDemo)->Result<(),crate::hi5script::Error>{
+        let dom=demo.realm.dom().ok_or(crate::hi5script::Error::Bytecode)?;
+        self.project_demo_snapshot(dom)
+    }
+    // Validate the entire reply before changing any renderer block. This
+    // deliberately accepts only the known local demo's flat inert structure.
+    fn project_demo_snapshot(&mut self,dom:&crate::hi5script::Dom)->Result<(),crate::hi5script::Error>{
         use crate::hi5script::Error;
-        let dom=demo.realm.dom().ok_or(Error::Bytecode)?;
-        if dom.order().len()!=3||dom.order()[..2]!=demo.map||!(2..=3).contains(&self.count){return Err(Error::Bytecode);}
+        if dom.order().len()!=3||!(2..=3).contains(&self.count){return Err(Error::Bytecode);}
+        for (i,&node) in dom.order().iter().enumerate(){
+            if dom.tag(node)!=Some(["P","BUTTON","P"][i]){return Err(Error::Bytecode);}
+            if i<2{
+                if !dom.id(node).is_some_and(|v|v.iter().copied().eq(["status","go"][i].encode_utf16())){return Err(Error::Bytecode);}
+            }else if dom.id(node).is_some(){return Err(Error::Bytecode);}
+        }
         for (i,b) in self.blocks[..2].iter().enumerate(){
             if &b.id[..b.id_len]!=[&b"status"[..],&b"go"[..]][i]{return Err(Error::Bytecode);}
         }
@@ -639,6 +650,123 @@ impl Page{
         else{self.blocks[2].buf=staged[2].0;self.blocks[2].len=staged[2].1;}
         Ok(())
     }
+}
+// Browser-owned capability for one native worker. No interpreter or VM
+// pointer is kept in the renderer. The UI must cancel on navigation/close.
+// Requests are asynchronous; poll never runs or waits for the scheduler.
+pub struct IsolatedDemo{
+    pid:Option<u32>,
+    pending:Option<(u32,u64)>,
+    next:u32,
+}
+impl IsolatedDemo{
+    pub fn pending(&self)->bool{self.pending.is_some()}
+    pub fn alive(&self,rt:&crate::runtime::Runtime)->bool{
+        self.pid.is_some_and(|pid|rt.info().iter().any(|v|v.pid==pid&&matches!(v.state,crate::runtime::State::Ready|crate::runtime::State::Sleeping)))
+    }
+    pub fn cancel(&mut self,rt:&mut crate::runtime::Runtime){
+        if let Some(pid)=self.pid.take(){rt.terminate(pid);}
+        self.pending=None;
+    }
+    fn request(op:u8,id:u32,payload:&[u8])->Result<alloc::vec::Vec<u8>,crate::hi5script::Error>{
+        let mut req=alloc::vec::Vec::new();req.try_reserve_exact(20+payload.len()).map_err(|_|crate::hi5script::Error::Limit)?;
+        req.extend_from_slice(b"H5JS");req.extend_from_slice(&[1,op,0,0]);
+        req.extend_from_slice(&id.to_le_bytes());req.extend_from_slice(&5000u32.to_le_bytes());
+        req.extend_from_slice(&0u32.to_le_bytes());req.extend_from_slice(payload);Ok(req)
+    }
+    pub fn click(&mut self,rt:&mut crate::runtime::Runtime)->Result<(),crate::hi5script::Error>{
+        use crate::hi5script::Error;
+        if self.pending(){return Err(Error::Unsupported);}
+        let pid=self.pid.ok_or(Error::Unsupported)?;
+        let id=self.next;let next=id.checked_add(1).ok_or(Error::Limit)?;
+        let req=Self::request(6,id,&2u16.to_le_bytes())?;
+        if !rt.worker_send(pid,&req){self.cancel(rt);return Err(Error::Unsupported);}
+        self.next=next;self.pending=Some((id,crate::platform::ticks().saturating_add(500)));Ok(())
+    }
+    fn decode_reply(reply:&[u8],id:u32)->Result<crate::hi5script::Dom,crate::hi5script::Error>{
+        use crate::hi5script::Error;
+        if reply.len()<16||reply.len()>16+crate::hi5script::WORKER_DOM_CAP||&reply[..4]!=b"H5JR"||
+            reply[4]!=1||reply[6..8]!=[0,0]||
+            u32::from_le_bytes(reply[8..12].try_into().map_err(|_|Error::Bytecode)?)!=id||
+            u32::from_le_bytes(reply[12..16].try_into().map_err(|_|Error::Bytecode)?)as usize!=reply.len()-16{return Err(Error::Bytecode);}
+        match reply[5]{
+            7=>crate::hi5script::decode_worker_dom(&reply[16..]),
+            4 if reply.len()==16=>Err(Error::Fuel),
+            5 if reply.len()==16=>Err(Error::Cancelled),
+            3 if reply.len()==16=>Err(Error::Unsupported),
+            _=>Err(Error::Bytecode),
+        }
+    }
+}
+impl Page{
+    pub fn start_isolated_demo(&mut self,rt:&mut crate::runtime::Runtime)->Result<IsolatedDemo,crate::hi5script::Error>{
+        use crate::hi5script::{Dom,Error,WORKER_DOM_CAP,encode_worker_dom};
+        self.parse(HI5SCRIPT_DEMO_HTML);
+        if self.count!=2{return Err(Error::Bytecode);}
+        let mut dom=Dom::new()?;
+        for (i,b) in self.blocks[..2].iter().enumerate(){
+            let id=core::str::from_utf8(&b.id[..b.id_len]).map_err(|_|Error::Unsupported)?;
+            let text=core::str::from_utf8(&b.buf[..b.len]).map_err(|_|Error::Unsupported)?;
+            if id!=["status","go"][i]{return Err(Error::Bytecode);}
+            dom.seed(if i==0{"p"}else{"button"},id,text)?;
+        }
+        let mut bytes=alloc::vec::Vec::new();bytes.try_reserve_exact(WORKER_DOM_CAP).map_err(|_|Error::Limit)?;bytes.resize(WORKER_DOM_CAP,0);
+        let n=encode_worker_dom(&dom,&mut bytes)?;
+        let req=IsolatedDemo::request(5,1,&bytes[..n])?;
+        let pid=rt.spawn(crate::runtime::Program::BrowserWorker,0,&[]).ok_or(Error::Limit)?;
+        if !rt.worker_send(pid,&req){rt.terminate(pid);return Err(Error::Unsupported);}
+        Ok(IsolatedDemo{pid:Some(pid),pending:Some((1,crate::platform::ticks().saturating_add(500))),next:2})
+    }
+    pub fn poll_isolated_demo(&mut self,rt:&mut crate::runtime::Runtime,session:&mut IsolatedDemo)->Result<bool,crate::hi5script::Error>{
+        use crate::hi5script::Error;
+        let Some((id,deadline))=session.pending else{return Ok(false);};
+        let result=if crate::platform::ticks()>=deadline{Err(Error::Cancelled)}
+        else if let Some(reply)=session.pid.and_then(|pid|rt.worker_take(pid)){
+            IsolatedDemo::decode_reply(&reply,id).and_then(|dom|self.project_demo_snapshot(&dom)).map(|_|true)
+        }else if !session.alive(rt){Err(Error::Unsupported)}else{Ok(false)};
+        match result{
+            Ok(true)=>{session.pending=None;Ok(true)},
+            Ok(false)=>Ok(false),
+            Err(e)=>{session.cancel(rt);Err(e)},
+        }
+    }
+}
+fn isolated_page_fixture(p:&mut Page)->bool{
+    fn wait(p:&mut Page,rt:&mut crate::runtime::Runtime,session:&mut IsolatedDemo)->Result<(),crate::hi5script::Error>{
+        for _ in 0..600{
+            if p.poll_isolated_demo(rt,session)?{return Ok(());}
+            if !rt.run_one(){crate::platform::wait_tick();}
+        }
+        session.cancel(rt);Err(crate::hi5script::Error::Cancelled)
+    }
+    fn test(p:&mut Page)->Result<bool,crate::hi5script::Error>{
+        let mut rt=crate::runtime::Runtime::new();
+        let mut session=p.start_isolated_demo(&mut rt)?;
+        if p.count!=2||&p.blocks[0].buf[..p.blocks[0].len]!=b"Before"||!session.pending(){return Ok(false);}
+        for (i,want) in ["Ready - 0 clicks","1 click","2 clicks","3 clicks","4 or more clicks"].iter().enumerate(){
+            if i>0{session.click(&mut rt)?;}
+            wait(p,&mut rt,&mut session)?;
+            let Some((id,n))=p.first_button()else{return Ok(false);};
+            if &id[..n]!=b"go"||p.count!=3||&p.blocks[0].buf[..p.blocks[0].len]!=want.as_bytes()||&p.blocks[2].buf[..p.blocks[2].len]!=b"Hi5Script added once"||session.pending(){return Ok(false);}
+        }
+        // Reply validation is independent of worker success: a wrong ID,
+        // invalid length or unexpected DOM identity cannot alter the page.
+        let mut reply=alloc::vec::Vec::new();reply.extend_from_slice(b"H5JR");reply.extend_from_slice(&[1,7,0,0]);reply.extend_from_slice(&99u32.to_le_bytes());reply.extend_from_slice(&4u32.to_le_bytes());reply.extend_from_slice(&[0,0,0,0]);
+        if IsolatedDemo::decode_reply(&reply,1).is_ok(){return Ok(false);}
+        let empty=IsolatedDemo::decode_reply(&reply,99)?;
+        if p.project_demo_snapshot(&empty).is_ok()||&p.blocks[0].buf[..p.blocks[0].len]!=b"4 or more clicks"{return Ok(false);}
+        session.cancel(&mut rt);
+        if !rt.info().is_empty(){return Ok(false);}
+        let mut fresh=p.start_isolated_demo(&mut rt)?;
+        wait(p,&mut rt,&mut fresh)?;
+        if &p.blocks[0].buf[..p.blocks[0].len]!=b"Ready - 0 clicks"{return Ok(false);}
+        fresh.click(&mut rt)?;
+        fresh.cancel(&mut rt);
+        Ok(rt.info().is_empty()&&p.count==3&&p.rows(600)>=2)
+    }
+    let ok=test(p).unwrap_or(false);
+    crate::serial::line(if ok{"H5K: HI5SCRIPT_ISOLATED_RENDERER_OK"}else{"H5K: HI5SCRIPT_ISOLATED_RENDERER_FAILED"});
+    ok
 }
 fn hi5script_page_fixture(p:&mut Page)->bool{
     fn test(p:&mut Page)->Result<bool,crate::hi5script::Error>{
@@ -700,5 +828,5 @@ pub fn self_test()->bool{
         p.cache_save(3);p.clear();let cleared=last.as_ref().is_some_and(|b|Page::photo(b).is_none());Page::cache_move(3,2);p.cache_load(2);let restored=p.loaded_images==cap&&last.as_ref().is_some_and(pixel);p.clear();Page::cache_discard(2);Page::cache_discard(3);
         let ok=decoded&&before&&cleared&&restored;if ok{crate::serial::metric("H5K: WEB_CORE_HIGH_IMAGE_TEST_COUNT=",cap as u64);}ok
     }else{true};
-    let hi5script_ok=hi5script_page_fixture(p);p.clear();hi5script_ok&&images_ok&&lexical_ok&&modern_ok&&cascade_ok&&inline_ok&&flex_ok&&mixed_grid_ok&&media_ok&&tracks_ok&&ok&&css_ok&&form_ok&&result_ok&&interstitial_ok&&empty_ok&&layout_ok&&script_ok&&responsive_ok&&wide_ok&&box_ok&&child_ok&&grid_ok&&entity_ok&&rgb_ok&&coreweb::self_test()&&Bitmap::parse(b"BM").is_none()
+    let hi5script_ok=hi5script_page_fixture(p)&&isolated_page_fixture(p);p.clear();hi5script_ok&&images_ok&&lexical_ok&&modern_ok&&cascade_ok&&inline_ok&&flex_ok&&mixed_grid_ok&&media_ok&&tracks_ok&&ok&&css_ok&&form_ok&&result_ok&&interstitial_ok&&empty_ok&&layout_ok&&script_ok&&responsive_ok&&wide_ok&&box_ok&&child_ok&&grid_ok&&entity_ok&&rgb_ok&&coreweb::self_test()&&Bitmap::parse(b"BM").is_none()
 }
