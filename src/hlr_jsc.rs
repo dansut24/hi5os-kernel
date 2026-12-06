@@ -10,6 +10,18 @@ const MAP_FIRST:usize=32;
 const LD_BASE:u64=BASE+0x80000;
 const RESULT:&[u8]=b"HI5_JSC_RESULT={\"sum\":42,\"caught\":7,\"regexp\":true}\n";
 fn err(n:i64)->u64{(-n)as u64}
+// Linux mmap takes an int fd. Only the low 32 bits are significant;
+// the real glibc loader passes -1 as zero-extended 0x00000000ffffffff.
+const fn anonymous_fd(fd:u64)->bool{fd as i32 == -1}
+// Compile-time regression of the exact Build 297 syscall argument and
+// the sign-extended encoding used by earlier assembly fixtures.
+const _: () = {
+    assert!(anonymous_fd(0x00000000ffffffff));
+    assert!(anonymous_fd(u64::MAX));
+    assert!(!anonymous_fd(0));
+    assert!(!anonymous_fd(3));
+    assert!(!anonymous_fd(0xfffffffe));
+};
 fn select(n:u16){unsafe{asm!("out dx, ax",in("dx")0x510u16,in("ax")n,options(nomem,nostack,preserves_flags));}}
 fn read_port(dst:&mut[u8]){unsafe{asm!("cld","rep insb",in("dx")0x511u16,inout("rdi")dst.as_mut_ptr()=>_,inout("rcx")dst.len()=>_,options(nostack));}}
 fn u16le(b:&[u8],o:usize)->Option<u16>{Some(u16::from_le_bytes(b.get(o..o.checked_add(2)?)?.try_into().ok()?))}
@@ -154,7 +166,7 @@ impl Session{
                 if d&2==0||d&!(2|0x10|0x20|0x800|0x4000|0x20000)!=0||!matches!(c,0|1|3|5)||b==0||b>MAX_FILE as u64{return Some(err(22));}
                 let fixed=d&0x10!=0;
                 if d&0x20!=0{
-                    if e as i64!=-1||f!=0||c==5{return Some(err(22));}
+                    if !anonymous_fd(e)||f!=0||c==5{return Some(err(22));}
                     space.jsc_map(a,b,c,fixed,None)
                 }else{
                     let Some((_,file,_))=self.fd(e)else{return Some(err(9));};
