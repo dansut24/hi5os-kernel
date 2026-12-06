@@ -397,10 +397,12 @@ impl Space{
             if worker{
                 let i=image?;
                 for n in 0..i.code_mem.div_ceil(PAGE){s.table(3).add(n).write(s.addr(WORKER_CODE+n)|5);}
+                for n in 0..i.ro_mem.div_ceil(PAGE){let v=crate::native_elf::WORKER_RX_PAGES+n;s.table(3).add(v).write(s.addr(WORKER_CODE+v)|5|NX);}
                 for n in 0..i.data_mem.div_ceil(PAGE){s.table(3).add(384+n).write(s.addr(WORKER_DATA+n)|7|NX);}
                 // Guard page 448 is unmapped; 449..480 form a 128 KiB stack.
                 for n in 0..crate::native_elf::WORKER_STACK_PAGES{s.table(3).add(449+n).write(s.addr(WORKER_STACK+n)|7|NX);}
                 ptr::copy_nonoverlapping(code.as_ptr(),s.p.add(WORKER_CODE*PAGE),code.len());
+                ptr::copy_nonoverlapping(i.ro.as_ptr(),s.p.add((WORKER_CODE+crate::native_elf::WORKER_RX_PAGES)*PAGE),i.ro.len());
                 ptr::copy_nonoverlapping(i.data.as_ptr(),s.p.add(WORKER_DATA*PAGE),i.data.len());
                 s.worker_tls(0,true);
             }else if let Some(i)=image{
@@ -705,6 +707,8 @@ pub fn self_test()->bool{
         for _ in 0..1600{if !r.run_one(){platform::wait_tick();}if r.info().iter().any(|v|v.pid==worker&&matches!(v.state,State::Exited|State::Faulted)){break;}}
         let result=r.info().into_iter().find(|v|v.pid==worker)?;if result.state!=State::Exited||result.threads!=1||result.code!=75||result.value!=0x483542524f575345{serial::metric("H5K: BROWSER_WORKER_FAILURE=",result.code);return None;}
         {let p=r.slots[r.index(worker)?].as_ref()?;let s=&p.space;
+            let image=crate::native_elf::parse_worker(crate::native_elf::WORKER_FIXTURE)?;
+            for n in 0..image.ro_mem.div_ceil(PAGE){let v=crate::native_elf::WORKER_RX_PAGES+n;let pte=unsafe{s.table(3).add(v).read()};if pte&(7|NX)!=(5|NX){return None;}}
             if !p.allocator_poisoned||p.allocator_owner.is_some(){return None;}
             if s.arena.is_some()||s.regions.iter().any(|a|a.is_some())||s.anonymous_bytes()!=0{return None;}
             for pd in 1..=region_pd(REGION_SLOTS-1)+4{if unsafe{s.table(2).add(pd).read()}!=0{return None;}}
@@ -717,6 +721,7 @@ pub fn self_test()->bool{
         }
         serial::line("H5K: BROWSER_WORKER_MULTI_MAP_OK");
         serial::line("H5K: BROWSER_WORKER_LIBC_OK");
+        serial::line("H5K: WPE_NATIVE_CPP_RO_ABI_OK");
         serial::line("H5K: BROWSER_WORKER_THREAD_JOIN_OK");
         serial::line("H5K: BROWSER_WORKER_ALLOCATOR_LOCK_OK");
         serial::line("H5K: BROWSER_WORKER_TLS_OK");

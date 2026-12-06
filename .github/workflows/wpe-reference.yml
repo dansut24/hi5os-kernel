@@ -2,6 +2,7 @@ name: Hi5Browser WPE reference qualification
 on:
   push:
     branches: ['web-engine/wpe-webkit']
+    paths: ['scripts/wpe_reference*', '.github/workflows/wpe-reference.yml']
   workflow_dispatch:
 permissions:
   contents: read

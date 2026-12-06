@@ -7,6 +7,8 @@ extern void *calloc(size_t,size_t);
 extern void *realloc(void *,size_t);
 extern void free(void *);
 extern int hi5_libc_probe(void);
+extern int hi5_cpp_probe(void);
+extern void hi5_cpp_init(void);
 extern int *__errno_location(void);
 #include <stdint.h>
 extern uint64_t hi5_monotonic_ns(void);
@@ -335,7 +337,7 @@ __attribute__((noreturn,noinline)) static void legacy_probe(void){
                                 code=255;
                                 if(mapping_probe()){
                                     code=256;
-                                    if(hi5_libc_probe()){
+                                    if(hi5_libc_probe()&&hi5_cpp_probe()){
                                         code=257;
                                         if(thread_probe()){
                                             code=258;
@@ -357,6 +359,7 @@ __attribute__((noreturn,noinline)) static void legacy_probe(void){
 }
 
 __attribute__((section(".text.entry"),noreturn,used)) void hi5_entry(void){
+    hi5_cpp_init();
     u64 request_len=call(14,0);
     if(request_len!=1024*1024)script_wire_probe(request_len);
     legacy_probe();
