@@ -882,7 +882,8 @@ pub fn self_test()->bool{
         serial::line("H5K: HLR_LINUX_SYSCALL_CPL3_OK");
         let dynpid=r.spawn(Program::LinuxElf,0,&[])?;
         {
-            let p=r.slots[r.index(dynpid)?].as_mut()?;
+            let slot=r.index(dynpid)?;
+            let p=r.slots[slot].as_mut()?;
             let entry=p.space.hlr_dynamic()?;
             let stack=p.space.linux_stack(entry)?;
             p.threads[0].as_mut()?.frame=Frame::new(entry,stack,0);
@@ -895,7 +896,8 @@ pub fn self_test()->bool{
         let mempid=r.spawn(Program::LinuxElf,0,&[])?;
         {
             let image=crate::native_elf::parse(crate::native_elf::HLR_MEMORY)?;
-            let p=r.slots[r.index(mempid)?].as_mut()?;
+            let slot=r.index(mempid)?;
+            let p=r.slots[slot].as_mut()?;
             if image.code_mem>PAGE||image.data_mem>PAGE{return None;}
             unsafe{ptr::write_bytes(p.space.p.add(4*PAGE),0,PAGE);ptr::copy_nonoverlapping(image.code.as_ptr(),p.space.p.add(4*PAGE),image.code.len());}
             let stack=p.space.linux_stack(image.entry)?;
