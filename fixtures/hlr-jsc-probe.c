@@ -3,8 +3,12 @@
 #include <string.h>
 #include <unistd.h>
 int main(void) {
+    const char main_marker[]="HI5_JSC_STAGE=main_entered\n";
+    (void)write(2,main_marker,sizeof main_marker-1);
     JSGlobalContextRef ctx=JSGlobalContextCreate(NULL);
     if(!ctx)return 1;
+    const char context_marker[]="HI5_JSC_STAGE=context_created\n";
+    (void)write(2,context_marker,sizeof context_marker-1);
     JSStringRef script=JSStringCreateWithUTF8CString(
       "(()=>{const a=[1,2,3,4].map(x=>x*x);"
       "class Box{constructor(v){this.v=v}};"
@@ -17,6 +21,8 @@ int main(void) {
     JSValueRef value=JSEvaluateScript(ctx,script,NULL,NULL,1,&exception);
     JSStringRelease(script);
     if(!value||exception){JSGlobalContextRelease(ctx);return 2;}
+    const char evaluation_marker[]="HI5_JSC_STAGE=script_evaluated\n";
+    (void)write(2,evaluation_marker,sizeof evaluation_marker-1);
     JSStringRef result=JSValueToStringCopy(ctx,value,&exception);
     if(!result||exception){JSGlobalContextRelease(ctx);return 3;}
     char buffer[512];size_t n=JSStringGetUTF8CString(result,buffer,sizeof buffer);

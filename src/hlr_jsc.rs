@@ -212,6 +212,13 @@ impl Session{
                     total+=ret;if ret!=len{break;}
                 }total
             },
+            228 if a==0=>{ // CLOCK_REALTIME from existing validated firmware UTC clock.
+                let Some(seconds)=crate::security::now()else{return Some(err(5));};
+                // The boot clock records whole seconds. Expose honest second
+                // resolution rather than inventing a subsecond wall clock.
+                let mut ts=[0u8;16];ts[..8].copy_from_slice(&seconds.to_le_bytes());
+                if space.linux_copy_out(b,&ts){0}else{err(14)}
+            },
             89|267=>{
                 let (path,buf,len)=if n==89{(a,b,c)}else{(b,c,d)};
                 let Some(path)=Self::path(space,path)else{return Some(err(14));};Self::path_log(&path);
@@ -352,8 +359,8 @@ fn launch(r:&mut Runtime,mut session:Session)->Option<u32>{
     let sp=BASE+496*PAGE as u64-512;
     // Real Linux initial stack: main program PHDR/ENTRY and ld.so AT_BASE,
     // isolated bundle library search path and JIT-disabled engine policy.
-    let argv=sp+352;let env1=sp+384;let env2=sp+416;let rnd=sp+448;
-    let words=[1u64,argv,0,env1,env2,0,
+    let argv=sp+352;let env1=sp+384;let env2=sp+416;let env3=sp+448;let rnd=sp+480;
+    let words=[1u64,argv,0,env1,env2,env3,0,
         3,image.phdr,4,56,5,image.phnum,6,PAGE as u64,7,LD_BASE,9,image.entry,
         11,1000,12,1000,13,1000,14,1000,23,0,25,rnd,31,argv,0,0];
     let mut buf=[0u8;512];
@@ -361,7 +368,11 @@ fn launch(r:&mut Runtime,mut session:Session)->Option<u32>{
     let path=b"/hi5/jsc-probe\0";buf[352..352+path.len()].copy_from_slice(path);
     let env=b"LD_LIBRARY_PATH=/hi5/lib\0";buf[384..384+env.len()].copy_from_slice(env);
     let jit=b"JSC_useJIT=false\0";buf[416..416+jit.len()].copy_from_slice(jit);
-    buf[448..464].copy_from_slice(&entropy);entropy.fill(0);
+    // Diagnostic only: upstream WebKit 2.52.6 supports this setting.
+    // The offline test cannot yet reserve the 128 GiB sparse cage.
+    // This is NOT a qualified security profile for website browsing.
+    let cage=b"GIGACAGE_ENABLED=0\0";buf[448..448+cage.len()].copy_from_slice(cage);
+    buf[480..496].copy_from_slice(&entropy);entropy.fill(0);
     if !Session::write_out(&mut space,sp,&buf){return None;}buf.fill(0);
     let pid=r.spawn(Program::LinuxElf,0,&[])?;let slot=r.index(pid)?;
     let p=r.slots[slot].as_mut()?;p.space=space;p.jsc=Some(session);p.threads[0].as_mut()?.frame=Frame::new(ld_entry,sp,0);
@@ -373,6 +384,7 @@ pub(super) fn attempt(){
     let Some(session)=Session::discover()else{return;};
     serial::line("H5K: JSC_ATTEMPT_BEGIN");
     serial::metric("H5K: JSC_BUNDLE_FILES=",session.files.len()as u64);
+    serial::line("H5K: JSC_OFFLINE_DIAGNOSTIC_JIT_AND_GIGACAGE_DISABLED");
     let mut r=Runtime::new();
     let Some(pid)=launch(&mut r,session)else{serial::line("H5K: JSC_ATTEMPT_BLOCKED");serial::line("H5K: JSC_ATTEMPT_DONE");return;};
     for _ in 0..4096{

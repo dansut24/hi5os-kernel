@@ -41,7 +41,8 @@ if len(files)>64 or sum(x["bytes"] for x in manifest.values())>256*1024*1024 or 
 (OUT/"bundle-manifest.json").write_text(json.dumps({"engine_version":version,"files":manifest},indent=2))
 (OUT/"loader-elf.txt").write_text(subprocess.check_output(["readelf","-W","-l","-d",str(files["ld-linux-x86-64.so.2"])],text=True))
 print("Dependency bundle accepted:",len(files),"ELF files,",sum(x["bytes"] for x in manifest.values()),"bytes",flush=True)
-env={**os.environ,"JSC_useJIT":"false"}
+env={**os.environ,"JSC_useJIT":"false","GIGACAGE_ENABLED":"0"}
+(OUT/"engine-profile.json").write_text(json.dumps({"offline_only":True,"JSC_useJIT":"false","GIGACAGE_ENABLED":"0","production_qualified":False},indent=2))
 host=subprocess.run([str(probe)],env=env,capture_output=True,timeout=60)
 (OUT/"host-stdout.txt").write_bytes(host.stdout);(OUT/"host-stderr.txt").write_bytes(host.stderr)
 expected=b'HI5_JSC_RESULT={"sum":42,"caught":7,"regexp":true}\n'
@@ -86,9 +87,9 @@ data=log.read_bytes() if log.exists() else b""
 print(data.decode("utf-8","replace")[-30000:],flush=True)
 qemu_log=(OUT/"qemu.log").read_text(errors="replace")
 if qemu_log:print("QEMU diagnostics:\n"+qemu_log[-12000:],flush=True)
-passed=all(x in data for x in (b"H5K: JSC_ATTEMPT_BEGIN",b"H5K: JSC_LOADER_ENTRY=",b"H5K: JSC_SYSCALL=",b"H5K: HLR_NATIVE_JAVASCRIPTCORE_CPL3_OK",b"H5K: JSC_ATTEMPT_DONE"))
+passed=all(x in data for x in (b"H5K: JSC_ATTEMPT_BEGIN",b"H5K: JSC_OFFLINE_DIAGNOSTIC_JIT_AND_GIGACAGE_DISABLED",b"H5K: JSC_LOADER_ENTRY=",b"H5K: JSC_SYSCALL=",b"H5K: HLR_NATIVE_JAVASCRIPTCORE_CPL3_OK",b"H5K: JSC_ATTEMPT_DONE"))
 status=("PASS" if passed else "VM_STARTUP_FAILED" if premature_exit is not None and not data else "BLOCKED")
-(OUT/"result.json").write_text(json.dumps({"host":"PASS","native_jsc":status,"qemu_premature_exit":premature_exit,"guest_serial_bytes":len(data),"loader_entered":b"H5K: JSC_SYSCALL=" in data,"web_compatibility":"NOT_TESTED"},indent=2))
+(OUT/"result.json").write_text(json.dumps({"host":"PASS","native_jsc":status,"qemu_premature_exit":premature_exit,"guest_serial_bytes":len(data),"loader_entered":b"H5K: JSC_SYSCALL=" in data,"web_compatibility":"NOT_TESTED","production_security_qualified":False,"engine_profile":"offline_no_jit_no_gigacage"},indent=2))
 if status=="VM_STARTUP_FAILED":raise SystemExit(f"QEMU exited before guest serial output (exit {premature_exit}); inspect qemu.log, not a native engine failure.")
 if not passed:raise SystemExit("Native JSC not qualified. Inspect actual guest syscall/RIP/stderr trace; no browser-qualified release.")
 print("PASS: native JavaScriptCore inside Hi5OS CPL3")
