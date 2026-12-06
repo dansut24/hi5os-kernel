@@ -79,12 +79,12 @@ impl Session{
         self.lookup(path.strip_prefix(LIBDIR)?)
     }
     fn fd(&self,n:u64)->Option<(usize,usize,usize)>{let slot=usize::try_from(n.checked_sub(3)?).ok()?;let (file,offset)=*self.fds.get(slot)?.as_ref()?;Some((slot,file,offset))}
-    pub(super) fn trace(&mut self,r:&[u64;20]){
+    pub(super) fn trace(&mut self,r:&[u64;20],tid:u32){
         self.calls+=1;
         if self.calls<=512{
             serial::write("H5K: JSC_SYSCALL=");serial::hex(r[0]);
             for n in [5,4,3,9,7,8]{serial::write(" ");serial::hex(r[n]);}
-            serial::write(" RIP=");serial::hex(r[15]);serial::write("\r\n");
+            serial::write(" RIP=");serial::hex(r[15]);serial::write(" TID=");serial::hex(tid as u64);serial::write("\r\n");
         }
     }
     fn path(space:&Space,addr:u64)->Option<Vec<u8>>{
@@ -453,14 +453,14 @@ pub(super) fn attempt(){
     for _ in 0..4096{
         if !r.run_one(){platform::wait_tick();}
         let Some(p)=r.index(pid).and_then(|i|r.slots[i].as_ref())else{break;};
-        if p.threads[0].is_some_and(|t|matches!(t.state,State::Exited|State::Faulted)){break;}
+        if p.threads.iter().flatten().any(|t|t.state==State::Faulted)||p.threads.iter().flatten().all(|t|t.state==State::Exited){break;}
     }
     if let Some(p)=r.index(pid).and_then(|i|r.slots[i].as_ref()){
         if let (Some(t),Some(s))=(p.threads[0],p.jsc.as_ref()){
             serial::metric("H5K: JSC_GUEST_SYSCALLS=",s.calls);
             serial::metric("H5K: JSC_GUEST_EXIT=",t.code);
             serial::metric("H5K: JSC_GUEST_LAST_RIP=",t.frame.r[15]);
-            if t.state==State::Faulted{
+            if let Some(t)=p.threads.iter().flatten().find(|t|t.state==State::Faulted){
                 // Capture actual fault instruction bytes (not guessed fault type).
                 let mut instruction=[0u8;16];
                 if p.space.linux_copy_in(t.frame.r[15],&mut instruction){
@@ -472,7 +472,7 @@ pub(super) fn attempt(){
             }
             serial::write("H5K: JSC_GUEST_STDOUT=");if let Ok(x)=core::str::from_utf8(&s.stdout){serial::line(x);}else{serial::line("(non-UTF8)");}
             serial::write("H5K: JSC_GUEST_STDERR=");if let Ok(x)=core::str::from_utf8(&s.stderr){serial::line(x);}else{serial::line("(non-UTF8)");}
-            if t.state==State::Exited&&t.code==42&&s.stdout.as_slice()==RESULT&&s.calls>0&&s.files.iter().any(|f|f.name()==b"libjavascriptcoregtk-4.1.so.0"&&f.bytes.is_some()){
+            if t.state==State::Exited&&t.code==42&&p.threads.iter().flatten().all(|t|t.state==State::Exited)&&s.stdout.as_slice()==RESULT&&s.calls>0&&s.files.iter().any(|f|f.name()==b"libjavascriptcoregtk-4.1.so.0"&&f.bytes.is_some()){
                 serial::line("H5K: HLR_NATIVE_JAVASCRIPTCORE_CPL3_OK");
             }else{serial::line("H5K: JSC_ATTEMPT_BLOCKED");}
         }

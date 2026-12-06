@@ -9,6 +9,9 @@ pub const DATA:u64=BASE+4096;
 const NX:u64=1<<63;
 const PAGES:usize=8;const PAGE:usize=4096;
 pub const LIMIT:usize=8;pub const THREADS:usize=2;
+// Only the offline JSC process can use extra scheduler slots. Native worker
+// stack/TLS layout and legacy two-thread ABI remain unchanged.
+const PROCESS_THREADS:usize=8;
 const SLICE:u64=1; // PIT 100 Hz, 10 ms maximum nominal slice
 const TIMER:u64=1;const SYSCALL:u64=2;const FAULT:u64=3;const LINUX_SYSCALL:u64=4;
 const ERR:u64=u64::MAX;
@@ -777,7 +780,7 @@ impl Drop for Space{fn drop(&mut self){unsafe{ptr::write_bytes(self.p,0,self.pag
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]pub enum State{Ready,Sleeping,Suspended,Exited,Faulted}
 #[derive(Clone,Copy)]struct Thread{frame:Frame,fx:Fx,linux_fs:u64,linux_tid:u32,linux_futex:Option<u64>,linux_clear_tid:u64,linux_sigmask:u64,state:State,prior:State,due:u64,ticks:u64,slices:u64,preemptions:u64,code:u64}
 impl Thread{fn new(slot:usize,arg:u64)->Self{Self{frame:Frame::new(BASE,BASE+(4+slot as u64*2)*4096-16,arg),fx:Fx::fresh(),linux_fs:0,linux_tid:0,linux_futex:None,linux_clear_tid:0,linux_sigmask:0,state:State::Ready,prior:State::Ready,due:0,ticks:0,slices:0,preemptions:0,code:0}}}
-struct Process{pid:u32,program:Program,space:Space,linux_fds:[Option<usize>;4],linux_events:[Option<u64>;4],linux_wakes:u64,jsc:Option<hlr_jsc::Session>,threads:[Option<Thread>;THREADS],mail:Vec<(u32,u64)>,file:Vec<u8>,worker_request:Option<Vec<u8>>,worker_reply:Option<Vec<u8>>,worker_received:bool,allocator_owner:Option<usize>,allocator_poisoned:bool}
+struct Process{pid:u32,program:Program,space:Space,linux_fds:[Option<usize>;4],linux_events:[Option<u64>;4],linux_wakes:u64,jsc:Option<hlr_jsc::Session>,threads:[Option<Thread>;PROCESS_THREADS],mail:Vec<(u32,u64)>,file:Vec<u8>,worker_request:Option<Vec<u8>>,worker_reply:Option<Vec<u8>>,worker_received:bool,allocator_owner:Option<usize>,allocator_poisoned:bool}
 #[derive(Clone,Copy)]pub struct Info{pub pid:u32,pub name:&'static str,pub threads:usize,pub state:State,pub ticks:u64,pub slices:u64,pub preemptions:u64,pub value:u64,pub code:u64,pub bytes:usize}
 pub struct Runtime{slots:Vec<Option<Process>>,next:u32,cursor:usize,pub switches:u64}
 impl Runtime{
@@ -787,7 +790,7 @@ impl Runtime{
         let slot=self.slots.iter().position(|p|p.is_none())?;let pid=self.next;self.next=self.next.checked_add(1)?;
         let mut space=Space::new(program)?;let mut initial=Thread::new(0,arg);if program==Program::NativeElf{initial.frame.r[15]=crate::native_elf::parse(crate::native_elf::FIXTURE)?.entry;initial.frame.r[18]=crate::native_elf::STACK_TOP-8;}else if program==Program::LinuxElf{let entry=crate::native_elf::parse(crate::native_elf::LINUX_FIXTURE)?.entry;initial.frame=Frame::new(entry,space.linux_stack(entry)?,0);}else if program==Program::BrowserWorker{initial.frame.r[15]=crate::native_elf::parse_worker(crate::native_elf::WORKER_FIXTURE)?.entry;initial.frame.r[18]=crate::native_elf::WORKER_STACK_TOP-8;}let mut payload=Vec::new();payload.try_reserve_exact(file.len()).ok()?;payload.extend_from_slice(file);
         let mut mail=Vec::new();mail.try_reserve_exact(8).ok()?;
-        self.slots[slot]=Some(Process{pid,program,space,linux_fds:[None;4],linux_events:[None;4],linux_wakes:0,jsc:None,threads:[Some(initial),None],mail,file:payload,worker_request:None,worker_reply:None,worker_received:false,allocator_owner:None,allocator_poisoned:false});Some(pid)
+        self.slots[slot]=Some(Process{pid,program,space,linux_fds:[None;4],linux_events:[None;4],linux_wakes:0,jsc:None,threads:core::array::from_fn(|n|if n==0{Some(initial)}else{None}),mail,file:payload,worker_request:None,worker_reply:None,worker_received:false,allocator_owner:None,allocator_poisoned:false});Some(pid)
     }
     // Kernel-side broker: one request/reply transaction at a time. No raw user
     // pointers, cross-process memory handles, ambient sockets or filesystem authority.
@@ -811,7 +814,7 @@ impl Runtime{
     pub fn run_one(&mut self)->bool{
         let now=platform::ticks();
         for p in self.slots.iter_mut().flatten(){for t in p.threads.iter_mut().flatten(){if t.state==State::Sleeping&&t.linux_futex.is_none()&&now>=t.due{t.state=State::Ready;}}}
-        let mut choice=None;for _ in 0..LIMIT*THREADS{let n=self.cursor;self.cursor=(n+1)%(LIMIT*THREADS);let(i,j)=(n/THREADS,n%THREADS);if self.slots[i].as_ref().and_then(|p|p.threads[j]).is_some_and(|t|t.state==State::Ready){choice=Some((i,j));break;}}
+        let mut choice=None;for _ in 0..LIMIT*PROCESS_THREADS{let n=self.cursor;self.cursor=(n+1)%(LIMIT*PROCESS_THREADS);let(i,j)=(n/PROCESS_THREADS,n%PROCESS_THREADS);if self.slots[i].as_ref().and_then(|p|p.threads[j]).is_some_and(|t|t.state==State::Ready){choice=Some((i,j));break;}}
         let Some((i,j))=choice else{return false;};
         let before=platform::ticks();let p=self.slots[i].as_mut().unwrap();let t=p.threads[j].as_mut().unwrap();
         // Restore all GPRs, RFLAGS, RIP/RSP and x87/SSE state. User page tables
@@ -839,7 +842,7 @@ impl Runtime{
             ptr::read_volatile(ptr::addr_of!(H5_NATIVE_STATUS))
         };
         t.ticks=t.ticks.saturating_add(platform::ticks().saturating_sub(before));t.slices+=1;self.switches+=1;
-        match status{TIMER=>{t.preemptions+=1;},SYSCALL=>{if p.program==Program::LinuxElf{t.frame.r[0]=(-38i64)as u64;}else{self.syscall(i,j);}},LINUX_SYSCALL=>{if p.program==Program::LinuxElf{self.linux_syscall(i,j);}else{t.state=State::Faulted;t.code=ERR;}},FAULT=>{t.state=State::Faulted;t.code=ERR;serial::metric("H5K: NATIVE_FAULT_PID=",p.pid as u64);},_=>{t.state=State::Faulted;t.code=ERR;}}
+        match status{TIMER=>{t.preemptions+=1;},SYSCALL=>{if p.program==Program::LinuxElf{t.frame.r[0]=(-38i64)as u64;}else{self.syscall(i,j);}},LINUX_SYSCALL=>{if p.program==Program::LinuxElf{self.linux_syscall(i,j);}else{t.state=State::Faulted;t.code=ERR;}},FAULT=>{t.state=State::Faulted;t.code=ERR;serial::metric("H5K: NATIVE_FAULT_PID=",p.pid as u64);if p.jsc.is_some(){serial::metric("H5K: JSC_FAULT_THREAD=",if j==0{p.pid as u64}else{t.linux_tid as u64});serial::metric("H5K: JSC_FAULT_THREAD_RIP=",t.frame.r[15]);}},_=>{t.state=State::Faulted;t.code=ERR;}}
         {
             let p=self.slots[i].as_mut().unwrap();
             if p.threads[j].is_some_and(|t|matches!(t.state,State::Exited|State::Faulted)){
@@ -865,8 +868,8 @@ impl Runtime{
         let p=self.slots[i].as_mut().unwrap();
         let r=p.threads[j].unwrap().frame.r;
         if let Some(mut session)=p.jsc.take(){
-            session.trace(&r);
             let tid=if j==0{p.pid}else{p.threads[j].unwrap().linux_tid};
+            session.trace(&r,tid);
             let result=session.dispatch(&mut p.space,&r,tid);
             p.jsc=Some(session);
             if let Some(value)=result{serial::metric("H5K: JSC_RETURN=",value);p.threads[j].as_mut().unwrap().frame.r[0]=value;return;}
@@ -928,7 +931,7 @@ impl Runtime{
             },
             202=>{ // private futex WAIT/WAKE, process-local, no timeout yet.
                 if r[5]%4!=0||(p.space.linux_region_range(r[5],4,true).is_none()&&p.space.jsc_range(r[5],4,true).is_none()){(-14i64)as u64}
-                else if r[4]==128&&r[9]==0{
+                else if (r[4]==128||p.jsc.is_some()&&r[4]==0)&&r[9]==0{
                     let mut bytes=[0u8;4];
                     if !p.space.linux_copy_in(r[5],&mut bytes){(-14i64)as u64}
                     else if u32::from_le_bytes(bytes)!=r[3]as u32{(-11i64)as u64}
@@ -936,7 +939,7 @@ impl Runtime{
                         let t=p.threads[j].as_mut().unwrap();
                         t.linux_futex=Some(r[5]);t.state=State::Sleeping;t.due=u64::MAX;0
                     }
-                }else if r[4]==129&&r[3]<=i32::MAX as u64{
+                }else if (r[4]==129||p.jsc.is_some()&&r[4]==1)&&r[3]<=i32::MAX as u64{
                     let mut count=0u64;
                     for t in p.threads.iter_mut().flatten(){
                         if count>=r[3]{break;}
@@ -1047,7 +1050,7 @@ impl Runtime{
                 }
             },
             228=>{ // CLOCK_MONOTONIC, existing 100 Hz PIT, no wall-clock claim.
-                if r[5]!=1{(-22i64)as u64}
+                if r[5]!=1&&!(p.jsc.is_some()&&r[5]==6){(-22i64)as u64}
                 else{
                     let ticks=platform::ticks();
                     let mut ts=[0u8;16];
@@ -1056,7 +1059,16 @@ impl Runtime{
                     if p.space.linux_copy_out(r[4],&ts){0}else{(-14i64)as u64}
                 }
             },
-            60=>{let clear=p.threads[j].unwrap().linux_clear_tid;if clear!=0{let _=p.space.linux_copy_out(clear,&[0;4]);}let t=p.threads[j].as_mut().unwrap();t.state=State::Exited;t.linux_futex=None;t.code=r[5]&255;return;},
+            60=>{
+                let clear=p.threads[j].unwrap().linux_clear_tid;
+                if clear!=0&&p.space.linux_copy_out(clear,&[0;4])&&p.jsc.is_some(){
+                    // CLONE_CHILD_CLEARTID performs a single futex wake on exit.
+                    if let Some(waiter)=p.threads.iter_mut().flatten().find(|t|t.state==State::Sleeping&&t.linux_futex==Some(clear)){
+                        waiter.linux_futex=None;waiter.state=State::Ready;waiter.due=0;p.linux_wakes+=1;
+                    }
+                }
+                let t=p.threads[j].as_mut().unwrap();t.state=State::Exited;t.linux_futex=None;t.code=r[5]&255;return;
+            },
             231=>{for t in p.threads.iter_mut().flatten(){if !matches!(t.state,State::Exited|State::Faulted){if t.linux_clear_tid!=0{let _=p.space.linux_copy_out(t.linux_clear_tid,&[0;4]);}t.state=State::Exited;t.linux_futex=None;t.code=r[5]&255;}}return;},
             9 if r[9]==2=>{ // MAP_PRIVATE file-backed mapping, no executable pages.
                 if r[5]!=0||!r[7].checked_sub(3).and_then(|x|p.linux_fds.get(x as usize)).is_some_and(|fd|fd.is_some()){(-9i64)as u64}
@@ -1085,6 +1097,33 @@ impl Runtime{
                 0x1002=>{let mut check=[0u8;8];if r[4]==0||p.space.linux_copy_in(r[4],&mut check){p.threads[j].as_mut().unwrap().linux_fs=r[4];0}else{(-14i64)as u64}},
                 0x1003=>{let fs=p.threads[j].unwrap().linux_fs;if p.space.linux_copy_out(r[4],&fs.to_le_bytes()){0}else{(-14i64)as u64}},
                 _=>(-22i64)as u64,
+            },
+            56 if p.jsc.is_some()=>{ // observed glibc pthread clone fallback
+                // CLONE_VM|FS|FILES|SIGHAND|THREAD|SYSVSEM|SETTLS|
+                // PARENT_SETTID|CHILD_CLEARTID. No process/fork/namespace flags.
+                if r[5]!=0x3d0f00||r[4]<16||r[4]%16!=0||r[3]%4!=0||r[9]%4!=0||r[7]%8!=0{(-22i64)as u64}
+                else if p.space.jsc_range(r[4]-16,16,true).is_none()||
+                        p.space.jsc_range(r[7],8,true).is_none()||
+                        p.space.jsc_range(r[3],4,true).is_none()||
+                        p.space.jsc_range(r[9],4,true).is_none(){(-14i64)as u64}
+                else if let Some(slot)=(1..PROCESS_THREADS).find(|&n|p.threads[n].is_none()||p.threads[n].is_some_and(|t|t.state==State::Exited)){
+                    if let Some(next)=self.next.checked_add(1){
+                        let tid=self.next;
+                        if !p.space.linux_copy_out(r[3],&tid.to_le_bytes()){(-14i64)as u64}
+                        else{
+                            self.next=next;
+                            let parent=p.threads[j].unwrap();
+                            let mut child=Thread::new(slot,0);
+                            child.frame=parent.frame;child.fx=parent.fx;
+                            child.frame.r[0]=0;child.frame.r[18]=r[4];
+                            child.linux_fs=r[7];child.linux_tid=tid;
+                            child.linux_sigmask=parent.linux_sigmask;child.linux_clear_tid=r[9];
+                            p.threads[slot]=Some(child);
+                            serial::metric("H5K: JSC_PTHREAD_CREATED=",tid as u64);
+                            tid as u64
+                        }
+                    }else{(-11i64)as u64}
+                }else{(-11i64)as u64}
             },
             56=>{ // constrained clone: one secondary thread, shared VM, explicit TLS
                 if j!=0||p.threads[1].is_some()||r[5]!=0xd0f00||r[3]!=0||r[9]!=0||r[4]%16!=0||r[4]<16||
