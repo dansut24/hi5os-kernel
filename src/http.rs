@@ -177,7 +177,7 @@ pub fn self_test()->bool{
 }
 
 // Bounded navigation: HTTP only. Never reinterpret HTTPS as plaintext.
-pub const URL_CAP:usize=512;
+pub const URL_CAP:usize=2048;
 pub fn resolve_url(base:&[u8],href:&[u8],out:&mut[u8])->Option<usize>{
     let href=trim(href);if href.is_empty()||href[0]==b'#'||href.iter().any(|b|!(33..127).contains(b)||matches!(*b,b'<'|b'>'|b'"'|b'\''|b'\\')){return None;}
     let href=href.split(|b|*b==b'#').next()?;if href.is_empty(){return None;}
@@ -202,4 +202,4 @@ pub fn links(src:&[u8],base:&[u8],out:&mut[Link;8])->usize{
         }
     }n
 }
-pub fn navigation_test()->bool{let mut a=[0;URL_CAP];let mut long=[b'a';320];long[0]=b'/';if !resolve_url(b"https://example.test/",&long,&mut a).is_some_and(|n|n==340&&a[20..n]==long){return false;}let base=b"http://example.test/dir/index.html";let mut l=[EMPTY_LINK;8];resolve_url(base,b"/setup.exe",&mut a).is_some_and(|n|&a[..n]==b"http://example.test/setup.exe")&&resolve_url(base,b"https://example.test/setup.exe",&mut a).is_some_and(|n|&a[..n]==b"https://example.test/setup.exe")&&resolve_url(b"https://example.test/a",b"//example.test/b",&mut a).is_some_and(|n|&a[..n]==b"https://example.test/b")&&resolve_url(base,b"other.msi",&mut a).is_some_and(|n|&a[..n]==b"http://example.test/dir/other.msi")&&redirect(b"HTTP/1.1 302 Found\r\nLocation: /setup.exe\r\n\r\n")==Ok(Some(b"/setup.exe".as_slice()))&&links(b"<a href='/setup.exe'>EXE</a><a href=\"other.msi\">MSI</a><script><a href='/bad'></script>",base,&mut l)==2}
+pub fn navigation_test()->bool{let mut a=[0;URL_CAP];let mut long=[b'a';2000];long[0]=b'/';if !resolve_url(b"https://example.test/",&long,&mut a).is_some_and(|n|n==2020&&a[20..n]==long){return false;}let base=b"http://example.test/dir/index.html";let mut l=[EMPTY_LINK;8];resolve_url(base,b"/setup.exe",&mut a).is_some_and(|n|&a[..n]==b"http://example.test/setup.exe")&&resolve_url(base,b"https://example.test/setup.exe",&mut a).is_some_and(|n|&a[..n]==b"https://example.test/setup.exe")&&resolve_url(b"https://example.test/a",b"//example.test/b",&mut a).is_some_and(|n|&a[..n]==b"https://example.test/b")&&resolve_url(base,b"other.msi",&mut a).is_some_and(|n|&a[..n]==b"http://example.test/dir/other.msi")&&redirect(b"HTTP/1.1 302 Found\r\nLocation: /setup.exe\r\n\r\n")==Ok(Some(b"/setup.exe".as_slice()))&&links(b"<a href='/setup.exe'>EXE</a><a href=\"other.msi\">MSI</a><script><a href='/bad'></script>",base,&mut l)==2}

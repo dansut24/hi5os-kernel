@@ -11,7 +11,7 @@ pub fn external_cap(ram_mib:u64)->usize{if crate::heap::capacity()>=768*1024*102
 pub fn document_source_cap()->usize{if crate::heap::capacity()>=512*1024*1024{16*1024*1024}else{3*1024*1024}}
 const FUEL_SMALL:u64=480_000_000;
 const FUEL_LARGE:u64=720_000_000;
-fn fuel_budget(heap:usize,ram_mib:u64)->u64{if heap>=768*1024*1024{64_000_000_000}else if heap>=512*1024*1024{24_000_000_000}else if heap>=256*1024*1024{3_000_000_000}else if heap>=128*1024*1024{1_600_000_000}else if ram_mib>=384{FUEL_LARGE}else{FUEL_SMALL}}
+fn fuel_budget(heap:usize,ram_mib:u64)->u64{if heap>=768*1024*1024{256_000_000_000}else if heap>=512*1024*1024{96_000_000_000}else if heap>=256*1024*1024{3_000_000_000}else if heap>=128*1024*1024{1_600_000_000}else if ram_mib>=384{FUEL_LARGE}else{FUEL_SMALL}}
 fn fuel_refill(window:u64,granted:u64,used:u64,ceiling:u64)->u64{window.saturating_sub(granted.saturating_sub(used)).min(ceiling.saturating_sub(granted))}
 const CALL_TICKS:u64=1500;
 // A checkpoint can complete more short jobs but is still bounded by one
@@ -25,7 +25,7 @@ fn clock_ns(id:i32)->Option<u64>{
         _=>None,
     }
 }
-fn load_call_ticks(heap:usize)->u64{if heap>=512*1024*1024{6000}else if heap>=128*1024*1024{3000}else{CALL_TICKS}}
+fn load_call_ticks(heap:usize)->u64{if heap>=768*1024*1024{12000}else if heap>=512*1024*1024{9000}else if heap>=128*1024*1024{3000}else{CALL_TICKS}}
 // Wasmi stack heights are in value slots, not native CPU stack bytes.
 // Preserve low-memory defaults; bound growth of both value and call stacks.
 // Wasmi 0.31.2 keeps StackLimits fields private. Compute the explicit
@@ -41,8 +41,8 @@ fn cooperative_poll()->bool{crate::desktop::browser_poll()||crate::platform::tic
 fn module_cap()->usize{if crate::heap::capacity()>=512*1024*1024{8*1024*1024}else{2*1024*1024}}
 // Choose from the actually reserved heap, not the VM's configured RAM.
 // Keep spare capacity for Wasmi metadata, other native applications and allocation growth.
-fn memory_budget(heap:usize)->(usize,i32){const M:usize=1024*1024;let(wasm,js)=if heap>=1024*M{(128,80)}else if heap>=768*M{(128,64)}else if heap>=512*M{(128,48)}else if heap>=256*M{(64,24)}else if heap>=192*M{(48,20)}else if heap>=128*M{(32,12)}else if heap>=96*M{(24,8)}else if heap>=40*M{(16,6)}else{(8,3)};(wasm*M,(js*M)as i32)}
-pub fn session_limit(heap:usize)->usize{if heap>=1024*1024*1024{4}else if heap>=768*1024*1024{3}else if heap>=128*1024*1024{2}else{1}}
+fn memory_budget(heap:usize)->(usize,i32){const M:usize=1024*1024;let(wasm,js)=if heap>=1024*M{(256,128)}else if heap>=768*M{(192,128)}else if heap>=512*M{(128,48)}else if heap>=256*M{(64,24)}else if heap>=192*M{(48,20)}else if heap>=128*M{(32,12)}else if heap>=96*M{(24,8)}else if heap>=40*M{(16,6)}else{(8,3)};(wasm*M,(js*M)as i32)}
+pub fn session_limit(heap:usize)->usize{if heap>=128*1024*1024{2}else{1}}
 struct Host{limits:StoreLimits,modules:Vec<(Vec<u8>,Vec<u8>)>,bytes:usize,deadline:u64,job_errors:usize}
 pub struct Session{store:Store<Host>,instance:Instance,memory:Memory,call_ticks:u64,fuel_window:u64,fuel_granted:u64,fuel_ceiling:u64}
 impl Session{
@@ -94,7 +94,7 @@ impl Session{
         instance.get_typed_func::<i32,()>(&store,"qjs_set_memory_limit").map_err(|_|"memory limit export")?.call(&mut store,js_limit).map_err(|_|"memory limit setup")?;
         instance.get_typed_func::<i32,()>(&store,"qjs_set_module_loader").map_err(|_|"module loader export")?.call(&mut store,1).map_err(|_|"module loader init")?;
         instance.get_typed_func::<i32,()>(&store,"qjs_set_interrupt_handler").map_err(|_|"interrupt handler export")?.call(&mut store,1).map_err(|_|"interrupt handler init")?;
-        Ok(Self{store,instance,memory,call_ticks,fuel_window:fuel,fuel_granted:fuel,fuel_ceiling:if crate::heap::capacity()>=128*1024*1024{(fuel*8).min(128_000_000_000)}else{fuel}})
+        Ok(Self{store,instance,memory,call_ticks,fuel_window:fuel,fuel_granted:fuel,fuel_ceiling:if crate::heap::capacity()>=128*1024*1024{(fuel*8).min(2_000_000_000_000)}else{fuel}})
     }
     fn alloc(&mut self,n:usize)->Result<i32,&'static str>{
         if n==0||n>source_cap()+1{return Err("WASM input limit");}
@@ -207,8 +207,8 @@ fn module_host(c:&mut Caller<'_,Host>,kind:i32,params:&[Value])->Option<i32>{
         let p=guest_alloc(c,&copy)?;let m=c.get_export("memory")?.into_memory()?;m.write(&mut *c,ptr as usize,&len.to_le_bytes()).ok()?;Some(p)}
 }
 pub fn self_test()->bool{
-    const M:usize=1024*1024;if load_call_ticks(32*M)!=1500||load_call_ticks(128*M)!=3000||load_call_ticks(768*M)!=6000{return false;}let low=interpreter_stack_budget(32*M);let medium=interpreter_stack_budget(128*M);let high=interpreter_stack_budget(768*M);if low.2!=1024||medium!=(low.0,low.1*2,2048)||high!=(low.0,low.1*4,4096){return false;}for (initial,maximum,depth) in [low,medium,high]{if StackLimits::new(initial,maximum,depth).is_err(){return false;}}if fuel_refill(100,100,20,800)!=20||fuel_refill(100,790,750,800)!=10||fuel_refill(100,100,20,100)!=0||fuel_refill(100,800,800,800)!=0{return false;}if fuel_budget(32*M,256)!=480_000_000||fuel_budget(128*M,512)!=1_600_000_000||fuel_budget(256*M,2048)!=3_000_000_000{return false;}if session_limit(32*M)!=1||session_limit(96*M)!=1||session_limit(128*M)!=2||session_limit(256*M)!=2{return false;}if memory_budget(32*M)!=(8*M,(3*M)as i32)||memory_budget(128*M)!=(32*M,(12*M)as i32)||memory_budget(256*M)!=(64*M,(24*M)as i32){return false;}
-    if memory_budget(512*M)!=(128*M,(48*M)as i32)||memory_budget(768*M)!=(128*M,(64*M)as i32)||memory_budget(1024*M)!=(128*M,(80*M)as i32)||session_limit(768*M)!=3||session_limit(1024*M)!=4||fuel_budget(768*M,2048)!=64_000_000_000||fuel_budget(512*M,2048)!=24_000_000_000{return false;}
+    const M:usize=1024*1024;if load_call_ticks(32*M)!=1500||load_call_ticks(128*M)!=3000||load_call_ticks(768*M)!=12000||load_call_ticks(512*M)!=9000{return false;}let low=interpreter_stack_budget(32*M);let medium=interpreter_stack_budget(128*M);let high=interpreter_stack_budget(768*M);if low.2!=1024||medium!=(low.0,low.1*2,2048)||high!=(low.0,low.1*4,4096){return false;}for (initial,maximum,depth) in [low,medium,high]{if StackLimits::new(initial,maximum,depth).is_err(){return false;}}if fuel_refill(100,100,20,800)!=20||fuel_refill(100,790,750,800)!=10||fuel_refill(100,100,20,100)!=0||fuel_refill(100,800,800,800)!=0{return false;}if fuel_budget(32*M,256)!=480_000_000||fuel_budget(128*M,512)!=1_600_000_000||fuel_budget(256*M,2048)!=3_000_000_000{return false;}if session_limit(32*M)!=1||session_limit(96*M)!=1||session_limit(128*M)!=2||session_limit(256*M)!=2{return false;}if memory_budget(32*M)!=(8*M,(3*M)as i32)||memory_budget(128*M)!=(32*M,(12*M)as i32)||memory_budget(256*M)!=(64*M,(24*M)as i32){return false;}
+    if memory_budget(512*M)!=(128*M,(48*M)as i32)||memory_budget(768*M)!=(192*M,(128*M)as i32)||memory_budget(1024*M)!=(256*M,(128*M)as i32)||session_limit(768*M)!=2||session_limit(1024*M)!=2||fuel_budget(768*M,2048)!=256_000_000_000||fuel_budget(512*M,2048)!=96_000_000_000{return false;}
     for m in [32,128,256,512,768,1024]{let heap=m*M;if memory_budget(heap).0*session_limit(heap)>heap/2{return false;}}
     let mut s=match Session::new(256){Ok(s)=>s,Err(e)=>{crate::serial::line(e);return false;}};
     let mut out=[0u8;64];
