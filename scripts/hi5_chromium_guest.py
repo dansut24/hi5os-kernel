@@ -11,16 +11,19 @@ from smoke import firmware, validate
 WORK=pathlib.Path("/work")
 BEFORE=(209,46,87)
 AFTER=(42,157,88)
+NAVIGATED=(36,85,164)
+TYPED=(99,69,160)
+SCROLLED=(184,107,36)
 SIZE=(480,320)
 
 def color_count(image,color):
     return sum(n for n,p in (image.convert("RGB").getcolors(image.width*image.height) or []) if p==color)
 
 def run(call,js,out):
-    report={"scope":"OFFLINE_LIVE_Chromium_GUEST_FRAME_PROOF","native_chromium":"NOT_TESTED","public_web":"NOT_TESTED","streaming":"NOT_TESTED","state":"FAIL"}
+    report={"scope":"OFFLINE_LIVE_CHROMIUM_GUEST_NAVIGATION_INPUT_PROOF","native_chromium":"NOT_TESTED","public_web":"NOT_TESTED","streaming":"NOT_TESTED","state":"FAIL"}
     seen=[]
     connections=[]
-    state={"clicked":False}
+    state={"clicked":False,"stage":"initial"}
     def frame(label,color):
         raw=base64.b64decode(call("GET","/screenshot"),validate=True)
         with Image.open(io.BytesIO(raw)) as im:
@@ -51,7 +54,25 @@ def run(call,js,out):
                         time.sleep(.1)
                     else:raise RuntimeError("Remote JS fetch/click did not complete")
                     state["clicked"]=True
-                    body=frame("after",AFTER);mime="image/png"
+                    body=frame("after",AFTER);mime="image/png";state["stage"]="clicked"
+                elif self.path=="/navigate" and state["stage"]=="clicked":
+                    call("POST","/navigate",{"page":"second"})
+                    assert js("return document.title")=="Hi5 Navigation Lab"
+                    assert js("return location.pathname")=="/second"
+                    body=frame("navigated",NAVIGATED);mime="image/png";state["stage"]="navigated"
+                elif self.path.startswith("/type/") and state["stage"]=="navigated":
+                    value=self.path[len("/type/"):]
+                    if not value or len(value)>32 or not value.isascii() or not value.isalnum():raise RuntimeError("Invalid input")
+                    call("POST","/type",{"text":value})
+                    assert js("return document.querySelector('#query').value")==value
+                    assert js("return document.querySelector('#typed').textContent")==value
+                    report["typed_value"]=value
+                    body=frame("typed",TYPED);mime="image/png";state["stage"]="typed"
+                elif self.path=="/scroll" and state["stage"]=="typed":
+                    call("POST","/scroll",{"dy":640})
+                    report["remote_scroll_y"]=js("return window.scrollY")
+                    assert report["remote_scroll_y"]>=600
+                    body=frame("scrolled",SCROLLED);mime="image/png";state["stage"]="scrolled"
                 else:self.send_error(404);return
                 self.send_response(200);self.send_header("Content-Type",mime)
                 self.send_header("Content-Length",str(len(body)));self.send_header("Cache-Control","no-store")
@@ -135,6 +156,16 @@ def run(call,js,out):
                         assert b"BROWSER_LINK_OPENED" in log.read_bytes()[prior:]
                         assert seen.count("/click")==1 and state["clicked"] and "/frame.png" in seen and "/control" in seen
                         assert js("return document.querySelector('#result').textContent")=="Result 42"
+                        go("/navigate",marker)
+                        report["navigation_guest_pixels"]=pixels("navigated",NAVIGATED)
+                        go("/type/hi5browser",marker)
+                        report["typing_guest_pixels"]=pixels("typed",TYPED)
+                        assert report["typed_value"]=="hi5browser"
+                        go("/scroll",marker)
+                        report["scroll_guest_pixels"]=pixels("scrolled",SCROLLED)
+                        assert state["stage"]=="scrolled"
+                        assert seen==["/frame.png","/control","/click","/navigate","/type/hi5browser","/scroll"],seen
+                        print("PASS: guest-driven Chromium navigation, actual keyboard input and mouse wheel with independent framebuffer checks",flush=True)
                         qcall("quit");proc.wait(timeout=10)
                         report["state"]="PASS"
                         print("PASS: real Chromium remote rendering -> Hi5OS guest frame -> guest input -> actual remote JS -> updated guest frame",flush=True)

@@ -17,9 +17,21 @@ document.querySelector('#result').textContent='Result '+data.value;
 document.documentElement.style.background='#2a9d58';document.body.style.background='#2a9d58';
 });</script></body></html>"""
 
+SECOND=b"""<!doctype html><html><head><meta charset="utf-8"><title>Hi5 Navigation Lab</title>
+<style>html,body{margin:0;background:#2455a4;color:white;font:24px sans-serif}
+section{height:640px;padding:24px;box-sizing:border-box}input{font:24px sans-serif}
+#lower{background:#b86b24}</style></head><body><section><h1>Chromium navigation</h1>
+<input id="query" autocomplete="off" aria-label="Search"><p id="typed">Waiting</p></section>
+<section id="lower"><h1>Scroll confirmed</h1></section>
+<script>document.querySelector('#query').addEventListener('input',e=>{
+document.querySelector('#typed').textContent=e.target.value;
+document.body.style.background='#6345a0';document.documentElement.style.background='#6345a0';
+});</script></body></html>"""
+
 class Fixture(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path=="/cloud": body,mime=FIXTURE,"text/html; charset=utf-8"
+        elif self.path=="/second": body,mime=SECOND,"text/html; charset=utf-8"
         elif self.path=="/data": body,mime=b'{"value":42}',"application/json"
         else: self.send_error(404);return
         self.send_response(200);self.send_header("Content-Type",mime)
@@ -60,6 +72,22 @@ def guest(out):
                 return {"element-6066-11e4-a52e-4f735466cecf":"go"}
             if method=="POST" and path=="/element/go/click":
                 page.locator("#go").click();return None
+            if method=="POST" and path=="/navigate" and data=={"page":"second"}:
+                page.goto(f"http://127.0.0.1:{fixture.server_port}/second",wait_until="load")
+                return None
+            if method=="POST" and path=="/type" and isinstance(data.get("text"),str):
+                value=data["text"]
+                if not value or len(value)>32 or not value.isascii() or not value.isalnum():raise RuntimeError("Invalid fixture input")
+                page.locator("#query").click();page.keyboard.type(value,delay=20)
+                return None
+            if method=="POST" and path=="/scroll" and data=={"dy":640}:
+                page.mouse.move(700,400);page.mouse.wheel(0,640)
+                page.wait_for_function("window.scrollY >= 600")
+                return None
+            if method=="POST" and path=="/reload" and data=={}:
+                page.reload(wait_until="load")
+                page.wait_for_function("window.scrollY >= 600")
+                return None
             raise RuntimeError(f"Unexpected fixture command: {method} {path}")
         def call(method,path,data=None):
             return worker.submit(invoke,method,path,data).result(timeout=45)
