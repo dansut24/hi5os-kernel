@@ -299,24 +299,49 @@ impl Page{
         let mut session=crate::webjs::Session::new(ram_mib)?;
         let mut bootstrap=Vec::with_capacity(8192);
         bootstrap.extend_from_slice(br#"globalThis.window=globalThis;globalThis.self=globalThis;
-const __h5nodes=Object.create(null),__h5bound=[],__h5added=[],__h5events=[];
+const __h5nodes=Object.create(null),__h5bound=[],__h5added=[],__h5events=[],__h5tree=[];
 let __h5eventErrors=0;
 const __h5origin=Date.now();let __h5lastNow=0;
 // Guest UTC is anchored to boot time and the 100 Hz PIT; expose reduced precision.
 globalThis.performance={timeOrigin:__h5origin,now(){return __h5lastNow=Math.max(__h5lastNow,Date.now()-__h5origin);}};
 const __h5tokens=s=>String(s).trim().split(/\s+/).filter(Boolean);
 const __h5validateToken=v=>{v=String(v);if(!v||/\s/.test(v))throw new TypeError('Invalid class token');return v;};
-const __h5make=(id,text,tag='',classes='')=>{const listeners=[];const attributes=Object.create(null);if(id)attributes.id=id;if(classes)attributes.class=classes;return {id,tagName:tag.toUpperCase(),nodeType:1,textContent:text,onclick:null,get className(){return attributes.class||''},set className(v){attributes.class=String(v)},getAttribute(k){k=String(k).toLowerCase();return Object.prototype.hasOwnProperty.call(attributes,k)?attributes[k]:null},hasAttribute(k){return this.getAttribute(k)!==null},setAttribute(k,v){k=String(k).toLowerCase();attributes[k]=String(v);if(k==='id')this.id=String(v)},removeAttribute(k){k=String(k).toLowerCase();delete attributes[k];if(k==='id')this.id=''},get classList(){const node=this;const read=()=>__h5tokens(node.className);const write=a=>{node.className=a.join(' ')};return {contains(v){return read().includes(__h5validateToken(v))},add(...v){v=v.map(__h5validateToken);write([...new Set(read().concat(v))])},remove(...v){v=v.map(__h5validateToken);write(read().filter(t=>!v.includes(t)))},toggle(v,force){v=__h5validateToken(v);const a=read(),has=a.includes(v),on=arguments.length>1?Boolean(force):!has;if(on&&!has)a.push(v);else if(!on&&has)a.splice(a.indexOf(v),1);write(a);return on},item(i){return read()[i]??null},get length(){return read().length}}},addEventListener(t,f){if(t==='click'&&typeof f==='function'&&listeners.length<16&&!listeners.includes(f))listeners.push(f)},removeEventListener(t,f){if(t==='click'){const i=listeners.indexOf(f);if(i>=0)listeners.splice(i,1)}},__click(){let handled=false;const e={type:'click',target:this,currentTarget:this,defaultPrevented:false,preventDefault(){this.defaultPrevented=true}};if(typeof this.onclick==='function'){handled=true;this.onclick.call(this,e)}for(const f of listeners.slice()){handled=true;f.call(this,e)}return handled}}};
-// Compile each supported selector once, rather than repeatedly parsing it for every node.
-const __h5compile=s=>{s=s.trim();if(s==='*')return n=>true;const m=/^([a-zA-Z][a-zA-Z0-9_-]*)?(#[a-zA-Z0-9_-]+)?(\.[a-zA-Z0-9_-]+)*$/.exec(s);if(!m||!s)return n=>false;const tag=m[1]?.toUpperCase(),id=m[2]?.slice(1),classes=s.split('.').slice(1);return n=>(!tag||n.tagName===tag)&&(!id||n.id===id)&&(!classes.length||classes.every(c=>__h5tokens(n.className).includes(c)))};
+const __h5make=(id,text,tag='',classes='')=>{const listeners=[];const attributes=Object.create(null);if(id)attributes.id=id;if(classes)attributes.class=classes;return __h5decorate({id,tagName:tag.toUpperCase(),nodeType:1,textContent:text,onclick:null,get className(){return attributes.class||''},set className(v){attributes.class=String(v)},getAttribute(k){k=String(k).toLowerCase();return Object.prototype.hasOwnProperty.call(attributes,k)?attributes[k]:null},hasAttribute(k){return this.getAttribute(k)!==null},setAttribute(k,v){k=String(k).toLowerCase();attributes[k]=String(v);if(k==='id')this.id=String(v)},removeAttribute(k){k=String(k).toLowerCase();delete attributes[k];if(k==='id')this.id=''},get classList(){const node=this;const read=()=>__h5tokens(node.className);const write=a=>{node.className=a.join(' ')};return {contains(v){return read().includes(__h5validateToken(v))},add(...v){v=v.map(__h5validateToken);write([...new Set(read().concat(v))])},remove(...v){v=v.map(__h5validateToken);write(read().filter(t=>!v.includes(t)))},toggle(v,force){v=__h5validateToken(v);const a=read(),has=a.includes(v),on=arguments.length>1?Boolean(force):!has;if(on&&!has)a.push(v);else if(!on&&has)a.splice(a.indexOf(v),1);write(a);return on},item(i){return read()[i]??null},get length(){return read().length}}},addEventListener(t,f){if(t==='click'&&typeof f==='function'&&listeners.length<16&&!listeners.includes(f))listeners.push(f)},removeEventListener(t,f){if(t==='click'){const i=listeners.indexOf(f);if(i>=0)listeners.splice(i,1)}},__click(){let handled=false;const e={type:'click',target:this,currentTarget:this,defaultPrevented:false,preventDefault(){this.defaultPrevented=true}};if(typeof this.onclick==='function'){handled=true;this.onclick.call(this,e)}for(const f of listeners.slice()){handled=true;f.call(this,e)}return handled}})};
+// Structural DOM subset: parent/child links from the native parser, plus a
+// bounded dynamic element list. Rendering still projects text into native blocks.
+const __h5isDescendant=(n,root)=>{for(let p=n?.parentElement,i=0;p&&i<64;p=p.parentElement,i++)if(p===root)return true;return false;};
+const __h5attach=(parent,node)=>{if(!parent||!node||parent===node||__h5isDescendant(parent,node))return false;if(node.parentElement){const a=node.parentElement.children,i=a.indexOf(node);if(i>=0)a.splice(i,1);}node.parentElement=parent;parent.children.push(node);return true;};
+const __h5decorate=n=>{
+ n.parentElement=null;n.children=[];
+ Object.defineProperties(n,{parentNode:{get(){return this.parentElement}},childNodes:{get(){return this.children.slice()}},firstChild:{get(){return this.children[0]||null}},firstElementChild:{get(){return this.children[0]||null}},lastElementChild:{get(){return this.children[this.children.length-1]||null}},childElementCount:{get(){return this.children.length}},nextElementSibling:{get(){const a=this.parentElement?.children;return a?a[a.indexOf(this)+1]||null:null}},previousElementSibling:{get(){const a=this.parentElement?.children;return a?a[a.indexOf(this)-1]||null:null}}});
+ n.contains=function(v){return v===this||__h5isDescendant(v,this)};
+ n.matches=function(s){return __h5predicates(s).some(f=>f(this))};
+ n.closest=function(s){for(let p=this,i=0;p&&i<64;p=p.parentElement,i++)if(p.matches(s))return p;return null};
+ n.querySelectorAll=function(s){return __h5all(s,this)};
+ n.querySelector=function(s){return this.querySelectorAll(s)[0]||null};
+ n.appendChild=function(v){if(!v||v.nodeType!==1||!v.__h5created)throw new TypeError('Only new element insertion supported');if(!__h5added.includes(v)){if(__h5added.length>=8)throw new Error('Dynamic node limit');__h5added.push(v);}if(!__h5attach(this,v))throw new Error('Invalid parent');return v;};
+ Object.defineProperty(n,'ownerDocument',{get(){return document}});
+ return n;
+};
+// Compound tag, ID, class, attribute presence/equality, and descendant/child
+// combinators. Unsupported selector syntax deliberately returns no matches.
+const __h5compound=s=>{let rest=s;const checks=[];const tag=/^(\*|[a-zA-Z][a-zA-Z0-9_-]*)/.exec(rest);if(tag){rest=rest.slice(tag[0].length);if(tag[0]!=='*'){const t=tag[0].toUpperCase();checks.push(n=>n.tagName===t);}}
+ while(rest){let m=/^([.#])([a-zA-Z0-9_-]+)/.exec(rest);if(m){const v=m[2];checks.push(m[1]==='#'?n=>n.id===v:n=>__h5tokens(n.className).includes(v));rest=rest.slice(m[0].length);continue;}
+ m=/^\[([a-zA-Z_][a-zA-Z0-9_:-]*)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([a-zA-Z0-9_-]+)))?\s*\]/.exec(rest);if(m){const k=m[1],v=m[2]??m[3]??m[4];checks.push(v===undefined?n=>n.hasAttribute(k):n=>n.getAttribute(k)===v);rest=rest.slice(m[0].length);continue;}return null;}
+ return s?n=>checks.every(f=>f(n)):null;
+};
+const __h5compile=s=>{const parts=s.trim().match(/(?:\[[^\]]+\]|[^\s>\[])+|>/g)||[];if(!parts.length||parts.length>31||parts[0]==='>'||parts[parts.length-1]==='>')return n=>false;const tests=[],joins=[];let direct=false;for(const part of parts){if(part==='>'){if(direct)return n=>false;direct=true;continue;}const f=__h5compound(part);if(!f)return n=>false;if(tests.length)joins.push(direct);tests.push(f);direct=false;}
+ return n=>{const walk=(node,i,depth)=>{if(!node||depth>64||!tests[i](node))return false;if(!i)return true;if(joins[i-1])return walk(node.parentElement,i-1,depth+1);for(let p=node.parentElement,k=depth+1;p&&k<=64;p=p.parentElement,k++)if(walk(p,i-1,k))return true;return false;};return walk(n,tests.length-1,0);};
+};
 const __h5selectors=new Map();
-const __h5all=s=>{if(typeof s!=='string'||s.length>4096)return [];let matches=__h5selectors.get(s);if(!matches){matches=s.split(',').map(__h5compile);if(__h5selectors.size>=64)__h5selectors.delete(__h5selectors.keys().next().value);__h5selectors.set(s,matches)}const result=[];for(const list of [__h5bound,__h5added])for(const n of list){if(!n||n.nodeType!==1)continue;for(const f of matches){if(f(n)){result.push(n);break;}}}return result;};
+const __h5predicates=s=>{if(typeof s!=='string'||s.length>4096)return [];let matches=__h5selectors.get(s);if(!matches){matches=s.split(',').map(__h5compile);if(__h5selectors.size>=64)__h5selectors.delete(__h5selectors.keys().next().value);__h5selectors.set(s,matches);}return matches;};
+const __h5all=(s,root=null)=>{const matches=__h5predicates(s),result=[],seen=new Set();if(!matches.length)return result;for(const list of [__h5tree,__h5bound,__h5added])for(const n of list){if(!n||n.nodeType!==1||seen.has(n))continue;seen.add(n);if(root&&!__h5isDescendant(n,root))continue;for(const f of matches){if(f(n)){result.push(n);break;}}}return result;};
 const __h5snapshot=()=>{const a=[];for(const n of __h5bound)a.push(String(n?.textContent??'').slice(0,192));for(let i=0;i<8;i++)a.push(String(__h5added[i]?.textContent??'').slice(0,192));return a.map(v=>v.replace(/\u001f/g,' ')).join('\u001f');};
-const __h5byId=id=>{id=String(id);if(!id)return null;const old=__h5nodes[id];if(old&&old.id===id)return old;return __h5bound.concat(__h5added).find(n=>n&&n.id===id)||null;};
+const __h5byId=id=>{id=String(id);if(!id)return null;const old=__h5nodes[id];if(old&&old.id===id)return old;for(const list of [__h5tree,__h5bound,__h5added])for(const n of list)if(n&&n.id===id)return n;return null;};
 const __h5on=(target,t,f)=>{if((t==='DOMContentLoaded'||t==='load')&&typeof f==='function'&&__h5events.length<32&&!__h5events.some(e=>e.target===target&&e.t===t&&e.f===f))__h5events.push({target,t,f})};
 const __h5off=(target,t,f)=>{const i=__h5events.findIndex(e=>e.target===target&&e.t===t&&e.f===f);if(i>=0)__h5events.splice(i,1)};
 const __h5fire=(t)=>{for(const e of __h5events.slice()){if(e.t!==t)continue;try{e.f.call(e.target,{type:t,target:document,currentTarget:e.target})}catch(err){__h5eventErrors++;}}};
-globalThis.document={readyState:'loading',getElementById:__h5byId,querySelector:s=>__h5all(s)[0]||null,querySelectorAll:__h5all,getElementsByClassName:s=>{const classes=__h5tokens(s);return classes.length?__h5all('*').filter(n=>{const tokens=__h5tokens(n.className);return classes.every(c=>tokens.includes(c))}):[]},getElementsByTagName:s=>__h5all('*').filter(n=>s==='*'||n.tagName===String(s).toUpperCase()),createElement:t=>__h5make('','',String(t)),createTextNode:t=>({nodeType:3,textContent:String(t)}),body:{appendChild(n){if(n&&__h5added.length<8&&!__h5added.includes(n))__h5added.push(n);return n}},addEventListener(t,f){__h5on(this,t,f)},removeEventListener(t,f){__h5off(this,t,f)}};
+globalThis.document={readyState:'loading',getElementById:__h5byId,querySelector:s=>__h5all(s)[0]||null,querySelectorAll:__h5all,getElementsByClassName:s=>{const classes=__h5tokens(s);return classes.length?__h5all('*').filter(n=>{const tokens=__h5tokens(n.className);return classes.every(c=>tokens.includes(c))}):[]},getElementsByTagName:s=>__h5all('*').filter(n=>s==='*'||n.tagName===String(s).toUpperCase()),createElement:t=>{const n=__h5make('','',String(t));n.__h5created=true;return n;},createTextNode:t=>({nodeType:3,textContent:String(t)}),body:null,documentElement:null,head:null,addEventListener(t,f){__h5on(this,t,f)},removeEventListener(t,f){__h5off(this,t,f)}};
 globalThis.addEventListener=(t,f)=>__h5on(window,t,f);globalThis.removeEventListener=(t,f)=>__h5off(window,t,f);globalThis.console={log(){},warn(){},error(){}};
 // Bounded by the native Promise checkpoint; no independent execution thread.
 globalThis.queueMicrotask=f=>{if(typeof f!=='function')throw new TypeError('Microtask callback required');Promise.resolve().then(f);};
@@ -353,8 +378,38 @@ Object.defineProperty(document,'location',{get:()=>__h5location,set:__h5navigate
             targets[target_count]=i;target_count+=1;bootstrap.extend_from_slice(b"__h5bound.push(__h5make(");js_quote(&mut bootstrap,id);bootstrap.push(b',');js_quote(&mut bootstrap,&b.buf[..b.len]);
             bootstrap.push(b',');js_quote(&mut bootstrap,&raw[..k]);bootstrap.push(b',');js_quote(&mut bootstrap,attr(&raw[k..],b"class").unwrap_or(&[]));bootstrap.extend_from_slice(b"));");
             for key in [b"name".as_slice(),b"type",b"role",b"href",b"src",b"title",b"aria-label"]{if let Some(value)=attr(&raw[k..],key).filter(|v|v.len()<=crate::http::URL_CAP){bootstrap.extend_from_slice(b"__h5bound[__h5bound.length-1].setAttribute(");js_quote(&mut bootstrap,key);bootstrap.push(b',');js_quote(&mut bootstrap,value);bootstrap.extend_from_slice(b");");}}
+            if b.node>0&&k>0{bootstrap.extend_from_slice(alloc::format!("__h5tree[{}]=__h5bound[__h5bound.length-1];",b.node).as_bytes());}
             if !id.is_empty(){bootstrap.extend_from_slice(b"__h5nodes[");js_quote(&mut bootstrap,id);bootstrap.extend_from_slice(b"]=__h5bound[__h5bound.length-1];");}
         }}
+        // Bind additional parsed elements (including invisible/non-text elements).
+        // Keep the existing text projection indices independent of the tree.
+        let dom=unsafe{&*core::ptr::addr_of!(coreweb::DOM)};
+        let tree_cap=if crate::heap::capacity()>=512*1024*1024{1024}else{192};
+        let mut tree_count=0usize;
+        for i in 1..dom.len.min(tree_cap+1){
+            if crate::desktop::browser_poll(){return Err("JavaScript cancelled");}
+            let n=&dom.nodes[i];if n.text{continue;}
+            let Some(raw)=n.start.checked_add(n.len).and_then(|end|src.get(n.start..end)).and_then(|v|v.strip_prefix(b"<")).and_then(|v|v.strip_suffix(b">"))else{continue;};
+            let raw=trim(raw);let k=raw.iter().position(|v|v.is_ascii_whitespace()||*v==b'/').unwrap_or(raw.len());if k==0{continue;}
+            // Stop before the bounded interpreter input limit, leaving room for the final bootstrap.
+            if bootstrap.len().saturating_add(8192)>=crate::webjs::source_cap(){break;}
+            let a=&raw[k..];bootstrap.extend_from_slice(alloc::format!("if(!__h5tree[{i}]){{__h5tree[{i}]=__h5make(").as_bytes());
+            js_quote(&mut bootstrap,attr(a,b"id").filter(|v|v.len()<=256).unwrap_or(&[]));bootstrap.extend_from_slice(b",\"\",");js_quote(&mut bootstrap,&raw[..k]);bootstrap.push(b',');js_quote(&mut bootstrap,attr(a,b"class").filter(|v|v.len()<=256).unwrap_or(&[]));bootstrap.extend_from_slice(b");");
+            for key in [b"name".as_slice(),b"type",b"role",b"href",b"src",b"title",b"aria-label",b"value"]{
+                if let Some(value)=attr(a,key).filter(|v|v.len()<=256){bootstrap.extend_from_slice(alloc::format!("__h5tree[{i}].setAttribute(").as_bytes());js_quote(&mut bootstrap,key);bootstrap.push(b',');js_quote(&mut bootstrap,value);bootstrap.extend_from_slice(b");");}
+            }
+            bootstrap.extend_from_slice(b"}");tree_count+=1;
+        }
+        // Native node IDs are in preorder. Restore real element relationships without
+        // projecting every structural node into a visible rendering block.
+        for i in 1..dom.len{
+            let n=&dom.nodes[i];if n.text||n.parent==0{continue;}
+            if bootstrap.len().saturating_add(1024)>=crate::webjs::source_cap(){break;}
+            if i>tree_cap&&!targets[..target_count].iter().any(|&k|self.blocks[k].node as usize==i){continue;}
+            bootstrap.extend_from_slice(alloc::format!("if(__h5tree[{i}]&&__h5tree[{}])__h5attach(__h5tree[{}],__h5tree[{i}]);",n.parent,n.parent).as_bytes());
+        }
+        bootstrap.extend_from_slice(b"document.documentElement=__h5all('html')[0]||null;document.body=__h5all('body')[0]||__h5make('','','body');document.head=__h5all('head')[0]||null;");
+        crate::serial::metric("H5K: WEB_CORE_JS_TREE_ELEMENTS=",tree_count as u64);
         crate::serial::metric("H5K: WEB_CORE_JS_BOUND_BLOCKS=",target_count as u64);
         if bootstrap.len()>crate::webjs::source_cap(){return Err("DOM bootstrap exceeds budget");}
         session.exec(&bootstrap)?;
