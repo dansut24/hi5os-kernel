@@ -52,12 +52,19 @@ log=OUT/"guest-serial.log"
 log.unlink(missing_ok=True)
 with tempfile.TemporaryDirectory(prefix="hlr-jsc-") as tmp:
     vars=Path(tmp)/"vars.fd";shutil.copyfile(var,vars)
-    cmd=["qemu-system-x86_64","-machine","q35,accel=tcg","-cpu","max,+rdrand","-m","4096","-smp","1",
+    cmd=["qemu-system-x86_64","-machine","q35,accel=tcg",
+         # QEMU 8.2 fw_cfg_io has a finite file directory. The 28 ELF files
+         # share this directory with firmware/ACPI/SMBIOS entries.
+         "-global","fw_cfg_io.x-file-slots=128",
+         "-cpu","max,+rdrand","-m","4096","-smp","1",
          "-drive",f"if=pflash,format=raw,readonly=on,file={code}","-drive",f"if=pflash,format=raw,file={vars}",
          "-drive",f"if=none,id=os,format=raw,readonly=on,file={ROOT/'dist/hi5os-v0.3.4.img'}",
          "-device","qemu-xhci","-device","usb-storage,drive=os,bootindex=1","-vga","std","-nic","none",
          "-monitor","none","-display","none","-no-reboot","-serial",f"file:{log}"]
     for name,path in files.items():cmd+=["-fw_cfg",f"name=opt/hi5os/jsc/{name},file={path}"]
+    (OUT/"qemu-command.json").write_text(json.dumps(cmd,indent=2))
+    (OUT/"qemu-version.txt").write_text(subprocess.check_output(["qemu-system-x86_64","--version"],text=True))
+    premature_exit=None
     with (OUT/"qemu.log").open("wb") as qlog:
         proc=subprocess.Popen(cmd,stdout=qlog,stderr=subprocess.STDOUT)
         try:
@@ -65,7 +72,10 @@ with tempfile.TemporaryDirectory(prefix="hlr-jsc-") as tmp:
             data=b""
             while time.monotonic()<deadline:
                 data=log.read_bytes() if log.exists() else b""
-                if b"H5K: JSC_ATTEMPT_DONE" in data or b"H5K: PANIC" in data or b"H5K: FAIL " in data or proc.poll() is not None:break
+                if b"H5K: JSC_ATTEMPT_DONE" in data or b"H5K: PANIC" in data or b"H5K: FAIL " in data:break
+                if proc.poll() is not None:
+                    premature_exit=proc.returncode
+                    break
                 time.sleep(.25)
         finally:
             if proc.poll() is None:
@@ -74,7 +84,11 @@ with tempfile.TemporaryDirectory(prefix="hlr-jsc-") as tmp:
                 except subprocess.TimeoutExpired:proc.kill();proc.wait()
 data=log.read_bytes() if log.exists() else b""
 print(data.decode("utf-8","replace")[-30000:],flush=True)
+qemu_log=(OUT/"qemu.log").read_text(errors="replace")
+if qemu_log:print("QEMU diagnostics:\n"+qemu_log[-12000:],flush=True)
 passed=all(x in data for x in (b"H5K: JSC_ATTEMPT_BEGIN",b"H5K: JSC_LOADER_ENTRY=",b"H5K: JSC_SYSCALL=",b"H5K: HLR_NATIVE_JAVASCRIPTCORE_CPL3_OK",b"H5K: JSC_ATTEMPT_DONE"))
-(OUT/"result.json").write_text(json.dumps({"host":"PASS","native_jsc":"PASS" if passed else "BLOCKED","loader_entered":b"H5K: JSC_SYSCALL=" in data,"web_compatibility":"NOT_TESTED"},indent=2))
+status=("PASS" if passed else "VM_STARTUP_FAILED" if premature_exit is not None and not data else "BLOCKED")
+(OUT/"result.json").write_text(json.dumps({"host":"PASS","native_jsc":status,"qemu_premature_exit":premature_exit,"guest_serial_bytes":len(data),"loader_entered":b"H5K: JSC_SYSCALL=" in data,"web_compatibility":"NOT_TESTED"},indent=2))
+if status=="VM_STARTUP_FAILED":raise SystemExit(f"QEMU exited before guest serial output (exit {premature_exit}); inspect qemu.log, not a native engine failure.")
 if not passed:raise SystemExit("Native JSC not qualified. Inspect actual guest syscall/RIP/stderr trace; no browser-qualified release.")
 print("PASS: native JavaScriptCore inside Hi5OS CPL3")
