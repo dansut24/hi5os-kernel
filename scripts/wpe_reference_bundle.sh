@@ -36,10 +36,10 @@ printf '%s\n%s\n' "$browser" "$driver" > "$out/bundle-paths.txt"
 # Bubblewrap initializes loopback in its new network namespace.
 bwrap --die-with-parent --new-session --unshare-user --unshare-pid --unshare-net --unshare-ipc --unshare-uts \
   --clearenv --ro-bind /usr /usr --ro-bind /bin /bin --ro-bind /lib /lib --ro-bind /lib64 /lib64 \
-  --ro-bind /etc /etc --ro-bind /sys /sys --dev /dev --proc /proc --tmpfs /tmp --tmpfs /run \
+  --ro-bind /etc /etc --ro-bind /sys /sys --dev /dev --tmpfs /dev/shm --proc /proc --tmpfs /tmp --tmpfs /run \
   --ro-bind "$bundle/extracted" /bundle --ro-bind "$PWD/scripts" /tests --bind "$out" /out \
   --chdir /tmp --setenv PATH /usr/bin:/bin --setenv HOME /tmp/home --setenv XDG_RUNTIME_DIR /tmp/runtime \
-  --setenv LIBGL_ALWAYS_SOFTWARE 1 --setenv HI5_WPE_BUNDLE 1 --setenv HI5_WPE_FIXTURE_ONLY 1 \
+  --setenv LIBGL_ALWAYS_SOFTWARE 1 --setenv WPE_PLATFORM headless --setenv HI5_WPE_BUNDLE 1 --setenv HI5_WPE_FIXTURE_ONLY 1 \
   --setenv HI5_WPE_BROWSER "/bundle/${browser#"$bundle/extracted/"}" \
   --setenv HI5_WPE_DRIVER "/bundle/${driver#"$bundle/extracted/"}" \
   /bin/sh -ec 'mkdir -m 700 "$HOME" "$XDG_RUNTIME_DIR"; python3 -c "import socket;s=socket.socket();s.bind((\"127.0.0.1\",0));s.listen(1);c=socket.create_connection(s.getsockname(),2);c.close();s.close();print(\"PASS: isolated loopback\")"; exec dbus-run-session -- python3 /tests/wpe_reference.py /out'

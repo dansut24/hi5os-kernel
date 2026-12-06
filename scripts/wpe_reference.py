@@ -111,7 +111,7 @@ def main():
     with open(OUT/"webdriver.log","w") as log, http.server.ThreadingHTTPServer(("127.0.0.1",0),Fixture) as fixture:
         worker=threading.Thread(target=fixture.serve_forever,daemon=True)
         worker.start()
-        process = subprocess.Popen([driver,f"--port={port}"],stdout=log,stderr=subprocess.STDOUT)
+        process = subprocess.Popen([driver,"--host=127.0.0.1",f"--port={port}"],stdout=log,stderr=subprocess.STDOUT)
         def request(method,path,data=None,timeout=60):
             raw=None if data is None else json.dumps(data).encode()
             req=urllib.request.Request(base+path,data=raw,method=method,headers={"Content-Type":"application/json"})
@@ -145,12 +145,14 @@ def main():
                 raise RuntimeError("WPEWebDriver did not start")
             # The pinned WPE executable path selects the browser. Do not require
             # an application-name string that may differ between upstream builds.
+            # Match upstream WPT: MiniBrowser must receive --automation explicitly.
             # Record the negotiated identity and independently verify WebKit in JS.
             payload={"capabilities":{"alwaysMatch":{
                 "acceptInsecureCerts":False,
-                "wpe:browserOptions":{"binary":str(browser),"args":["--headless"]}},
+                "wpe:browserOptions":{"binary":str(browser),"args":["--automation","--headless"]}},
                 "firstMatch":[{}]}}
             (OUT/"session-request.json").write_text(json.dumps(payload,indent=2))
+            print("Starting MiniBrowser with --automation --headless",flush=True)
             info=request("POST","/session",payload)
             session=info["sessionId"]
             report["capabilities"]=info["capabilities"]
@@ -213,6 +215,12 @@ def main():
                 report["fixture"]="FAIL"
             report["error"]=str(e)
             log.flush()
+            # Preserve process and socket evidence for session-start failures.
+            for name,args in [("processes",["ps","-ef"]),("sockets",["ss","-ltnp"])]:
+                if shutil.which(args[0]):
+                    evidence=subprocess.run(args,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,timeout=5)
+                    (OUT/(name+".txt")).write_text(evidence.stdout)
+                    print(name+":\n"+evidence.stdout,flush=True)
             print("WebDriver process log:\n"+(OUT/"webdriver.log").read_text(errors="replace"),flush=True)
             raise
         finally:
