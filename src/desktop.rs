@@ -4,6 +4,18 @@ use core::ptr;
 use crate::net::{Nic,MAX_RESPONSE};
 use crate::ui::{Palette,palette,ACCENT as BLUE,TEAL};
 const CHROMIUM_LAB_URL:&[u8]=b"http://10.0.2.200:8080/viewport";
+// Fixed public-site test destinations. Never forward arbitrary URLs to a remote worker.
+fn chromium_public_lab_endpoint(url:&[u8])->Option<&'static [u8]>{
+    if !matches!(option_env!("HI5_CHROMIUM_LAB"),Some("1")){return None;}
+    match url{
+        b"https://www.google.com/"|b"https://www.google.com"=>Some(b"http://10.0.2.200:8080/site/google"),
+        b"https://www.google.com/search?q=bbc+news"=>Some(b"http://10.0.2.200:8080/site/search"),
+        b"https://www.google.com/search?q=mountains&tbm=isch"=>Some(b"http://10.0.2.200:8080/site/images"),
+        b"https://www.bbc.com/"|b"https://www.bbc.com"=>Some(b"http://10.0.2.200:8080/site/bbc"),
+        b"https://www.bbc.com/news"=>Some(b"http://10.0.2.200:8080/site/news"),
+        _=>None
+    }
+}
 const WHITE:Color=[255,255,255];const GOLD:Color=[234,178,66];
 #[derive(Clone,Copy,PartialEq)]enum App{System,Files,Network,Terminal,Notepad,Browser,Sheet,Store,WinDemo,WinLive,Word,TaskManager,Office,Slides,Pdf,Native(u8)}
 impl App{fn title(self)->&'static str{match self{Self::System=>"Settings",Self::Files=>"Hi5Explorer",Self::Network=>"Network",Self::Terminal=>"Terminal",Self::Notepad=>"Notepad",Self::Browser=>"Hi5Browser",Self::Sheet=>"Hi5Office | Hi5Sheet",Self::Store=>"Hi5Store",Self::WinDemo=>"Windows GUI test",Self::WinLive=>"7-Zip File Manager",Self::Word=>"Hi5Office | Hi5Word",Self::TaskManager=>"Hi5TaskManager",Self::Office=>"Hi5Office",Self::Slides=>"Hi5Office | Hi5Slides",Self::Pdf=>"Hi5Office | Hi5PDF",Self::Native(i)=>NATIVE_NAMES[i as usize]}}}
@@ -1452,7 +1464,8 @@ impl Ui{
     // Build-time opt-in: isolated Chromium lab, not a general remote browser service.
     fn chromium_view_active(&self)->bool{
         matches!(option_env!("HI5_CHROMIUM_LAB"),Some("1"))&&self.web_ok&&self.web_status==200&&!self.web_text
-            &&&self.source[..self.source_len]==CHROMIUM_LAB_URL&&&self.url[..self.url_len]==CHROMIUM_LAB_URL
+            &&self.source[..self.source_len]==self.url[..self.url_len]
+            &&(&self.source[..self.source_len]==CHROMIUM_LAB_URL||chromium_public_lab_endpoint(&self.source[..self.source_len]).is_some())
             &&self.web_photo.as_ref().is_some_and(|p|p.w==480&&p.h==320)
     }
     fn chromium_view_rect(&self)->Rect{
@@ -1473,10 +1486,24 @@ impl Ui{
         let cancelled=self.browser_busy_end();
         if !cancelled{if let Ok((n,_,_,200,_))=result{
             if let Some(photo)=Hi5Image::decode(&self.web[..n]){if photo.w==480&&photo.h==320{
-                self.web_len=n;self.web_photo=Some(photo);self.web_msg="Chromium lab - interactive viewport";serial::line("H5K: CHROMIUM_FRAME_UPDATED");self.draw();return;
+                self.web_len=n;self.web_photo=Some(photo);self.web_msg=if chromium_public_lab_endpoint(&self.source[..self.source_len]).is_some(){"Chromium lab - remote HTTPS / local HTTP; no credentials"}else{"Chromium lab - interactive viewport"};serial::line("H5K: CHROMIUM_FRAME_UPDATED");self.draw();return;
             }}
         }}
         self.web_msg="Chromium lab - action failed or cancelled";self.chromium_focus=false;serial::line("H5K: CHROMIUM_ACTION_FAILED");self.draw();
+    }
+    fn chromium_public_navigate(&mut self,endpoint:&[u8]){
+        self.web_msg="Chromium lab - remote rendering via local HTTP";self.draw();self.browser_busy_begin();
+        if self.nic.is_none(){self.nic=Nic::open();}
+        let result=self.nic.as_mut().ok_or("Network unavailable").and_then(|nic|nic.get_document(endpoint,self.web));
+        let cancelled=self.browser_busy_end();
+        if !cancelled{if let Ok((n,_,_,200,_))=result{if let Some(photo)=Hi5Image::decode(&self.web[..n]){
+            if photo.w==480&&photo.h==320{
+                self.web_len=n;self.web_ok=true;self.web_status=200;self.web_text=false;self.source=self.url;self.source_len=self.url_len;
+                self.web_photo=Some(photo);self.web_msg="Chromium lab - remote HTTPS / local HTTP; no credentials";
+                self.chromium_log_view();self.remember_page();self.tab_save();serial::line("H5K: CHROMIUM_PUBLIC_FRAME_READY");self.draw();return;
+            }
+        }}}
+        self.web_msg="Chromium lab - public rendering unavailable";serial::line("H5K: CHROMIUM_PUBLIC_FRAME_FAILED");self.draw();
     }
     fn fetch_web(&mut self){self.chromium_focus=false;self.script_nav_depth=0;self.fetch_web_inner();}
     fn fetch_web_inner(&mut self){
@@ -1492,6 +1519,9 @@ impl Ui{
             let mut form=crate::hi5webcore::Form::new();let prefix=b"https://www.google.com/search";form.action.url[..prefix.len()].copy_from_slice(prefix);form.action.len=prefix.len();form.name[0]=b'q';form.name_len=1;form.ready=true;if raw.len()>form.value.len(){self.web_msg="Search text too long";self.draw();return;}for &v in raw{form.input(v);}let Some(l)=form.target()else{self.web_msg="Encoded search URL too long";self.draw();return;};self.url=l.url;self.url_len=l.len;
         }
         if !self.url[..self.url_len].starts_with(b"http://")&&!self.url[..self.url_len].starts_with(b"https://")&&self.url_len+8<=self.url.len(){self.url.copy_within(..self.url_len,8);self.url[..8].copy_from_slice(b"https://");self.url_len+=8;}
+        if let Some(endpoint)=chromium_public_lab_endpoint(&self.url[..self.url_len]){
+            self.chromium_public_navigate(endpoint);return;
+        }
         self.browser_busy_begin();if self.nic.is_none(){self.nic=Nic::open();}
         let mut metadata=crate::http::Metadata::UNKNOWN;
         if let Some(nic)=&mut self.nic{match nic.get_document(&self.url[..self.url_len],self.web){Ok((n,url,len,status,meta))=>{metadata=meta;self.web_len=n;self.web_ok=true;self.web_status=status;self.source=url;self.source_len=len;self.url=url;self.url_len=len;self.web_msg=if status!=200{"Server returned an HTTP error page"}else if url[..len].starts_with(b"https://"){"HTTPS - certificate validated"}else{"HTTP response complete - not authenticated"};},Err(e)=>{self.web_msg=e;if !browser_poll(){serial::line("H5K: HTTP_DOWNLOAD_FAILED");serial::line(e);}}}}else{self.web_msg=if crate::net::adapter_supported(){"Intel E1000 initialisation failed - check serial log"}else{"No supported E1000 network adapter"};}

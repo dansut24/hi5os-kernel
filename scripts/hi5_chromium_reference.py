@@ -167,12 +167,12 @@ def public(out):
                         if "Chrome/" not in entry["userAgent"]:raise RuntimeError("Chromium identity missing")
                         entry["http_status"]=response.status if response else None
                         page.screenshot(path=str(out/(name+".png")),timeout=15000)
-                        entry["status"]="OBSERVATION_ONLY"
+                        entry["status"]="BLOCKED_BY_SITE" if "/sorry/" in entry["url"] or "unusual traffic" in entry["text"].lower() or "consent.google." in entry["url"] else "OBSERVATION_ONLY"
                         print(name,entry["http_status"],entry["title"],flush=True)
                     except Exception as exc:entry["error"]=str(exc)
                     finally:context.close()
             finally:browser.close()
-        report["state"]="OBSERVATIONS_CAPTURED" if all(x["status"]=="OBSERVATION_ONLY" for x in report["sites"].values()) else "PARTIAL_OR_FAILED"
+        report["state"]="OBSERVATIONS_CAPTURED" if all(x["status"] in ("OBSERVATION_ONLY","BLOCKED_BY_SITE") for x in report["sites"].values()) else "PARTIAL_OR_FAILED"
         if report["state"]!="OBSERVATIONS_CAPTURED":raise RuntimeError("One or more public observations unavailable")
     except Exception as exc:
         report["error"]=str(exc);raise
