@@ -67,13 +67,27 @@ def main():
     if not driver or not browsers:
         raise RuntimeError("Actual WPEWebDriver and WPE MiniBrowser required")
     browser = browsers[-1]
-    # Check the driver and the browser's actual ELF dependencies, before launching.
+    bundled = os.environ.get("HI5_WPE_BUNDLE") == "1"
+    fixture_only = os.environ.get("HI5_WPE_FIXTURE_ONLY") == "1"
+    if bundled and not fixture_only:
+        raise RuntimeError("Universal bundle is restricted to local fixtures until browser-process sandbox is qualified")
+    # Check system-installed binaries with ldd; universal bundle launchers
+    # select their own loader and may be statically linked ELF executables.
     # ldd can return zero even with unresolved libraries, so check its output too.
     binaries = [Path(driver), browser]
     binaries += sorted(x for x in browser.parent.glob("*Process") if x.is_file() and os.access(x, os.X_OK))
     missing = []
     with (OUT/"dependencies.txt").open("w") as evidence:
         for binary in binaries:
+            if bundled:
+                # The SHA-256-pinned upstream bundle is not a host-linked ELF.
+                # Record program headers for evidence, then validate by executing
+                # the real launcher and establishing a real WebDriver session.
+                if not binary.is_file() or not os.access(binary, os.X_OK):
+                    raise RuntimeError("Missing bundle launcher: "+str(binary))
+                result = subprocess.run(["readelf","-h","-l",str(binary)],stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True)
+                evidence.write(f"\n=== {binary}: bundle launcher ===\n{result.stdout}")
+                continue
             with binary.open("rb") as source:
                 is_elf = source.read(4) == b"\x7fELF"
             if not is_elf:
@@ -86,13 +100,13 @@ def main():
                 print(f"Dependency preflight failed for {binary}: {result.stdout}",flush=True)
     if missing:
         raise RuntimeError("Unresolved WPE executable dependencies: "+", ".join(missing))
-    version = subprocess.run([str(browser),"--version"],stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True)
+    version = subprocess.run([str(browser),"--version"],stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,timeout=20)
     (OUT/"browser-version.txt").write_text(version.stdout)
     version.check_returncode()
     print("PASS: WPE executable dependency/version preflight",flush=True)
     port = free_port()
     base = f"http://127.0.0.1:{port}"
-    report = {"scope":"LINUX_HOST_REFERENCE_ONLY","engine":"WPE WebKit","fixture":"NOT_RUN","public":{}}
+    report = {"scope":"LINUX_HOST_REFERENCE_ONLY","engine":"WPE WebKit","fixture":"NOT_RUN","public":{},"browser_sandbox":"UNVERIFIED","public_policy":"LOCAL_FIXTURE_ONLY" if fixture_only else "OBSERVATION_ONLY"}
     session = None
     with open(OUT/"webdriver.log","w") as log, http.server.ThreadingHTTPServer(("127.0.0.1",0),Fixture) as fixture:
         worker=threading.Thread(target=fixture.serve_forever,daemon=True)
@@ -158,6 +172,9 @@ def main():
             screenshot("fixture")
             report["fixture"]="PASS"
             print("PASS: actual WPE WebKit layout, DOM, input, JS, Fetch, Canvas, SVG, cookies and local storage")
+            if fixture_only:
+                report["public"]={"status":"DEFERRED","reason":"Universal bundle browser sandbox not independently qualified; local network only"}
+                return
             # Public websites can vary or return consent/challenge pages. Capture
             # evidence and record observations, never mark them visually qualified.
             for name,url in [

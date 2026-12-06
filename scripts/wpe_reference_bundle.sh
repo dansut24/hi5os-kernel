@@ -3,10 +3,11 @@ set -euo pipefail
 out="$(realpath "$1")"
 bundle="$2"
 mkdir -p "$out" "$bundle"
-# The GitHub-hosted runner is disposable. Do not run inside Docker and do not
-# disable WebKit's sandbox, AppArmor or namespace restrictions.
+# The runner is disposable. The universal bundle may not provide the internal
+# WebKit sandbox: independently isolate it with Bubblewrap and no external network.
+# This host reference must not be used for ordinary public browsing.
 sudo apt-get update -qq
-sudo apt-get install -y --no-install-recommends bubblewrap xdg-dbus-proxy dbus \
+sudo apt-get install -y --no-install-recommends bubblewrap xdg-dbus-proxy dbus binutils \
   ca-certificates fonts-dejavu-core fonts-liberation libegl1 libgl1-mesa-dri
 {
   uname -a
@@ -24,14 +25,21 @@ echo "a2ec170c7c91ab630b3f91de114bb59a9af48bc048901674fe0269e58c736651  $archive
 (cd "$bundle" && sha256sum -c SHA256SUMS) | tee "$out/bundle-checksum.txt"
 mkdir -p "$bundle/extracted"
 tar -xJf "$bundle/$archive" -C "$bundle/extracted"
-# Upstream bundles expose executable launch wrappers, which configure their
-# bundled library loader; do not use ldd on shell wrappers.
+# Upstream bundles expose executable launch wrappers (including static ELF),
+# which configure their bundled library loader. Do not apply host ldd to them.
 browser="$(find "$bundle/extracted" -name MiniBrowser -type f -executable -printf '%d %p\n' | sort -n | head -n1 | cut -d' ' -f2-)"
 driver="$(find "$bundle/extracted" -name WPEWebDriver -type f -executable -printf '%d %p\n' | sort -n | head -n1 | cut -d' ' -f2-)"
 test -n "$browser" && test -n "$driver"
 printf '%s\n%s\n' "$browser" "$driver" > "$out/bundle-paths.txt"
-export HI5_WPE_BROWSER="$browser" HI5_WPE_DRIVER="$driver"
-export LIBGL_ALWAYS_SOFTWARE=1
-export XDG_RUNTIME_DIR="$bundle/runtime"
-install -d -m 0700 "$XDG_RUNTIME_DIR"
-dbus-run-session -- python3 scripts/wpe_reference.py "$out"
+# Bind only system dependencies, the checked bundle, read-only test scripts and
+# evidence output. No runner home, workspace credentials or external network.
+# Bubblewrap initializes loopback in its new network namespace.
+bwrap --die-with-parent --new-session --unshare-user --unshare-pid --unshare-net --unshare-ipc --unshare-uts \
+  --clearenv --ro-bind /usr /usr --ro-bind /bin /bin --ro-bind /lib /lib --ro-bind /lib64 /lib64 \
+  --ro-bind /etc /etc --ro-bind /sys /sys --dev /dev --proc /proc --tmpfs /tmp --tmpfs /run \
+  --ro-bind "$bundle/extracted" /bundle --ro-bind "$PWD/scripts" /tests --bind "$out" /out \
+  --chdir /tmp --setenv PATH /usr/bin:/bin --setenv HOME /tmp/home --setenv XDG_RUNTIME_DIR /tmp/runtime \
+  --setenv LIBGL_ALWAYS_SOFTWARE 1 --setenv HI5_WPE_BUNDLE 1 --setenv HI5_WPE_FIXTURE_ONLY 1 \
+  --setenv HI5_WPE_BROWSER "/bundle/${browser#"$bundle/extracted/"}" \
+  --setenv HI5_WPE_DRIVER "/bundle/${driver#"$bundle/extracted/"}" \
+  /bin/sh -ec 'mkdir -m 700 "$HOME" "$XDG_RUNTIME_DIR"; python3 -c "import socket;s=socket.socket();s.bind((\"127.0.0.1\",0));s.listen(1);c=socket.create_connection(s.getsockname(),2);c.close();s.close();print(\"PASS: isolated loopback\")"; exec dbus-run-session -- python3 /tests/wpe_reference.py /out'
