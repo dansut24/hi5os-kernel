@@ -77,6 +77,7 @@ def main():
             evidence.write(f"\n=== {binary} ===\n{result.stdout}")
             if result.returncode or "not found" in result.stdout:
                 missing.append(str(binary))
+                print(f"Dependency preflight failed for {binary}: {result.stdout}",flush=True)
     if missing:
         raise RuntimeError("Unresolved WPE executable dependencies: "+", ".join(missing))
     version = subprocess.run([str(browser),"--version"],stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True)
