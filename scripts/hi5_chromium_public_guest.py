@@ -40,7 +40,7 @@ def run():
             raw=page.screenshot(timeout=15000,animations="disabled")
             (OUT/(label+"-chromium.png")).write_bytes(raw)
             with Image.open(io.BytesIO(raw)) as im:
-                image=im.convert("RGB").resize((480,320),Image.Resampling.NEAREST)
+                image=im.convert("RGB").resize((480,320),Image.NEAREST)
                 image.save(OUT/(label+"-transport.png"))
                 buf=io.BytesIO();image.save(buf,format="PNG")
             body=buf.getvalue()
