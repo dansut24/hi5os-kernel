@@ -13,7 +13,7 @@ pub const LIMIT:usize=8;pub const THREADS:usize=2;
 // stack/TLS layout and legacy two-thread ABI remain unchanged.
 const PROCESS_THREADS:usize=8;
 const SLICE:u64=1; // PIT 100 Hz, 10 ms maximum nominal slice
-const TIMER:u64=1;const SYSCALL:u64=2;const FAULT:u64=3;const LINUX_SYSCALL:u64=4;
+const TIMER:u64=1;const SYSCALL:u64=2;const FAULT:u64=3;const LINUX_SYSCALL:u64=4;const PAGE_FAULT:u64=5;
 const ERR:u64=u64::MAX;
 #[repr(C,align(16))]#[derive(Clone,Copy)]struct Fx([u8;512]);
 impl Fx{fn fresh()->Self{let mut f=Self([0;512]);f.0[..2].copy_from_slice(&0x037fu16.to_le_bytes());f.0[24..28].copy_from_slice(&0x1f80u32.to_le_bytes());f}}
@@ -23,6 +23,8 @@ impl Frame{
 }
 #[no_mangle]static mut H5_NATIVE_ACTIVE:u64=0;
 #[no_mangle]static mut H5_NATIVE_STATUS:u64=0;
+#[no_mangle]static mut H5_NATIVE_PF_ADDR:u64=0;
+#[no_mangle]static mut H5_NATIVE_PF_ERROR:u64=0;
 #[no_mangle]static mut H5_NATIVE_BUDGET:u64=0;
 #[no_mangle]static mut H5_NATIVE_KSP:u64=0;
 #[no_mangle]static mut H5_NATIVE_KROOT:u64=0;
@@ -124,6 +126,19 @@ h5_linux_syscall:
     push 0x23
     push rcx
     mov qword ptr [rip+H5_NATIVE_STATUS],4
+    jmp h5_native_save
+.global h5_native_page_fault
+h5_native_page_fault:
+    cmp qword ptr [rsp+16],0x23
+    jne h5_bad
+    push rax
+    mov rax,cr2
+    mov [rip+H5_NATIVE_PF_ADDR],rax
+    mov rax,[rsp+8]
+    mov [rip+H5_NATIVE_PF_ERROR],rax
+    pop rax
+    add rsp,8
+    mov qword ptr [rip+H5_NATIVE_STATUS],5
     jmp h5_native_save
 .global h5_native_fault_error
 h5_native_fault_error:
@@ -408,11 +423,11 @@ const HLR_GLIBC_HEAP_PHYS:usize=4+HLR_GLIBC_IMAGE_PAGES;
 const HLR_GLIBC_STACK_PHYS:usize=HLR_GLIBC_HEAP_PHYS+HLR_GLIBC_HEAP_PAGES;
 const HLR_GLIBC_PAGES:usize=HLR_GLIBC_STACK_PHYS+16;
 const HLR_GLIBC_BRK:u64=BASE+(HLR_GLIBC_IMAGE_PAGES*PAGE)as u64;
-struct Space{p:*mut u8,pages:usize,data_page:usize,heap_pages:usize,arena:Option<Arena>,regions:[Option<Arena>;REGION_SLOTS],linux_brk:u64,linux_relro:Option<(u64,u64)>,linux_relro_sealed:bool,jsc_maps:Vec<hlr_jsc::Mapping>}
+struct Space{p:*mut u8,pages:usize,data_page:usize,heap_pages:usize,arena:Option<Arena>,regions:[Option<Arena>;REGION_SLOTS],linux_brk:u64,linux_relro:Option<(u64,u64)>,linux_relro_sealed:bool,jsc_maps:Vec<hlr_jsc::Mapping>,jsc_sparse:Vec<hlr_jsc::Sparse>}
 impl Space{
     fn new(program:Program)->Option<Self>{
         let worker=program==Program::BrowserWorker;let image=if worker{Some(crate::native_elf::parse_worker(crate::native_elf::WORKER_FIXTURE)?)}else if program==Program::NativeElf{Some(crate::native_elf::parse(crate::native_elf::FIXTURE)?)}else if program==Program::LinuxElf{Some(crate::native_elf::parse(crate::native_elf::LINUX_FIXTURE)?)}else{None};let code=image.as_ref().map_or_else(||program.code(),|i|i.code);if code.is_empty(){return None;}
-        let pages=if worker{WORKER_PAGES}else if image.is_some(){ELF_PAGES}else{PAGES};let layout=Layout::from_size_align(pages*PAGE,PAGE).ok()?;let p=unsafe{alloc_zeroed(layout)};if p.is_null(){return None;}let mut s=Self{p,pages,data_page:if worker{WORKER_DATA}else if image.is_some(){ELF_DATA}else{5},heap_pages:0,arena:None,regions:core::array::from_fn(|_|None),linux_brk:0,linux_relro:None,linux_relro_sealed:false,jsc_maps:Vec::new()};
+        let pages=if worker{WORKER_PAGES}else if image.is_some(){ELF_PAGES}else{PAGES};let layout=Layout::from_size_align(pages*PAGE,PAGE).ok()?;let p=unsafe{alloc_zeroed(layout)};if p.is_null(){return None;}let mut s=Self{p,pages,data_page:if worker{WORKER_DATA}else if image.is_some(){ELF_DATA}else{5},heap_pages:0,arena:None,regions:core::array::from_fn(|_|None),linux_brk:0,linux_relro:None,linux_relro_sealed:false,jsc_maps:Vec::new(),jsc_sparse:Vec::new()};
         if p as usize>=0x1_0000_0000-pages*PAGE||!(0..pages).all(|i|cpu::writable_identity(s.addr(i))){return None;}
         unsafe{
             // PML4, PDPT, PD, PT, read-only code, writable NX data,
@@ -501,7 +516,7 @@ impl Space{
         let (a,b)=image.relro?;
         let p=unsafe{alloc_zeroed(layout)};
         if p.is_null(){return None;}
-        let s=Self{p,pages,data_page:4,heap_pages:0,arena:None,regions:core::array::from_fn(|_|None),linux_brk:HLR_GLIBC_BRK,linux_relro:Some((a&!4095,b)),linux_relro_sealed:false,jsc_maps:Vec::new()};
+        let s=Self{p,pages,data_page:4,heap_pages:0,arena:None,regions:core::array::from_fn(|_|None),linux_brk:HLR_GLIBC_BRK,linux_relro:Some((a&!4095,b)),linux_relro_sealed:false,jsc_maps:Vec::new(),jsc_sparse:Vec::new()};
         if p as usize>=0x1_0000_0000-pages*PAGE||!(0..pages).all(|i|cpu::writable_identity(s.addr(i))){return None;}
         let mut next=4usize;
         let sp=BASE+496*PAGE as u64-320;
@@ -657,6 +672,7 @@ impl Space{
     fn linux_copy_in(&self,addr:u64,dst:&mut[u8])->bool{
         if !self.linux_space()||dst.len()>256{return false;}
         if dst.is_empty(){return true;}
+        if let Some(ok)=self.jsc_sparse_read(addr,dst){return ok;}
         if let Some(src)=self.jsc_range(addr,dst.len(),false){unsafe{ptr::copy_nonoverlapping(src,dst.as_mut_ptr(),dst.len());}return true;}
         if let Some((src,_))=self.linux_region_range(addr,dst.len(),false){unsafe{ptr::copy_nonoverlapping(src,dst.as_mut_ptr(),dst.len());}return true;}
         let Some(end)=addr.checked_add(dst.len()as u64)else{return false;};
@@ -676,6 +692,7 @@ impl Space{
     fn linux_copy_out(&mut self,addr:u64,src:&[u8])->bool{
         if !self.linux_space()||src.len()>256{return false;}
         if src.is_empty(){return true;}
+        if let Some(ok)=self.jsc_sparse_write(addr,src){return ok;}
         if let Some(dst)=self.jsc_range(addr,src.len(),true){unsafe{ptr::copy_nonoverlapping(src.as_ptr(),dst,src.len());}return true;}
         if let Some((dst,_))=self.linux_region_range(addr,src.len(),true){
             unsafe{ptr::copy_nonoverlapping(src.as_ptr(),dst,src.len());}
@@ -842,7 +859,14 @@ impl Runtime{
             ptr::read_volatile(ptr::addr_of!(H5_NATIVE_STATUS))
         };
         t.ticks=t.ticks.saturating_add(platform::ticks().saturating_sub(before));t.slices+=1;self.switches+=1;
-        match status{TIMER=>{t.preemptions+=1;},SYSCALL=>{if p.program==Program::LinuxElf{t.frame.r[0]=(-38i64)as u64;}else{self.syscall(i,j);}},LINUX_SYSCALL=>{if p.program==Program::LinuxElf{self.linux_syscall(i,j);}else{t.state=State::Faulted;t.code=ERR;}},FAULT=>{t.state=State::Faulted;t.code=ERR;serial::metric("H5K: NATIVE_FAULT_PID=",p.pid as u64);if p.jsc.is_some(){serial::metric("H5K: JSC_FAULT_THREAD=",if j==0{p.pid as u64}else{t.linux_tid as u64});serial::metric("H5K: JSC_FAULT_THREAD_RIP=",t.frame.r[15]);}},_=>{t.state=State::Faulted;t.code=ERR;}}
+        match status{TIMER=>{t.preemptions+=1;},SYSCALL=>{if p.program==Program::LinuxElf{t.frame.r[0]=(-38i64)as u64;}else{self.syscall(i,j);}},LINUX_SYSCALL=>{if p.program==Program::LinuxElf{self.linux_syscall(i,j);}else{t.state=State::Faulted;t.code=ERR;}},PAGE_FAULT=>{
+            let (addr,error)=unsafe{(ptr::read_volatile(ptr::addr_of!(H5_NATIVE_PF_ADDR)),ptr::read_volatile(ptr::addr_of!(H5_NATIVE_PF_ERROR)))};
+            if p.jsc.is_none()||!p.space.jsc_demand_fault(addr,error){
+                t.state=State::Faulted;t.code=ERR;
+                serial::metric("H5K: NATIVE_FAULT_PID=",p.pid as u64);
+                if p.jsc.is_some(){serial::metric("H5K: JSC_PAGE_FAULT_ADDR=",addr);serial::metric("H5K: JSC_PAGE_FAULT_ERROR=",error);serial::metric("H5K: JSC_FAULT_THREAD_RIP=",t.frame.r[15]);}
+            }
+        },FAULT=>{t.state=State::Faulted;t.code=ERR;serial::metric("H5K: NATIVE_FAULT_PID=",p.pid as u64);if p.jsc.is_some(){serial::metric("H5K: JSC_FAULT_THREAD=",if j==0{p.pid as u64}else{t.linux_tid as u64});serial::metric("H5K: JSC_FAULT_THREAD_RIP=",t.frame.r[15]);}},_=>{t.state=State::Faulted;t.code=ERR;}}
         {
             let p=self.slots[i].as_mut().unwrap();
             if p.threads[j].is_some_and(|t|matches!(t.state,State::Exited|State::Faulted)){
@@ -930,7 +954,7 @@ impl Runtime{
                 }
             },
             202=>{ // private futex WAIT/WAKE, process-local, no timeout yet.
-                if r[5]%4!=0||(p.space.linux_region_range(r[5],4,true).is_none()&&p.space.jsc_range(r[5],4,true).is_none()){(-14i64)as u64}
+                if r[5]%4!=0||(p.space.linux_region_range(r[5],4,true).is_none()&&p.space.jsc_range(r[5],4,true).is_none()&&!p.space.jsc_sparse_writable(r[5],4)){(-14i64)as u64}
                 else if (r[4]==128||p.jsc.is_some()&&r[4]==0)&&r[9]==0{
                     let mut bytes=[0u8;4];
                     if !p.space.linux_copy_in(r[5],&mut bytes){(-14i64)as u64}

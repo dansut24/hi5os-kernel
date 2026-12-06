@@ -8,6 +8,10 @@ const MAX_FILE:usize=64*1024*1024;
 // Build 301's actual allocator request was 128 MiB. Keep the separate
 // immutable file limit and aggregate physical-backing limits unchanged.
 const MAX_ANON:usize=128*1024*1024;
+const MAX_SPARSE:u64=8*1024*1024*1024;
+const SPARSE_TOTAL:u64=32*1024*1024*1024;
+const SPARSE_FIRST:usize=64;
+const GIB:u64=1<<30;
 const MAX_TOTAL:usize=256*1024*1024;
 const MAP_FIRST:usize=32;
 // Synthetic read-only character-device capability, never a host device handle.
@@ -213,9 +217,17 @@ impl Session{
                 // Only private anonymous/file mappings, fixed replacement
                 // within an existing private reserve; no writable executable pages.
                 if d&2==0||d&!(2|0x10|0x20|0x800|0x4000|0x20000)!=0||!matches!(c,0|1|3|5)||b==0{return Some(err(22));}
+                let fixed=d&0x10!=0;
+                if d&0x20!=0&&d&0x4000!=0&&(!fixed&&b>=32*1024*1024||fixed&&space.jsc_sparse_contains(a)){
+                    if !anonymous_fd(e)||f!=0||c==5{return Some(err(22));}
+                    return Some(space.jsc_sparse_map(a,b,c,fixed));
+                }
+                if fixed&&space.jsc_sparse_contains(a){
+                    if d&0x20==0||!anonymous_fd(e)||f!=0||c==5{return Some(err(22));}
+                    return Some(space.jsc_sparse_map(a,b,c,true));
+                }
                 let limit=if d&0x20!=0{MAX_ANON}else{MAX_FILE};
                 if b>limit as u64{return Some(err(12));}
-                let fixed=d&0x10!=0;
                 if d&0x20!=0{
                     if !anonymous_fd(e)||f!=0||c==5{return Some(err(22));}
                     space.jsc_map(a,b,c,fixed,None)
@@ -230,11 +242,12 @@ impl Session{
                 }
             },
             10=>{
-                if space.jsc_protect(a,b,c){0}
+                if space.jsc_sparse_contains(a){if space.jsc_sparse_protect(a,b,c){0}else{err(22)}}
+                else if space.jsc_protect(a,b,c){0}
                 else if c==1&&space.jsc_seal_initial(a,b){0}
                 else{err(22)}
             },
-            11=>if space.jsc_unmap(a,b){0}else{err(22)},
+            11=>if space.jsc_sparse_contains(a){if space.jsc_sparse_unmap(a,b){0}else{err(22)}}else if space.jsc_unmap(a,b){0}else{err(22)},
             1=>self.capture(space,a,b,c),
             20=>{
                 if c>16{return Some(err(22));}
@@ -253,6 +266,12 @@ impl Session{
                 if a as i32!=0&&a as i32!=tid as i32{return Some(err(3));}
                 if b<8||b%8!=0{return Some(err(22));}
                 if space.linux_copy_out(c,&1u64.to_le_bytes()){8}else{err(14)}
+            },
+            96=>{ // gettimeofday: existing validated firmware wall clock
+                if b!=0{return Some(err(22));}
+                let Some(seconds)=crate::security::now()else{return Some(err(5));};
+                let mut tv=[0u8;16];tv[..8].copy_from_slice(&seconds.to_le_bytes());
+                if a==0||space.linux_copy_out(a,&tv){0}else{err(14)}
             },
             228 if a==0=>{ // CLOCK_REALTIME from existing validated firmware UTC clock.
                 let Some(seconds)=crate::security::now()else{return Some(err(5));};
@@ -286,7 +305,158 @@ impl Mapping{
         unsafe{self.pte(k).write(if flags==0{0}else{self.arena.addr(self.arena.tables+k)|flags});}
     }
 }
+// Sparse reservations occupy otherwise unused PDPT entries, starting at
+// 64 GiB. No PTE or backing is installed until a permitted data access.
+// Separate owned page tables and zeroed data pages are released on unmap.
+pub(super) struct Sparse{
+    first:usize,states:Vec<u8>,pds:Vec<(usize,Arena)>,pts:Vec<(usize,Arena)>,data:Vec<(usize,Arena)>
+}
+impl Sparse{
+    fn base(&self)->u64{self.first as u64*GIB}
+    fn span(&self)->u64{self.states.len()as u64*PAGE as u64}
+    fn locate(&self,a:u64,n:usize)->Option<usize>{
+        let off=usize::try_from(a.checked_sub(self.base())?).ok()?;
+        if n==0||off.checked_add(n)?>self.states.len()*PAGE{return None;}Some(off)
+    }
+    fn pd_count(&self)->usize{self.states.len().div_ceil(512*512)}
+    fn valid(&self,off:usize,n:usize,write:bool)->bool{
+        (off/PAGE..=(off+n-1)/PAGE).all(|i|self.states[i]==4||!write&&self.states[i]==2)
+    }
+    fn table_page()->Option<Arena>{
+        let layout=Layout::from_size_align(PAGE,PAGE).ok()?;
+        let p=unsafe{alloc_zeroed(layout)};if p.is_null(){return None;}
+        let a=Arena{p,pages:1,tables:0};
+        if a.addr(1)>0x1_0000_0000||!cpu::writable_identity(a.addr(0)){return None;}Some(a)
+    }
+    fn pte(&self,k:usize)->Option<*mut u64>{
+        let (_,table)=self.pts.iter().find(|(i,_)|*i==k/512)?;
+        Some(unsafe{table.p.cast::<u64>().add(k%512)})
+    }
+    fn backing(&self,k:usize)->Option<*mut u8>{
+        self.data.iter().find(|(i,_)|*i==k).map(|(_,a)|a.p)
+    }
+    fn update(&self,k:usize){
+        if let Some(pte)=self.pte(k){
+            let flags=match self.states[k]{2=>5|NX,4=>7|NX,_=>0};
+            let phys=self.backing(k).map_or(0,|p|p as u64);
+            unsafe{pte.write(if flags==0||phys==0{0}else{phys|flags});}
+        }
+    }
+    fn clear_pages(&mut self,first:usize,end:usize){
+        let mut i=0;
+        while i<self.data.len(){
+            let k=self.data[i].0;
+            if k>=first&&k<end{
+                if let Some(pte)=self.pte(k){unsafe{pte.write(0);}}
+                self.data.swap_remove(i);
+            }else{i+=1;}
+        }
+    }
+    fn physical_bytes(&self)->usize{(self.pds.len()+self.pts.len()+self.data.len())*PAGE}
+}
 impl Space{
+    fn jsc_physical_bytes(&self)->usize{
+        self.jsc_maps.iter().map(|m|m.arena.pages*PAGE).sum::<usize>()
+            +self.jsc_sparse.iter().map(|m|m.physical_bytes()+m.states.capacity()).sum::<usize>()
+    }
+    fn jsc_sparse_contains(&self,addr:u64)->bool{self.jsc_sparse.iter().any(|m|m.locate(addr,1).is_some())}
+    pub(super) fn jsc_sparse_writable(&self,addr:u64,len:usize)->bool{
+        self.jsc_sparse.iter().any(|m|m.locate(addr,len).is_some_and(|off|m.valid(off,len,true)))
+    }
+    fn jsc_sparse_map(&mut self,a:u64,b:u64,prot:u64,fixed:bool)->u64{
+        if b==0||!matches!(prot,0|1|3){return err(22);}
+        if b>MAX_SPARSE{return err(12);}
+        let n=b.div_ceil(PAGE as u64)as usize;
+        if fixed{
+            if a%PAGE as u64!=0{return err(22);}
+            let Some(m)=self.jsc_sparse.iter_mut().find(|m|m.locate(a,n*PAGE).is_some())else{return err(22);};
+            let start=((a-m.base())/PAGE as u64)as usize;
+            m.clear_pages(start,start+n);
+            m.states[start..start+n].fill(prot as u8+1);
+            return a;
+        }
+        if self.jsc_sparse.len()>=32||self.jsc_sparse.iter().map(|m|m.span()).sum::<u64>()+n as u64*PAGE as u64>SPARSE_TOTAL{return err(12);}
+        let count=n.div_ceil(512*512);
+        let mut first=SPARSE_FIRST;
+        while first+count<=512&&self.jsc_sparse.iter().any(|m|first<m.first+m.pd_count()&&m.first<first+count){first+=1;}
+        if first+count>512{return err(12);}
+        if self.jsc_physical_bytes().checked_add(n).is_none_or(|v|v>MAX_TOTAL||v>crate::heap::capacity()/3){return err(12);}
+        let mut states=Vec::new();if states.try_reserve_exact(n).is_err()||self.jsc_sparse.try_reserve(1).is_err(){return err(12);}
+        states.resize(n,prot as u8+1);
+        let m=Sparse{first,states,pds:Vec::new(),pts:Vec::new(),data:Vec::new()};
+        let base=m.base();serial::metric("H5K: JSC_SPARSE_RESERVED_BYTES=",m.span());serial::metric("H5K: JSC_SPARSE_BASE=",base);
+        self.jsc_sparse.push(m);base
+    }
+    fn jsc_sparse_protect(&mut self,a:u64,b:u64,prot:u64)->bool{
+        if a%PAGE as u64!=0||b==0||b>MAX_SPARSE||!matches!(prot,0|1|3){return false;}
+        let n=b.div_ceil(PAGE as u64)as usize;
+        let Some(m)=self.jsc_sparse.iter_mut().find(|m|m.locate(a,n*PAGE).is_some())else{return false;};
+        let first=((a-m.base())/PAGE as u64)as usize;
+        if m.states[first..first+n].contains(&0){return false;}
+        m.states[first..first+n].fill(prot as u8+1);
+        for (k,_) in &m.data{if *k>=first&&*k<first+n{m.update(*k);}}true
+    }
+    fn jsc_sparse_unmap(&mut self,a:u64,b:u64)->bool{
+        if a%PAGE as u64!=0||b==0||b>MAX_SPARSE{return false;}
+        let n=b.div_ceil(PAGE as u64)as usize;
+        let Some(i)=self.jsc_sparse.iter().position(|m|m.locate(a,n*PAGE).is_some())else{return false;};
+        let m=&mut self.jsc_sparse[i];
+        let first=((a-m.base())/PAGE as u64)as usize;
+        m.clear_pages(first,first+n);m.states[first..first+n].fill(0);
+        if m.states.iter().all(|&s|s==0){
+            let m=self.jsc_sparse.remove(i);
+            unsafe{for k in 0..m.pd_count(){self.table(1).add(m.first+k).write(0);}}
+            drop(m);
+        }true
+    }
+    fn jsc_sparse_commit(&mut self,i:usize,k:usize)->Option<*mut u8>{
+        if let Some(p)=self.jsc_sparse.get(i)?.backing(k){return Some(p);}
+        if self.jsc_physical_bytes().checked_add(3*PAGE).is_none_or(|v|v>MAX_TOTAL||v>crate::heap::capacity()/3){return None;}
+        let pdpt=unsafe{self.table(1)};
+        let m=self.jsc_sparse.get_mut(i)?;
+        if !matches!(*m.states.get(k)?,2|4){return None;}
+        let pd_index=k/(512*512);let pt_index=k/512;
+        let pd=if let Some((_,a))=m.pds.iter().find(|(n,_)|*n==pd_index){a.p}
+        else{
+            m.pds.try_reserve(1).ok()?;let a=Sparse::table_page()?;let p=a.p;
+            unsafe{pdpt.add(m.first+pd_index).write(a.addr(0)|7);}
+            m.pds.push((pd_index,a));p
+        };
+        if !m.pts.iter().any(|(n,_)|*n==pt_index){
+            m.pts.try_reserve(1).ok()?;let a=Sparse::table_page()?;
+            unsafe{pd.cast::<u64>().add(pt_index%512).write(a.addr(0)|7);}
+            m.pts.push((pt_index,a));
+        }
+        m.data.try_reserve(1).ok()?;
+        let a=Sparse::table_page()?;let p=a.p;m.data.push((k,a));m.update(k);
+        if m.data.len()==1{serial::metric("H5K: JSC_SPARSE_FIRST_COMMIT=",m.base()+k as u64*PAGE as u64);}
+        Some(p)
+    }
+    pub(super) fn jsc_demand_fault(&mut self,addr:u64,error:u64)->bool{
+        // Only ring-3 non-present data faults, never protection/execute faults.
+        if error&!6!=0||error&4==0{return false;}
+        let Some(i)=self.jsc_sparse.iter().position(|m|m.locate(addr,1).is_some())else{return false;};
+        let m=&self.jsc_sparse[i];let k=((addr-m.base())/PAGE as u64)as usize;
+        if !m.valid(k*PAGE,1,error&2!=0)||m.backing(k).is_some(){return false;}
+        self.jsc_sparse_commit(i,k).is_some()
+    }
+    pub(super) fn jsc_sparse_read(&self,a:u64,out:&mut[u8])->Option<bool>{
+        let m=self.jsc_sparse.iter().find(|m|m.locate(a,1).is_some())?;
+        let Some(off)=m.locate(a,out.len())else{return Some(false);};
+        if !m.valid(off,out.len(),false){return Some(false);}
+        for (i,b) in out.iter_mut().enumerate(){
+            let pos=off+i;*b=m.backing(pos/PAGE).map_or(0,|p|unsafe{p.add(pos%PAGE).read()});
+        }Some(true)
+    }
+    pub(super) fn jsc_sparse_write(&mut self,a:u64,src:&[u8])->Option<bool>{
+        let i=self.jsc_sparse.iter().position(|m|m.locate(a,1).is_some())?;
+        let m=&self.jsc_sparse[i];let Some(off)=m.locate(a,src.len())else{return Some(false);};
+        if !m.valid(off,src.len(),true){return Some(false);}
+        for k in off/PAGE..=(off+src.len()-1)/PAGE{if self.jsc_sparse_commit(i,k).is_none(){return Some(false);}}
+        let m=&self.jsc_sparse[i];
+        for (j,&b) in src.iter().enumerate(){let pos=off+j;unsafe{m.backing(pos/PAGE).unwrap().add(pos%PAGE).write(b);}}
+        Some(true)
+    }
     fn jsc_executable(&self,addr:u64)->bool{
         if let Some(m)=self.jsc_maps.iter().find(|m|m.locate(addr,1).is_some()){
             return m.states[((addr-m.base())as usize)/PAGE]==6;
@@ -319,7 +489,7 @@ impl Space{
             if pd+tables>512||self.jsc_maps.len()>=64{return err(12);}
             let allocated=(pages+tables)*PAGE;
             if pages>MAX_FILE/PAGE{serial::metric("H5K: JSC_LARGE_ANON_REQUEST_BYTES=",span as u64);}
-            if self.jsc_maps.iter().map(|m|m.arena.pages*PAGE).sum::<usize>().checked_add(allocated).is_none_or(|n|n>MAX_TOTAL||n>crate::heap::capacity()/3){return err(12);}
+            if self.jsc_physical_bytes().checked_add(allocated).is_none_or(|n|n>MAX_TOTAL||n>crate::heap::capacity()/3){return err(12);}
             let Ok(layout)=Layout::from_size_align(allocated,PAGE)else{return err(12);};
             let mut states=Vec::new();if states.try_reserve_exact(pages).is_err()||self.jsc_maps.try_reserve(1).is_err(){return err(12);}states.resize(pages,0);
             let p=unsafe{alloc_zeroed(layout)};if p.is_null(){return err(12);}

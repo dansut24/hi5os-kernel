@@ -58,7 +58,7 @@ h5_break:
 .global h5_fault
 h5_fault:
     cmp qword ptr [rip + H5_NATIVE_ACTIVE],1
-    je h5_native_fault_error
+    je h5_native_page_fault
     cmp qword ptr [rip + H5_TRIAL_ACTIVE], 1
     jne h5_regular_fault
     cmp qword ptr [rsp + 16], 0x23
