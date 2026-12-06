@@ -9,7 +9,7 @@ const NX:u64=1<<63;
 const PAGES:usize=8;const PAGE:usize=4096;
 pub const LIMIT:usize=8;pub const THREADS:usize=2;
 const SLICE:u64=1; // PIT 100 Hz, 10 ms maximum nominal slice
-const TIMER:u64=1;const SYSCALL:u64=2;const FAULT:u64=3;
+const TIMER:u64=1;const SYSCALL:u64=2;const FAULT:u64=3;const LINUX_SYSCALL:u64=4;
 const ERR:u64=u64::MAX;
 #[repr(C,align(16))]#[derive(Clone,Copy)]struct Fx([u8;512]);
 impl Fx{fn fresh()->Self{let mut f=Self([0;512]);f.0[..2].copy_from_slice(&0x037fu16.to_le_bytes());f.0[24..28].copy_from_slice(&0x1f80u32.to_le_bytes());f}}
@@ -22,6 +22,7 @@ impl Frame{
 #[no_mangle]static mut H5_NATIVE_BUDGET:u64=0;
 #[no_mangle]static mut H5_NATIVE_KSP:u64=0;
 #[no_mangle]static mut H5_NATIVE_KROOT:u64=0;
+#[no_mangle]static mut H5_LINUX_USER_RSP:u64=0;
 #[no_mangle]static mut H5_NATIVE_FRAME:Frame=Frame{r:[0;20]};
 #[no_mangle]static mut H5_NATIVE_FX:Fx=Fx([0;512]);
 #[no_mangle]static mut H5_NATIVE_KFX:Fx=Fx([0;512]);
@@ -103,6 +104,22 @@ h5_native_syscall:
     cmp qword ptr [rsp+8],0x23
     jne h5_bad
     mov qword ptr [rip+H5_NATIVE_STATUS],2
+    jmp h5_native_save
+// x86-64 SYSCALL leaves RSP untrusted and puts next RIP/RFLAGS in RCX/R11.
+ // FMASK has already cleared interrupts and unsafe flags. Use only supervisor
+ // storage until the trusted scheduler stack is installed; never push on user RSP.
+.global h5_linux_syscall
+h5_linux_syscall:
+    mov [rip+H5_LINUX_USER_RSP],rsp
+    mov rsp,[rip+H5_NATIVE_KSP]
+    cmp qword ptr [rip+H5_NATIVE_ACTIVE],1
+    jne h5_bad
+    push 0x1b
+    push qword ptr [rip+H5_LINUX_USER_RSP]
+    push r11
+    push 0x23
+    push rcx
+    mov qword ptr [rip+H5_NATIVE_STATUS],4
     jmp h5_native_save
 .global h5_native_fault_error
 h5_native_fault_error:
@@ -319,15 +336,15 @@ h5_arena_fail:
     ud2
 h5_arena_end:
 "#);
-extern "efiapi"{fn h5_native_enter(root:u64);fn h5_native_syscall();fn h5_counter_start();fn h5_counter_end();fn h5_fault_start();fn h5_fault_end();fn h5_exit_start();fn h5_exit_end();fn h5_send_start();fn h5_send_end();fn h5_recv_start();fn h5_recv_end();fn h5_file_start();fn h5_file_end();fn h5_sleep_start();fn h5_sleep_end();fn h5_arena_start();fn h5_arena_end();}
+extern "efiapi"{fn h5_native_enter(root:u64);fn h5_native_syscall();fn h5_linux_syscall();fn h5_counter_start();fn h5_counter_end();fn h5_fault_start();fn h5_fault_end();fn h5_exit_start();fn h5_exit_end();fn h5_send_start();fn h5_send_end();fn h5_recv_start();fn h5_recv_end();fn h5_file_start();fn h5_file_end();fn h5_sleep_start();fn h5_sleep_end();fn h5_arena_start();fn h5_arena_end();}
 pub unsafe fn install_gate(){platform::gate(130,h5_native_syscall as usize,0xee);}
 fn supported()->bool{unsafe{__cpuid(0x80000000).eax>=0x80000001&&__cpuid(0x80000001).edx&(1<<20)!=0&&__cpuid(1).edx&(1<<24)!=0}}
 unsafe fn msr(n:u32)->u64{let a:u32;let d:u32;asm!("rdmsr",in("ecx")n,out("eax")a,out("edx")d,options(nostack));(d as u64)<<32|a as u64}
 unsafe fn set_msr(n:u32,v:u64){asm!("wrmsr",in("ecx")n,in("eax")v as u32,in("edx")(v>>32)as u32,options(nostack));}
-#[derive(Clone,Copy,Debug,PartialEq,Eq)]pub enum Program{Counter,Fault,Exit,Send,Receive,File,Sleep,NativeElf,BrowserWorker}
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]pub enum Program{Counter,Fault,Exit,Send,Receive,File,Sleep,NativeElf,BrowserWorker,LinuxElf}
 impl Program{
-    pub fn name(self)->&'static str{match self{Self::Counter=>"Counter",Self::Fault=>"Fault probe",Self::Exit=>"Exit probe",Self::Send=>"IPC sender",Self::Receive=>"IPC receiver",Self::File=>"Hi5FS reader",Self::Sleep=>"Sleep probe",Self::NativeElf=>"Native ELF ABI probe",Self::BrowserWorker=>"Browser worker ABI probe"}}
-    fn code(self)->&'static[u8]{let(a,b)=match self{Self::Counter=>(h5_counter_start as usize,h5_counter_end as usize),Self::Fault=>(h5_fault_start as usize,h5_fault_end as usize),Self::Exit=>(h5_exit_start as usize,h5_exit_end as usize),Self::Send=>(h5_send_start as usize,h5_send_end as usize),Self::Receive=>(h5_recv_start as usize,h5_recv_end as usize),Self::File=>(h5_file_start as usize,h5_file_end as usize),Self::Sleep=>(h5_sleep_start as usize,h5_sleep_end as usize),Self::NativeElf|Self::BrowserWorker=>return &[]};if b<=a||b-a>PAGE{return &[];}unsafe{core::slice::from_raw_parts(a as *const u8,b-a)}}
+    pub fn name(self)->&'static str{match self{Self::Counter=>"Counter",Self::Fault=>"Fault probe",Self::Exit=>"Exit probe",Self::Send=>"IPC sender",Self::Receive=>"IPC receiver",Self::File=>"Hi5FS reader",Self::Sleep=>"Sleep probe",Self::NativeElf=>"Native ELF ABI probe",Self::BrowserWorker=>"Browser worker ABI probe",Self::LinuxElf=>"Linux ABI probe"}}
+    fn code(self)->&'static[u8]{let(a,b)=match self{Self::Counter=>(h5_counter_start as usize,h5_counter_end as usize),Self::Fault=>(h5_fault_start as usize,h5_fault_end as usize),Self::Exit=>(h5_exit_start as usize,h5_exit_end as usize),Self::Send=>(h5_send_start as usize,h5_send_end as usize),Self::Receive=>(h5_recv_start as usize,h5_recv_end as usize),Self::File=>(h5_file_start as usize,h5_file_end as usize),Self::Sleep=>(h5_sleep_start as usize,h5_sleep_end as usize),Self::NativeElf|Self::BrowserWorker|Self::LinuxElf=>return &[]};if b<=a||b-a>PAGE{return &[];}unsafe{core::slice::from_raw_parts(a as *const u8,b-a)}}
 }
 const WORKER_CODE:usize=4;const WORKER_DATA:usize=WORKER_CODE+crate::native_elf::WORKER_CODE_PAGES;const WORKER_STACK:usize=WORKER_DATA+crate::native_elf::WORKER_DATA_PAGES;const WORKER_CHILD_STACK:usize=WORKER_STACK+crate::native_elf::WORKER_STACK_PAGES;
 const WORKER_CHILD_STACK_PAGES:usize=16;
@@ -384,7 +401,7 @@ impl Drop for Arena{fn drop(&mut self){unsafe{ptr::write_bytes(self.p,0,self.pag
 struct Space{p:*mut u8,pages:usize,data_page:usize,heap_pages:usize,arena:Option<Arena>,regions:[Option<Arena>;REGION_SLOTS]}
 impl Space{
     fn new(program:Program)->Option<Self>{
-        let worker=program==Program::BrowserWorker;let image=if worker{Some(crate::native_elf::parse_worker(crate::native_elf::WORKER_FIXTURE)?)}else if program==Program::NativeElf{Some(crate::native_elf::parse(crate::native_elf::FIXTURE)?)}else{None};let code=image.as_ref().map_or_else(||program.code(),|i|i.code);if code.is_empty(){return None;}
+        let worker=program==Program::BrowserWorker;let image=if worker{Some(crate::native_elf::parse_worker(crate::native_elf::WORKER_FIXTURE)?)}else if program==Program::NativeElf{Some(crate::native_elf::parse(crate::native_elf::FIXTURE)?)}else if program==Program::LinuxElf{Some(crate::native_elf::parse(crate::native_elf::LINUX_FIXTURE)?)}else{None};let code=image.as_ref().map_or_else(||program.code(),|i|i.code);if code.is_empty(){return None;}
         let pages=if worker{WORKER_PAGES}else if image.is_some(){ELF_PAGES}else{PAGES};let layout=Layout::from_size_align(pages*PAGE,PAGE).ok()?;let p=unsafe{alloc_zeroed(layout)};if p.is_null(){return None;}let mut s=Self{p,pages,data_page:if worker{WORKER_DATA}else if image.is_some(){ELF_DATA}else{5},heap_pages:0,arena:None,regions:core::array::from_fn(|_|None)};
         if p as usize>=0x1_0000_0000-pages*PAGE||!(0..pages).all(|i|cpu::writable_identity(s.addr(i))){return None;}
         unsafe{
@@ -423,6 +440,37 @@ impl Space{
     }
     fn addr(&self,n:usize)->u64{self.p as u64+(n*PAGE)as u64}
     unsafe fn table(&self,n:usize)->*mut u64{self.p.add(n*PAGE).cast()}
+    // The first Linux fixture uses the restricted native high-address layout.
+    // Construct the ordinary x86-64 Linux initial stack, with a minimal auxv.
+    fn linux_stack(&mut self,entry:u64)->Option<u64>{
+        if self.pages!=ELF_PAGES{return None;}
+        let sp=crate::native_elf::STACK_TOP-128;
+        let arg=sp+96;
+        let words=[1u64,arg,0,0,6,PAGE as u64,9,entry,0,0];
+        unsafe{
+            let dst=self.p.add((ELF_STACK+16)*PAGE-128);
+            for (i,w) in words.iter().enumerate(){dst.add(i*8).cast::<u64>().write(*w);}
+            ptr::copy_nonoverlapping(b"hi5-linux-probe\0".as_ptr(),dst.add(96),16);
+        }
+        Some(sp)
+    }
+    // Never dereference guest virtual pointers in kernel CR3. Walk the bounded
+    // private PT, require present+user and backing strictly inside this space.
+    fn linux_copy_in(&self,addr:u64,dst:&mut[u8])->bool{
+        if self.pages!=ELF_PAGES||dst.len()>256{return false;}
+        if dst.is_empty(){return true;}
+        let Some(end)=addr.checked_add(dst.len()as u64)else{return false;};
+        if addr<BASE||end>BASE+0x200000{return false;}
+        for (i,byte) in dst.iter_mut().enumerate(){
+            let v=(addr-BASE)as usize+i;
+            let pte=unsafe{self.table(3).add(v/PAGE).read()};
+            if pte&5!=5{return false;}
+            let phys=pte&0x000f_ffff_ffff_f000;
+            if phys<self.addr(4)||phys>=self.addr(self.pages){return false;}
+            *byte=unsafe{self.p.add((phys-self.addr(0))as usize+v%PAGE).read()};
+        }
+        true
+    }
     fn data(&self)->&[u8]{unsafe{core::slice::from_raw_parts(self.p.add(self.data_page*PAGE),PAGE)}}
     fn data_mut(&mut self)->&mut[u8]{unsafe{core::slice::from_raw_parts_mut(self.p.add(self.data_page*PAGE),PAGE)}}
     fn map_heap(&mut self,n:u64)->u64{if self.pages!=ELF_PAGES||self.heap_pages!=0||!(1..=16).contains(&n){return ERR;}let n=n as usize;unsafe{ptr::write_bytes(self.p.add(ELF_HEAP*PAGE),0,n*PAGE);for k in 0..n{self.table(3).add(64+k).write(self.addr(ELF_HEAP+k)|7|NX);}}self.heap_pages=n;crate::native_elf::HEAP}
@@ -508,9 +556,9 @@ pub struct Runtime{slots:Vec<Option<Process>>,next:u32,cursor:usize,pub switches
 impl Runtime{
     pub fn new()->Self{Self{slots:(0..LIMIT).map(|_|None).collect(),next:100,cursor:0,switches:0}}
     pub fn spawn(&mut self,program:Program,arg:u64,file:&[u8])->Option<u32>{
-        if !supported()||file.len()>PAGE||(!file.is_empty()&&program!=Program::File){return None;}
+        if !supported()||(program==Program::LinuxElf&&unsafe{__cpuid(0x80000001).edx&(1<<11)==0})||file.len()>PAGE||(!file.is_empty()&&program!=Program::File){return None;}
         let slot=self.slots.iter().position(|p|p.is_none())?;let pid=self.next;self.next=self.next.checked_add(1)?;
-        let space=Space::new(program)?;let mut initial=Thread::new(0,arg);if program==Program::NativeElf{initial.frame.r[15]=crate::native_elf::parse(crate::native_elf::FIXTURE)?.entry;initial.frame.r[18]=crate::native_elf::STACK_TOP-8;}else if program==Program::BrowserWorker{initial.frame.r[15]=crate::native_elf::parse_worker(crate::native_elf::WORKER_FIXTURE)?.entry;initial.frame.r[18]=crate::native_elf::WORKER_STACK_TOP-8;}let mut payload=Vec::new();payload.try_reserve_exact(file.len()).ok()?;payload.extend_from_slice(file);
+        let mut space=Space::new(program)?;let mut initial=Thread::new(0,arg);if program==Program::NativeElf{initial.frame.r[15]=crate::native_elf::parse(crate::native_elf::FIXTURE)?.entry;initial.frame.r[18]=crate::native_elf::STACK_TOP-8;}else if program==Program::LinuxElf{let entry=crate::native_elf::parse(crate::native_elf::LINUX_FIXTURE)?.entry;initial.frame=Frame::new(entry,space.linux_stack(entry)?,0);}else if program==Program::BrowserWorker{initial.frame.r[15]=crate::native_elf::parse_worker(crate::native_elf::WORKER_FIXTURE)?.entry;initial.frame.r[18]=crate::native_elf::WORKER_STACK_TOP-8;}let mut payload=Vec::new();payload.try_reserve_exact(file.len()).ok()?;payload.extend_from_slice(file);
         let mut mail=Vec::new();mail.try_reserve_exact(8).ok()?;
         self.slots[slot]=Some(Process{pid,program,space,threads:[Some(initial),None],mail,file:payload,worker_request:None,worker_reply:None,worker_received:false,allocator_owner:None,allocator_poisoned:false});Some(pid)
     }
@@ -543,16 +591,28 @@ impl Runtime{
         // contain only this process, plus the supervisor-only low kernel map.
         let status=unsafe{
             ptr::addr_of_mut!(H5_NATIVE_USER_FS).write(if p.program==Program::BrowserWorker{worker_tls_base(j)}else{0});
-            let efer=msr(0xc0000080);set_msr(0xc0000080,efer|1<<11);
+            let efer=msr(0xc0000080);
+            let linux=p.program==Program::LinuxElf;
+            let saved=if linux{
+                let old=(msr(0xc0000081),msr(0xc0000082),msr(0xc0000084));
+                // STAR kernel CS=0x08, SS=0x10. Return uses existing IRET path.
+                set_msr(0xc0000081,0x0000_0008_0000_0000);
+                set_msr(0xc0000082,h5_linux_syscall as usize as u64);
+                set_msr(0xc0000084,0x003f_7fd7);
+                Some(old)
+            }else{None};
+            set_msr(0xc0000080,(efer|1<<11)&!1|if linux{1}else{0});
             ptr::addr_of_mut!(H5_NATIVE_FRAME).write(t.frame);ptr::addr_of_mut!(H5_NATIVE_FX).write(t.fx);
             ptr::addr_of_mut!(H5_NATIVE_BUDGET).write(SLICE);ptr::addr_of_mut!(H5_NATIVE_STATUS).write(0);
             h5_native_enter(p.space.addr(0));
             t.frame=ptr::addr_of!(H5_NATIVE_FRAME).read();t.fx=ptr::addr_of!(H5_NATIVE_FX).read();
+            set_msr(0xc0000080,efer&!1);
+            if let Some((star,lstar,fmask))=saved{set_msr(0xc0000081,star);set_msr(0xc0000082,lstar);set_msr(0xc0000084,fmask);}
             set_msr(0xc0000080,efer);
             ptr::read_volatile(ptr::addr_of!(H5_NATIVE_STATUS))
         };
         t.ticks=t.ticks.saturating_add(platform::ticks().saturating_sub(before));t.slices+=1;self.switches+=1;
-        match status{TIMER=>{t.preemptions+=1;},SYSCALL=>self.syscall(i,j),FAULT=>{t.state=State::Faulted;t.code=ERR;serial::metric("H5K: NATIVE_FAULT_PID=",p.pid as u64);},_=>{t.state=State::Faulted;t.code=ERR;}}
+        match status{TIMER=>{t.preemptions+=1;},SYSCALL=>{if p.program==Program::LinuxElf{t.frame.r[0]=(-38i64)as u64;}else{self.syscall(i,j);}},LINUX_SYSCALL=>{if p.program==Program::LinuxElf{self.linux_syscall(i,j);}else{t.state=State::Faulted;t.code=ERR;}},FAULT=>{t.state=State::Faulted;t.code=ERR;serial::metric("H5K: NATIVE_FAULT_PID=",p.pid as u64);},_=>{t.state=State::Faulted;t.code=ERR;}}
         {
             let p=self.slots[i].as_mut().unwrap();
             if p.threads[j].is_some_and(|t|matches!(t.state,State::Exited|State::Faulted)){
@@ -571,6 +631,29 @@ impl Runtime{
         if p.program==Program::BrowserWorker&&p.threads[1].is_some(){
             p.threads[1]=None;p.space.worker_child_stack(false);p.space.worker_tls(1,false);
         }
+    }
+    // Deliberately tiny Linux x86-64 ABI subset. No Linux kernel or host
+    // syscall passthrough; default ENOSYS. stdout/stderr captured privately.
+    fn linux_syscall(&mut self,i:usize,j:usize){
+        let p=self.slots[i].as_mut().unwrap();
+        let r=p.threads[j].unwrap().frame.r;
+        let result=match r[0]{
+            39=>p.pid as u64, // getpid
+            60|231=>{let t=p.threads[j].as_mut().unwrap();t.state=State::Exited;t.code=r[5]&255;return;},
+            1=>{ // write(fd,buf,count)
+                if !matches!(r[5],1|2){(-9i64)as u64}
+                else if r[3]>256{(-22i64)as u64}
+                else{
+                    let n=r[3]as usize;
+                    let mut bytes=[0u8;256];
+                    if !p.space.linux_copy_in(r[4],&mut bytes[..n]){(-14i64)as u64}
+                    else if p.file.len()+n>256||p.file.try_reserve(n).is_err(){(-28i64)as u64}
+                    else{p.file.extend_from_slice(&bytes[..n]);n as u64}
+                }
+            },
+            _=>(-38i64)as u64,
+        };
+        p.threads[j].as_mut().unwrap().frame.r[0]=result;
     }
     fn syscall(&mut self,i:usize,j:usize){
         let p=self.slots[i].as_ref().unwrap();let pid=p.pid;let r=p.threads[j].unwrap().frame.r;
@@ -683,6 +766,15 @@ pub fn self_test()->bool{
         let e=r.info().into_iter().find(|v|v.pid==elf)?;if e.state!=State::Exited||e.code!=73||e.value!=0x4835454c46{serial::metric("H5K: NATIVE_ELF_FAILURE_CODE=",e.code);return None;}
         serial::line("H5K: NATIVE_ELF_MEMORY_OK");
         serial::line("H5K: NATIVE_ELF_ABI_OK");
+        let linux=r.spawn(Program::LinuxElf,0,&[])?;
+        for _ in 0..50{if !r.run_one(){platform::wait_tick();}if r.info().iter().any(|v|v.pid==linux&&matches!(v.state,State::Exited|State::Faulted)){break;}}
+        let info=r.info().into_iter().find(|v|v.pid==linux)?;
+        let lp=r.slots[r.index(linux)?].as_ref()?;
+        if info.state!=State::Exited||info.code!=42||lp.file.as_slice()!=b"Hi5Linux ABI\n"||lp.threads[0]?.frame.r[16]!=0x23{
+            serial::metric("H5K: HLR_EXIT_FAILURE=",info.code);return None;
+        }
+        if !r.terminate(linux){return None;}
+        serial::line("H5K: HLR_LINUX_SYSCALL_CPL3_OK");
         // Keep the pinned legacy fixture unchanged. Install a small trusted
         // in-tree assembly probe into a fresh, private RX image before entry.
         let probe=r.spawn(Program::NativeElf,0,&[])?;

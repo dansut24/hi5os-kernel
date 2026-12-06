@@ -1,0 +1,11 @@
+# Hi5Linux Runtime — experimental custom-kernel path
+
+Preserve Hi5OS custom Rust kernel, desktop, office, filesystems and Windows compatibility work. Separate branch from qualified Build 283. Linux Lab and WPE native port remain independent experiments.
+
+## First gate
+An independently assembled Linux x86-64 ELF runs with the same bytes on the Linux host and in Hi5OS CPL3. It issues the real SYSCALL instruction (not INT 82h), with Linux registers and errno semantics: getpid, bounded write, exit, ENOSYS, EBADF and EFAULT. Existing restricted high-address ET_EXEC layout is used; the fixture is specifically linked for that window, not an arbitrary distribution binary. The initial stack has argc/argv, empty env and minimal auxv. Guest write output is captured privately and checked, never passed through to the host or used as a serial gate directly. No Linux kernel or virtual machine inside Hi5OS.
+
+The entry uses the trusted scheduler stack and existing context save/IRET path. EFER/STAR/LSTAR/FMASK changes are scoped to this experiment; other runtime programs cannot use the new Linux syscall dispatcher. All kernel changes require the existing full VM regression. This is not a general-purpose executable loader or a security audit.
+
+## Next milestones
+Normal Linux ELF address space (including lower addresses without exposing supervisor mappings), PIE and dynamic loader, complete process stack/auxv, mmap/mprotect, TLS, futexes, signals, filesystem, sockets and IPC. Use measured Linux WebKit dependency/syscall evidence to choose minimal implementation; qualify JavaScriptCore and WebKit rendering before changing Hi5Browser. Reconsider architecture at each gate, including source port or existing compatibility components where appropriate. No manual browser release until actual guest WebKit is demonstrated. Production hardening and Wine compatibility remain future work.

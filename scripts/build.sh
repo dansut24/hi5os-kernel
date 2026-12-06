@@ -9,6 +9,15 @@ mkdir -p target/hi5-fixture
 clang --target=x86_64-unknown-none-elf -ffreestanding -fno-stack-protector -fpie -fvisibility=hidden -mno-red-zone -mcmodel=small -O2 -c fixtures/native-user.c -o target/hi5-fixture/native-user.o
 ld.lld -static -z max-page-size=4096 -T fixtures/native-user.ld -o target/hi5-fixture/native-user.elf target/hi5-fixture/native-user.o
 python3 scripts/native_elf_check.py target/hi5-fixture/native-user.elf
+# Build once with the Linux target, then execute the identical ELF on Linux and Hi5OS.
+clang --target=x86_64-unknown-linux-gnu -c fixtures/linux-abi.s -o target/hi5-fixture/linux-abi.o
+ld.lld -static -z max-page-size=4096 -T fixtures/native-user.ld -o target/hi5-fixture/linux-abi.elf target/hi5-fixture/linux-abi.o
+python3 - <<'PY'
+import subprocess
+p=subprocess.run(["target/hi5-fixture/linux-abi.elf"],capture_output=True,timeout=10)
+assert (p.returncode,p.stdout,p.stderr)==(42,b"Hi5Linux ABI\n",b""), (p.returncode,p.stdout,p.stderr)
+print("PASS: Linux host executed identical Linux syscall ELF")
+PY
 clang --target=x86_64-unknown-none-elf -ffreestanding -fno-stack-protector -fpie -fvisibility=hidden -mno-red-zone -mcmodel=small -O2 -c fixtures/browser-worker.c -o target/hi5-fixture/browser-worker.o
 clang --target=x86_64-unknown-none-elf -ffreestanding -fno-builtin -fno-stack-protector -fpie -fvisibility=hidden -mno-red-zone -mcmodel=small -O2 -c native/browser/libc.c -o target/hi5-fixture/browser-libc.o
 # Compile the same no_std Rust interpreter into the protected user-mode ELF.

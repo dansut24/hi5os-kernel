@@ -2,7 +2,7 @@ name: Hi5Kernel VM qualification
 on:
   workflow_dispatch:
   push:
-    branches: [main, 'dev/**', 'web-engine/wpe-webkit']
+    branches: [main, 'dev/**', 'web-engine/wpe-webkit', 'custom/hi5linux-runtime']
 permissions:
   contents: read
 jobs:

@@ -60,3 +60,6 @@ pub fn self_test()->bool{
     v.copy_from_slice(FIXTURE);let ph=u64_at(&v,32).unwrap_or(0)as usize;v[ph+4..ph+8].copy_from_slice(&7u32.to_le_bytes());if parse(&v).is_some(){return false;}
     v.copy_from_slice(FIXTURE);v[ph+32..ph+40].copy_from_slice(&u64::MAX.to_le_bytes());parse(&v).is_none()
 }
+
+// Real Linux syscall ABI fixture, linked in the existing restricted ET_EXEC window.
+pub const LINUX_FIXTURE:&[u8]=include_bytes!("../target/hi5-fixture/linux-abi.elf");
