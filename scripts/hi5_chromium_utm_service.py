@@ -38,12 +38,19 @@ def parse_action(path):
     return None
 
 class Renderer:
-    def __init__(self):
+    def __init__(self,proxy=None):
+        self.proxy=proxy
         self.pw=self.browser=self.context=self.page=None
     def start(self):
         from playwright.sync_api import sync_playwright
         self.pw=sync_playwright().start()
-        self.browser=self.pw.chromium.launch(headless=True,chromium_sandbox=True)
+        # A network-less worker may reach only the local relay to the external allowlisted proxy.
+        opts={"headless":True,"chromium_sandbox":True}
+        if self.proxy:
+            if self.proxy!="http://127.0.0.1:18744":raise ValueError("Unexpected local proxy")
+            opts["proxy"]={"server":self.proxy,"bypass":"<-loopback>"}
+            opts["args"]=["--disable-quic","--force-webrtc-ip-handling-policy=disable_non_proxied_udp"]
+        self.browser=self.pw.chromium.launch(**opts)
         self.context=self.browser.new_context(viewport={"width":960,"height":640},ignore_https_errors=False,accept_downloads=False,service_workers="block")
         self.context.route("**/*",lambda r:r.continue_() if r.request.method in ("GET","HEAD") and permitted(r.request.url) else r.abort())
         self.page=self.context.new_page();self.page.set_default_timeout(10000)

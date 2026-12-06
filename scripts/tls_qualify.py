@@ -4,7 +4,8 @@ import pathlib,tempfile,shutil,subprocess,time,socket,json,threading,struct,ssl,
 from routed import MAC,GW,DM,IP,G,D,R,udp,tcp,exact
 from smoke import ROOT,firmware,validate
 
-def peer(listener,seen,errors,context,host,success,agent=False):
+def peer(listener,seen,errors,context,host,success,agent=False,handler=None):
+    multi=agent or handler is not None
     try:
         s,_=listener.accept()
         with s:
@@ -51,16 +52,16 @@ def peer(listener,seen,errors,context,host,success,agent=False):
                     sp,dp,seq,ack=struct.unpack_from("!HHII",r,off);assert dp==443
                     flags=r[off+13];b=r[off+(r[off+12]>>4)*4:14+struct.unpack_from("!H",r,16)[0]]
                     if flags&4:
-                        if agent:continue
+                        if multi:continue
                         return
                     if flags&2:
-                        if agent:
+                        if multi:
                             cin=ssl.MemoryBIO();cout=ssl.MemoryBIO();tls=context.wrap_bio(cin,cout,server_side=True)
                             server_seq=1001;established=False;replied=False;req=b""
                         client_seq=seq+1;send(tcp(dp,sp,1000,client_seq,0x12));seen.add("syn");continue
                     if flags&1:
                         client_seq=seq+1;send(tcp(dp,sp,server_seq,client_seq,0x11))
-                        if agent:continue
+                        if multi:continue
                         return
                     if not b:continue
                     assert seq==client_seq,(seq,client_seq);client_seq+=len(b);send(tcp(dp,sp,server_seq,client_seq,0x10))
@@ -76,7 +77,9 @@ def peer(listener,seen,errors,context,host,success,agent=False):
                                 if len(payload)<int(headers.get(b"content-length",b"0")):
                                     drain(dp,sp);continue
                                 assert len(payload)==int(headers.get(b"content-length",b"0"))
-                                if agent:
+                                if handler is not None:
+                                    status,mime,body=handler(head.split(b"\r\n",1)[0],headers,payload)
+                                elif agent:
                                     assert headers[b"host"]==host.encode()
                                     route=head.split(b"\r\n",1)[0]
                                     status=b"200 OK"
@@ -117,12 +120,12 @@ def peer(listener,seen,errors,context,host,success,agent=False):
     except (EOFError,ConnectionResetError,BrokenPipeError):pass
     except Exception as e:errors.append(repr(e))
 
-def qualify(image,context,host,success,tmp,agent=False):
+def qualify(image,context,host,success,tmp,agent=False,handler=None,driver=None):
     code,var=firmware();tag=host.replace(".","-")+("-trusted" if success else "-reject")+("-rmm" if agent else "");vars=tmp/f"{tag}.fd";shutil.copyfile(var,vars)
     qmp=tmp/f"{tag}.sock";log=ROOT/"dist"/f"tls-{tag}.log";log.unlink(missing_ok=True)
     with socket.socket() as listener:
         listener.bind(("127.0.0.1",0));listener.listen(1);listener.settimeout(60)
-        seen=set();errors=[];threading.Thread(target=peer,args=(listener,seen,errors,context,host,success,agent),daemon=True).start()
+        seen=set();errors=[];threading.Thread(target=peer,args=(listener,seen,errors,context,host,success,agent,handler),daemon=True).start()
         cmd=["qemu-system-x86_64","-machine","q35,accel=tcg","-cpu","max,+rdrand","-m","512","-smp","1","-drive",f"if=pflash,format=raw,readonly=on,file={code}","-drive",f"if=pflash,format=raw,file={vars}","-drive",f"if=none,id=os,format=raw,readonly=on,file={image}","-device","qemu-xhci","-device","usb-storage,drive=os,bootindex=1","-netdev",f"socket,id=n0,connect=127.0.0.1:{listener.getsockname()[1]}","-device","e1000,netdev=n0,mac=52:54:00:12:34:56","-vga","std","-monitor","none","-no-reboot","-serial",f"file:{log}","-display","none","-qmp",f"unix:{qmp},server=on,wait=off"]
         proc=subprocess.Popen(cmd)
         def wait(mark,seconds=60):
@@ -145,7 +148,9 @@ def qualify(image,context,host,success,tmp,agent=False):
                         if "return" in v:return v["return"]
                 call("qmp_capabilities")
                 def key(k):call("human-monitor-command",{"command-line":"sendkey "+k});time.sleep(.23)
-                if agent:
+                if driver is not None:
+                    driver(call,key,wait,seen,log,errors)
+                elif agent:
                     key("f4");wait(b"GUI_TERMINAL_OPEN",5)
                     def enter(v):
                         for ch in v:key({"-":"minus"}.get(ch,ch))
@@ -167,7 +172,7 @@ def qualify(image,context,host,success,tmp,agent=False):
                         wait(b"HTTP_DOWNLOAD_FAILED",40);b=log.read_bytes();assert b"TLS_ERROR=" in b and b"TLS_VERIFIED" not in b and "http" not in seen
                 call("screendump",{"filename":str(ROOT/"dist"/f"tls-{tag}.ppm")});call("quit")
             proc.wait(timeout=10)
-            print("PASS: isolated native RMM rejection, enrollment, telemetry and stop" if agent else f"PASS: {host} expected {'trusted HTTPS' if success else 'certificate rejection'}")
+            print("PASS: custom isolated TLS driver" if driver is not None else "PASS: isolated native RMM rejection, enrollment, telemetry and stop" if agent else f"PASS: {host} expected {'trusted HTTPS' if success else 'certificate rejection'}")
         finally:
             if proc.poll() is None:proc.terminate();proc.wait(timeout=10)
             if log.exists():print(log.read_text(errors="replace"))
