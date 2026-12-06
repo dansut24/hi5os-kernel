@@ -19,6 +19,7 @@ def color_count(image,color):
 def run(call,js,out):
     report={"scope":"OFFLINE_LIVE_WPE_GUEST_FRAME_PROOF","native_webkit":"NOT_TESTED","public_web":"NOT_TESTED","streaming":"NOT_TESTED","state":"FAIL"}
     seen=[]
+    connections=[]
     state={"clicked":False}
     def frame(label,color):
         raw=base64.b64decode(call("GET","/screenshot"),validate=True)
@@ -35,6 +36,7 @@ def run(call,js,out):
         protocol_version="HTTP/1.1"
         def do_GET(self):
             seen.append(self.path)
+            connections.append({"path":self.path,"peer_port":self.client_address[1]})
             try:
                 if self.path=="/frame.png" and not state["clicked"]:
                     body=frame("before",BEFORE);mime="image/png"
@@ -70,11 +72,15 @@ def run(call,js,out):
             try:
                 tmp=pathlib.Path(temp);data=tmp/"data.img";vars=tmp/"vars.fd";qmp=tmp/"qmp.sock"
                 shutil.copyfile(WORK/"dist/hi5os-data-v1.img",data);shutil.copyfile(var,vars)
+                # A persistent QEMU chardev cannot reopen after HTTP Connection: close.
+                # Spawn a new loopback-only relay for each guest TCP connection.
+                forward=f"cmd:/usr/bin/python3 /tests/hi5_cloud_proof.py --forward {server.server_port}"
+                report["forwarding"]="per_connection_loopback_relay"
                 cmd=["qemu-system-x86_64","-machine","q35,accel=tcg","-cpu","qemu64","-m","512","-smp","1",
                     "-drive",f"if=pflash,format=raw,readonly=on,file={code}","-drive",f"if=pflash,format=raw,file={vars}",
                     "-drive",f"if=none,id=os,format=raw,readonly=on,file={WORK/'dist/hi5os-v0.3.4.img'}","-device","qemu-xhci","-device","usb-storage,drive=os,bootindex=1",
                     "-drive",f"if=none,id=data,format=raw,file={data}","-device","ide-hd,bus=ide.1,drive=data,bootindex=2",
-                    "-netdev",f"user,id=n0,restrict=on,guestfwd=tcp:10.0.2.200:8080-tcp:127.0.0.1:{server.server_port}","-device","e1000,netdev=n0,mac=52:54:00:12:34:56",
+                    "-netdev",f"user,id=n0,restrict=on,guestfwd=tcp:10.0.2.200:8080-{forward}","-device","e1000,netdev=n0,mac=52:54:00:12:34:56",
                     "-vga","std","-monitor","none","-no-reboot","-serial",f"file:{log}","-display","none","-qmp",f"unix:{qmp},server=on,wait=off"]
                 (out/"cloud-qemu-command.json").write_text(json.dumps(cmd,indent=2))
                 with (out/"cloud-qemu.log").open("wb") as qlog:
@@ -140,5 +146,40 @@ def run(call,js,out):
                 server.shutdown();thread.join(timeout=5)
     finally:
         report["guest_http_requests"]=seen
+        report["guest_connections"]=connections
         (out/"cloud-proof.json").write_text(json.dumps(report,indent=2))
     return report
+
+
+def forward_one(port):
+    """One QEMU guestfwd connection; forward only to the fixed local fixture."""
+    import os, select, sys
+    if not 1 <= port <= 65535:
+        raise ValueError("Invalid local fixture port")
+    with socket.create_connection(("127.0.0.1",port),timeout=10) as upstream:
+        upstream.settimeout(30)
+        guest_open=True
+        while True:
+            readable,_,_=select.select([upstream,0] if guest_open else [upstream],[],[],30)
+            if not readable:
+                raise TimeoutError("Local fixture relay idle timeout")
+            if upstream in readable:
+                data=upstream.recv(65536)
+                if not data:
+                    return
+                sys.stdout.buffer.write(data)
+                sys.stdout.buffer.flush()
+            if guest_open and 0 in readable:
+                data=os.read(0,65536)
+                if data:
+                    upstream.sendall(data)
+                else:
+                    guest_open=False
+                    upstream.shutdown(socket.SHUT_WR)
+
+
+if __name__=="__main__":
+    import sys
+    if len(sys.argv)!=3 or sys.argv[1]!="--forward":
+        raise SystemExit("Internal loopback relay only")
+    forward_one(int(sys.argv[2]))
