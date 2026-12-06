@@ -903,6 +903,70 @@ pub fn self_test()->bool{
             if r.worker_take(pid).is_some()||!r.terminate(pid){return None;}
         }
         serial::line("H5K: HI5SCRIPT_WORKER_DOM_CPL3_OK");
+        // Operations 5/6: exercise multiple requests in the SAME native
+        // address space. Two live sessions must never share lexical state.
+        fn session_request(op:u8,id:u32,payload:&[u8])->Vec<u8>{
+            let mut req=Vec::new();req.extend_from_slice(b"H5JS");req.extend_from_slice(&[1,op,0,0]);
+            req.extend_from_slice(&id.to_le_bytes());req.extend_from_slice(&5000u32.to_le_bytes());
+            req.extend_from_slice(&0u32.to_le_bytes());req.extend_from_slice(payload);req
+        }
+        fn session_exchange(r:&mut Runtime,pid:u32,req:&[u8])->Option<Vec<u8>>{
+            if !r.worker_send(pid,req)||r.worker_send(pid,req){return None;}
+            for _ in 0..400{
+                if let Some(reply)=r.worker_take(pid){
+                    if r.worker_take(pid).is_some(){return None;}
+                    return Some(reply);
+                }
+                if r.info().iter().any(|v|v.pid==pid&&matches!(v.state,State::Exited|State::Faulted)){return None;}
+                if !r.run_one(){platform::wait_tick();}
+            }
+            None
+        }
+        fn session_reply(id:u32,status:u8,payload:&[u8])->Vec<u8>{
+            let mut out=Vec::new();out.extend_from_slice(b"H5JR");out.extend_from_slice(&[1,status,0,0]);
+            out.extend_from_slice(&id.to_le_bytes());out.extend_from_slice(&(payload.len()as u32).to_le_bytes());out.extend_from_slice(payload);out
+        }
+        let expected_dom=|text:&str|dom_bytes(&[(1,Some("status"),None,None,text),(5,Some("go"),None,None,"Go"),(1,None,None,None,"Hi5Script added once")]);
+        let start=session_request(5,1,&initial);
+        let first=r.spawn(Program::BrowserWorker,0,&[])?;
+        if session_exchange(&mut r,first,&start)?!=session_reply(1,7,&expected_dom("Ready - 0 clicks")){serial::line("H5K: HI5SCRIPT_WORKER_SESSION_START_FAILED");return None;}
+        let second=r.spawn(Program::BrowserWorker,0,&[])?;
+        if first==second||session_exchange(&mut r,second,&start)?!=session_reply(1,7,&expected_dom("Ready - 0 clicks")){return None;}
+        let first_space=r.slots[r.index(first)?].as_ref()?.space.addr(0);
+        let second_space=r.slots[r.index(second)?].as_ref()?.space.addr(0);
+        if first_space==second_space{return None;}
+        for (index,want) in ["1 click","2 clicks","3 clicks","4 or more clicks"].iter().enumerate(){
+            let id=index as u32+2;
+            let request=session_request(6,id,&2u16.to_le_bytes());
+            if session_exchange(&mut r,first,&request)?!=session_reply(id,7,&expected_dom(want)){
+                serial::metric("H5K: HI5SCRIPT_WORKER_SESSION_CLICK_FAILED=",id as u64);return None;
+            }
+            if index==1{
+                let req=session_request(6,2,&2u16.to_le_bytes());
+                if session_exchange(&mut r,second,&req)?!=session_reply(2,7,&expected_dom("1 click")){return None;}
+            }
+            let p=r.slots[r.index(first)?].as_ref()?;
+            if p.space.addr(0)!=first_space||p.space.arena.is_none()||p.space.regions.iter().all(|v|v.is_none()){return None;}
+        }
+        // The last event ID cannot be replayed. Failure discards the realm
+        // and sends no document payload, then the process cleans up/exits.
+        let stale=session_request(6,5,&2u16.to_le_bytes());
+        if session_exchange(&mut r,first,&stale)?!=session_reply(5,3,&[]){return None;}
+        for _ in 0..100{
+            if r.info().iter().any(|v|v.pid==first&&matches!(v.state,State::Exited|State::Faulted)){break;}
+            if !r.run_one(){platform::wait_tick();}
+        }
+        let info=r.info().into_iter().find(|v|v.pid==first)?;
+        if info.state!=State::Exited||info.code!=77{return None;}
+        let p=r.slots[r.index(first)?].as_ref()?;
+        if p.space.arena.is_some()||p.space.regions.iter().any(|a|a.is_some())||p.space.anonymous_bytes()!=0||!r.terminate(first){return None;}
+        // The other session continues after the first is destroyed.
+        let req=session_request(6,3,&2u16.to_le_bytes());
+        if session_exchange(&mut r,second,&req)?!=session_reply(3,7,&expected_dom("2 clicks"))||!r.terminate(second)||r.worker_take(second).is_some()||r.worker_send(second,&req){return None;}
+        // Reload uses a new process and a clean counter.
+        let fresh=r.spawn(Program::BrowserWorker,0,&[])?;
+        if fresh==first||fresh==second||session_exchange(&mut r,fresh,&start)?!=session_reply(1,7,&expected_dom("Ready - 0 clicks"))||!r.terminate(fresh){return None;}
+        serial::line("H5K: HI5SCRIPT_WORKER_SESSION_CPL3_OK");
         serial::line("H5K: NATIVE_PREEMPTION_OK");serial::line("H5K: NATIVE_ADDRESS_SPACE_OK");serial::line("H5K: NATIVE_IPC_OK");serial::line("H5K: NATIVE_FAULT_ISOLATION_OK");serial::line("H5K: NATIVE_FILE_HANDLE_OK");serial::line("H5K: NATIVE_THREAD_LIFECYCLE_OK");Some(())
     };test().is_some()
 }
