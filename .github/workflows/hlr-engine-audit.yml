@@ -1,0 +1,44 @@
+name: HLR real JavaScriptCore dependency audit
+on:
+  push:
+    branches: ['custom/hlr-engine-audit']
+    paths: ['fixtures/hlr-jsc-reference.c', 'scripts/hlr_engine_audit.py', '.github/workflows/hlr-engine-audit.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  jsc-linux-reference:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Run real JSC reference and trace required Linux ABI
+        run: |
+          mkdir -p "$RUNNER_TEMP/hlr-audit"
+          docker run --rm --network bridge --platform linux/amd64 \
+            -v "$PWD:/src:ro" -v "$RUNNER_TEMP/hlr-audit:/out" debian:13 bash -ec '
+              apt-get update
+              apt-get install -y --no-install-recommends gcc pkg-config libjavascriptcoregtk-4.1-dev strace binutils python3
+              pkg-config --modversion javascriptcoregtk-4.1 > /out/engine-version.txt
+              gcc -O2 /src/fixtures/hlr-jsc-reference.c -o /tmp/jsc-probe $(pkg-config --cflags --libs javascriptcoregtk-4.1)
+              readelf -W -l -d -r /tmp/jsc-probe > /out/probe-elf.txt
+              ldd /tmp/jsc-probe > /out/probe-dependencies.txt
+              for mode in interpreter default; do
+                if [ "$mode" = interpreter ]; then export JSC_useJIT=false; else unset JSC_useJIT; fi
+                timeout 90 strace -ff -s 128 -o "/out/$mode.trace" /tmp/jsc-probe > "/out/$mode.result"
+                grep -Fxq '"'"'{"sum":42,"caught":7,"regexp":true}'"'"' "/out/$mode.result"
+              done
+              python3 /src/scripts/hlr_engine_audit.py /out
+            '
+      - name: Restore evidence ownership
+        if: always()
+        run: sudo chown -R "$(id -u):$(id -g)" "$RUNNER_TEMP/hlr-audit"
+      - name: Publish host-only reference evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: hi5-jsc-linux-reference-audit
+          path: ${{ runner.temp }}/hlr-audit/
+          if-no-files-found: error
