@@ -53,6 +53,7 @@ class MarkerTests(unittest.TestCase):
             b'H5K: HLR_LINUX_SYSCALL_CPL3_OK',
             b'H5K: HLR_ELF_PIE_SHARED_CPL3_OK',
             b'H5K: HLR_MEMORY_THREAD_TLS_CPL3_OK',
+            b'H5K: HLR_FILE_FUTEX_CLOCK_CPL3_OK',
             b'H5K: HI5SCRIPT_WORKER_WIRE_CPL3_OK',
             b'H5K: HI5SCRIPT_WORKER_EXEC_CPL3_OK',
             b'H5K: HI5SCRIPT_WORKER_SCALAR_CPL3_OK',

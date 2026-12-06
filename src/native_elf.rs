@@ -187,3 +187,5 @@ pub fn hlr_relocations(main:&HlrObject<'_>,lib:&HlrObject<'_>)->Option<alloc::ve
 }
 
 pub const HLR_MEMORY:&[u8]=include_bytes!("../target/hi5-fixture/hlr-memory.elf");
+
+pub const HLR_SERVICES:&[u8]=include_bytes!("../target/hi5-fixture/hlr-services.elf");
