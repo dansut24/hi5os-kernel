@@ -12,3 +12,6 @@ Normal Linux ELF address space (including lower addresses without exposing super
 
 ## Milestone 287 — initial dynamic linking
 Two actual Linux ELF objects are built once: an ET_DYN PIE executable with an interpreter and a DT_NEEDED shared library, and a shared object exporting a function. Linux executes them using its own dynamic loader; Hi5OS implements a restricted independent eager linker and executes the same objects in CPL3. Handles disjoint R/RX/RW PT_LOAD segments, R_X86_64_RELATIVE and JUMP_SLOT symbol resolution, GNU RELRO sealing, private mapping. Restricted to bundled objects, fixed high biases, exactly two relocations, all data RELRO, no general Linux ld.so, arbitrary binaries, TLS or library search. Gate HLR_ELF_PIE_SHARED_CPL3_OK. No browser engine change.
+
+## Milestone 288 — initial Linux memory and threading
+Adds a limited anonymous mmap/munmap/mprotect subset (whole ranges only, RW or R/NX, no MAP_FIXED or file mapping), FS arch_prctl, a single additional clone thread with explicit stack and TLS, gettid, sched_yield and exit_group. Test the same Linux executable on host and CPL3: mapping zero-fill/read/write, protection transitions, unmapping, distinct parent/child FS values and child ID. No general POSIX libc, futex, signal, fork, process loader or JIT yet. Required HLR_MEMORY_THREAD_TLS_CPL3_OK marker. Preserve baseline and PIE gates.

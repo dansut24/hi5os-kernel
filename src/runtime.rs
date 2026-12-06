@@ -494,9 +494,36 @@ impl Space{
     }
     // Never dereference guest virtual pointers in kernel CR3. Walk the bounded
     // private PT, require present+user and backing strictly inside this space.
+    fn linux_region_range(&self,addr:u64,len:usize,write:bool)->Option<(*mut u8,usize)>{
+        if self.pages!=ELF_PAGES||len==0{return None;}
+        for (slot,a) in self.regions.iter().enumerate(){
+            let Some(a)=a.as_ref()else{continue;};
+            let Some(off)=addr.checked_sub(region_base(slot)).and_then(|x|usize::try_from(x).ok())else{continue;};
+            let Some(end)=off.checked_add(len)else{continue;};
+            if end>(a.pages-a.tables)*PAGE{continue;}
+            for k in off/PAGE..=(end-1)/PAGE{
+                let pt=unsafe{a.p.add((k/512)*PAGE).cast::<u64>().add(k%512).read()};
+                if pt&5!=5||write&&pt&2==0{return None;}
+            }
+            return Some((unsafe{a.p.add(a.tables*PAGE+off)},slot));
+        }
+        None
+    }
+    fn linux_protect(&mut self,addr:u64,len:u64,prot:u64)->bool{
+        if !matches!(prot,1|3){return false;}
+        let Some(slot)=(0..REGION_SLOTS).find(|&slot|region_base(slot)==addr)else{return false;};
+        let Some(a)=self.regions[slot].as_ref()else{return false;};
+        if len!=((a.pages-a.tables)*PAGE)as u64{return false;}
+        let flags=if prot==1{5|NX}else{7|NX};
+        unsafe{for k in 0..a.pages-a.tables{
+            a.p.add((k/512)*PAGE).cast::<u64>().add(k%512).write(a.addr(a.tables+k)|flags);
+        }}
+        true
+    }
     fn linux_copy_in(&self,addr:u64,dst:&mut[u8])->bool{
         if self.pages!=ELF_PAGES||dst.len()>256{return false;}
         if dst.is_empty(){return true;}
+        if let Some((src,_))=self.linux_region_range(addr,dst.len(),false){unsafe{ptr::copy_nonoverlapping(src,dst.as_mut_ptr(),dst.len());}return true;}
         let Some(end)=addr.checked_add(dst.len()as u64)else{return false;};
         if addr<BASE||end>BASE+0x200000{return false;}
         for (i,byte) in dst.iter_mut().enumerate(){
@@ -549,7 +576,7 @@ impl Space{
         self.anonymous_bytes().checked_add(bytes).is_some_and(|total|total<=REGION_CAP_BYTES&&total<=crate::heap::capacity()/4)
     }
     fn map_region(&mut self,n:u64)->u64{
-        if self.pages!=WORKER_PAGES{return ERR;}
+        if !matches!(self.pages,WORKER_PAGES|ELF_PAGES){return ERR;}
         let Ok(n)=usize::try_from(n)else{return ERR;};
         if !self.can_map(n){return ERR;}
         let Some(slot)=self.regions.iter().position(|a|a.is_none())else{return ERR;};
@@ -558,7 +585,7 @@ impl Space{
         self.regions[slot]=Some(a);region_base(slot)
     }
     fn unmap_region(&mut self,addr:u64)->u64{
-        if self.pages!=WORKER_PAGES{return ERR;}
+        if !matches!(self.pages,WORKER_PAGES|ELF_PAGES){return ERR;}
         let Some(slot)=(0..REGION_SLOTS).find(|&slot|region_base(slot)==addr)else{return ERR;};
         let Some(a)=self.regions[slot].take()else{return ERR;};
         // Kernel CR3 is active; clear mappings before scrubbing/freeing pages.
@@ -586,8 +613,8 @@ impl Space{
 }
 impl Drop for Space{fn drop(&mut self){unsafe{ptr::write_bytes(self.p,0,self.pages*PAGE);dealloc(self.p,Layout::from_size_align_unchecked(self.pages*PAGE,PAGE));}}}
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]pub enum State{Ready,Sleeping,Suspended,Exited,Faulted}
-#[derive(Clone,Copy)]struct Thread{frame:Frame,fx:Fx,state:State,prior:State,due:u64,ticks:u64,slices:u64,preemptions:u64,code:u64}
-impl Thread{fn new(slot:usize,arg:u64)->Self{Self{frame:Frame::new(BASE,BASE+(4+slot as u64*2)*4096-16,arg),fx:Fx::fresh(),state:State::Ready,prior:State::Ready,due:0,ticks:0,slices:0,preemptions:0,code:0}}}
+#[derive(Clone,Copy)]struct Thread{frame:Frame,fx:Fx,linux_fs:u64,linux_tid:u32,state:State,prior:State,due:u64,ticks:u64,slices:u64,preemptions:u64,code:u64}
+impl Thread{fn new(slot:usize,arg:u64)->Self{Self{frame:Frame::new(BASE,BASE+(4+slot as u64*2)*4096-16,arg),fx:Fx::fresh(),linux_fs:0,linux_tid:0,state:State::Ready,prior:State::Ready,due:0,ticks:0,slices:0,preemptions:0,code:0}}}
 struct Process{pid:u32,program:Program,space:Space,threads:[Option<Thread>;THREADS],mail:Vec<(u32,u64)>,file:Vec<u8>,worker_request:Option<Vec<u8>>,worker_reply:Option<Vec<u8>>,worker_received:bool,allocator_owner:Option<usize>,allocator_poisoned:bool}
 #[derive(Clone,Copy)]pub struct Info{pub pid:u32,pub name:&'static str,pub threads:usize,pub state:State,pub ticks:u64,pub slices:u64,pub preemptions:u64,pub value:u64,pub code:u64,pub bytes:usize}
 pub struct Runtime{slots:Vec<Option<Process>>,next:u32,cursor:usize,pub switches:u64}
@@ -628,7 +655,7 @@ impl Runtime{
         // Restore all GPRs, RFLAGS, RIP/RSP and x87/SSE state. User page tables
         // contain only this process, plus the supervisor-only low kernel map.
         let status=unsafe{
-            ptr::addr_of_mut!(H5_NATIVE_USER_FS).write(if p.program==Program::BrowserWorker{worker_tls_base(j)}else{0});
+            ptr::addr_of_mut!(H5_NATIVE_USER_FS).write(if p.program==Program::BrowserWorker{worker_tls_base(j)}else if p.program==Program::LinuxElf{t.linux_fs}else{0});
             let efer=msr(0xc0000080);
             let linux=p.program==Program::LinuxElf;
             let saved=if linux{
@@ -677,7 +704,47 @@ impl Runtime{
         let r=p.threads[j].unwrap().frame.r;
         let result=match r[0]{
             39=>p.pid as u64, // getpid
-            60|231=>{let t=p.threads[j].as_mut().unwrap();t.state=State::Exited;t.code=r[5]&255;return;},
+            186=>if j==0{p.pid as u64}else{p.threads[j].unwrap().linux_tid as u64},
+            24=>0, // scheduler round-robin on every syscall
+            60=>{let t=p.threads[j].as_mut().unwrap();t.state=State::Exited;t.code=r[5]&255;return;},
+            231=>{for t in p.threads.iter_mut().flatten(){if !matches!(t.state,State::Exited|State::Faulted){t.state=State::Exited;t.code=r[5]&255;}}return;},
+            9=>{ // mmap(NULL, whole pages, RW or R, PRIVATE|ANONYMOUS, -1, 0)
+                if r[5]!=0||r[4]==0||r[4]%PAGE as u64!=0||!matches!(r[3],1|3)||r[9]!=0x22||r[7]!=u64::MAX||r[8]!=0{(-22i64)as u64}
+                else{
+                    let addr=p.space.map_region(r[4]/PAGE as u64);
+                    if addr==ERR{(-12i64)as u64}
+                    else if !p.space.linux_protect(addr,r[4],r[3]){p.space.unmap_region(addr);(-22i64)as u64}
+                    else{addr}
+                }
+            },
+            10=>{ // mprotect exact range, no JIT or executable pages
+                if p.threads[1].is_some(){(-16i64)as u64}
+                else if p.space.linux_protect(r[5],r[4],r[3]){0}else{(-22i64)as u64}
+            },
+            11=>{ // munmap exact whole region, disallow thread/TLS lifetime conflicts
+                let slot=(0..REGION_SLOTS).find(|&slot|region_base(slot)==r[5]);
+                if p.threads[1].is_some()||p.threads.iter().flatten().any(|t|t.linux_fs!=0&&p.space.linux_region_range(t.linux_fs,8,false).is_some_and(|(_,s)|Some(s)==slot)){(-16i64)as u64}
+                else if slot.and_then(|s|p.space.regions[s].as_ref()).is_some_and(|a|r[4]==((a.pages-a.tables)*PAGE)as u64)&&p.space.unmap_region(r[5])==0{0}
+                else{(-22i64)as u64}
+            },
+            158=>match r[5]{ // arch_prctl: FS only, mapped user memory or zero
+                0x1002=>{if r[4]==0||p.space.linux_region_range(r[4],8,false).is_some(){p.threads[j].as_mut().unwrap().linux_fs=r[4];0}else{(-14i64)as u64}},
+                0x1003=>{if let Some((dst,_))=p.space.linux_region_range(r[4],8,true){let fs=p.threads[j].unwrap().linux_fs;unsafe{dst.cast::<u64>().write_unaligned(fs);}0}else{(-14i64)as u64}},
+                _=>(-22i64)as u64,
+            },
+            56=>{ // constrained clone: one secondary thread, shared VM, explicit TLS
+                if j!=0||p.threads[1].is_some()||r[5]!=0xd0f00||r[3]!=0||r[9]!=0||r[4]%16!=0||r[4]<16||
+                    p.space.linux_region_range(r[4]-16,16,true).is_none()||p.space.linux_region_range(r[7],8,false).is_none(){(-22i64)as u64}
+                else if let Some(next)=self.next.checked_add(1){
+                    let tid=self.next;self.next=next;
+                    let mut child=Thread::new(1,0);
+                    child.frame=p.threads[0].unwrap().frame;
+                    child.fx=p.threads[0].unwrap().fx;
+                    child.frame.r[0]=0;child.frame.r[18]=r[4];
+                    child.linux_fs=r[7];child.linux_tid=tid;
+                    p.threads[1]=Some(child);tid as u64
+                }else{(-11i64)as u64}
+            },
             1=>{ // write(fd,buf,count)
                 if !matches!(r[5],1|2){(-9i64)as u64}
                 else if r[3]>256{(-22i64)as u64}
@@ -825,6 +892,24 @@ pub fn self_test()->bool{
         if di.state!=State::Exited||di.code!=42{serial::metric("H5K: HLR_DYNAMIC_FAILURE=",di.code);return None;}
         if !r.terminate(dynpid){return None;}
         serial::line("H5K: HLR_ELF_PIE_SHARED_CPL3_OK");
+        let mempid=r.spawn(Program::LinuxElf,0,&[])?;
+        {
+            let image=crate::native_elf::parse(crate::native_elf::HLR_MEMORY)?;
+            let p=r.slots[r.index(mempid)?].as_mut()?;
+            if image.code_mem>PAGE||image.data_mem>PAGE{return None;}
+            unsafe{ptr::write_bytes(p.space.p.add(4*PAGE),0,PAGE);ptr::copy_nonoverlapping(image.code.as_ptr(),p.space.p.add(4*PAGE),image.code.len());}
+            let stack=p.space.linux_stack(image.entry)?;
+            p.threads[0].as_mut()?.frame=Frame::new(image.entry,stack,0);
+        }
+        for _ in 0..3000{if !r.run_one(){platform::wait_tick();}if r.info().iter().any(|v|v.pid==mempid&&matches!(v.state,State::Exited|State::Faulted)){break;}}
+        let mi=r.info().into_iter().find(|v|v.pid==mempid)?;
+        let mp=r.slots[r.index(mempid)?].as_ref()?;
+        if mi.state!=State::Exited||mi.code!=42||mi.threads!=2||mp.threads[1]?.state!=State::Exited||
+            mp.threads[0]?.linux_fs==mp.threads[1]?.linux_fs{
+            serial::metric("H5K: HLR_MEMORY_THREAD_FAILURE=",mi.code);return None;
+        }
+        if !r.terminate(mempid){return None;}
+        serial::line("H5K: HLR_MEMORY_THREAD_TLS_CPL3_OK");
         // Keep the pinned legacy fixture unchanged. Install a small trusted
         // in-tree assembly probe into a fresh, private RX image before entry.
         let probe=r.spawn(Program::NativeElf,0,&[])?;

@@ -28,6 +28,14 @@ p=subprocess.run(["target/hi5-fixture/hlr-pie.elf"],env={**os.environ,"LD_LIBRAR
 assert p.returncode==42,p.returncode
 print("PASS: Linux dynamic loader executed identical PIE and shared library")
 PY
+clang --target=x86_64-linux-gnu -c fixtures/hlr-memory.s -o target/hi5-fixture/hlr-memory.o
+ld.lld -static -z max-page-size=4096 -T fixtures/native-user.ld -o target/hi5-fixture/hlr-memory.elf target/hi5-fixture/hlr-memory.o
+python3 - <<'PY'
+import subprocess
+p=subprocess.run(["target/hi5-fixture/hlr-memory.elf"],timeout=10)
+assert p.returncode==42,p.returncode
+print("PASS: Linux mmap, mprotect, munmap, FS TLS and clone fixture")
+PY
 clang --target=x86_64-unknown-none-elf -ffreestanding -fno-stack-protector -fpie -fvisibility=hidden -mno-red-zone -mcmodel=small -O2 -c fixtures/browser-worker.c -o target/hi5-fixture/browser-worker.o
 clang --target=x86_64-unknown-none-elf -ffreestanding -fno-builtin -fno-stack-protector -fpie -fvisibility=hidden -mno-red-zone -mcmodel=small -O2 -c native/browser/libc.c -o target/hi5-fixture/browser-libc.o
 # Compile the same no_std Rust interpreter into the protected user-mode ELF.
