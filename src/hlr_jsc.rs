@@ -5,6 +5,9 @@ use crate::native_elf::{HlrStatic,HlrSegment};
 const PREFIX:&[u8]=b"opt/hi5os/jsc/";
 const LIBDIR:&[u8]=b"/hi5/lib/";
 const MAX_FILE:usize=64*1024*1024;
+// Build 301's actual allocator request was 128 MiB. Keep the separate
+// immutable file limit and aggregate physical-backing limits unchanged.
+const MAX_ANON:usize=128*1024*1024;
 const MAX_TOTAL:usize=256*1024*1024;
 const MAP_FIRST:usize=32;
 // Synthetic read-only character-device capability, never a host device handle.
@@ -154,7 +157,7 @@ impl Session{
         }
         0
     }
-    pub(super) fn dispatch(&mut self,space:&mut Space,r:&[u64;20])->Option<u64>{
+    pub(super) fn dispatch(&mut self,space:&mut Space,r:&[u64;20],tid:u32)->Option<u64>{
         let (n,a,b,c,d,e,f)=(r[0],r[5],r[4],r[3],r[9],r[7],r[8]);
         Some(match n{
             13=>self.sigaction(space,a,b,c,d),
@@ -209,7 +212,9 @@ impl Session{
             9=>{
                 // Only private anonymous/file mappings, fixed replacement
                 // within an existing private reserve; no writable executable pages.
-                if d&2==0||d&!(2|0x10|0x20|0x800|0x4000|0x20000)!=0||!matches!(c,0|1|3|5)||b==0||b>MAX_FILE as u64{return Some(err(22));}
+                if d&2==0||d&!(2|0x10|0x20|0x800|0x4000|0x20000)!=0||!matches!(c,0|1|3|5)||b==0{return Some(err(22));}
+                let limit=if d&0x20!=0{MAX_ANON}else{MAX_FILE};
+                if b>limit as u64{return Some(err(12));}
                 let fixed=d&0x10!=0;
                 if d&0x20!=0{
                     if !anonymous_fd(e)||f!=0||c==5{return Some(err(22));}
@@ -241,6 +246,13 @@ impl Session{
                     if (ret as i64)<0{return Some(if total==0{ret}else{total});}
                     total+=ret;if ret!=len{break;}
                 }total
+            },
+            204=>{ // sched_getaffinity: scheduler currently runs only BSP CPU 0.
+                // Linux raw syscall returns the number of bytes written, not libc's 0.
+                // No other process or host affinity is exposed.
+                if a as i32!=0&&a as i32!=tid as i32{return Some(err(3));}
+                if b<8||b%8!=0{return Some(err(22));}
+                if space.linux_copy_out(c,&1u64.to_le_bytes()){8}else{err(14)}
             },
             228 if a==0=>{ // CLOCK_REALTIME from existing validated firmware UTC clock.
                 let Some(seconds)=crate::security::now()else{return Some(err(5));};
@@ -293,7 +305,9 @@ impl Space{
     }
     fn jsc_map(&mut self,addr:u64,len:u64,prot:u64,fixed:bool,file:Option<&[u8]>)->u64{
         let Ok(n)=usize::try_from(len)else{return err(22);};let pages=n.div_ceil(PAGE);
-        if pages==0||pages>MAX_FILE/PAGE||!matches!(prot,0|1|3|5)||prot==5&&file.is_none(){return err(22);}
+        let limit=if file.is_some(){MAX_FILE}else{MAX_ANON};
+        if pages==0||!matches!(prot,0|1|3|5)||prot==5&&file.is_none(){return err(22);}
+        if pages>limit/PAGE{return err(12);}
         let span=pages*PAGE;
         let slot=if fixed{
             if addr%PAGE as u64!=0{return err(22);}
@@ -304,6 +318,7 @@ impl Space{
             while pd+tables<=512&&self.jsc_maps.iter().any(|m|pd<m.pd+m.arena.tables&&m.pd<pd+tables){pd+=1;}
             if pd+tables>512||self.jsc_maps.len()>=64{return err(12);}
             let allocated=(pages+tables)*PAGE;
+            if pages>MAX_FILE/PAGE{serial::metric("H5K: JSC_LARGE_ANON_REQUEST_BYTES=",span as u64);}
             if self.jsc_maps.iter().map(|m|m.arena.pages*PAGE).sum::<usize>().checked_add(allocated).is_none_or(|n|n>MAX_TOTAL||n>crate::heap::capacity()/3){return err(12);}
             let Ok(layout)=Layout::from_size_align(allocated,PAGE)else{return err(12);};
             let mut states=Vec::new();if states.try_reserve_exact(pages).is_err()||self.jsc_maps.try_reserve(1).is_err(){return err(12);}states.resize(pages,0);
@@ -323,6 +338,7 @@ impl Space{
             let state=if file.is_some()&&i>=copied.div_ceil(PAGE){1}else{prot as u8+1};
             m.set(first+i,state);
         }
+        if file.is_none()&&span>MAX_FILE{serial::metric("H5K: JSC_LARGE_ANON_MAPPED_BYTES=",span as u64);}
         m.base()+start as u64
     }
     fn jsc_protect(&mut self,addr:u64,len:u64,prot:u64)->bool{

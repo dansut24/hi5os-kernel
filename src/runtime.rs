@@ -866,7 +866,8 @@ impl Runtime{
         let r=p.threads[j].unwrap().frame.r;
         if let Some(mut session)=p.jsc.take(){
             session.trace(&r);
-            let result=session.dispatch(&mut p.space,&r);
+            let tid=if j==0{p.pid}else{p.threads[j].unwrap().linux_tid};
+            let result=session.dispatch(&mut p.space,&r,tid);
             p.jsc=Some(session);
             if let Some(value)=result{serial::metric("H5K: JSC_RETURN=",value);p.threads[j].as_mut().unwrap().frame.r[0]=value;return;}
         }
