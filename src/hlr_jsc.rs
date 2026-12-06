@@ -7,6 +7,8 @@ const LIBDIR:&[u8]=b"/hi5/lib/";
 const MAX_FILE:usize=64*1024*1024;
 const MAX_TOTAL:usize=256*1024*1024;
 const MAP_FIRST:usize=32;
+// Synthetic read-only character-device capability, never a host device handle.
+const RANDOM_FILE:usize=usize::MAX;
 const LD_BASE:u64=BASE+0x80000;
 const RESULT:&[u8]=b"HI5_JSC_RESULT={\"sum\":42,\"caught\":7,\"regexp\":true}\n";
 fn err(n:i64)->u64{(-n)as u64}
@@ -64,6 +66,7 @@ impl Session{
     }
     fn lookup(&self,name:&[u8])->Option<usize>{self.files.iter().position(|f|f.name()==name)}
     fn path_lookup(&self,path:&[u8])->Option<usize>{
+        if path==b"/dev/urandom"{return Some(RANDOM_FILE);}
         if path==b"/hi5/jsc-probe"{return self.lookup(b"probe");}
         if path==b"/lib64/ld-linux-x86-64.so.2"{return self.lookup(b"ld-linux-x86-64.so.2");}
         self.lookup(path.strip_prefix(LIBDIR)?)
@@ -111,11 +114,14 @@ impl Session{
     }
     fn stat(&self,space:&mut Space,file:Option<usize>,dir:bool,addr:u64)->u64{
         if file.is_none()&&!dir{return err(2);}
-        let mut b=[0u8;144];let size=file.map_or(0,|i|self.files[i].size as u64);
-        b[8..16].copy_from_slice(&(file.map_or(1,|i|i as u64+2)).to_le_bytes());
+        let random=file==Some(RANDOM_FILE);
+        let mut b=[0u8;144];let size=if random{0}else{file.map_or(0,|i|self.files[i].size as u64)};
+        let inode=if random{0x1000u64}else{file.map_or(1,|i|i as u64+2)};
+        b[8..16].copy_from_slice(&inode.to_le_bytes());
         b[16..24].copy_from_slice(&1u64.to_le_bytes());
-        b[24..28].copy_from_slice(&(if dir{0o40555u32}else{0o100444u32}).to_le_bytes());
+        b[24..28].copy_from_slice(&(if dir{0o40555u32}else if random{0o020444u32}else{0o100444u32}).to_le_bytes());
         b[28..32].copy_from_slice(&1000u32.to_le_bytes());b[32..36].copy_from_slice(&1000u32.to_le_bytes());
+        if random{b[40..48].copy_from_slice(&0x109u64.to_le_bytes());}
         b[48..56].copy_from_slice(&size.to_le_bytes());b[56..64].copy_from_slice(&4096u64.to_le_bytes());b[64..72].copy_from_slice(&size.div_ceil(512).to_le_bytes());
         if space.linux_copy_out(addr,&b){0}else{err(14)}
     }
@@ -127,12 +133,21 @@ impl Session{
                 if flags&!(0x80000|0x8000|0x100)!=0{return Some(err(22));}
                 let Some(path)=Self::path(space,path)else{return Some(err(14));};Self::path_log(&path);
                 let Some(file)=self.path_lookup(&path)else{return Some(err(2));};
+                if file==RANDOM_FILE&&crate::security::entropy_status()==0{return Some(err(11));}
                 let Some(slot)=self.fds.iter().position(|x|x.is_none())else{return Some(err(24));};
                 self.fds[slot]=Some((file,0));(slot+3)as u64
             },
             3=>if let Some((slot,_,_))=self.fd(a){self.fds[slot]=None;0}else{err(9)},
             0|17=>{
                 let Some((slot,file,pos))=self.fd(a)else{return Some(err(9));};
+                if file==RANDOM_FILE{
+                    if n==17{return Some(err(29));}
+                    // Bounded reads; valid short reads, never predictable fallback.
+                    let mut bytes=[0u8;256];let len=c.min(bytes.len()as u64)as usize;
+                    let ret=if len==0{0}else if !crate::security::random(&mut bytes[..len]){err(11)}
+                    else if !space.linux_copy_out(b,&bytes[..len]){err(14)}else{len as u64};
+                    bytes.fill(0);return Some(ret);
+                }
                 let offset=if n==17{d}else{pos as u64};if offset>i64::MAX as u64{return Some(err(22));}
                 let Some(bytes)=self.files[file].load()else{return Some(err(12));};
                 let start=offset.min(bytes.len()as u64)as usize;let len=(c.min(1024*1024)as usize).min(bytes.len()-start);
@@ -157,6 +172,7 @@ impl Session{
             },
             8=>{
                 let Some((slot,file,pos))=self.fd(a)else{return Some(err(9));};
+                if file==RANDOM_FILE{return Some(err(29));}
                 let base=match c{0=>0,1=>pos as i64,2=>self.files[file].size as i64,_=>return Some(err(22))};
                 if let Some(next)=base.checked_add(b as i64).filter(|&v|v>=0){self.fds[slot]=Some((file,next as usize));next as u64}else{err(22)}
             },
@@ -170,6 +186,7 @@ impl Session{
                     space.jsc_map(a,b,c,fixed,None)
                 }else{
                     let Some((_,file,_))=self.fd(e)else{return Some(err(9));};
+                    if file==RANDOM_FILE{return Some(err(19));}
                     if f%PAGE as u64!=0{return Some(err(22));}
                     let Some(bytes)=self.files[file].load()else{return Some(err(12));};
                     let Ok(off)=usize::try_from(f)else{return Some(err(22));};
@@ -368,6 +385,16 @@ pub(super) fn attempt(){
             serial::metric("H5K: JSC_GUEST_SYSCALLS=",s.calls);
             serial::metric("H5K: JSC_GUEST_EXIT=",t.code);
             serial::metric("H5K: JSC_GUEST_LAST_RIP=",t.frame.r[15]);
+            if t.state==State::Faulted{
+                // Capture actual fault instruction bytes (not guessed fault type).
+                let mut instruction=[0u8;16];
+                if p.space.linux_copy_in(t.frame.r[15],&mut instruction){
+                    serial::write("H5K: JSC_FAULT_INSTRUCTION=");
+                    for byte in instruction{serial::hex(byte as u64);serial::write(" ");}serial::write("\r\n");
+                }
+                for (i,value) in t.frame.r.iter().enumerate(){serial::write("H5K: JSC_FAULT_REG ");serial::hex(i as u64);serial::write("=");serial::hex(*value);serial::write("\r\n");}
+                serial::metric("H5K: JSC_FAULT_FS=",t.linux_fs);
+            }
             serial::write("H5K: JSC_GUEST_STDOUT=");if let Ok(x)=core::str::from_utf8(&s.stdout){serial::line(x);}else{serial::line("(non-UTF8)");}
             serial::write("H5K: JSC_GUEST_STDERR=");if let Ok(x)=core::str::from_utf8(&s.stderr){serial::line(x);}else{serial::line("(non-UTF8)");}
             if t.state==State::Exited&&t.code==42&&s.stdout.as_slice()==RESULT&&s.calls>0&&s.files.iter().any(|f|f.name()==b"libjavascriptcoregtk-4.1.so.0"&&f.bytes.is_some()){

@@ -909,7 +909,7 @@ impl Runtime{
                 }
             },
             202=>{ // private futex WAIT/WAKE, process-local, no timeout yet.
-                if r[5]%4!=0||p.space.linux_region_range(r[5],4,true).is_none(){(-14i64)as u64}
+                if r[5]%4!=0||(p.space.linux_region_range(r[5],4,true).is_none()&&p.space.jsc_range(r[5],4,true).is_none()){(-14i64)as u64}
                 else if r[4]==128&&r[9]==0{
                     let mut bytes=[0u8;4];
                     if !p.space.linux_copy_in(r[5],&mut bytes){(-14i64)as u64}
