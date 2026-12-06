@@ -11,7 +11,7 @@ pub fn external_cap(ram_mib:u64)->usize{if crate::heap::capacity()>=768*1024*102
 pub fn document_source_cap()->usize{if crate::heap::capacity()>=512*1024*1024{16*1024*1024}else{3*1024*1024}}
 const FUEL_SMALL:u64=480_000_000;
 const FUEL_LARGE:u64=720_000_000;
-fn fuel_budget(heap:usize,ram_mib:u64)->u64{if heap>=768*1024*1024{32_000_000_000}else if heap>=512*1024*1024{12_000_000_000}else if heap>=256*1024*1024{3_000_000_000}else if heap>=128*1024*1024{1_600_000_000}else if ram_mib>=384{FUEL_LARGE}else{FUEL_SMALL}}
+fn fuel_budget(heap:usize,ram_mib:u64)->u64{if heap>=768*1024*1024{64_000_000_000}else if heap>=512*1024*1024{24_000_000_000}else if heap>=256*1024*1024{3_000_000_000}else if heap>=128*1024*1024{1_600_000_000}else if ram_mib>=384{FUEL_LARGE}else{FUEL_SMALL}}
 fn fuel_refill(window:u64,granted:u64,used:u64,ceiling:u64)->u64{window.saturating_sub(granted.saturating_sub(used)).min(ceiling.saturating_sub(granted))}
 const CALL_TICKS:u64=1500;
 // A checkpoint can complete more short jobs but is still bounded by one
@@ -125,7 +125,7 @@ impl Session{
     }
     fn release(&mut self,v:i32)->Result<(),&'static str>{self.instance.get_typed_func::<i32,()>(&self.store,"qjs_free_value").map_err(|_|"free value export")?.call(&mut self.store,v).map_err(|_|"free value trap")}
     pub fn add_module(&mut self,name:&[u8],source:Vec<u8>)->bool{
-        if name.len()>200||source.len()>source_cap()||source.len()>module_cap().saturating_sub(self.store.data().bytes)||self.store.data().modules.len()>=if crate::heap::capacity()>=512*1024*1024{128}else{32}||core::str::from_utf8(&source).is_err(){return false;}
+        if name.len()>crate::http::URL_CAP+32||source.len()>source_cap()||source.len()>module_cap().saturating_sub(self.store.data().bytes)||self.store.data().modules.len()>=if crate::heap::capacity()>=512*1024*1024{128}else{32}||core::str::from_utf8(&source).is_err(){return false;}
         if self.store.data().modules.iter().any(|(n,_)|n==name){return true;}let mut key=Vec::new();if key.try_reserve_exact(name.len()).is_err(){return false;}key.extend_from_slice(name);let h=self.store.data_mut();if h.modules.try_reserve(1).is_err(){return false;}h.bytes+=source.len();h.modules.push((key,source));true
     }
     pub fn job_errors(&self)->usize{self.store.data().job_errors}
@@ -160,7 +160,7 @@ impl Session{
         self.check_call()?;if pending.call(&mut self.store,()).map_err(|e|trap_message(&e))?!=0{Err("Promise job budget exhausted")}else{Ok(())}
     }
     pub fn exec_module(&mut self,name:&[u8])->Result<(),&'static str>{
-        if name.len()>200||!name.iter().all(|b|(33..127).contains(b)&&!matches!(*b,b'"'|b'\\'|b'\'')){return Err("Invalid module name");}
+        if name.len()>crate::http::URL_CAP+32||!name.iter().all(|b|(33..127).contains(b)&&!matches!(*b,b'"'|b'\\'|b'\'')){return Err("Invalid module name");}
         let mut src=Vec::new();src.extend_from_slice(b"import('");src.extend_from_slice(name);src.extend_from_slice(b"')");
         let v=self.evaluate(&src)?;self.drain_jobs()?;
         let state=self.instance.get_typed_func::<i32,i32>(&self.store,"qjs_promise_state").map_err(|_|"promise state export")?.call(&mut self.store,v).map_err(|_|"module promise trap")?;
@@ -185,7 +185,7 @@ fn trap_message(e:&wasmi::core::Trap)->&'static str{
     match e.trap_code(){Some(TrapCode::OutOfFuel)=>"JavaScript execution fuel exhausted",Some(TrapCode::MemoryOutOfBounds)=>"JavaScript WASM memory bounds trap",Some(TrapCode::StackOverflow)=>"JavaScript WASM stack overflow",_=>"JavaScript WebAssembly execution trap"}
 }
 fn guest_string(c:&Caller<'_,Host>,p:i32)->Option<Vec<u8>>{
-    if p<=0{return None;}let m=c.get_export("memory")?.into_memory()?;let d=m.data(c);let tail=d.get(p as usize..)?;let len=tail.iter().take(201).position(|v|*v==0)?;if len==0{return None;}let mut s=Vec::new();s.try_reserve_exact(len).ok()?;s.extend_from_slice(&tail[..len]);Some(s)
+    if p<=0{return None;}let m=c.get_export("memory")?.into_memory()?;let d=m.data(c);let tail=d.get(p as usize..)?;let len=tail.iter().take(crate::http::URL_CAP+33).position(|v|*v==0)?;if len==0{return None;}let mut s=Vec::new();s.try_reserve_exact(len).ok()?;s.extend_from_slice(&tail[..len]);Some(s)
 }
 fn guest_alloc(c:&mut Caller<'_,Host>,s:&[u8])->Option<i32>{
     let f=c.get_export("wasm_malloc")?.into_func()?.typed::<i32,i32>(&*c).ok()?;let p=f.call(&mut *c,(s.len()+1)as i32).ok()?;if p<=0{return None;}let m=c.get_export("memory")?.into_memory()?;m.write(&mut *c,p as usize,s).ok()?;m.write(&mut *c,p as usize+s.len(),&[0]).ok()?;Some(p)
@@ -197,7 +197,7 @@ fn module_name(base:&[u8],name:&[u8])->Option<Vec<u8>>{
     let scheme=if base.starts_with(b"https://"){8}else if base.starts_with(b"http://"){7}else{return None;};let end=base[scheme..].iter().position(|v|*v==b'/').map_or(base.len(),|n|scheme+n);
     let root=&base[..end];let mut path=Vec::new();if !name.starts_with(b"/"){let p=base.split(|v|matches!(*v,b'?'|b'#')).next()?;let dir=p.iter().rposition(|v|*v==b'/').filter(|n|*n>=end).map_or(b"/".as_slice(),|n|&p[end..=n]);path.extend_from_slice(dir);}path.extend_from_slice(name);
     let mut parts:Vec<&[u8]>=Vec::new();for p in path.split(|v|*v==b'/'){match p{b""|b"."=>{},b".."=>{parts.pop();},_=>parts.push(p)}}
-    let mut out=root.to_vec();for p in parts{out.push(b'/');out.extend_from_slice(p);}if out.len()>200{None}else{Some(out)}
+    let mut out=root.to_vec();for p in parts{out.push(b'/');out.extend_from_slice(p);}if out.len()>crate::http::URL_CAP+32{None}else{Some(out)}
 }
 fn module_host(c:&mut Caller<'_,Host>,kind:i32,params:&[Value])->Option<i32>{
     let a=guest_string(c,params.first()?.i32()?)?;
@@ -208,7 +208,7 @@ fn module_host(c:&mut Caller<'_,Host>,kind:i32,params:&[Value])->Option<i32>{
 }
 pub fn self_test()->bool{
     const M:usize=1024*1024;if load_call_ticks(32*M)!=1500||load_call_ticks(128*M)!=3000||load_call_ticks(768*M)!=6000{return false;}let low=interpreter_stack_budget(32*M);let medium=interpreter_stack_budget(128*M);let high=interpreter_stack_budget(768*M);if low.2!=1024||medium!=(low.0,low.1*2,2048)||high!=(low.0,low.1*4,4096){return false;}for (initial,maximum,depth) in [low,medium,high]{if StackLimits::new(initial,maximum,depth).is_err(){return false;}}if fuel_refill(100,100,20,800)!=20||fuel_refill(100,790,750,800)!=10||fuel_refill(100,100,20,100)!=0||fuel_refill(100,800,800,800)!=0{return false;}if fuel_budget(32*M,256)!=480_000_000||fuel_budget(128*M,512)!=1_600_000_000||fuel_budget(256*M,2048)!=3_000_000_000{return false;}if session_limit(32*M)!=1||session_limit(96*M)!=1||session_limit(128*M)!=2||session_limit(256*M)!=2{return false;}if memory_budget(32*M)!=(8*M,(3*M)as i32)||memory_budget(128*M)!=(32*M,(12*M)as i32)||memory_budget(256*M)!=(64*M,(24*M)as i32){return false;}
-    if memory_budget(512*M)!=(128*M,(48*M)as i32)||memory_budget(768*M)!=(128*M,(64*M)as i32)||memory_budget(1024*M)!=(128*M,(80*M)as i32)||session_limit(768*M)!=3||session_limit(1024*M)!=4||fuel_budget(768*M,2048)!=32_000_000_000{return false;}
+    if memory_budget(512*M)!=(128*M,(48*M)as i32)||memory_budget(768*M)!=(128*M,(64*M)as i32)||memory_budget(1024*M)!=(128*M,(80*M)as i32)||session_limit(768*M)!=3||session_limit(1024*M)!=4||fuel_budget(768*M,2048)!=64_000_000_000||fuel_budget(512*M,2048)!=24_000_000_000{return false;}
     for m in [32,128,256,512,768,1024]{let heap=m*M;if memory_budget(heap).0*session_limit(heap)>heap/2{return false;}}
     let mut s=match Session::new(256){Ok(s)=>s,Err(e)=>{crate::serial::line(e);return false;}};
     let mut out=[0u8;64];

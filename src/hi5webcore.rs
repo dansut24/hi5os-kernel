@@ -23,7 +23,7 @@ impl Form{
     pub fn backspace(&mut self){if self.len>0{self.len-=1;self.value[self.len]=0;}}
     pub fn target(&self)->Option<Link>{if !self.ready||self.action.len==0||self.name_len==0{return None;}
         let mut out=EMPTY_LINK;let base=self.action.url[..self.action.len].split(|b|*b==b'?').next()?;
-        if base.len()+2>128{return None;}out.url[..base.len()].copy_from_slice(base);out.len=base.len();
+        if base.len()+2>out.url.len(){return None;}out.url[..base.len()].copy_from_slice(base);out.len=base.len();
         append(&mut out,b'?')?;encode(&mut out,&self.name[..self.name_len])?;append(&mut out,b'=')?;encode(&mut out,&self.value[..self.len])?;Some(out)
     }
 }

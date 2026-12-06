@@ -222,17 +222,17 @@ impl Nic{
         }})();crate::account::wipe(&mut buf);stream.finish();result
     }
 
-    pub fn get_follow(&mut self,url:&[u8],response:&mut[u8;MAX_RESPONSE])->Result<(usize,[u8;128],usize,u16),&'static str>{self.get_document(url,response).map(|(n,u,l,s,_)|(n,u,l,s))}
-    pub fn get_document(&mut self,url:&[u8],response:&mut[u8;MAX_RESPONSE])->Result<(usize,[u8;128],usize,u16,crate::http::Metadata),&'static str>{
-        if url.len()>128{return Err("URL too long");}let mut current=[0;128];current[..url.len()].copy_from_slice(url);let mut n=url.len();
+    pub fn get_follow(&mut self,url:&[u8],response:&mut[u8;MAX_RESPONSE])->Result<(usize,[u8;crate::http::URL_CAP],usize,u16),&'static str>{self.get_document(url,response).map(|(n,u,l,s,_)|(n,u,l,s))}
+    pub fn get_document(&mut self,url:&[u8],response:&mut[u8;MAX_RESPONSE])->Result<(usize,[u8;crate::http::URL_CAP],usize,u16,crate::http::Metadata),&'static str>{
+        if url.len()>crate::http::URL_CAP{return Err("URL too long");}let mut current=[0;crate::http::URL_CAP];current[..url.len()].copy_from_slice(url);let mut n=url.len();
         for _ in 0..5{match self.get_once(&current[..n],response,None,false)?{Ok((size,status,meta))=>return Ok((size,current,n,status,meta)),Err((next,len))=>{if current[..n].starts_with(b"https://")&&!next[..len].starts_with(b"https://"){return Err("HTTPS downgrade blocked");}if next[..len]==current[..n]{return Err("HTTP redirect loop");}current=next;n=len;serial::line("H5K: HTTP_REDIRECT_FOLLOWED");}}}Err("HTTP redirect limit")
     }
     // Declared script resources only: cross-origin requires HTTPS, public IPv4,
     // verified TLS, explicit CORS response, JS MIME and same-resource-origin redirects.
     // No credentials or arbitrary requests from JS.
     pub fn get_script(&mut self,base:&[u8],url:&[u8],response:&mut[u8;MAX_RESPONSE])->Result<usize,&'static str>{
-        if url.len()>128||!crate::hi5webcore::script_allowed(base,url){return Err("Script origin policy");}
-        let mut current=[0u8;128];let mut len=url.len();current[..len].copy_from_slice(url);
+        if url.len()>crate::http::URL_CAP||!crate::hi5webcore::script_allowed(base,url){return Err("Script origin policy");}
+        let mut current=[0u8;crate::http::URL_CAP];let mut len=url.len();current[..len].copy_from_slice(url);
         let cross=!crate::hi5webcore::same_origin(base,url);
         let origin=if cross{Some(crate::hi5webcore::origin(base).ok_or("Document origin")?)}else{None};
         for _ in 0..3{match self.get_once(&current[..len],response,Some(origin),false)?{
@@ -242,18 +242,18 @@ impl Nic{
     }
     // Same-origin credential-free browser API GET. Check every redirect before sending.
     pub fn get_web_api(&mut self,base:&[u8],url:&[u8],response:&mut[u8;MAX_RESPONSE])->Result<(usize,u16),&'static str>{
-        if url.len()>128||!crate::hi5webcore::same_origin(base,url){return Err("API origin policy");}
-        let mut current=[0u8;128];let mut len=url.len();current[..len].copy_from_slice(url);
+        if url.len()>crate::http::URL_CAP||!crate::hi5webcore::same_origin(base,url){return Err("API origin policy");}
+        let mut current=[0u8;crate::http::URL_CAP];let mut len=url.len();current[..len].copy_from_slice(url);
         for _ in 0..3{match self.get_once(&current[..len],response,None,true)?{
             Ok((n,status,_))=>return Ok((n,status)),
             Err((next,n))=>{if !crate::hi5webcore::same_origin(base,&next[..n])||next[..n]==current[..len]{return Err("API redirect blocked");}current=next;len=n;}
         }}Err("API redirect limit")
     }
     pub fn get(&mut self,url:&[u8],response:&mut[u8;MAX_RESPONSE])->Result<usize,&'static str>{self.get_follow(url,response).and_then(|v|if v.3==200{Ok(v.0)}else{Err("HTTP response not successful")})}
-    fn get_once(&mut self,url:&[u8],response:&mut[u8;MAX_RESPONSE],script:Option<Option<&[u8]>>,api:bool)->Result<Result<(usize,u16,crate::http::Metadata),([u8;128],usize)>,&'static str>{
+    fn get_once(&mut self,url:&[u8],response:&mut[u8;MAX_RESPONSE],script:Option<Option<&[u8]>>,api:bool)->Result<Result<(usize,u16,crate::http::Metadata),([u8;crate::http::URL_CAP],usize)>,&'static str>{
         if crate::desktop::browser_poll(){return Err("Navigation cancelled");}let secure=url.starts_with(b"https://");let (host,port,path)=parse_url(url).ok_or("Use http:// or https://host/path")?;let scheme=if secure{8}else{7};
-        let mut req=[0u8;768];let mut k=0;let cors=script.flatten();
-        for part in [b"GET ".as_slice(),path,b" HTTP/1.1\r\nHost: ".as_slice(),&url[scheme..url.iter().enumerate().skip(scheme).find(|(_,b)|**b==b'/').map(|(i,_)|i).unwrap_or(url.len())],b"\r\nUser-Agent: Hi5Browser/0.3.5\r\nAccept: text/html,application/xhtml+xml,application/octet-stream,*/*\r\nAccept-Encoding: identity\r\nConnection: close\r\n".as_slice()]{if k+part.len()>req.len(){return Err("URL too long");}req[k..k+part.len()].copy_from_slice(part);k+=part.len();}
+        let mut req=[0u8;1000];let mut k=0;let cors=script.flatten();
+        for part in [b"GET ".as_slice(),path,b" HTTP/1.1\r\nHost: ".as_slice(),&url[scheme..url.iter().enumerate().skip(scheme).find(|(_,b)|**b==b'/').map(|(i,_)|i).unwrap_or(url.len())],b"\r\nUser-Agent: Hi5Browser/0.3.5\r\nAccept: text/html,application/xhtml+xml,application/octet-stream,*/*\r\nAccept-Encoding: identity\r\nConnection: close\r\n".as_slice()]{if k+part.len()+2>req.len(){return Err("URL too long");}req[k..k+part.len()].copy_from_slice(part);k+=part.len();}
         if let Some(origin)=cors{for part in [b"Origin: ".as_slice(),origin,b"\r\n"]{if k+part.len()+2>req.len(){return Err("Origin too long");}req[k..k+part.len()].copy_from_slice(part);k+=part.len();}}req[k..k+2].copy_from_slice(b"\r\n");k+=2;
         let budget=if api{1000}else if script.is_some(){3000}else{24000};
         let mut stream=if secure{if numeric(host).is_some(){return Err("HTTPS requires a DNS hostname");}let mut seed=[0;48];if !crate::security::random(&mut seed){return Err("HTTPS requires hardware entropy");}let epoch=crate::security::now().ok_or("HTTPS requires a valid UTC clock")?;let mut name=[0u8;254];name[..host.len()].copy_from_slice(host);let tcp=self.connect_policy(host,port,cors.is_some())?;let mut tls=TlsSocket{tcp,stash:[0;B],pos:0,len:0,deadline:p::ticks()+budget};let code=unsafe{hi5_tls_request((&mut tls as *mut TlsSocket).cast(),name.as_ptr(),epoch,seed.as_ptr(),req.as_ptr(),k)};crate::account::wipe(&mut seed);if code!=0{serial::metric("H5K: TLS_ERROR=",code as u64);return Err("TLS handshake or certificate verification failed");}serial::line("H5K: TLS_VERIFIED");WebStream::Secure(tls)}else{let mut tcp=self.connect(host,port)?;tcp.write_request(&req[..k])?;WebStream::Plain(tcp)};
@@ -266,7 +266,7 @@ impl Nic{
             if used>=next_log{serial::metric("H5K: HTTP_WIRE_PROGRESS=",used as u64);next_log+=65536;}
             if fin{serial::metric("H5K: HTTP_FIN_BYTES=",used as u64);}
             if status==0&&response[..used].windows(2).any(|w|w==b"\r\n"){status=crate::http::status_code(&response[..used]).ok_or("Invalid HTTP status")?;serial::metric("H5K: HTTP_STATUS=",status as u64);}
-            if let Some(location)=crate::http::redirect(&response[..used])?{let mut next=[0;128];let n=crate::http::resolve_url(url,location,&mut next).ok_or("Redirect invalid or too long")?;stream.finish();return Ok(Err((next,n)));}
+            if let Some(location)=crate::http::redirect(&response[..used])?{let mut next=[0;crate::http::URL_CAP];let n=crate::http::resolve_url(url,location,&mut next).ok_or("Redirect invalid or too long")?;stream.finish();return Ok(Err((next,n)));}
             if let Some(origin)=script{if !headers_checked&&status==200&&response[..used].windows(4).any(|v|v==b"\r\n\r\n"){if !crate::http::script_headers(&response[..used],origin){stream.finish();return Err("Script MIME/CORS policy");}headers_checked=true;}}
             let meta=crate::http::metadata(&response[..used]);
             if let Some((len,mode))=crate::http::complete(response,used,fin)?{
@@ -335,7 +335,7 @@ fn numeric(s:&[u8])->Option<[u8;4]>{let mut it=s.split(|b|*b==b'.');let mut ip=[
 fn public_resource_ip(ip:[u8;4])->bool{let[a,b,c,_]=ip;!matches!(a,0|10|127|224..=255)&&!(a==100&&(64..=127).contains(&b))&&!(a==169&&b==254)&&!(a==172&&(16..=31).contains(&b))&&!(a==192&&(b==168||b==0||(b==88&&c==99)))&&!(a==198&&(b==18||b==19||(b==51&&c==100)))&&!(a==203&&b==0&&c==113)}
 fn parse_url(url:&[u8])->Option<(&[u8],u16,&[u8])>{
     let (r,default_port)=if let Some(r)=url.strip_prefix(b"https://"){(r,443)}else{(url.strip_prefix(b"http://")?,80)};let i=r.iter().position(|b|*b==b'/').unwrap_or(r.len());let path=if i==r.len(){b"/".as_slice()}else{&r[i..]};
-    if path.len()>120||!path.iter().all(|b|(33..127).contains(b)&&*b!=b'#'){return None;}
+    if path.len()>crate::http::URL_CAP||!path.iter().all(|b|(33..127).contains(b)&&*b!=b'#'){return None;}
     let mut s=r[..i].split(|b|*b==b':');let h=s.next()?;let p=match s.next(){Some(v)=>decimal(v,65535)? as u16,None=>default_port};
     if p==0||s.next().is_some()||h.len()>253||!h.split(|b|*b==b'.').all(|l|!l.is_empty()&&l.len()<=63&&l[0]!=b'-'&&l[l.len()-1]!=b'-'&&l.iter().all(|b|b.is_ascii_alphanumeric()||*b==b'-')){return None;}
     if let Some(ip)=numeric(h){if !valid(ip){return None;}}Some((h,p,path))
@@ -382,6 +382,7 @@ fn dns_answer(b:&[u8],q:&[u8])->Option<[u8;4]>{
 fn decimal(b:&[u8],max:usize)->Option<usize>{if b.is_empty(){return None;}let mut n=0usize;for x in b{if !x.is_ascii_digit(){return None;}n=n.checked_mul(10)?.checked_add((x-b'0')as usize)?;if n>max{return None;}}Some(n)}
 pub fn self_test()->bool{
     if !supported_adapter(E1000_82540)||!supported_adapter(E1000_82545)||supported_adapter(0x10d38086)||supported_adapter(0x07b015ad)||mmio_base(0xfebc0000,0)!=Some(0xfebc0000)||mmio_base(0xfebc0004,0)!=Some(0xfebc0000)||mmio_base(0xfebc0004,1).is_some()||mmio_base(0xfebc0001,0).is_some()||mmio_base(0x1000,0).is_some(){return false;}
+    let mut longer=[b'x';320];let prefix=b"https://example.com/";longer[..prefix.len()].copy_from_slice(prefix);if !parse_url(&longer).is_some_and(|(_,_,p)|p.len()==320-prefix.len()+1){return false;}
     if parse_url(b"http://10.0.2.100:8080/a")!=Some((b"10.0.2.100".as_slice(),8080,b"/a".as_slice()))||parse_url(b"https://example.com/")!=Some((b"example.com".as_slice(),443,b"/".as_slice()))||parse_url(b"http://127.0.0.1/").is_some()||parse_url(b"http://example.com/").is_none(){return false;}
     if !crate::http::self_test(){return false;}
     let q=b"\x12\x34\x01\x00\x00\x01\x00\x00\x00\x00\x00\x00\x03lab\x04test\x00\x00\x01\x00\x01";
