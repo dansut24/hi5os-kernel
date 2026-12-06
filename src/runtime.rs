@@ -775,8 +775,8 @@ impl Space{
 }
 impl Drop for Space{fn drop(&mut self){unsafe{ptr::write_bytes(self.p,0,self.pages*PAGE);dealloc(self.p,Layout::from_size_align_unchecked(self.pages*PAGE,PAGE));}}}
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]pub enum State{Ready,Sleeping,Suspended,Exited,Faulted}
-#[derive(Clone,Copy)]struct Thread{frame:Frame,fx:Fx,linux_fs:u64,linux_tid:u32,linux_futex:Option<u64>,linux_clear_tid:u64,state:State,prior:State,due:u64,ticks:u64,slices:u64,preemptions:u64,code:u64}
-impl Thread{fn new(slot:usize,arg:u64)->Self{Self{frame:Frame::new(BASE,BASE+(4+slot as u64*2)*4096-16,arg),fx:Fx::fresh(),linux_fs:0,linux_tid:0,linux_futex:None,linux_clear_tid:0,state:State::Ready,prior:State::Ready,due:0,ticks:0,slices:0,preemptions:0,code:0}}}
+#[derive(Clone,Copy)]struct Thread{frame:Frame,fx:Fx,linux_fs:u64,linux_tid:u32,linux_futex:Option<u64>,linux_clear_tid:u64,linux_sigmask:u64,state:State,prior:State,due:u64,ticks:u64,slices:u64,preemptions:u64,code:u64}
+impl Thread{fn new(slot:usize,arg:u64)->Self{Self{frame:Frame::new(BASE,BASE+(4+slot as u64*2)*4096-16,arg),fx:Fx::fresh(),linux_fs:0,linux_tid:0,linux_futex:None,linux_clear_tid:0,linux_sigmask:0,state:State::Ready,prior:State::Ready,due:0,ticks:0,slices:0,preemptions:0,code:0}}}
 struct Process{pid:u32,program:Program,space:Space,linux_fds:[Option<usize>;4],linux_events:[Option<u64>;4],linux_wakes:u64,jsc:Option<hlr_jsc::Session>,threads:[Option<Thread>;THREADS],mail:Vec<(u32,u64)>,file:Vec<u8>,worker_request:Option<Vec<u8>>,worker_reply:Option<Vec<u8>>,worker_received:bool,allocator_owner:Option<usize>,allocator_poisoned:bool}
 #[derive(Clone,Copy)]pub struct Info{pub pid:u32,pub name:&'static str,pub threads:usize,pub state:State,pub ticks:u64,pub slices:u64,pub preemptions:u64,pub value:u64,pub code:u64,pub bytes:usize}
 pub struct Runtime{slots:Vec<Option<Process>>,next:u32,cursor:usize,pub switches:u64}
@@ -871,6 +871,23 @@ impl Runtime{
             if let Some(value)=result{serial::metric("H5K: JSC_RETURN=",value);p.threads[j].as_mut().unwrap().frame.r[0]=value;return;}
         }
         let result=match r[0]{
+            14 if p.jsc.is_some()=>{ // rt_sigprocmask: genuine per-thread mask state
+                if r[9]!=8||r[4]!=0&&!matches!(r[5],0|1|2){(-22i64)as u64}
+                else{
+                    let old=p.threads[j].unwrap().linux_sigmask;
+                    let mut bytes=[0u8;8];
+                    if r[4]!=0&&!p.space.linux_copy_in(r[4],&mut bytes){(-14i64)as u64}
+                    else if r[3]!=0&&!p.space.linux_copy_out(r[3],&old.to_le_bytes()){(-14i64)as u64}
+                    else{
+                        if r[4]!=0{
+                            let set=u64::from_le_bytes(bytes);
+                            let next=match r[5]{0=>old|set,1=>old&!set,2=>set,_=>old}&!((1u64<<8)|(1u64<<18));
+                            p.threads[j].as_mut().unwrap().linux_sigmask=next;
+                        }
+                        0
+                    }
+                }
+            },
             39=>p.pid as u64, // getpid
             186=>if j==0{p.pid as u64}else{p.threads[j].unwrap().linux_tid as u64},
             24=>0, // scheduler round-robin on every syscall
@@ -1077,7 +1094,7 @@ impl Runtime{
                     child.frame=p.threads[0].unwrap().frame;
                     child.fx=p.threads[0].unwrap().fx;
                     child.frame.r[0]=0;child.frame.r[18]=r[4];
-                    child.linux_fs=r[7];child.linux_tid=tid;
+                    child.linux_fs=r[7];child.linux_tid=tid;child.linux_sigmask=p.threads[0].unwrap().linux_sigmask;
                     p.threads[1]=Some(child);tid as u64
                 }else{(-11i64)as u64}
             },

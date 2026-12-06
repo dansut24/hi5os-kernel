@@ -9,6 +9,10 @@ const MAX_TOTAL:usize=256*1024*1024;
 const MAP_FIRST:usize=32;
 // Synthetic read-only character-device capability, never a host device handle.
 const RANDOM_FILE:usize=usize::MAX;
+// Linux x86-64 kernel sigaction: handler, flags, restorer, 64-bit mask.
+const SIGACTION_BYTES:usize=32;
+const UNBLOCKABLE:u64=(1u64<<(9-1))|(1u64<<(19-1));
+const SIGACTION_FLAGS:u64=0xdc000007;
 const LD_BASE:u64=BASE+0x80000;
 const RESULT:&[u8]=b"HI5_JSC_RESULT={\"sum\":42,\"caught\":7,\"regexp\":true}\n";
 fn err(n:i64)->u64{(-n)as u64}
@@ -41,7 +45,7 @@ impl File{
         self.bytes.as_deref()
     }
 }
-pub(super) struct Session{files:Vec<File>,fds:[Option<(usize,usize)>;32],stdout:Vec<u8>,stderr:Vec<u8>,calls:u64}
+pub(super) struct Session{files:Vec<File>,fds:[Option<(usize,usize)>;32],stdout:Vec<u8>,stderr:Vec<u8>,calls:u64,signal_actions:[[u8;SIGACTION_BYTES];64]}
 impl Session{
     fn discover()->Option<Self>{
         let mut sig=[0;4];select(0);read_port(&mut sig);if &sig!=b"QEMU"{return None;}
@@ -62,7 +66,7 @@ impl Session{
             files.push(File{key,size,name:n,len:suffix.len(),bytes:None});
         }
         if !files.iter().any(|f|f.name()==b"probe"){return None;}
-        Some(Self{files,fds:[None;32],stdout:Vec::new(),stderr:Vec::new(),calls:0})
+        Some(Self{files,fds:[None;32],stdout:Vec::new(),stderr:Vec::new(),calls:0,signal_actions:[[0;SIGACTION_BYTES];64]})
     }
     fn lookup(&self,name:&[u8])->Option<usize>{self.files.iter().position(|f|f.name()==name)}
     fn path_lookup(&self,path:&[u8])->Option<usize>{
@@ -125,9 +129,35 @@ impl Session{
         b[48..56].copy_from_slice(&size.to_le_bytes());b[56..64].copy_from_slice(&4096u64.to_le_bytes());b[64..72].copy_from_slice(&size.div_ceil(512).to_le_bytes());
         if space.linux_copy_out(addr,&b){0}else{err(14)}
     }
+    // Actual registration/query semantics, not signal delivery. This offline
+    // engine experiment may store actions; delivery and sigreturn remain
+    // unsupported and must be implemented before any untrusted browsing.
+    fn sigaction(&mut self,space:&mut Space,sig:u64,new:u64,old:u64,size:u64)->u64{
+        if !(1..=64).contains(&sig)||size!=8||matches!(sig,9|19)&&new!=0{return err(22);}
+        let slot=(sig-1)as usize;
+        let mut action=[0u8;SIGACTION_BYTES];
+        if new!=0{
+            if !space.linux_copy_in(new,&mut action){return err(14);}
+            let handler=u64::from_le_bytes(action[..8].try_into().unwrap());
+            let flags=u64::from_le_bytes(action[8..16].try_into().unwrap());
+            let restorer=u64::from_le_bytes(action[16..24].try_into().unwrap());
+            if flags&!SIGACTION_FLAGS!=0{return err(22);}
+            if handler>1&&!space.jsc_executable(handler){return err(14);}
+            if flags&0x04000000!=0&&!space.jsc_executable(restorer){return err(14);}
+            let mask=u64::from_le_bytes(action[24..32].try_into().unwrap())&!UNBLOCKABLE;
+            action[24..32].copy_from_slice(&mask.to_le_bytes());
+        }
+        if old!=0&&!space.linux_copy_out(old,&self.signal_actions[slot]){return err(14);}
+        if new!=0{
+            self.signal_actions[slot]=action;
+            serial::metric("H5K: JSC_SIGNAL_ACTION_REGISTERED=",sig);
+        }
+        0
+    }
     pub(super) fn dispatch(&mut self,space:&mut Space,r:&[u64;20])->Option<u64>{
         let (n,a,b,c,d,e,f)=(r[0],r[5],r[4],r[3],r[9],r[7],r[8]);
         Some(match n{
+            13=>self.sigaction(space,a,b,c,d),
             2|257=>{
                 let (path,flags)=if n==257{if a as i32 != -100{return Some(err(9));}(b,c)}else{(a,b)};
                 if flags&!(0x80000|0x8000|0x100)!=0{return Some(err(22));}
@@ -245,6 +275,14 @@ impl Mapping{
     }
 }
 impl Space{
+    fn jsc_executable(&self,addr:u64)->bool{
+        if let Some(m)=self.jsc_maps.iter().find(|m|m.locate(addr,1).is_some()){
+            return m.states[((addr-m.base())as usize)/PAGE]==6;
+        }
+        if !(BASE..BASE+0x200000).contains(&addr){return false;}
+        let pt=unsafe{self.table(3).add(((addr-BASE)as usize)/PAGE).read()};
+        pt&(7|NX)==5
+    }
     pub(super) fn jsc_range(&self,addr:u64,len:usize,write:bool)->Option<*mut u8>{
         for m in &self.jsc_maps{
             if let Some(off)=m.locate(addr,len){
