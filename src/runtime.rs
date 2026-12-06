@@ -398,11 +398,17 @@ impl Arena{
     fn write_message(&mut self,off:u64,data:&[u8])->bool{let Some((start,n))=self.transfer_range(off,data.len()as u64)else{return false;};unsafe{ptr::copy_nonoverlapping(data.as_ptr(),self.p.add(start),n);}true}
 }
 impl Drop for Arena{fn drop(&mut self){unsafe{ptr::write_bytes(self.p,0,self.pages*PAGE);dealloc(self.p,Layout::from_size_align_unchecked(self.pages*PAGE,PAGE));}}}
-struct Space{p:*mut u8,pages:usize,data_page:usize,heap_pages:usize,arena:Option<Arena>,regions:[Option<Arena>;REGION_SLOTS]}
+const HLR_GLIBC_IMAGE_PAGES:usize=320;
+const HLR_GLIBC_HEAP_PAGES:usize=128;
+const HLR_GLIBC_HEAP_PHYS:usize=4+HLR_GLIBC_IMAGE_PAGES;
+const HLR_GLIBC_STACK_PHYS:usize=HLR_GLIBC_HEAP_PHYS+HLR_GLIBC_HEAP_PAGES;
+const HLR_GLIBC_PAGES:usize=HLR_GLIBC_STACK_PHYS+16;
+const HLR_GLIBC_BRK:u64=BASE+(HLR_GLIBC_IMAGE_PAGES*PAGE)as u64;
+struct Space{p:*mut u8,pages:usize,data_page:usize,heap_pages:usize,arena:Option<Arena>,regions:[Option<Arena>;REGION_SLOTS],linux_brk:u64,linux_relro:Option<(u64,u64)>,linux_relro_sealed:bool}
 impl Space{
     fn new(program:Program)->Option<Self>{
         let worker=program==Program::BrowserWorker;let image=if worker{Some(crate::native_elf::parse_worker(crate::native_elf::WORKER_FIXTURE)?)}else if program==Program::NativeElf{Some(crate::native_elf::parse(crate::native_elf::FIXTURE)?)}else if program==Program::LinuxElf{Some(crate::native_elf::parse(crate::native_elf::LINUX_FIXTURE)?)}else{None};let code=image.as_ref().map_or_else(||program.code(),|i|i.code);if code.is_empty(){return None;}
-        let pages=if worker{WORKER_PAGES}else if image.is_some(){ELF_PAGES}else{PAGES};let layout=Layout::from_size_align(pages*PAGE,PAGE).ok()?;let p=unsafe{alloc_zeroed(layout)};if p.is_null(){return None;}let mut s=Self{p,pages,data_page:if worker{WORKER_DATA}else if image.is_some(){ELF_DATA}else{5},heap_pages:0,arena:None,regions:core::array::from_fn(|_|None)};
+        let pages=if worker{WORKER_PAGES}else if image.is_some(){ELF_PAGES}else{PAGES};let layout=Layout::from_size_align(pages*PAGE,PAGE).ok()?;let p=unsafe{alloc_zeroed(layout)};if p.is_null(){return None;}let mut s=Self{p,pages,data_page:if worker{WORKER_DATA}else if image.is_some(){ELF_DATA}else{5},heap_pages:0,arena:None,regions:core::array::from_fn(|_|None),linux_brk:0,linux_relro:None,linux_relro_sealed:false};
         if p as usize>=0x1_0000_0000-pages*PAGE||!(0..pages).all(|i|cpu::writable_identity(s.addr(i))){return None;}
         unsafe{
             // PML4, PDPT, PD, PT, read-only code, writable NX data,
@@ -482,6 +488,77 @@ impl Space{
     }
     // New static-libc process image has independent PT_LOAD placements and
     // a high guarded stack; existing native and HLR fixture layouts unchanged.
+    // Separate larger address space for the actual glibc static PIE. Keep
+    // normal native and musl layouts intact. The guest's glibc performs its
+    // own relocations while data is writable/NX, then seals GNU RELRO.
+    fn hlr_glibc(image:&crate::native_elf::HlrStatic<'_>,entropy:&[u8;16])->Option<(Self,u64)>{
+        let pages=HLR_GLIBC_PAGES;
+        let layout=Layout::from_size_align(pages*PAGE,PAGE).ok()?;
+        let (a,b)=image.relro?;
+        let p=unsafe{alloc_zeroed(layout)};
+        if p.is_null(){return None;}
+        let s=Self{p,pages,data_page:4,heap_pages:0,arena:None,regions:core::array::from_fn(|_|None),linux_brk:HLR_GLIBC_BRK,linux_relro:Some((a&!4095,b)),linux_relro_sealed:false};
+        if p as usize>=0x1_0000_0000-pages*PAGE||!(0..pages).all(|i|cpu::writable_identity(s.addr(i))){return None;}
+        let mut next=4usize;
+        let sp=BASE+496*PAGE as u64-320;
+        unsafe{
+            s.table(0).write(s.addr(1)|7);
+            crate::platform::native_low_map(s.table(1));
+            s.table(1).add(4).write(s.addr(2)|7);
+            s.table(2).write(s.addr(3)|7);
+            for seg in &image.segments{
+                let start=usize::try_from(seg.va.checked_sub(BASE)?).ok()?;
+                let count=(start%PAGE+seg.mem).div_ceil(PAGE);
+                if next.checked_add(count)?>HLR_GLIBC_HEAP_PHYS{return None;}
+                for i in 0..count{
+                    let v=start/PAGE+i;
+                    if v>=HLR_GLIBC_IMAGE_PAGES||s.table(3).add(v).read()!=0{return None;}
+                    let flags=match seg.flags{4=>5|NX,5=>5,6=>7|NX,_=>return None};
+                    s.table(3).add(v).write(s.addr(next+i)|flags);
+                }
+                ptr::copy_nonoverlapping(seg.bytes.as_ptr(),s.p.add(next*PAGE+start%PAGE),seg.bytes.len());
+                next+=count;
+            }
+            for i in 0..16{s.table(3).add(480+i).write(s.addr(HLR_GLIBC_STACK_PHYS+i)|7|NX);}
+            let dst=s.p.add((HLR_GLIBC_STACK_PHYS+16)*PAGE-320);
+            let words=[1u64,sp+288,0,0,
+                3,image.phdr,4,56,5,image.phnum,6,PAGE as u64,9,image.entry,
+                11,1000,12,1000,13,1000,14,1000,23,0,25,sp+272,31,sp+288,0,0];
+            for (i,w) in words.iter().enumerate(){dst.add(i*8).cast::<u64>().write(*w);}
+            ptr::copy_nonoverlapping(entropy.as_ptr(),dst.add(272),16);
+            ptr::copy_nonoverlapping(b"hlr-glibc\0".as_ptr(),dst.add(288),10);
+        }
+        Some((s,sp))
+    }
+    fn linux_space(&self)->bool{matches!(self.pages,ELF_PAGES|HLR_GLIBC_PAGES)}
+    fn linux_brk(&mut self,wanted:u64)->u64{
+        if self.pages!=HLR_GLIBC_PAGES{return 0;}
+        if wanted<HLR_GLIBC_BRK||wanted>HLR_GLIBC_BRK+(HLR_GLIBC_HEAP_PAGES*PAGE)as u64{return self.linux_brk;}
+        let old=((self.linux_brk-HLR_GLIBC_BRK)as usize).div_ceil(PAGE);
+        let new=((wanted-HLR_GLIBC_BRK)as usize).div_ceil(PAGE);
+        unsafe{
+            for n in old..new{
+                ptr::write_bytes(self.p.add((HLR_GLIBC_HEAP_PHYS+n)*PAGE),0,PAGE);
+                self.table(3).add(HLR_GLIBC_IMAGE_PAGES+n).write(self.addr(HLR_GLIBC_HEAP_PHYS+n)|7|NX);
+            }
+            for n in new..old{
+                self.table(3).add(HLR_GLIBC_IMAGE_PAGES+n).write(0);
+                ptr::write_bytes(self.p.add((HLR_GLIBC_HEAP_PHYS+n)*PAGE),0,PAGE);
+            }
+        }
+        self.linux_brk=wanted;wanted
+    }
+    fn linux_seal_relro(&mut self,addr:u64,len:u64,prot:u64)->bool{
+        if self.pages!=HLR_GLIBC_PAGES||prot!=1||self.linux_relro_sealed||self.linux_relro!=addr.checked_add(len).map(|end|(addr,end))||len==0||addr%PAGE as u64!=0||len%PAGE as u64!=0{return false;}
+        let first=((addr-BASE)/PAGE as u64)as usize;
+        let count=(len/PAGE as u64)as usize;
+        if first.checked_add(count).is_none_or(|end|end>HLR_GLIBC_IMAGE_PAGES){return false;}
+        unsafe{
+            for i in first..first+count{if self.table(3).add(i).read()&(7|NX)!=(7|NX){return false;}}
+            for i in first..first+count{let pt=self.table(3).add(i);pt.write(pt.read()&!2);}
+        }
+        self.linux_relro_sealed=true;true
+    }
     fn hlr_musl(&mut self,image:&crate::native_elf::HlrStatic<'_>,entropy:&[u8;16])->Option<u64>{
         if self.pages!=ELF_PAGES{return None;}
         let mut next=4usize;
@@ -531,7 +608,7 @@ impl Space{
     // Never dereference guest virtual pointers in kernel CR3. Walk the bounded
     // private PT, require present+user and backing strictly inside this space.
     fn linux_region_range(&self,addr:u64,len:usize,write:bool)->Option<(*mut u8,usize)>{
-        if self.pages!=ELF_PAGES||len==0{return None;}
+        if !self.linux_space()||len==0{return None;}
         for (slot,a) in self.regions.iter().enumerate(){
             let Some(a)=a.as_ref()else{continue;};
             let Some(off)=addr.checked_sub(region_base(slot)).and_then(|x|usize::try_from(x).ok())else{continue;};
@@ -574,7 +651,7 @@ impl Space{
         addr
     }
     fn linux_copy_in(&self,addr:u64,dst:&mut[u8])->bool{
-        if self.pages!=ELF_PAGES||dst.len()>256{return false;}
+        if !self.linux_space()||dst.len()>256{return false;}
         if dst.is_empty(){return true;}
         if let Some((src,_))=self.linux_region_range(addr,dst.len(),false){unsafe{ptr::copy_nonoverlapping(src,dst.as_mut_ptr(),dst.len());}return true;}
         let Some(end)=addr.checked_add(dst.len()as u64)else{return false;};
@@ -592,7 +669,7 @@ impl Space{
     // Validate the entire destination before writing any bytes, including
     // page permissions and physical backing. Never dereference user VAs.
     fn linux_copy_out(&mut self,addr:u64,src:&[u8])->bool{
-        if self.pages!=ELF_PAGES||src.len()>256{return false;}
+        if !self.linux_space()||src.len()>256{return false;}
         if src.is_empty(){return true;}
         if let Some((dst,_))=self.linux_region_range(addr,src.len(),true){
             unsafe{ptr::copy_nonoverlapping(src.as_ptr(),dst,src.len());}
@@ -658,7 +735,7 @@ impl Space{
         self.anonymous_bytes().checked_add(bytes).is_some_and(|total|total<=REGION_CAP_BYTES&&total<=crate::heap::capacity()/4)
     }
     fn map_region(&mut self,n:u64)->u64{
-        if !matches!(self.pages,WORKER_PAGES|ELF_PAGES){return ERR;}
+        if !matches!(self.pages,WORKER_PAGES|ELF_PAGES|HLR_GLIBC_PAGES){return ERR;}
         let Ok(n)=usize::try_from(n)else{return ERR;};
         if !self.can_map(n){return ERR;}
         let Some(slot)=self.regions.iter().position(|a|a.is_none())else{return ERR;};
@@ -667,7 +744,7 @@ impl Space{
         self.regions[slot]=Some(a);region_base(slot)
     }
     fn unmap_region(&mut self,addr:u64)->u64{
-        if !matches!(self.pages,WORKER_PAGES|ELF_PAGES){return ERR;}
+        if !matches!(self.pages,WORKER_PAGES|ELF_PAGES|HLR_GLIBC_PAGES){return ERR;}
         let Some(slot)=(0..REGION_SLOTS).find(|&slot|region_base(slot)==addr)else{return ERR;};
         let Some(a)=self.regions[slot].take()else{return ERR;};
         // Kernel CR3 is active; clear mappings before scrubbing/freeing pages.
@@ -788,6 +865,26 @@ impl Runtime{
             39=>p.pid as u64, // getpid
             186=>if j==0{p.pid as u64}else{p.threads[j].unwrap().linux_tid as u64},
             24=>0, // scheduler round-robin on every syscall
+            12 if p.space.pages==HLR_GLIBC_PAGES=>p.space.linux_brk(r[5]),
+            102|104|107|108=>1000, // match Linux startup auxiliary-vector identity
+            302 if p.space.pages==HLR_GLIBC_PAGES=>{ // prlimit64 RLIMIT_STACK query
+                if !matches!(r[5],0)||r[4]!=3||r[3]!=0||r[9]==0{(-22i64)as u64}
+                else{
+                    let mut lim=[0u8;16];
+                    lim[..8].copy_from_slice(&(16u64*PAGE as u64).to_le_bytes());
+                    lim[8..].copy_from_slice(&(16u64*PAGE as u64).to_le_bytes());
+                    if p.space.linux_copy_out(r[9],&lim){0}else{(-14i64)as u64}
+                }
+            },
+            267 if p.space.pages==HLR_GLIBC_PAGES=>{ // readlinkat /proc/self/exe only
+                let mut path=[0u8;15];
+                if r[5]as i32!=-100||!p.space.linux_copy_in(r[4],&mut path)||&path!=b"/proc/self/exe\0"{(-2i64)as u64}
+                else{
+                    let name=b"/hi5os/hlr-glibc";
+                    let n=(r[9].min(name.len()as u64))as usize;
+                    if n==0{(-22i64)as u64}else if p.space.linux_copy_out(r[3],&name[..n]){n as u64}else{(-14i64)as u64}
+                }
+            },
             218=>{ // set_tid_address: retain only a validated writable user address.
                 let mut old=[0u8;4];
                 if r[5]!=0&&(!p.space.linux_copy_in(r[5],&mut old)||!p.space.linux_copy_out(r[5],&old)){(-14i64)as u64}
@@ -949,7 +1046,7 @@ impl Runtime{
             },
             10=>{ // mprotect exact range, no JIT or executable pages
                 if p.threads[1].is_some(){(-16i64)as u64}
-                else if p.space.linux_protect(r[5],r[4],r[3]){0}else{(-22i64)as u64}
+                else if p.space.linux_seal_relro(r[5],r[4],r[3])||p.space.linux_protect(r[5],r[4],r[3]){0}else{(-22i64)as u64}
             },
             11=>{ // munmap exact whole region, disallow thread/TLS lifetime conflicts
                 let slot=(0..REGION_SLOTS).find(|&slot|region_base(slot)==r[5]);
@@ -1205,6 +1302,34 @@ pub fn self_test()->bool{
             serial::line("H5K: HLR_MUSL_FILEMAP_EVENT_CPL3_OK");
         }
         serial::line("H5K: HLR_MUSL_POLICY_OK");
+        let glibc_image=crate::native_elf::hlr_glibc(crate::native_elf::HLR_GLIBC)?;
+        if crate::security::entropy_status()==0{
+            serial::line("H5K: HLR_GLIBC_ENTROPY_BLOCKED");
+        }else{
+            let mut entropy=[0u8;16];
+            if !crate::security::random(&mut entropy){return None;}
+            let glibc=r.spawn(Program::LinuxElf,0,&[])?;
+            {
+                let slot=r.index(glibc)?;
+                let (space,stack)=Space::hlr_glibc(&glibc_image,&entropy)?;
+                let p=r.slots[slot].as_mut()?;
+                p.space=space;
+                p.threads[0].as_mut()?.frame=Frame::new(glibc_image.entry,stack,0);
+            }
+            entropy.fill(0);
+            for _ in 0..500{if !r.run_one(){platform::wait_tick();}if r.info().iter().any(|v|v.pid==glibc&&matches!(v.state,State::Exited|State::Faulted)){break;}}
+            let gi=r.info().into_iter().find(|v|v.pid==glibc)?;
+            let gp=r.slots[r.index(glibc)?].as_ref()?;
+            if gi.state!=State::Exited||gi.code!=42||gp.file.as_slice()!=b"Hi5OS genuine glibc\n"||gp.threads[0]?.linux_fs==0||!gp.space.linux_relro_sealed||gp.space.linux_brk<=HLR_GLIBC_BRK{
+                serial::metric("H5K: HLR_GLIBC_FAILURE=",gi.code);
+                serial::metric("H5K: HLR_GLIBC_BRK=",gp.space.linux_brk);
+                serial::metric("H5K: HLR_GLIBC_RELRO=",gp.space.linux_relro_sealed as u64);
+                return None;
+            }
+            if !r.terminate(glibc){return None;}
+            serial::line("H5K: HLR_GLIBC_STATIC_PIE_CPL3_OK");
+        }
+        serial::line("H5K: HLR_GLIBC_POLICY_OK");
         // Keep the pinned legacy fixture unchanged. Install a small trusted
         // in-tree assembly probe into a fresh, private RX image before entry.
         let probe=r.spawn(Program::NativeElf,0,&[])?;

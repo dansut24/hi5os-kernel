@@ -269,6 +269,7 @@ jobs:
             dist/BEARSSL-LICENSE.txt
             dist/STB-LICENSE.txt
             dist/MUSL-LICENSE.txt
+            dist/hi5-glibc-notices/
             dist/hi5-js-notices/
           compression-level: 6
           if-no-files-found: error
@@ -280,6 +281,7 @@ jobs:
           python3 scripts/vmware_package.py dist/hi5os-v0.3.4.img target/vmware-upgrade
           cp scripts/Upgrade-Hi5OS.ps1 dist/CI-QUALIFICATION.txt target/vmware-upgrade/
           cp dist/BEARSSL-LICENSE.txt dist/STB-LICENSE.txt dist/MUSL-LICENSE.txt target/vmware-upgrade/
+          cp -r dist/hi5-glibc-notices target/vmware-upgrade/
           cp -r dist/hi5-js-notices target/vmware-upgrade/
           cp -r dist/7zip-notices target/vmware-upgrade/
           mdir -i target/vmware-upgrade/Hi5OS-system-flat.vmdk@@1048576 ::/EFI/BOOT/BOOTX64.EFI

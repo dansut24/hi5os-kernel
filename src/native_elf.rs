@@ -196,29 +196,34 @@ pub const HLR_MUSL:&[u8]=include_bytes!("../target/hi5-fixture/hlr-musl.elf");
 pub struct HlrStatic<'a>{
     pub entry:u64,pub phdr:u64,pub phnum:u64,pub segments:alloc::vec::Vec<HlrSegment<'a>>,pub relro:Option<(u64,u64)>
 }
-pub fn hlr_static(b:&[u8])->Option<HlrStatic<'_>>{
-    if b.len()>512*1024||b.get(..7)?!=b"\x7fELF\x02\x01\x01"||u16_at(b,16)?!=2||u16_at(b,18)?!=62||u32_at(b,20)?!=1||u16_at(b,52)?!=64||u16_at(b,54)?!=56{return None;}
-    let entry=u64_at(b,24)?;
+pub const HLR_GLIBC:&[u8]=include_bytes!("../target/hi5-fixture/hlr-glibc.elf");
+pub fn hlr_static(b:&[u8])->Option<HlrStatic<'_>>{hlr_static_layout(b,false)}
+pub fn hlr_glibc(b:&[u8])->Option<HlrStatic<'_>>{hlr_static_layout(b,true)}
+fn hlr_static_layout(b:&[u8],pie:bool)->Option<HlrStatic<'_>>{
+    let bias=if pie{BASE}else{0};let cap=if pie{0x140000}else{0x40000};
+    if b.len()>(if pie{2*1024*1024}else{512*1024})||b.get(..7)?!=b"\x7fELF\x02\x01\x01"||u16_at(b,16)?!=(if pie{3}else{2})||u16_at(b,18)?!=62||u32_at(b,20)?!=1||u16_at(b,52)?!=64||u16_at(b,54)?!=56{return None;}
+    let entry=u64_at(b,24)?.checked_add(bias)?;
     let ph=usize::try_from(u64_at(b,32)?).ok()?;
     let count=u16_at(b,56)? as usize;
     if ph<64||!(1..=16).contains(&count)||ph.checked_add(count*56)?>b.len(){return None;}
     let mut segments=alloc::vec::Vec::new();
-    let mut phdr=None;let mut relro=None;let mut tls=None;let mut nonexec_stack=false;
+    let mut phdr=None;let mut relro=None;let mut tls=None;let mut nonexec_stack=false;let mut dynamic=None;
     for i in 0..count{
         let o=ph+i*56;
         let ty=u32_at(b,o)?;let flags=u32_at(b,o+4)?;
-        let off=usize::try_from(u64_at(b,o+8)?).ok()?;let va=u64_at(b,o+16)?;
+        let off=usize::try_from(u64_at(b,o+8)?).ok()?;let va=u64_at(b,o+16)?.checked_add(bias)?;
         let fs=usize::try_from(u64_at(b,o+32)?).ok()?;let mem=usize::try_from(u64_at(b,o+40)?).ok()?;
         let align=u64_at(b,o+48)?;
         let bytes=b.get(off..off.checked_add(fs)?)?;
         match ty{
             1=>{
-                if !matches!(flags,4|5|6)||align!=4096||va%4096!=off as u64%4096||fs>mem||mem==0||va<BASE||va.checked_add(mem as u64)?>BASE+0x40000{return None;}
+                if !matches!(flags,4|5|6)||align!=4096||va%4096!=off as u64%4096||fs>mem||mem==0||va<BASE||va.checked_add(mem as u64)?>BASE+cap{return None;}
                 let first=va/4096;let last=(va+mem as u64-1)/4096;
                 if segments.iter().any(|s:&HlrSegment<'_>|first<=(s.va+s.mem as u64-1)/4096&&s.va/4096<=last){return None;}
                 if off==0&&flags==4&&fs>=ph+count*56{phdr=Some(va.checked_add(ph as u64)?);}
                 segments.push(HlrSegment{va,bytes,mem,flags});
             },
+            2 if pie&&dynamic.is_none()&&flags==6&&fs==mem&&fs%16==0&&fs<=4096=>dynamic=Some((va,bytes)),
             4|0x6474e550|0x6474e553 if flags==4=>{}, // notes, unwind header, properties
             6 if flags==4=>{}, // PT_PHDR validated through covering LOAD
             7 if tls.is_none()&&flags==4&&fs<=mem&&mem<=4096&&align.is_power_of_two()&&align<=4096=>tls=Some((va,mem)),
@@ -232,6 +237,20 @@ pub fn hlr_static(b:&[u8])->Option<HlrStatic<'_>>{
     if !segments.iter().any(|s|s.flags==6&&tv>=s.va&&tv.checked_add(tm as u64).is_some_and(|end|end<=s.va+s.mem as u64)){return None;}
     if let Some((start,end))=relro{
         if end%4096!=0||!segments.iter().any(|s|s.flags==6&&start>=s.va&&end<=s.va+s.mem as u64){return None;}
+    }
+    if pie{
+        let (va,bytes)=dynamic?;
+        if !segments.iter().any(|s|s.flags==6&&va>=s.va&&va.checked_add(bytes.len()as u64).is_some_and(|end|end<=s.va+s.bytes.len()as u64)&&s.bytes.get((va-s.va)as usize..(va-s.va)as usize+bytes.len())==Some(bytes)){return None;}
+        let mut ended=false;let mut is_pie=false;
+        for n in (0..bytes.len()).step_by(16){
+            let t=u64_at(bytes,n)?;let v=u64_at(bytes,n+8)?;
+            if t==0{if v!=0{return None;}ended=true;continue;}
+            // Glibc owns the actual self-relocation; no external dependencies,
+            // interpreter, text relocations, search paths or writable text.
+            if ended||matches!(t,1|15|22|29)||t==30&&v&4!=0{return None;}
+            if t==0x6ffffffb{is_pie=v&0x08000000!=0;}
+        }
+        if !ended||!is_pie||relro.is_none(){return None;}
     }
     Some(HlrStatic{entry,phdr:phdr?,phnum:count as u64,segments,relro})
 }
