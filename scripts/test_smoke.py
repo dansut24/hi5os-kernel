@@ -51,6 +51,7 @@ class MarkerTests(unittest.TestCase):
             b'H5K: NATIVE_ELF_MEMORY_OK',
             b'H5K: NATIVE_ELF_ABI_OK',
             b'H5K: HLR_LINUX_SYSCALL_CPL3_OK',
+            b'H5K: HLR_ELF_PIE_SHARED_CPL3_OK',
             b'H5K: HI5SCRIPT_WORKER_WIRE_CPL3_OK',
             b'H5K: HI5SCRIPT_WORKER_EXEC_CPL3_OK',
             b'H5K: HI5SCRIPT_WORKER_SCALAR_CPL3_OK',

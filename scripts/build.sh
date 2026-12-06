@@ -18,6 +18,16 @@ p=subprocess.run(["target/hi5-fixture/linux-abi.elf"],capture_output=True,timeou
 assert (p.returncode,p.stdout,p.stderr)==(42,b"Hi5Linux ABI\n",b""), (p.returncode,p.stdout,p.stderr)
 print("PASS: Linux host executed identical Linux syscall ELF")
 PY
+clang --target=x86_64-linux-gnu -c fixtures/hlr-shared.s -o target/hi5-fixture/hlr-shared.o
+clang --target=x86_64-linux-gnu -c fixtures/hlr-pie.s -o target/hi5-fixture/hlr-pie.o
+ld.lld -shared -z now -soname libhlr.so -o target/hi5-fixture/libhlr.so target/hi5-fixture/hlr-shared.o
+ld.lld -pie -z now --dynamic-linker /lib64/ld-linux-x86-64.so.2 -Ltarget/hi5-fixture -o target/hi5-fixture/hlr-pie.elf target/hi5-fixture/hlr-pie.o -lhlr
+python3 - <<'PY'
+import os,subprocess
+p=subprocess.run(["target/hi5-fixture/hlr-pie.elf"],env={**os.environ,"LD_LIBRARY_PATH":"target/hi5-fixture"},timeout=10)
+assert p.returncode==42,p.returncode
+print("PASS: Linux dynamic loader executed identical PIE and shared library")
+PY
 clang --target=x86_64-unknown-none-elf -ffreestanding -fno-stack-protector -fpie -fvisibility=hidden -mno-red-zone -mcmodel=small -O2 -c fixtures/browser-worker.c -o target/hi5-fixture/browser-worker.o
 clang --target=x86_64-unknown-none-elf -ffreestanding -fno-builtin -fno-stack-protector -fpie -fvisibility=hidden -mno-red-zone -mcmodel=small -O2 -c native/browser/libc.c -o target/hi5-fixture/browser-libc.o
 # Compile the same no_std Rust interpreter into the protected user-mode ELF.

@@ -442,6 +442,44 @@ impl Space{
     unsafe fn table(&self,n:usize)->*mut u64{self.p.add(n*PAGE).cast()}
     // The first Linux fixture uses the restricted native high-address layout.
     // Construct the ordinary x86-64 Linux initial stack, with a minimal auxv.
+    // Install two validated ELF objects in a new private space. Retain the
+    // existing 64 KiB guard-separated stack, never expose low identity maps.
+    fn hlr_dynamic(&mut self)->Option<u64>{
+        if self.pages!=ELF_PAGES{return None;}
+        let main=crate::native_elf::hlr_object(crate::native_elf::HLR_PIE,true)?;
+        let lib=crate::native_elf::hlr_object(crate::native_elf::HLR_SHARED,false)?;
+        let relocs=crate::native_elf::hlr_relocations(&main,&lib)?;
+        let mut next=4usize;
+        unsafe{
+            for i in 0..512{if !(33..49).contains(&i){self.table(3).add(i).write(0);}}
+            ptr::write_bytes(self.p.add(4*PAGE),0,(ELF_STACK-4)*PAGE);
+            for (obj,bias) in [(&main,0u64),(&lib,0x100000)]{
+                for s in &obj.segments{
+                    let start=(bias+s.va)as usize;
+                    let pages=(start%PAGE+s.mem).div_ceil(PAGE);
+                    if next.checked_add(pages)?>ELF_STACK{return None;}
+                    for i in 0..pages{
+                        let v=start/PAGE+i;
+                        if self.table(3).add(v).read()!=0{return None;}
+                        // RW relocation happens via kernel backing before user entry.
+                        // All data pages are sealed R/NX; executable pages are RX.
+                        self.table(3).add(v).write(self.addr(next+i)|5|if s.flags==5{0}else{NX});
+                    }
+                    ptr::copy_nonoverlapping(s.bytes.as_ptr(),self.p.add(next*PAGE+start%PAGE),s.bytes.len());
+                    next+=pages;
+                }
+            }
+            for (dest,value) in relocs{
+                let v=dest as usize;
+                let pte=self.table(3).add(v/PAGE).read();
+                if pte&(7|NX)!=(5|NX)||v%PAGE+8>PAGE{return None;}
+                let phys=pte&0x000f_ffff_ffff_f000;
+                if phys<self.addr(4)||phys>=self.addr(ELF_STACK){return None;}
+                self.p.add((phys-self.addr(0))as usize+v%PAGE).cast::<u64>().write(value);
+            }
+        }
+        BASE.checked_add(main.entry)
+    }
     fn linux_stack(&mut self,entry:u64)->Option<u64>{
         if self.pages!=ELF_PAGES{return None;}
         let sp=crate::native_elf::STACK_TOP-128;
@@ -775,6 +813,18 @@ pub fn self_test()->bool{
         }
         if !r.terminate(linux){return None;}
         serial::line("H5K: HLR_LINUX_SYSCALL_CPL3_OK");
+        let dynpid=r.spawn(Program::LinuxElf,0,&[])?;
+        {
+            let p=r.slots[r.index(dynpid)?].as_mut()?;
+            let entry=p.space.hlr_dynamic()?;
+            let stack=p.space.linux_stack(entry)?;
+            p.threads[0].as_mut()?.frame=Frame::new(entry,stack,0);
+        }
+        for _ in 0..50{if !r.run_one(){platform::wait_tick();}if r.info().iter().any(|v|v.pid==dynpid&&matches!(v.state,State::Exited|State::Faulted)){break;}}
+        let di=r.info().into_iter().find(|v|v.pid==dynpid)?;
+        if di.state!=State::Exited||di.code!=42{serial::metric("H5K: HLR_DYNAMIC_FAILURE=",di.code);return None;}
+        if !r.terminate(dynpid){return None;}
+        serial::line("H5K: HLR_ELF_PIE_SHARED_CPL3_OK");
         // Keep the pinned legacy fixture unchanged. Install a small trusted
         // in-tree assembly probe into a fresh, private RX image before entry.
         let probe=r.spawn(Program::NativeElf,0,&[])?;
