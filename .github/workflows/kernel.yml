@@ -77,6 +77,35 @@ jobs:
             fi
             rm -f "$candidates" "$changes"
           fi
+          # Native browser development only. Compare cumulative changes against
+          # independently successful full Build 281, not a scoped green run.
+          if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF_NAME" == dev/hi5browser-native-responsive ]] && (( GITHUB_RUN_NUMBER % 5 != 0 )); then
+            baseline=e30298494e6fc9f16918364d68c03e0d18eb39eb
+            initial=a37b032a4300eb7fa8bdb934744b564d588c70f1
+            reason="Full regression: native browser baseline or scope check failed"
+            if gh api "repos/$GITHUB_REPOSITORY/actions/runs/47640684342" --jq '[.head_sha,.conclusion]|@tsv' | grep -Fxq "$(printf '%s\tsuccess' "$baseline")" &&
+               git merge-base --is-ancestor "$baseline" "$GITHUB_SHA" &&
+               git merge-base --is-ancestor "$initial" "$GITHUB_SHA"; then
+              # The first scope rollout may modify only this workflow. Any later
+              # workflow change requires full qualification, not a scoped pass.
+              rollout="$(git rev-list --first-parent --reverse "$initial..$GITHUB_SHA" | sed -n '1p')"
+              if [[ -n "$rollout" ]] &&
+                 [[ "$(git diff --name-only "$initial" "$rollout")" == ".github/workflows/kernel.yml" ]] &&
+                 git diff --quiet "$rollout" "$GITHUB_SHA" -- .github/workflows/kernel.yml; then
+                mode=desktop
+                reason="Native browser focused qualification against full Build 281"
+                changes="$(mktemp)"
+                git diff --no-renames --name-only -z "$baseline" "$GITHUB_SHA" > "$changes"
+                while IFS= read -r -d '' file; do
+                  case "$file" in
+                    src/desktop.rs|src/webpage.rs|src/hi5webcore.rs|scripts/network.py|docs/HI5BROWSER-NATIVE-RESPONSIVE.md|.github/workflows/kernel.yml) ;;
+                    *) mode=full; reason="Full regression: shared or unrecognised native browser changes";;
+                  esac
+                done < "$changes"
+                rm -f "$changes"
+              fi
+            fi
+          fi
           printf 'mode=%s\n' "$mode" >> "$GITHUB_OUTPUT"
           {
             printf '## Qualification scope: %s\n\n%s\n\n' "$mode" "$reason"
@@ -173,7 +202,7 @@ jobs:
         if: needs.plan.outputs.mode == 'full' || needs.plan.outputs.mode == 'desktop'
         run: python3 scripts/account_setup.py --absolute
       - name: Native HTTPS certificate and hostname qualification (required)
-        if: needs.plan.outputs.mode == 'full'
+        if: needs.plan.outputs.mode == 'full' || (github.ref_name == 'dev/hi5browser-native-responsive' && needs.plan.outputs.mode == 'desktop')
         run: /usr/bin/python3 scripts/tls_qualify.py
       - name: Restricted native HTTP binary download test
         run: python3 scripts/network.py
