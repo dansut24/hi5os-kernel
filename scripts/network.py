@@ -215,6 +215,13 @@ def main():
                     wait(b"BROWSER_IMAGES_LOADED=0x0000000000000002",45)
                     call("screendump",{"filename":str(ROOT/"dist"/"browser-native-progressive-512m.ppm")})
                     print("PASS: native HTML/CSS paint and automatic JavaScript precede progressive images")
+                    key("ctrl-l")
+                    for ch in "hi5:bench":key("shift-semicolon" if ch==":" else ch)
+                    tail=fresh(b"JS_BENCH_BROWSER_OK",lambda:key("ret"),90)
+                    for marker in (b"JS_BENCH_NATIVE_TICKS=",b"JS_BENCH_WASM_SETUP_TICKS=",b"JS_BENCH_WASM_EVAL_TICKS=",b"JS_BENCH_WASM_REPEAT_SETUP_TICKS=",b"JS_BENCH_WASM_REPEAT_EVAL_TICKS="):
+                        assert marker in tail,marker
+                    call("screendump",{"filename":str(ROOT/"dist"/"browser-engine-benchmark-512m.ppm")})
+                    print("PASS: actual browser local benchmark, native CPL3 and two fresh WASM realms")
                     key("ctrl-s");key("2");wait(b"BROWSER_AUTO_SCRIPT=0x0000000000000000",5);key("1");wait(b"BROWSER_AUTO_GRAPHICS=0x0000000000000000",5);key("ctrl-s")
                     key("ctrl-l")
                     for ch in f"http://10.0.2.2:{server.server_port}/slow.html":key({":":"shift-semicolon","/":"slash",".":"dot"}.get(ch,ch))

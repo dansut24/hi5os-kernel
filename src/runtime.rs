@@ -514,6 +514,41 @@ impl Runtime{
     }
     // Kernel-side broker: one request/reply transaction at a time. No raw user
     // pointers, cross-process memory handles, ambient sockets or filesystem authority.
+    // Trusted local performance probe: fixed compiled-in source only.
+    // Measure fresh worker creation, isolated execution and validated IPC.
+    pub fn benchmark_js(&mut self,mut cancel:impl FnMut()->bool)->Result<u64,&'static str>{
+        let source=include_bytes!("../fixtures/js-perf-loop.js");
+        let mut req=Vec::new();
+        req.try_reserve_exact(20+source.len()).map_err(|_|"Benchmark allocation failed")?;
+        req.extend_from_slice(b"H5JS");req.extend_from_slice(&[1,2,0,0]);
+        req.extend_from_slice(&150u32.to_le_bytes());req.extend_from_slice(&50_000u32.to_le_bytes());
+        req.extend_from_slice(&(source.len()as u32).to_le_bytes());req.extend_from_slice(source);
+        let start=platform::ticks();
+        let pid=self.spawn(Program::BrowserWorker,0,&[]).ok_or("Native worker unavailable")?;
+        let result=(||{
+            if !self.worker_send(pid,&req){return Err("Native benchmark IPC failed");}
+            for _ in 0..512{
+                if cancel(){return Err("Benchmark cancelled");}
+                if platform::ticks().saturating_sub(start)>=300{return Err("Native benchmark deadline");}
+                if !self.run_one(){platform::wait_tick();}
+                let Some(info)=self.info().into_iter().find(|v|v.pid==pid)else{return Err("Native worker lost");};
+                if info.state==State::Faulted{return Err("Native worker fault");}
+                if info.state==State::Exited{
+                    if info.code!=77{return Err("Native benchmark failed");}
+                    let reply=self.worker_take(pid).ok_or("Native benchmark missing reply")?;
+                    let mut expected=[0u8;24];expected[..4].copy_from_slice(b"H5JR");
+                    expected[4]=1;expected[5]=2;expected[8..12].copy_from_slice(&150u32.to_le_bytes());
+                    expected[12..16].copy_from_slice(&8u32.to_le_bytes());
+                    expected[16..24].copy_from_slice(&499500.0f64.to_bits().to_le_bytes());
+                    if reply.as_slice()!=expected.as_slice(){return Err("Native benchmark result mismatch");}
+                    return Ok(platform::ticks().saturating_sub(start));
+                }
+            }
+            Err("Native benchmark dispatch limit")
+        })();
+        if !self.terminate(pid){return Err("Native benchmark cleanup failed");}
+        result
+    }
     pub fn worker_send(&mut self,pid:u32,data:&[u8])->bool{
         if data.is_empty()||data.len()>WORKER_MESSAGE_CAP{return false;}
         let Some(i)=self.index(pid)else{return false;};let p=self.slots[i].as_mut().unwrap();

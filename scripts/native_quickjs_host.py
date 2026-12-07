@@ -43,3 +43,26 @@ imports=sorted(symbols("--undefined-only")-symbols("--defined-only"))
 assert imports,"Unexpected empty native dependency audit"
 (OUT/"qualification.txt").open("a").write("\nNative engine external dependency inventory (Linux x86_64 archive; not guest ABI):\n"+"\n".join(imports)+"\n")
 print("Native QuickJS external dependency inventory:",len(imports),"symbols")
+
+# Compile the actual Hi5OS freestanding libc, then partially link with all
+# objects of the pinned QuickJS archive. This is a real object-level closure
+# audit, not a guest executable. Do NOT execute this Linux-built engine.
+libc=OUT/"hi5-libc.o"
+run("clang","--target=x86_64-unknown-none-elf","-ffreestanding","-fno-builtin",
+    "-fno-stack-protector","-fpie","-mno-red-zone","-O2","-c",
+    ROOT/"native/browser/libc.c","-o",libc)
+partial=OUT/"quickjs-hi5-closure.o"
+run("ld.lld","-r","--whole-archive",archives[0],"--no-whole-archive",libc,"-o",partial)
+def object_undefined(path):
+    raw=subprocess.check_output(["nm","-g","--undefined-only","--format=posix",str(path)],text=True)
+    return {line.split()[0] for line in raw.splitlines() if len(line.split())>=2 and len(line.split()[1])==1}
+remaining=sorted(object_undefined(partial))
+provided=sorted(set(imports)-set(remaining))
+assert remaining,"Unexpected complete native link; require a separate reviewed guest gate"
+assert len(provided)>0,provided
+with (OUT/"qualification.txt").open("a") as report:
+    report.write("\nActual Hi5OS libc + pinned engine relocatable link audit (not runnable):\n")
+    report.write("Resolved imports:\n"+"\n".join(provided)+"\n")
+    report.write("Remaining imports:\n"+"\n".join(remaining)+"\n")
+    report.write("Partial object bytes: "+str(partial.stat().st_size)+"\n")
+print("Native link audit: resolved",len(provided),"remaining",len(remaining),"imports")

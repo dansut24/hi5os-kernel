@@ -233,6 +233,19 @@ fn module_host(c:&mut Caller<'_,Host>,kind:i32,params:&[Value])->Option<i32>{
     }else{let ptr=params.get(1)?.i32()?;if ptr<=0{return None;}let (_,src)=c.data().modules.iter().find(|(n,_)|*n==a)?;let mut copy=Vec::new();copy.try_reserve_exact(src.len()).ok()?;copy.extend_from_slice(src);let len=copy.len()as u32;
         let p=guest_alloc(c,&copy)?;let m=c.get_export("memory")?.into_memory()?;m.write(&mut *c,ptr as usize,&len.to_le_bytes()).ok()?;Some(p)}
 }
+// Fresh isolated compatibility session. Report setup separately from eval.
+pub fn benchmark_js(ram_mib:u64)->Result<(u64,u64),&'static str>{
+    let start=crate::platform::ticks();
+    let mut session=Session::new(ram_mib)?;
+    let setup=crate::platform::ticks().saturating_sub(start);
+    session.short_calls(true);
+    let mut out=[0u8;64];
+    let start=crate::platform::ticks();
+    let len=session.eval(include_bytes!("../fixtures/js-perf-loop.js"),&mut out)?;
+    let elapsed=crate::platform::ticks().saturating_sub(start);
+    if len!=6||&out[..len]!=b"499500"{return Err("Compatibility benchmark result mismatch");}
+    Ok((setup,elapsed))
+}
 pub fn self_test()->bool{
     const M:usize=1024*1024;if load_call_ticks(32*M)!=1500||load_call_ticks(128*M)!=3000||load_call_ticks(768*M)!=12000||load_call_ticks(512*M)!=9000{return false;}let low=interpreter_stack_budget(32*M);let medium=interpreter_stack_budget(128*M);let high=interpreter_stack_budget(768*M);if low.2!=1024||medium!=(low.0,low.1*2,2048)||high!=(low.0,low.1*4,4096){return false;}for (initial,maximum,depth) in [low,medium,high]{if StackLimits::new(initial,maximum,depth).is_err(){return false;}}if fuel_refill(100,100,20,800)!=20||fuel_refill(100,790,750,800)!=10||fuel_refill(100,100,20,100)!=0||fuel_refill(100,800,800,800)!=0{return false;}if fuel_budget(32*M,256)!=480_000_000||fuel_budget(128*M,512)!=1_600_000_000||fuel_budget(256*M,2048)!=3_000_000_000{return false;}if session_limit(32*M)!=1||session_limit(96*M)!=1||session_limit(128*M)!=2||session_limit(256*M)!=2{return false;}if memory_budget(32*M)!=(8*M,(3*M)as i32)||memory_budget(128*M)!=(32*M,(12*M)as i32)||memory_budget(256*M)!=(64*M,(24*M)as i32){return false;}
     if memory_budget(512*M)!=(128*M,(48*M)as i32)||memory_budget(768*M)!=(192*M,(128*M)as i32)||memory_budget(1024*M)!=(256*M,(128*M)as i32)||session_limit(768*M)!=2||session_limit(1024*M)!=2||fuel_budget(768*M,2048)!=256_000_000_000||fuel_budget(512*M,2048)!=96_000_000_000{return false;}

@@ -1325,6 +1325,61 @@ impl Ui{
     fn is_hi5script_demo(&self)->bool{
         self.web_ok&&self.web_text&& &self.source[..self.source_len]==b"hi5:script"&& &self.web[..self.web_len]==crate::webpage::HI5SCRIPT_DEMO_HTML
     }
+    fn browser_engine_benchmark(&mut self){
+        self.cancel_hi5script(self.tab_index);
+        self.reserve_script_slot();
+        self.web_photo=None;
+        crate::webpage::Page::cache_discard(self.tab_index);
+        unsafe{(*ptr::addr_of_mut!(WEB_CACHE))[self.tab_index]=EMPTY_WEB;}
+        self.browser_settings=false;self.web_scroll=0;self.web_link_count=0;
+        self.url.fill(0);self.url[..9].copy_from_slice(b"hi5:bench");self.url_len=9;
+        self.source=self.url;self.source_len=self.url_len;
+        let intro=b"<html><h1>Hi5Browser engine benchmark</h1><p>Trusted local test. No website or server required.</p><p>Computing sum of integers 0 through 999.</p></html>";
+        self.web[..intro.len()].copy_from_slice(intro);self.web_len=intro.len();self.web_ok=true;self.web_text=true;self.web_status=200;
+        self.page.parse_at_width(intro,b"hi5:bench",&[],self.win.w.saturating_sub(57));
+        let mut report=alloc::string::String::from("<html><h1>Hi5Browser engine benchmark</h1><p>Expected result: 499500</p>");
+        if !self.auto_script{
+            report.push_str("<p>JavaScript disabled. Enable it in Settings, then Reload.</p>");
+            self.web_msg="Benchmark not run - JavaScript disabled";
+        }else{
+            self.web_msg="Benchmark: native Hi5Script - Esc to stop";self.draw();self.browser_busy_begin();
+            let native=self.runtime.benchmark_js(browser_poll);
+            let stopped=self.browser_busy_end();
+            if let Ok(t)=native{
+                serial::metric("H5K: JS_BENCH_NATIVE_TICKS=",t);
+                report.push_str(&alloc::format!("<p>Hi5Script native CPL3: {} ms (spawn, execution, IPC)</p>",t.saturating_mul(10)));
+            }else{report.push_str("<p>Hi5Script native CPL3: failed or cancelled.</p>");}
+            let mut success=false;
+            if !stopped{
+                self.web_msg="Benchmark: QuickJS WASM - Esc to stop";self.draw();self.browser_busy_begin();
+                let first=crate::webjs::benchmark_js(self.ram);
+                let stopped=self.browser_busy_end();
+                if let Ok((setup,eval))=first{
+                    serial::metric("H5K: JS_BENCH_WASM_SETUP_TICKS=",setup);
+                    serial::metric("H5K: JS_BENCH_WASM_EVAL_TICKS=",eval);
+                    report.push_str(&alloc::format!("<p>QuickJS WASM setup: {} ms; evaluation: {} ms</p>",setup.saturating_mul(10),eval.saturating_mul(10)));
+                    if !stopped{
+                        self.web_msg="Benchmark: repeated QuickJS session";self.draw();self.browser_busy_begin();
+                        let second=crate::webjs::benchmark_js(self.ram);
+                        let stopped=self.browser_busy_end();
+                        if let Ok((setup,eval))=second{
+                            serial::metric("H5K: JS_BENCH_WASM_REPEAT_SETUP_TICKS=",setup);
+                            serial::metric("H5K: JS_BENCH_WASM_REPEAT_EVAL_TICKS=",eval);
+                            report.push_str(&alloc::format!("<p>Repeated WASM setup: {} ms; evaluation: {} ms</p>",setup.saturating_mul(10),eval.saturating_mul(10)));
+                            success=native.is_ok()&&!stopped;
+                        }else{report.push_str("<p>Repeated WASM benchmark failed or cancelled.</p>");}
+                    }
+                }else{report.push_str("<p>QuickJS WASM benchmark failed or cancelled.</p>");}
+            }
+            self.web_msg=if success{"Local benchmark complete - all results verified"}else{"Benchmark incomplete - see results"};
+            if success{serial::line("H5K: JS_BENCH_BROWSER_OK");}
+        }
+        report.push_str("<p>Clock resolution: 10 ms. A zero reading means below clock resolution.</p><p>Native includes worker startup and IPC; WASM setup and evaluation are separate. This small loop is not a website benchmark.</p><p>Native QuickJS is not active yet. Reload to repeat.</p></html>");
+        let bytes=report.as_bytes();
+        self.web[..bytes.len()].copy_from_slice(bytes);self.web_len=bytes.len();
+        self.page.parse_at_width(bytes,b"hi5:bench",&[],self.win.w.saturating_sub(57));
+        self.remember_page();self.tab_save();self.draw();
+    }
     fn browser_hi5script_demo(&mut self){
         self.cancel_hi5script(self.tab_index);
         let html=crate::webpage::HI5SCRIPT_DEMO_HTML;
@@ -1496,6 +1551,7 @@ impl Ui{
     fn fetch_web(&mut self){self.script_nav_depth=0;self.fetch_web_inner();}
     fn fetch_web_inner(&mut self){
         if &self.url[..self.url_len]==b"hi5:script"{self.browser_hi5script_demo();return;}
+        if &self.url[..self.url_len]==b"hi5:bench"{self.browser_engine_benchmark();return;}
         self.cancel_hi5script(self.tab_index);self.web_photo=None;
         crate::webpage::Page::cache_discard(self.tab_index);self.page.clear();self.live_js[self.tab_index]=None;
         // Native renderer remains active until the advanced backend is actually linked and qualified.
