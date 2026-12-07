@@ -170,13 +170,21 @@ jobs:
         run: python3 scripts/hi5_chromium_utm_smoke.py
       - name: Qualify actual UTM bearer POST, TLS validation and frame transfer using isolated test CA
         run: python3 scripts/hi5_chromium_utm_tls.py
+      - name: Verify and label the exact bootable UTM artifact
+        run: |
+          mkdir -p utm-kit
+          mcopy -i dist/hi5os-v0.3.4.img ::/EFI/BOOT/BASE.EFI utm-kit/verified-base.efi
+          cmp dist/BASE.EFI utm-kit/verified-base.efi
+          grep -aq 'CHROMIUM_UTM_BUILD_14' utm-kit/verified-base.efi
+          rm utm-kit/verified-base.efi
+          cp dist/hi5os-v0.3.4.img utm-kit/Hi5OS-Chromium-UTM-B14-system.img
+          cp dist/hi5os-data-v1.img utm-kit/Hi5OS-Chromium-UTM-B14-data.img
+          cp docs/HI5BROWSER-CHROMIUM-UTM.md utm-kit/README.md
+          (cd utm-kit && sha256sum *.img README.md > SHA256SUMS)
       - uses: actions/upload-artifact@v4
         with:
-          name: hi5browser-chromium-utm-client
-          path: |
-            dist/hi5os-v0.3.4.img
-            dist/hi5os-data-v1.img
-            docs/HI5BROWSER-CHROMIUM-UTM.md
+          name: hi5browser-chromium-utm-build14
+          path: utm-kit/
           if-no-files-found: error
           retention-days: 14
   utm-service-contract:

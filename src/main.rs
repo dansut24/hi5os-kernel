@@ -61,6 +61,7 @@ use core::panic::PanicInfo;
 pub extern "efiapi" fn efi_main(image: usize, table: *mut boot::SystemTable) -> usize {
     serial::init();
     serial::line(concat!("H5K: BOOT v", env!("CARGO_PKG_VERSION")));
+    if browser_engine::utm(){serial::line("H5K: CHROMIUM_UTM_BUILD_14");}
     // SAFETY: the firmware supplies the image handle and system table.
     unsafe { boot::start(image, table) }
 }

@@ -71,23 +71,27 @@ def main():
                         prior=len(log.read_bytes());key("ret");fresh(b"CHROMIUM_PAIR_CODE_READY",prior)
                     key("6");wait(b"GUI_BROWSER_OPEN",10)
                     pair("f"*32 if trusted else TOKEN)
-                    prior=enter("https://www.bbc.com/")
+                    prior=enter("http://www.bbc.co.uk/")
                     fresh(b"CHROMIUM_PUBLIC_FRAME_FAILED",prior)
                     if trusted:
                         assert requests==[(PREFIX+"site/bbc",401)] and not fake.actions
                         assert b"CHROMIUM_TLS_VERIFIED" in log.read_bytes()[prior:]
                         pair(TOKEN)
-                        prior=enter("https://www.bbc.com/");fresh(b"CHROMIUM_PUBLIC_FRAME_READY",prior)
+                        prior=enter("bbc.co.uk");fresh(b"CHROMIUM_PUBLIC_FRAME_READY",prior)
                         assert requests[-1]==(PREFIX+"site/bbc",200) and fake.actions==[("site","bbc")]
                         assert b"CHROMIUM_TLS_VERIFIED" in log.read_bytes()[prior:]
                         path=t/"utm-verified-guest.ppm";call("screendump",{"filename":str(path)})
                         with Image.open(path) as im:
                             count=sum(n for n,p in im.convert("RGB").getcolors(im.width*im.height) if p==(36,85,164))
                             assert count>300,count
-                        print("PASS: real guest verified TLS, rejected wrong bearer, accepted paired POST and displayed authenticated frame",flush=True)
+                        prior=enter("hi5:news");fresh(b"CHROMIUM_PUBLIC_FRAME_READY",prior)
+                        assert requests[-1]==(PREFIX+"site/news",200) and fake.actions[-1]==("site","news")
+                        prior=enter("bbc.com/news/unknown");fresh(b"CHROMIUM_UTM_UNSUPPORTED_URL",prior)
+                        assert len(requests)==3
+                        print("PASS: real guest verified TLS, rejected wrong bearer, rendered BBC UK alias and News shortcut, blocked unsupported URL",flush=True)
                     else:
                         assert b"CHROMIUM_TLS_VERIFIED" not in log.read_bytes()[prior:]
-                        assert requests==[(PREFIX+"site/bbc",401),(PREFIX+"site/bbc",200)]
+                        assert requests==[(PREFIX+"site/bbc",401),(PREFIX+"site/bbc",200),(PREFIX+"site/news",200)]
                         print("PASS: shipping guest rejects isolated private test CA before transmitting authorization",flush=True)
                     assert TOKEN.encode() not in log.read_bytes() and b"ffffffffffffffffffffffffffffffff" not in log.read_bytes()
                 return drive

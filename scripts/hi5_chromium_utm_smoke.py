@@ -24,6 +24,7 @@ def main():
             raise RuntimeError(f"Missing {marker!r}")
         try:
             validate(wait(b"H5K: KERNEL_READY",timeout=100))
+            assert b"CHROMIUM_UTM_BUILD_14" in log.read_bytes(), "Wrong boot image or update candidate"
             with socket.socket(socket.AF_UNIX) as sock:
                 sock.settimeout(10);sock.connect(str(q));stream=sock.makefile("rwb");json.loads(stream.readline())
                 def call(name,args=None):
@@ -40,8 +41,14 @@ def main():
                     for c in text:key({":":"shift-semicolon","/":"slash",".":"dot"}.get(c,c))
                     prior=len(log.read_bytes());key("ret");return prior
                 key("6");wait(b"GUI_BROWSER_OPEN")
-                prior=enter("https://www.google.com/");wait(b"CHROMIUM_PAIR_REQUIRED",prior)
-                assert b"NET_TCP_OK" not in log.read_bytes()[prior:]
+                prior=enter("hi5:engine");wait(b"CHROMIUM_UTM_ENGINE_B14",prior)
+                for address in ("https://www.google.com/","bbc.co.uk/news/","http://www.bbc.co.uk/","google.co.uk","hi5:news"):
+                    prior=enter(address);wait(b"CHROMIUM_PAIR_REQUIRED",prior)
+                    segment=log.read_bytes()[prior:]
+                    assert b"CHROMIUM_UTM_ROUTE_SELECTED" in segment and b"NET_TCP_OK" not in segment
+                for address in ("bbc.com.evil.test","https://www.bbc.com/news/unknown","example.com"):
+                    prior=enter(address);wait(b"CHROMIUM_UTM_UNSUPPORTED_URL",prior)
+                    assert b"NET_TCP_OK" not in log.read_bytes()[prior:]
                 enter("hi5:pair")
                 for c in "0123456789abcdef0123456789abcdef":key(c)
                 prior=len(log.read_bytes());key("ret");wait(b"CHROMIUM_PAIR_CODE_READY",prior)
@@ -50,7 +57,7 @@ def main():
                 prior=enter("https://www.google.com/");wait(b"CHROMIUM_PAIR_REQUIRED",prior)
                 assert b"NET_TCP_OK" not in log.read_bytes()[prior:]
                 call("quit");proc.wait(timeout=10)
-                print("PASS: UTM guest boot, masked code entry, unpair and no network request without pairing",flush=True)
+                print("PASS: identifiable B14 UTM boot, approved aliases and shortcuts, unsupported URL blocked, masked pairing and unpair without native fallback",flush=True)
         finally:
             if proc.poll() is None:proc.terminate();proc.wait(timeout=10)
             if log.exists():print(log.read_text(errors="replace")[-6000:])
