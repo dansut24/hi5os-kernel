@@ -30,6 +30,37 @@ def proxy_tls_preflight():
         with ssl.create_default_context().wrap_socket(sock,server_hostname="www.bbc.com") as verified:
             print("PASS: approved BBC CONNECT tunnel and independently verified public certificate",verified.version(),flush=True)
 
+def read_status(path):
+    return {k:v.strip() for k,v in (line.split(":",1) for line in path.read_text().splitlines() if ":" in line)}
+
+def verify_sandbox(renderer,label):
+    # Zygote-forked renderers may retain a zygote command line in /proc.
+    # Browser-level CDP supplies OS process IDs without ptrace or added privileges.
+    proc=pathlib.Path("/proc")
+    base=read_status(proc/"self/status")
+    assert int(base["CapEff"],16)==0 and int(base["CapBnd"],16)==0
+    assert base["NoNewPrivs"]=="1" and base["Seccomp"]=="2"
+    session=renderer.browser.new_browser_cdp_session()
+    snapshot={};rows=[]
+    try:
+        for attempt in range(20):
+            snapshot=session.send("SystemInfo.getProcessInfo")["processInfo"]
+            ids=sorted({int(p["id"]) for p in snapshot if p["type"].lower()=="renderer"})
+            rows=[];missing=[]
+            for pid in ids:
+                try:
+                    status=read_status(proc/str(pid)/"status")
+                    rows.append({"pid":pid,"name":status["Name"],"filters":int(status["Seccomp_filters"]),"seccomp":status["Seccomp"],"cap_eff":status["CapEff"],"no_new_privs":status["NoNewPrivs"],"pid_namespace_depth":len(status["NSpid"].split())})
+                except (FileNotFoundError,PermissionError,ProcessLookupError):
+                    missing.append(pid)
+            if rows and not missing:break
+            renderer.page.wait_for_timeout(150)
+        pathlib.Path(f"/evidence/sandbox-{label}.json").write_text(json.dumps({"baseline":{"filters":int(base["Seccomp_filters"]),"pid_namespace_depth":len(base["NSpid"].split())},"cdp":snapshot,"renderer_status":rows,"missing":missing},indent=2))
+        assert rows and not missing,("Unable to resolve all CDP renderer process IDs",ids,missing)
+        assert all(r["filters"]>int(base["Seccomp_filters"]) and r["seccomp"]=="2" and int(r["cap_eff"],16)==0 and r["no_new_privs"]=="1" and r["pid_namespace_depth"]>len(base["NSpid"].split()) for r in rows),rows
+        print("PASS: CDP-identified renderers have additional seccomp filters, nested PID namespaces, no effective capabilities:",label,flush=True)
+    finally:session.detach()
+
 def main():
     assert os.geteuid()!=0
     assert len(pathlib.Path("/proc/net/route").read_text().strip().splitlines())==1
@@ -63,25 +94,7 @@ def main():
             renderer.page.goto("data:text/html,<title>Hi5%20isolated%20startup</title><p>local</p>")
             assert renderer.page.title()=="Hi5 isolated startup"
             print("PASS: sandboxed Chromium executes local document",flush=True)
-            # Check actual renderer process state rather than trusting launch flags alone.
-            proc=pathlib.Path("/proc")
-            base=dict(line.split(":",1) for line in (proc/"self/status").read_text().splitlines() if ":" in line)
-            assert int(base["CapEff"].strip(),16)==0 and int(base["CapBnd"].strip(),16)==0
-            assert base["NoNewPrivs"].strip()=="1" and base["Seccomp"].strip()=="2"
-            rows=[]
-            for entry in proc.iterdir():
-                if not entry.name.isdigit():continue
-                try:
-                    cmd=(entry/"cmdline").read_bytes().split(b"\0")
-                    if b"--type=renderer" not in cmd:continue
-                    status=dict(line.split(":",1) for line in (entry/"status").read_text().splitlines() if ":" in line)
-                    filters=int(status["Seccomp_filters"].strip())
-                    rows.append({"pid":int(entry.name),"filters":filters,"seccomp":status["Seccomp"].strip(),"cap_eff":status["CapEff"].strip(),"no_new_privs":status["NoNewPrivs"].strip(),"pid_namespace_depth":len(status["NSpid"].split())})
-                except (FileNotFoundError,PermissionError,ProcessLookupError):continue
-            assert rows,"No visible Chromium renderer process"
-            assert all(r["filters"]>int(base["Seccomp_filters"].strip()) and r["seccomp"]=="2" and int(r["cap_eff"],16)==0 and r["no_new_privs"]=="1" and r["pid_namespace_depth"]>len(base["NSpid"].split()) for r in rows),rows
-            pathlib.Path("/evidence/sandbox-processes.json").write_text(json.dumps(rows,indent=2))
-            print("PASS: real renderer has additional seccomp filter, nested PID namespace, no effective capabilities",flush=True)
+            verify_sandbox(renderer,"startup")
         except Exception:
             print("FAIL: sandboxed Chromium startup or local document",flush=True)
             traceback.print_exc()
@@ -117,6 +130,7 @@ def main():
                 t.join(timeout=2)
                 if errors or not done.is_set():raise RuntimeError(str(errors) or "Service timeout")
                 assert renderer.page and "BBC" in renderer.page.title()
+                verify_sandbox(renderer,"public-bbc")
                 scroll=renderer.page.evaluate("scrollY");assert scroll>100,scroll
                 report.update(browser=renderer.browser.version,title=renderer.page.title(),scroll_y=scroll,network="none",sandbox_requested=True)
                 pathlib.Path("/evidence/report.json").write_text(json.dumps(report,indent=2))
