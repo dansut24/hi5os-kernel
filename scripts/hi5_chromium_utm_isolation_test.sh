@@ -14,6 +14,6 @@ test -S "$tmp/proxy.sock"
 docker run --rm --init --network none --read-only --cap-drop ALL --security-opt no-new-privileges:true \
   --security-opt "seccomp=$profile" --memory 1g --memory-swap 1g --cpus 2 --pids-limit 256 \
   --shm-size 128m --tmpfs /tmp:rw,nosuid,nodev,size=256m --user "$(id -u):$(id -g)" \
-  -e HOME=/tmp -e XDG_CACHE_HOME=/tmp/cache --mount "type=bind,src=$tmp,dst=/egress,readonly" \
+  -e HOME=/tmp -e XDG_CACHE_HOME=/tmp/cache -e DEBUG=pw:browser --mount "type=bind,src=$tmp,dst=/egress,readonly" \
   --mount "type=bind,src=$out,dst=/evidence" hi5browser-utm-renderer:ci \
-  python /app/hi5_chromium_utm_isolated_smoke.py | tee "$out/worker.log"
+  python /app/hi5_chromium_utm_isolated_smoke.py 2>&1 | tee "$out/worker.log"

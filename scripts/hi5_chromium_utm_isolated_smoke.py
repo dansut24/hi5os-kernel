@@ -1,10 +1,35 @@
 #!/usr/bin/env python3
 """Inside a network-none container: genuine Chromium and service API, not a mock."""
-import http.client,io,json,os,pathlib,socket,threading,time
+import http.client,io,json,os,pathlib,socket,ssl,threading,time,traceback
 from PIL import Image,ImageChops
 from hi5_chromium_utm_service import Server,Renderer,PREFIX
 from hi5_chromium_utm_egress import Relay
 TOKEN="0123456789abcdef0123456789abcdef"
+
+class DiagnosticRenderer(Renderer):
+    """Only used by CI, never return exception details to HTTP clients."""
+    def render(self,action):
+        print("CI renderer stage:",action[0],flush=True)
+        try:
+            return super().render(action)
+        except Exception:
+            traceback.print_exc()
+            raise
+
+def proxy_tls_preflight():
+    # Independently establish a tunnel through the exact same relay the browser uses.
+    # Verify the public server certificate, never intercept or disable TLS.
+    with socket.create_connection(("127.0.0.1",18744),timeout=15) as sock:
+        sock.sendall(b"CONNECT www.bbc.com:443 HTTP/1.1\r\nHost: www.bbc.com:443\r\n\r\n")
+        head=b""
+        while not head.endswith(b"\r\n\r\n"):
+            b=sock.recv(1)
+            if not b or len(head)>=8192:raise RuntimeError("Truncated proxy response")
+            head+=b
+        assert head.startswith(b"HTTP/1.1 200 "),head[:160]
+        with ssl.create_default_context().wrap_socket(sock,server_hostname="www.bbc.com") as verified:
+            print("PASS: approved BBC CONNECT tunnel and independently verified public certificate",verified.version(),flush=True)
+
 def main():
     assert os.geteuid()!=0
     assert len(pathlib.Path("/proc/net/route").read_text().strip().splitlines())==1
@@ -23,7 +48,26 @@ def main():
     print("PASS: restricted proxy rejects private and non-allowlisted destinations",flush=True)
     with Relay("/egress/proxy.sock") as relay:
         relay_thread=threading.Thread(target=relay.serve_forever,daemon=True);relay_thread.start()
-        renderer=Renderer(proxy="http://127.0.0.1:18744")
+        try:
+            proxy_tls_preflight()
+        except Exception:
+            print("FAIL: proxy tunnel/TLS preflight",flush=True)
+            traceback.print_exc()
+            relay.shutdown();relay_thread.join(timeout=3)
+            raise
+        renderer=DiagnosticRenderer(proxy="http://127.0.0.1:18744")
+        try:
+            print("CI renderer stage: sandboxed Chromium startup",flush=True)
+            renderer.start()
+            print("PASS: sandboxed Chromium launched",renderer.browser.version,flush=True)
+            renderer.page.goto("data:text/html,<title>Hi5%20isolated%20startup</title><p>local</p>")
+            assert renderer.page.title()=="Hi5 isolated startup"
+            print("PASS: sandboxed Chromium executes local document",flush=True)
+        except Exception:
+            print("FAIL: sandboxed Chromium startup or local document",flush=True)
+            traceback.print_exc()
+            renderer.close();relay.shutdown();relay_thread.join(timeout=3)
+            raise
         report={};errors=[];done=threading.Event()
         with Server(0,TOKEN,renderer,ttl=180) as service:
             def client():
