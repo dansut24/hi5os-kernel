@@ -77,34 +77,43 @@ jobs:
             fi
             rm -f "$candidates" "$changes"
           fi
-          # Native-browser-only fast path: retain the independent full baseline
-          # plus Build 307's verified desktop/browser qualification.
+          # Focused native browser AND local JS engine development.
+          # Anchor to full Build 281 and verified focused Build 308, not an
+          # unqualified or merely queued runtime revision. Compare cumulative
+          # changes; unknown/shared components still fail closed to full.
           if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF_NAME" == dev/hi5browser-native-responsive ]] && (( GITHUB_RUN_NUMBER % 5 != 0 )); then
             baseline=e30298494e6fc9f16918364d68c03e0d18eb39eb
-            qualified=ce93bc17455de36101afcfcb2e1f479ade6cbc1a
-            reason="Full regression: native browser baseline or scope check failed"
+            qualified=c3cc386fe07c6edcd5dc6f2b4df2308e56a9b1bd
+            previous=b50e4e0447e58f649a05517c6de3fb7c9e21700b
+            reason="Full regression: native engine baseline or scope check failed"
             if gh api "repos/$GITHUB_REPOSITORY/actions/runs/47640684342" --jq '[.head_sha,.conclusion]|@tsv' | grep -Fxq "$(printf '%s\tsuccess' "$baseline")" &&
-               gh api "repos/$GITHUB_REPOSITORY/actions/runs/47891883052" --jq '[.head_sha,.conclusion]|@tsv' | grep -Fxq "$(printf '%s\tsuccess' "$qualified")" &&
+               gh api "repos/$GITHUB_REPOSITORY/actions/runs/47896917088" --jq '[.head_sha,.conclusion]|@tsv' | grep -Fxq "$(printf '%s\tsuccess' "$qualified")" &&
                git merge-base --is-ancestor "$baseline" "$GITHUB_SHA" &&
-               git merge-base --is-ancestor "$qualified" "$GITHUB_SHA"; then
-              # One workflow-only rollout following verified Build 307.
-              # Any later workflow edits or shared/unknown source changes
-              # fall back to full qualification.
-              rollout="$(git rev-list --first-parent --reverse "$qualified..$GITHUB_SHA" | sed -n '1p')"
+               git merge-base --is-ancestor "$qualified" "$GITHUB_SHA" &&
+               git merge-base --is-ancestor "$previous" "$GITHUB_SHA"; then
+              # This reviewed scope-only rollout is the only new workflow
+              # revision eligible for focused mode.
+              rollout="$(git rev-list --first-parent --reverse "$previous..$GITHUB_SHA" | sed -n '1p')"
               if [[ -n "$rollout" ]] &&
-                 [[ "$(git diff --name-only "$qualified" "$rollout")" == ".github/workflows/kernel.yml" ]] &&
+                 [[ "$(git diff --name-only "$previous" "$rollout")" == ".github/workflows/kernel.yml" ]] &&
                  git diff --quiet "$rollout" "$GITHUB_SHA" -- .github/workflows/kernel.yml; then
                 mode=native-browser
-                reason="Native browser-only qualification; verified Build 281 and Build 307"
+                reason="Focused local browser/JS qualification; verified Build 281 and Build 308"
                 changes="$(mktemp)"
-                git diff --no-renames --name-only -z "$baseline" "$GITHUB_SHA" > "$changes"
+                git diff --no-renames --name-only -z "$qualified" "$GITHUB_SHA" > "$changes"
                 while IFS= read -r -d '' file; do
                   case "$file" in
-                    src/desktop.rs|src/webpage.rs|src/hi5webcore.rs|scripts/network.py|docs/HI5BROWSER-NATIVE-RESPONSIVE.md|.github/workflows/kernel.yml) ;;
-                    *) mode=full; reason="Full regression: shared or unrecognised native browser changes";;
+                    src/desktop.rs|src/webpage.rs|src/hi5webcore.rs|src/webjs.rs|src/hi5script.rs|scripts/network.py|scripts/smoke.py|scripts/test_smoke.py|fixtures/js-perf-loop.js|fixtures/native-quickjs-host.c|fixtures/hi5script-host.rs|scripts/native_quickjs_host.py|docs/HI5BROWSER-NATIVE-RESPONSIVE.md|docs/BROWSER-ENGINE-TRANSITION.md|.github/workflows/kernel.yml) ;;
+                    src/runtime.rs|src/native_elf.rs|native/browser/libc.c|fixtures/browser-worker.c|fixtures/browser-worker.ld|fixtures/hi5script-worker.rs|scripts/browser_worker_check.py)
+                      # Shared native execution changes need the additional
+                      # runtime/ELF lifecycle and small-memory coverage.
+                      if [[ "$mode" != full ]]; then mode=native-engine; fi
+                      ;;
+                    *) mode=full; reason="Full regression: shared or unrecognised source changes";;
                   esac
                 done < "$changes"
                 rm -f "$changes"
+                if [[ "$mode" == native-engine ]]; then reason="Focused native engine qualification with runtime lifecycle and low-memory gates"; fi
               fi
             fi
           fi
@@ -113,8 +122,11 @@ jobs:
             printf '## Qualification scope: %s\n\n%s\n\n' "$mode" "$reason"
             if [[ "$mode" != full ]]; then
               echo 'Focused development qualification only. Deferred checks are not passes; run the full workflow manually before release.'
-              if [[ "$mode" == native-browser ]]; then
-                echo 'Retained: 512/4096 MiB boot, display, entropy, real guest TLS, native JS, browser interaction and progressive rendering, UTM and VMware packages. Deferred: extra memory/CPU/firmware matrix, account/persistence, unrelated host fixtures and optional transfer/update media.'
+              if [[ "$mode" == native-browser || "$mode" == native-engine ]]; then
+                echo 'Retained: 512/4096 MiB boot, display, entropy, real guest TLS, native JS, browser interaction, progressive rendering, engine benchmark, UTM and VMware packages. Deferred: unrelated host fixtures, extra VM matrix, account/persistence, transfer/update media.'
+                if [[ "$mode" == native-engine ]]; then
+                  echo 'Additional required native engine gates: 256 MiB boot, four-vCPU boot and real guest AHCI/runtime lifecycle.'
+                fi
               fi
             else
               echo 'Full regression suite selected; public website diagnostics remain non-blocking.'
@@ -136,16 +148,16 @@ jobs:
       - name: Test the diagnostic validator
         run: python3 -m unittest discover -s scripts -p 'test_*.py'
       - name: Hi5FS native filesystem host fault-injection (required)
-        if: needs.plan.outputs.mode != 'native-browser'
+        if: needs.plan.outputs.mode != 'native-browser' && needs.plan.outputs.mode != 'native-engine'
         run: python3 scripts/hi5fs_host.py
       - name: FAT32 transfer volume independent fixture (required)
-        if: needs.plan.outputs.mode != 'native-browser'
+        if: needs.plan.outputs.mode != 'native-browser' && needs.plan.outputs.mode != 'native-engine'
         run: python3 scripts/transfer_fat_host.py
       - name: Hi5Update state and SHA-256 model (required)
-        if: needs.plan.outputs.mode != 'native-browser'
+        if: needs.plan.outputs.mode != 'native-browser' && needs.plan.outputs.mode != 'native-engine'
         run: python3 scripts/update_host.py
       - name: Hi5OS native RMM wire protocol (required)
-        if: needs.plan.outputs.mode != 'native-browser'
+        if: needs.plan.outputs.mode != 'native-browser' && needs.plan.outputs.mode != 'native-engine'
         run: python3 scripts/rmm_host.py
       - name: Native QuickJS host engine qualification (required, not guest)
         run: python3 scripts/native_quickjs_host.py
@@ -160,7 +172,7 @@ jobs:
         env:
           QUALIFICATION_MODE: ${{ needs.plan.outputs.mode }}
         run: |
-          case "$QUALIFICATION_MODE" in fast|worker|browser|desktop|native-browser|full) ;; *) exit 1 ;; esac
+          case "$QUALIFICATION_MODE" in fast|worker|browser|desktop|native-browser|native-engine|full) ;; *) exit 1 ;; esac
           {
             printf 'Build: %s\nCommit: %s\nQualification scope: %s\n' "$GITHUB_RUN_NUMBER" "$GITHUB_SHA" "$QUALIFICATION_MODE"
             echo 'This file records the selected scope, not individual test results. See GitHub Actions for results.'
@@ -174,10 +186,10 @@ jobs:
       - name: Qualify 512 MiB VM
         run: python3 scripts/smoke.py --memory 512 --display-test
       - name: Qualify 1024 MiB VM
-        if: needs.plan.outputs.mode != 'fast' && needs.plan.outputs.mode != 'native-browser'
+        if: needs.plan.outputs.mode != 'fast' && needs.plan.outputs.mode != 'native-browser' && needs.plan.outputs.mode != 'native-engine'
         run: python3 scripts/smoke.py --memory 1024
       - name: Qualify 2048 MiB VM and high-memory JavaScript (required)
-        if: needs.plan.outputs.mode != 'fast' && needs.plan.outputs.mode != 'native-browser'
+        if: needs.plan.outputs.mode != 'fast' && needs.plan.outputs.mode != 'native-browser' && needs.plan.outputs.mode != 'native-engine'
         run: python3 scripts/smoke.py --memory 2048 --timeout 120
       - name: Qualify 4096 MiB VM and high-memory JavaScript (required)
         run: python3 scripts/smoke.py --memory 4096 --timeout 120
@@ -185,7 +197,7 @@ jobs:
         if: needs.plan.outputs.mode != 'fast' && needs.plan.outputs.mode != 'native-browser'
         run: python3 scripts/smoke.py --memory 512 --smp 4
       - name: Firmware preferred-resolution selection (required)
-        if: needs.plan.outputs.mode != 'fast' && needs.plan.outputs.mode != 'native-browser'
+        if: needs.plan.outputs.mode != 'fast' && needs.plan.outputs.mode != 'native-browser' && needs.plan.outputs.mode != 'native-engine'
         run: python3 scripts/smoke.py --memory 768 --cpu max,vendor=Hi5GopTestVM --preferred-gop --timeout 90
       - name: Clock and fail-closed entropy on CPU without RNG
         if: needs.plan.outputs.mode != 'fast'
@@ -197,7 +209,7 @@ jobs:
         if: needs.plan.outputs.mode == 'full' || needs.plan.outputs.mode == 'desktop'
         run: python3 scripts/persistence.py
       - name: Hi5FS real AHCI cold boot, recovery and Hi5Runtime guest lifecycle (required)
-        if: needs.plan.outputs.mode == 'full'
+        if: needs.plan.outputs.mode == 'full' || needs.plan.outputs.mode == 'native-engine'
         run: python3 scripts/hi5fs_guest.py
       - name: Hi5Update real UEFI trial, confirmation and rollback (required)
         if: needs.plan.outputs.mode == 'full'
@@ -212,7 +224,7 @@ jobs:
         if: needs.plan.outputs.mode == 'full' || needs.plan.outputs.mode == 'desktop'
         run: python3 scripts/account_setup.py --absolute
       - name: Native HTTPS certificate and hostname qualification (required)
-        if: needs.plan.outputs.mode == 'full' || needs.plan.outputs.mode == 'native-browser'
+        if: needs.plan.outputs.mode == 'full' || needs.plan.outputs.mode == 'native-browser' || needs.plan.outputs.mode == 'native-engine'
         run: /usr/bin/python3 scripts/tls_qualify.py
       - name: Restricted native HTTP binary download test
         run: python3 scripts/network.py
@@ -220,7 +232,7 @@ jobs:
         if: needs.plan.outputs.mode == 'full'
         run: HI5_NIC_MODEL=e1000-82545em python3 scripts/network.py
       - name: Hi5Browser HTML link, redirect and byte-exact EXE download (required)
-        if: needs.plan.outputs.mode == 'browser' || needs.plan.outputs.mode == 'desktop' || needs.plan.outputs.mode == 'native-browser' || needs.plan.outputs.mode == 'full'
+        if: needs.plan.outputs.mode == 'browser' || needs.plan.outputs.mode == 'desktop' || needs.plan.outputs.mode == 'native-browser' || needs.plan.outputs.mode == 'native-engine' || needs.plan.outputs.mode == 'full'
         run: sudo -n unshare --net bash -c 'ip link set lo up; exec runuser -u "$1" -- python3 scripts/network.py browse' bash "$USER"
       - name: HTTP close-delimited binary download
         if: needs.plan.outputs.mode == 'full'
@@ -282,7 +294,7 @@ jobs:
           retention-days: 14
 
       - name: Prepare standalone FAT32 transfer test image
-        if: needs.plan.outputs.mode != 'native-browser'
+        if: needs.plan.outputs.mode != 'native-browser' && needs.plan.outputs.mode != 'native-engine'
         run: |
           mkdir -p target/transfer-media
           truncate -s 64M target/transfer-media/hi5transfer-fat32.img
@@ -292,7 +304,7 @@ jobs:
           mcopy -i target/transfer-media/hi5transfer-fat32.img target/hi5-image/fixture-large.png ::PHOTO.PNG
           mcopy -i target/transfer-media/hi5transfer-fat32.img target/hi5-image/fixture-large.jpg ::PHOTO.JPG
       - name: Retain standalone transfer media
-        if: needs.plan.outputs.mode != 'native-browser'
+        if: needs.plan.outputs.mode != 'native-browser' && needs.plan.outputs.mode != 'native-engine'
         uses: actions/upload-artifact@v4
         with:
           name: Hi5OS-Build${{ github.run_number }}-FAT32-Transfer
@@ -324,7 +336,7 @@ jobs:
           cp -r dist/7zip-notices target/vmware-upgrade/
           mdir -i target/vmware-upgrade/Hi5OS-system-flat.vmdk@@1048576 ::/EFI/BOOT/BOOTX64.EFI
           mdir -i target/vmware-upgrade/Hi5OS-system-flat.vmdk@@1048576 ::/EFI/BOOT/BASE.EFI
-          if [[ "${{ needs.plan.outputs.mode }}" != native-browser ]]; then
+          if [[ "${{ needs.plan.outputs.mode }}" != native-browser && "${{ needs.plan.outputs.mode }}" != native-engine ]]; then
             python3 scripts/update_media.py dist/BASE.EFI target/update-media --release "${GITHUB_RUN_NUMBER}"
           fi
           (cd dist && sha256sum BASE.EFI) > target/vmware-upgrade/Hi5Update-Trusted-Payload-SHA256.txt
@@ -339,7 +351,7 @@ jobs:
           retention-days: 14
 
       - name: Retain optional Hi5Update qualification media
-        if: success() && needs.plan.outputs.mode != 'native-browser'
+        if: success() && needs.plan.outputs.mode != 'native-browser' && needs.plan.outputs.mode != 'native-engine'
         uses: actions/upload-artifact@v4
         with:
           name: Hi5OS-Build${{ github.run_number }}-Update-Media
