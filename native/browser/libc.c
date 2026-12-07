@@ -61,6 +61,42 @@ int strcmp(const char *a,const char *b){
     return (int)(unsigned char)*a-(int)(unsigned char)*b;
 }
 
+/* Portable string/memory helpers needed by the native JavaScript port.
+ * Same byte semantics as libc; no OS facilities or ambient privileges. */
+void *memchr(const void *src,int ch,size_t n){
+    const unsigned char *p=src;
+    for(size_t i=0;i<n;i++)if(p[i]==(unsigned char)ch)return (void*)(p+i);
+    return NULL;
+}
+char *strchr(const char *s,int ch){
+    const unsigned char wanted=(unsigned char)ch;
+    for(;;s++){if((unsigned char)*s==wanted)return (char*)s;if(!*s)return NULL;}
+}
+char *strrchr(const char *s,int ch){
+    const char *last=NULL;const unsigned char wanted=(unsigned char)ch;
+    do{if((unsigned char)*s==wanted)last=s;}while(*s++);
+    return (char*)last;
+}
+int strncmp(const char *a,const char *b,size_t n){
+    for(size_t i=0;i<n;i++){
+        const unsigned char x=(unsigned char)a[i],y=(unsigned char)b[i];
+        if(x!=y)return (int)x-(int)y;
+        if(!x)return 0;
+    }
+    return 0;
+}
+size_t strnlen(const char *s,size_t n){
+    size_t i=0;while(i<n&&s[i])i++;return i;
+}
+char *strstr(const char *haystack,const char *needle){
+    if(!*needle)return (char*)haystack;
+    for(;*haystack;haystack++){
+        size_t i=0;while(needle[i]&&haystack[i]&&haystack[i]==needle[i])i++;
+        if(!needle[i])return (char*)haystack;
+    }
+    return NULL;
+}
+
 typedef struct {size_t span,requested;} Block; /* requested==0: free */
 typedef struct {unsigned char *base;size_t bytes;} Region;
 _Static_assert(sizeof(Block)==ALIGN,"aligned allocation header");
@@ -131,6 +167,16 @@ static Block *find(void *p,Region **out){
     }
     return NULL;
 }
+/* QuickJS-NG cutils.h uses malloc_usable_size for allocation accounting.
+ * Return the actual private, aligned live block span; never expose headers,
+ * another process's allocation, or bytes beyond the allocation. */
+size_t malloc_usable_size(void *p){
+    if(!p||!allocator_lock())return 0;
+    Region *r=NULL;Block *b=find(p,&r);
+    size_t n=b?b->span:0;
+    allocator_unlock();
+    return n;
+}
 static void free_locked(void *p){
     Region *r=NULL;Block *b=find(p,&r);if(!b)return;
     memset(b+1,0,b->span);b->requested=0;
@@ -191,6 +237,16 @@ int hi5_libc_probe(void){
        bcmp(equal_a,different,sizeof equal_a)==0||
        bcmp(equal_a,different,3)!=0||
        bcmp(equal_a,different,0)!=0)return 0;
+    static const char words[]="Hi5Browser Hi5OS";
+    static const unsigned char raw[]={0,255,17,255};
+    if(memchr(raw,255,4)!=(void*)(raw+1)||memchr(raw,17,2)!=NULL||memchr(raw,0,0)!=NULL||
+       strchr(words,'5')!=words+2||strchr(words,0)!=words+16||strchr(words,'z')!=NULL||
+       strrchr(words,'5')!=words+13||strrchr(words,0)!=words+16||strrchr(words,'z')!=NULL||
+       strncmp("Hi5","Hi5OS",3)!=0||strncmp("Hi5","Hi5OS",4)>=0||
+       strncmp("\xff","\x01",1)<=0||strncmp("x","y",0)!=0||
+       strnlen(words,5)!=5||strnlen(words,32)!=16||strnlen(words,0)!=0||
+       strstr(words,"Browser")!=words+3||strstr(words,"Hi5OS")!=words+11||
+       strstr(words,"")==NULL||strstr(words,"Hi5OS!")!=NULL)return 0;
     unsigned char v[16];memset(v,0x31,sizeof v);
     memcpy(v,"abcdef",6);memmove(v+1,v,6);
     if(memcmp(v,"aabcdef",7)||v[7]!=0x31)return 0;
@@ -200,18 +256,20 @@ int hi5_libc_probe(void){
     for(size_t i=0;i<96;i++){
         size_t n=17*i+1;p[i]=malloc(n);
         if(!p[i]||((uintptr_t)p[i]&15))return 0;
+        size_t usable=malloc_usable_size(p[i]);
+        if(usable<n||usable>MAX_MAP-sizeof(Block)||usable%ALIGN)return 0;
         memset(p[i],(int)(i+1),n);
     }
     for(size_t i=0;i<96;i++)for(size_t j=0;j<17*i+1;j++)if(p[i][j]!=(unsigned char)(i+1))return 0;
     for(size_t i=0;i<96;i+=2)free(p[i]);
     for(size_t i=1;i<96;i+=2){if(p[i][17*i]!=(unsigned char)(i+1))return 0;free(p[i]);}
     unsigned char *a=calloc(256,1024);
-    if(!a)return 0;
+    if(!a||malloc_usable_size(a)<256*1024||malloc_usable_size(NULL)!=0)return 0;
     for(size_t i=0;i<256*1024;i++)if(a[i])return 0;
     a[0]=13;a[256*1024-1]=79;
     if(realloc(a,SIZE_MAX)!=NULL||a[0]!=13||a[256*1024-1]!=79)return 0;
     unsigned char *b=realloc(a,512*1024);
-    if(!b||b[0]!=13||b[256*1024-1]!=79)return 0;
+    if(!b||malloc_usable_size(b)<512*1024||b[0]!=13||b[256*1024-1]!=79)return 0;
     free(b);free(NULL);
     volatile size_t huge=SIZE_MAX;
     if(calloc(huge,2)!=NULL||malloc(huge)!=NULL)return 0;
