@@ -66,3 +66,105 @@ with (OUT/"qualification.txt").open("a") as report:
     report.write("Remaining imports:\n"+"\n".join(remaining)+"\n")
     report.write("Partial object bytes: "+str(partial.stat().st_size)+"\n")
 print("Native link audit: resolved",len(provided),"remaining",len(remaining),"imports")
+
+# Build the portable Rust math runtime against the exact already-locked libm
+# dependency. No Linux libm link, no guest execution or shipping yet.
+# Use a standalone locked project because prepare_wasmi has not run here.
+import tomllib
+locked=tomllib.loads((ROOT/"Cargo.lock").read_text())["package"]
+pin=next(pkg for pkg in locked if pkg["name"]=="libm")
+assert pin["version"]=="0.2.16" and pin["checksum"]=="b6d2cec3eae94f9f509c767b45932f1ada8350c4bdb85af2fcab4a3c14807981"
+math_dir=OUT/"hi5-math";(math_dir/"src").mkdir(parents=True,exist_ok=True)
+(math_dir/"Cargo.toml").write_text("""[package]
+name = "hi5_native_math"
+version = "0.1.0"
+edition = "2021"
+[lib]
+crate-type = ["staticlib"]
+[dependencies]
+libm = { version = "=0.2.16", default-features = false }
+[profile.release]
+panic = "abort"
+opt-level = 2
+""")
+(math_dir/"Cargo.lock").write_text("""version = 4
+
+[[package]]
+name = "hi5_native_math"
+version = "0.1.0"
+dependencies = [
+ "libm",
+]
+
+[[package]]
+name = "libm"
+version = "0.2.16"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b6d2cec3eae94f9f509c767b45932f1ada8350c4bdb85af2fcab4a3c14807981"
+""")
+unary="acos acosh asin asinh atan atanh cbrt cos cosh exp expm1 log log10 log1p log2 round sin sinh sqrt tan tanh trunc".split()
+binary="atan2 fmod hypot pow".split()
+math_source="""#![no_std]
+use core::panic::PanicInfo;
+extern "C" { fn abort() -> !; }
+#[panic_handler]
+fn panic(_: &PanicInfo<'_>) -> ! { unsafe { abort() } }
+#[no_mangle]
+pub extern "C" fn rust_eh_personality() { unsafe { abort() } }
+"""
+for name in unary:
+    math_source+=f'#[no_mangle]\npub extern "C" fn {name}(x:f64)->f64 {{ libm::{name}(x) }}\n'
+for name in binary:
+    math_source+=f'#[no_mangle]\npub extern "C" fn {name}(x:f64,y:f64)->f64 {{ libm::{name}(x,y) }}\n'
+math_source+="""
+#[no_mangle]
+pub extern "C" fn scalbn(x:f64,n:i32)->f64 { libm::scalbn(x,n) }
+#[no_mangle]
+pub unsafe extern "C" fn frexp(x:f64,n:*mut i32)->f64 {
+    let (f,e)=libm::frexp(x); n.write(e); f
+}
+#[no_mangle]
+pub unsafe extern "C" fn modf(x:f64,n:*mut f64)->f64 {
+    let (f,i)=libm::modf(x); n.write(i); f
+}
+"""
+(math_dir/"src/lib.rs").write_text(math_source)
+env=os.environ.copy()
+env["RUSTFLAGS"]="-C no-redzone=yes -C relocation-model=pic -C panic=abort"
+subprocess.run(["cargo","build","--locked","--release","--target","x86_64-unknown-linux-gnu","--manifest-path",str(math_dir/"Cargo.toml"),"--target-dir",str(math_dir/"target")],env=env,check=True,timeout=180)
+math_archive=math_dir/"target/x86_64-unknown-linux-gnu/release/libhi5_native_math.a"
+# Independently exercise the C calling convention and numerical edge cases
+# on the Linux test host. Do not link -lm; these are the actual Rust exports.
+probe=math_dir/"probe.c"
+probe.write_text("""
+#include <math.h>
+#include <stdio.h>
+int main(void) {
+    volatile double zero=0.0, negzero=-0.0, two=2.0, three=3.0, minus=-1.0;
+    int e=99; double i=99.0;
+    if(sqrt(4.0)!=two || pow(two,three)!=8.0 || fmod(7.0,two)!=1.0) return 1;
+    if(!isnan(sqrt(minus)) || !signbit(sqrt(negzero)) || !isinf(log(zero))) return 2;
+    if(frexp(8.0,&e)!=0.5 || e!=4 || modf(-3.25,&i)!=-0.25 || i!=-3.0) return 3;
+    if(scalbn(0.5,4)!=8.0 || round(-2.5)!=-3.0 || trunc(-2.9)!=-2.0) return 4;
+    double s=sin(0.5)-0.479425538604203, a=atan2(1.0,1.0)-0.7853981633974483;
+    if(!(s>=-1e-12 && s<=1e-12 && a>=-1e-12 && a<=1e-12)) return 5;
+    if(exp(zero)!=1.0 || expm1(zero)!=zero || log(two)<=zero || hypot(three,4.0)!=5.0) return 6;
+    puts("PASS: native Rust math C ABI and numeric edge cases (Linux host)");
+    return 0;
+}
+""")
+run("clang","-fno-builtin",probe,math_archive,"-o",math_dir/"probe")
+run(math_dir/"probe",timeout=10)
+math_partial=OUT/"quickjs-hi5-math-closure.o"
+run("ld.lld","-r",partial,math_archive,"-o",math_partial)
+math_remaining=sorted(object_undefined(math_partial))
+expected_math=set(unary+binary+["scalbn","frexp","modf"])
+assert expected_math.issubset(set(remaining)),sorted(expected_math-set(remaining))
+assert not expected_math.intersection(math_remaining),sorted(expected_math.intersection(math_remaining))
+math_resolved=sorted(set(remaining)-set(math_remaining))
+with (OUT/"qualification.txt").open("a") as report:
+    report.write("\nPinned Rust libm C ABI math qualification: PASS (Linux host; not guest)\n")
+    report.write("Newly resolved original imports:\n"+"\n".join(math_resolved)+"\n")
+    report.write("Remaining imports after math (including any new toolchain imports):\n"+"\n".join(math_remaining)+"\n")
+    report.write("Partial object bytes: "+str(math_partial.stat().st_size)+"\n")
+print("Native math link audit: resolved",len(math_resolved),"additional original imports; remaining",len(math_remaining))
