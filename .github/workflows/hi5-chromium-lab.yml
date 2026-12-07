@@ -206,6 +206,11 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/utm-isolation-evidence"
           bash scripts/hi5_chromium_utm_isolation_test.sh "$RUNNER_TEMP/hi5-seccomp.json" "$RUNNER_TEMP/utm-isolation-evidence"
+      - name: Qualify expiring private ingress with actual networkless worker
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends python3-pil
+          /usr/bin/bash scripts/hi5_chromium_utm_ingress_test.sh "$RUNNER_TEMP/hi5-seccomp.json" "$RUNNER_TEMP/utm-isolation-evidence"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
