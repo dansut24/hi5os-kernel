@@ -10,7 +10,7 @@ static uint64_t now_ms(void){struct timespec t;clock_gettime(CLOCK_MONOTONIC,&t)
 static int interrupt(JSRuntime *rt,void *opaque){(void)rt;return now_ms()>=*(uint64_t*)opaque;}
 static JSValue run(JSContext *ctx,const char *s){return JS_Eval(ctx,s,strlen(s),"hi5-fixture.js",JS_EVAL_TYPE_GLOBAL);}
 static int result(JSContext *ctx,const char *s,int expected){JSValue v=run(ctx,s);int32_t n=0;int ok=!JS_IsException(v)&&JS_ToInt32(ctx,&n,v)==0&&n==expected;JS_FreeValue(ctx,v);return ok;}
-int main(void){
+int main(int argc,char **argv){
     JSRuntime *rt=JS_NewRuntime();if(!rt)return 1;
     JS_SetMemoryLimit(rt,64*1024*1024);JS_SetMaxStackSize(rt,512*1024);
     uint64_t deadline=now_ms()+10000;JS_SetInterruptHandler(rt,interrupt,&deadline);
@@ -27,5 +27,14 @@ int main(void){
     deadline=now_ms()+100;v=run(ctx,"while(true){}");if(!JS_IsException(v))return 8;JS_FreeValue(ctx,v);v=JS_GetException(ctx);JS_FreeValue(ctx,v);
     deadline=now_ms()+10000;if(!result(ctx,"6*7",42))return 9;
     puts("PASS: native execution interruption and subsequent recovery");
+    if(argc!=2)return 10;
+    FILE *fixture=fopen(argv[1],"rb");if(!fixture)return 11;
+    char source[1024];size_t size=fread(source,1,sizeof(source)-1,fixture);
+    if(ferror(fixture)||!feof(fixture)||!size){fclose(fixture);return 12;}
+    fclose(fixture);source[size]=0;
+    deadline=now_ms()+10000;
+    uint64_t begin=now_ms();
+    if(!result(ctx,source,499500))return 13;
+    printf("PASS: shared numeric loop, native Linux QuickJS elapsed_ms=%llu (not guest)\n",(unsigned long long)(now_ms()-begin));
     JS_FreeContext(ctx);JS_FreeRuntime(rt);return 0;
 }

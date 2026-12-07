@@ -4,6 +4,28 @@ use alloc::vec::Vec;
 use core::sync::atomic::{AtomicU64,Ordering};
 use wasmi::{Caller,Config, Engine, ExternType, Instance, Linker, Memory, Module, Store, StoreLimits, StoreLimitsBuilder, StackLimits, Value};
 const WASM:&[u8]=include_bytes!("../target/hi5-js/quickjs.wasm");
+// The desktop owns every compatibility session on the BSP. Retain ONLY the
+// immutable validated module and its engine, never a Store/Instance/realm.
+// Low-memory systems retain the old uncached path to avoid pinned heap use.
+static mut COMPILED:Option<(Engine,Module)>=None;
+fn compile_module(config:&Config)->Result<(Engine,Module),&'static str>{
+    let engine=Engine::new(config);
+    let module=Module::new(&engine,WASM).map_err(|_|"invalid WASM module")?;
+    Ok((engine,module))
+}
+fn compiled_module(config:&Config)->Result<&'static (Engine,Module),&'static str>{
+    // Session creation runs serially on the desktop/boot BSP, never from
+    // interrupts or native worker threads. Once initialized this slot is immutable.
+    unsafe{
+        let p=core::ptr::addr_of_mut!(COMPILED);
+        if (*p).is_none(){
+            let compiled=compile_module(config)?;
+            p.write(Some(compiled));
+            crate::serial::line("H5K: WEB_CORE_JS_MODULE_CACHE_MISS");
+        }else{crate::serial::line("H5K: WEB_CORE_JS_MODULE_CACHE_HIT");}
+        (&*p).as_ref().ok_or("WASM cache unavailable")
+    }
+}
 const BASE_SOURCE_CAP:usize=512*1024;
 pub fn source_cap()->usize{if crate::heap::capacity()>=512*1024*1024{2*1024*1024}else{BASE_SOURCE_CAP}}
 pub fn script_candidates()->usize{if crate::heap::capacity()>=768*1024*1024{512}else if crate::heap::capacity()>=512*1024*1024{256}else{96}}
@@ -51,12 +73,16 @@ impl Session{
         crate::serial::metric("H5K: WEB_CORE_JS_LINEAR_LIMIT=",memory_limit as u64);crate::serial::metric("H5K: WEB_CORE_JS_HEAP_LIMIT=",js_limit as u64);
         let mut config=Config::default();config.consume_fuel(true);
         let (initial,maximum,depth)=interpreter_stack_budget(crate::heap::capacity());let stack=StackLimits::new(initial,maximum,depth).map_err(|_|"Invalid Wasmi stack budget")?;crate::serial::metric("H5K: WEB_CORE_JS_STACK_SLOTS=",maximum as u64);crate::serial::metric("H5K: WEB_CORE_JS_STACK_DEPTH=",depth as u64);config.set_stack_limits(stack);config.set_cached_stacks(1);
-        let engine=Engine::new(&config);
-        let module=Module::new(&engine,WASM).map_err(|_|"invalid WASM module")?;
-        let mut store=Store::new(&engine,Host{limits:StoreLimitsBuilder::new().memory_size(memory_limit).table_elements(8192).instances(1).memories(1).tables(1).trap_on_grow_failure(true).build(),modules:Vec::new(),bytes:0,deadline:u64::MAX,job_errors:0});
+        let started=crate::platform::ticks();
+        let local;
+        let (engine,module)=if crate::heap::capacity()>=128*1024*1024{
+            compiled_module(&config)?
+        }else{local=compile_module(&config)?;&local};
+        crate::serial::metric("H5K: WEB_CORE_JS_MODULE_PREP_TICKS=",crate::platform::ticks().saturating_sub(started));
+        let mut store=Store::new(engine,Host{limits:StoreLimitsBuilder::new().memory_size(memory_limit).table_elements(8192).instances(1).memories(1).tables(1).trap_on_grow_failure(true).build(),modules:Vec::new(),bytes:0,deadline:u64::MAX,job_errors:0});
         let call_ticks=load_call_ticks(crate::heap::capacity());CALL_DEADLINE.store(crate::platform::ticks().saturating_add(call_ticks),Ordering::Relaxed);store.set_hi5_fuel_poll(cooperative_poll);
         store.limiter(|v|&mut v.limits);let fuel=fuel_budget(crate::heap::capacity(),ram_mib);crate::serial::metric("H5K: WEB_CORE_JS_FUEL_BUDGET=",fuel);store.add_fuel(fuel).map_err(|_|"fuel setup")?;
-        let mut linker=Linker::<Host>::new(&engine);
+        let mut linker=Linker::<Host>::new(engine);
         for import in module.imports(){
             let ExternType::Func(ty)=import.ty() else{return Err("non-function import");};
             let kind=match (import.module(),import.name()){
@@ -85,7 +111,7 @@ impl Session{
                 Ok(())
             }).map_err(|_|"WASM import setup")?;
         }
-        let instance=linker.instantiate(&mut store,&module).map_err(|_|"WASM instantiate")?.start(&mut store).map_err(|_|"WASM start")?;
+        let instance=linker.instantiate(&mut store,module).map_err(|_|"WASM instantiate")?.start(&mut store).map_err(|_|"WASM start")?;
         let memory=instance.get_memory(&store,"memory").ok_or("WASM memory")?;
         let init=instance.get_typed_func::<(),()>(&store,"_initialize").map_err(|_|"WASI initialize export")?;
         init.call(&mut store,()).map_err(|_|"WASI initialize failed")?;
@@ -94,6 +120,7 @@ impl Session{
         instance.get_typed_func::<i32,()>(&store,"qjs_set_memory_limit").map_err(|_|"memory limit export")?.call(&mut store,js_limit).map_err(|_|"memory limit setup")?;
         instance.get_typed_func::<i32,()>(&store,"qjs_set_module_loader").map_err(|_|"module loader export")?.call(&mut store,1).map_err(|_|"module loader init")?;
         instance.get_typed_func::<i32,()>(&store,"qjs_set_interrupt_handler").map_err(|_|"interrupt handler export")?.call(&mut store,1).map_err(|_|"interrupt handler init")?;
+        crate::serial::metric("H5K: WEB_CORE_JS_SESSION_INIT_TICKS=",crate::platform::ticks().saturating_sub(started));
         Ok(Self{store,instance,memory,call_ticks,fuel_window:fuel,fuel_granted:fuel,fuel_ceiling:if crate::heap::capacity()>=128*1024*1024{(fuel*8).min(2_000_000_000_000)}else{fuel}})
     }
     fn alloc(&mut self,n:usize)->Result<i32,&'static str>{
@@ -235,6 +262,22 @@ pub fn self_test()->bool{
     if s.eval(b"String(h5Work)",&mut out)!=Ok(4)||&out[..4]!=b"2477"{return false;}
     crate::serial::line("H5K: WEB_CORE_JS_SINGLE_JOB_TEST_OK");
 
+    // Same deterministic source as the CPL3 Hi5Script and native QuickJS
+    // host reference. Timing includes source evaluation and result conversion.
+    let begin=crate::platform::ticks();let before=s.fuel_used();
+    if s.eval(include_bytes!("../fixtures/js-perf-loop.js"),&mut out)!=Ok(6)||&out[..6]!=b"499500"{return false;}
+    crate::serial::metric("H5K: JS_PERF_WASM_LOOP_TICKS=",crate::platform::ticks().saturating_sub(begin));
+    crate::serial::metric("H5K: JS_PERF_WASM_LOOP_FUEL=",s.fuel_used().saturating_sub(before));
+    if crate::heap::capacity()>=128*M{
+        // A second instance must get a separate realm, module table, memory,
+        // store limits and fuel accounting even though code is reused.
+        let mut other=match Session::new(256){Ok(v)=>v,Err(_)=>return false};
+        if other.eval(b"typeof h5bench",&mut out)!=Ok(9)||&out[..9]!=b"undefined"{return false;}
+        if other.eval(b"let h5bench=7; h5bench",&mut out)!=Ok(1)||&out[..1]!=b"7"{return false;}
+        if s.eval(b"String(h5bench)",&mut out)!=Ok(6)||&out[..6]!=b"499500"{return false;}
+        crate::serial::line("H5K: WEB_CORE_JS_CACHE_REALM_ISOLATION_OK");
+    }
+    crate::serial::line("H5K: JS_PERF_WASM_LOOP_OK");
     let b=s.eval(b"const f=(x)=>x*2; String(f(sum))",&mut out);
     b==Ok(2)&&&out[..2]==b"56"&&s.fuel_used()>0&&s.fuel_granted<=s.fuel_ceiling&&s.fuel_granted.saturating_sub(s.fuel_used())<=s.fuel_window&&s.exec(b"throw new Error('fixture')")==Err("JavaScript exception - unsupported API or syntax")&&s.eval(b"String(sum+1)",&mut out)==Ok(2)&&&out[..2]==b"29"
 }

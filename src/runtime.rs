@@ -801,6 +801,28 @@ pub fn self_test()->bool{
             if r.worker_take(pid).is_some()||!r.terminate(pid){return None;}
         }
         serial::line("H5K: HI5SCRIPT_WORKER_EXEC_CPL3_OK");
+        // Measure actual isolated native execution, including fresh worker
+        // creation and request/reply. No kernel-side script evaluation.
+        let source=include_bytes!("../fixtures/js-perf-loop.js");
+        let mut req=Vec::new();req.extend_from_slice(b"H5JS");req.extend_from_slice(&[1,2,0,0]);
+        req.extend_from_slice(&150u32.to_le_bytes());req.extend_from_slice(&50_000u32.to_le_bytes());
+        req.extend_from_slice(&(source.len()as u32).to_le_bytes());req.extend_from_slice(source);
+        let start=platform::ticks();
+        let pid=r.spawn(Program::BrowserWorker,0,&[])?;
+        if !r.worker_send(pid,&req){return None;}
+        for _ in 0..200{
+            if !r.run_one(){platform::wait_tick();}
+            if r.info().iter().any(|v|v.pid==pid&&matches!(v.state,State::Exited|State::Faulted)){break;}
+        }
+        let info=r.info().into_iter().find(|v|v.pid==pid)?;
+        if info.state!=State::Exited||info.code!=77{return None;}
+        let reply=r.worker_take(pid)?;
+        let mut expected=Vec::new();expected.extend_from_slice(b"H5JR");
+        expected.extend_from_slice(&[1,2,0,0]);expected.extend_from_slice(&150u32.to_le_bytes());
+        expected.extend_from_slice(&8u32.to_le_bytes());expected.extend_from_slice(&499500.0f64.to_bits().to_le_bytes());
+        if reply!=expected||!r.terminate(pid){return None;}
+        serial::metric("H5K: JS_PERF_NATIVE_CPL3_LOOP_TICKS=",platform::ticks().saturating_sub(start));
+        serial::line("H5K: JS_PERF_NATIVE_CPL3_LOOP_OK");
         // Operation 3: independently verify exact typed scalar bytes from
         // a fresh CPL3 interpreter, never accept a heap pointer or handle.
         let scalar_cases:[(&[u8],u32,u8,&[u8]);11]=[

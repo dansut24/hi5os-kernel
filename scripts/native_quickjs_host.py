@@ -27,6 +27,19 @@ target_link_libraries(hi5_native_js PRIVATE qjs)
 """)
 run("cmake","-S",OUT,"-B",OUT/"build","-DCMAKE_BUILD_TYPE=Release")
 run("cmake","--build",OUT/"build","--target","hi5_native_js","--parallel","2")
-result=subprocess.run([str(OUT/"build"/"hi5_native_js")],check=True,timeout=20,capture_output=True,text=True)
+result=subprocess.run([str(OUT/"build"/"hi5_native_js"),str(ROOT/"fixtures"/"js-perf-loop.js")],check=True,timeout=20,capture_output=True,text=True)
 print(result.stdout)
 (OUT/"qualification.txt").write_text("target=linux-x86_64-host\ncommit="+PIN+"\n"+result.stdout)
+
+# Native port prerequisite: actual unresolved imports of the pinned engine
+# archive, subtracting symbols provided by other objects in the same archive.
+# Linux host build only; this is an inventory, not a Hi5OS link or port.
+archives=list((OUT/"build").rglob("libqjs.a"))
+assert len(archives)==1,archives
+def symbols(flag):
+    raw=subprocess.check_output(["nm","-g",flag,"--format=posix",str(archives[0])],text=True)
+    return {line.split()[0] for line in raw.splitlines() if len(line.split())>=2 and len(line.split()[1])==1}
+imports=sorted(symbols("--undefined-only")-symbols("--defined-only"))
+assert imports,"Unexpected empty native dependency audit"
+(OUT/"qualification.txt").open("a").write("\nNative engine external dependency inventory (Linux x86_64 archive; not guest ABI):\n"+"\n".join(imports)+"\n")
+print("Native QuickJS external dependency inventory:",len(imports),"symbols")
