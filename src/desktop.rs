@@ -619,16 +619,25 @@ impl Ui{
                 self.button(Rect{x,y:y+229,w:190,h:34},"Connect / DHCP (C)",BLUE,WHITE);c.text_limit(x,y+267,self.net_status,q.muted,false,right);
             }
             App::Browser=>{
-                c.round(x-8,y-7,r.w-28,113,10,HI5_NAVY);
+                // Chrome-inspired native browser chrome with theme-aware tabs.
+                let strip=if self.dark{[39,43,48]}else{[222,230,241]};
+                let active=if self.dark{[57,61,67]}else{[250,252,255]};
+                let idle=if self.dark{[45,49,55]}else{[213,223,237]};
+                let field=if self.dark{[38,41,47]}else{[236,241,248]};
+                let ink=if self.dark{[231,234,239]}else{[40,49,61]};
+                let muted=if self.dark{[175,184,196]}else{[93,108,126]};
+                c.round(x-8,y-7,r.w-28,113,10,strip);
+                c.round(x-8,y+29,r.w-28,77,8,active);
                 let tw=self.tab_width();
-                for i in 0..self.tab_count{let tx=x+i*tw;let selected=i==self.tab_index;c.round(tx,y,tw-4,28,5,if selected{HI5_MINT}else{HI5_SURFACE});let u=&self.tabs[i];let label=if u.len==0{"New tab"}else{let raw=&u.url[..u.len];let host=raw.strip_prefix(b"https://").or_else(||raw.strip_prefix(b"http://")).unwrap_or(raw);let host=host.split(|v|matches!(*v,b'/'|b'?')).next().unwrap_or(host);core::str::from_utf8(host).unwrap_or("Website")};let ink=if selected{HI5_NAVY}else{HI5_PALE};c.text_limit(tx+5,y+4,label,ink,false,tx+tw-25);c.text(tx+tw-20,y+4,"x",ink);}
-                self.button(Rect{x:x+self.tab_count*tw,y,w:35,h:28},"+",HI5_SURFACE,HI5_PALE);
-                for (ox,w,label) in [(0,35,"<"),(39,35,">"),(78,65,"Reload"),(147,59,"Home"),(210,81,"Graphics"),(295,80,"Settings")]{self.button(Rect{x:x+ox,y:y+33,w,h:30},label,HI5_SURFACE,HI5_PALE);}
-                if r.w>=540{self.button(Rect{x:x+379,y:y+33,w:90,h:30},"Downloads",HI5_SURFACE,HI5_PALE);}
-                c.round(x,y+69,r.w-132,32,8,HI5_SURFACE);
-                let https=self.url[..self.url_len].starts_with(b"https://");c.text(x+5,y+74,if https{"HTTPS"}else{"URL"},HI5_PALE);c.rect(x+66,y+76,1,18,HI5_MINT);
-                if let Ok(t)=core::str::from_utf8(&self.url[..self.url_len]){c.text_limit(x+76,y+74,t,WHITE,false,right-90);}
-                self.button(Rect{x:r.x+r.w-95,y:y+69,w:72,h:32},"Go",HI5_MINT,HI5_NAVY);
+                for i in 0..self.tab_count{let tx=x+i*tw;let selected=i==self.tab_index;c.round(tx,y,tw-4,28,8,if selected{active}else{idle});let u=&self.tabs[i];let label=if u.len==0{"New tab"}else{let raw=&u.url[..u.len];let host=raw.strip_prefix(b"https://").or_else(||raw.strip_prefix(b"http://")).unwrap_or(raw);let host=host.split(|v|matches!(*v,b'/'|b'?')).next().unwrap_or(host);core::str::from_utf8(host).unwrap_or("Website")};let ti=if selected{ink}else{muted};c.text_limit(tx+8,y+4,label,ti,false,tx+tw-25);c.text(tx+tw-20,y+4,"x",ti);}
+                self.button(Rect{x:x+self.tab_count*tw,y,w:35,h:28},"+",strip,ink);
+                for (ox,w,label) in [(0,35,"<"),(39,35,">"),(78,65,"Reload"),(147,59,"Home"),(210,81,"Assets"),(295,80,"Settings")]{self.button(Rect{x:x+ox,y:y+33,w,h:30},label,active,ink);}
+                if r.w>=540{self.button(Rect{x:x+379,y:y+33,w:90,h:30},"Downloads",active,ink);}
+                c.round(x,y+69,r.w-132,32,16,field);
+                let https=self.url[..self.url_len].starts_with(b"https://");c.text(x+9,y+74,if https{"HTTPS"}else{"URL"},muted);c.rect(x+66,y+76,1,18,muted);
+                if self.url_len==0{c.text_limit(x+76,y+74,"Search or enter website",muted,false,right-90);}
+                else if let Ok(t)=core::str::from_utf8(&self.url[..self.url_len]){c.text_limit(x+76,y+74,t,ink,false,right-90);}
+                self.button(Rect{x:r.x+r.w-95,y:y+69,w:72,h:32},"Go",BLUE,WHITE);
                 c.text_limit(x,y+106,self.web_msg,q.muted,false,right);
                 let top=y+130;let floor=r.y+r.h-25;
                 if self.browser_settings{
@@ -1417,16 +1426,55 @@ impl Ui{
         if bytes.len()<css.len().saturating_sub(*used){css[*used..*used+bytes.len()].copy_from_slice(&bytes);*used+=bytes.len();css[*used]=b'\n';*used+=1;*sheets+=1;serial::line("H5K: BROWSER_STYLESHEET_ACCEPTED");}
         else{serial::line("H5K: BROWSER_STYLESHEET_ENCODING_OR_LIMIT");}
     }
-    fn load_graphics(&mut self){
-        if self.is_hi5script_demo(){return;}
-        if !self.web_ok||!self.web_text||self.web_status!=200{return;}self.live_js[self.tab_index]=None;self.web_msg="Loading graphics - Esc to stop";self.draw();if self.nic.is_none(){return;}self.browser_busy_begin();let nic=self.nic.as_mut().unwrap();
-        let buffer=unsafe{&mut *ptr::addr_of_mut!(WEB_ASSET)};let mut extra=alloc::vec::Vec::new();let css:&mut[u8]=if crate::heap::capacity()>=512*1024*1024&&extra.try_reserve_exact(8*1024*1024).is_ok(){extra.resize(8*1024*1024,0u8);&mut extra[..]}else{unsafe{&mut *ptr::addr_of_mut!(WEB_CSS)}};let mut used=0;let mut sheets=0;
-        self.web_msg="Loading bounded stylesheet and image resources";
-        let mut attempted=0usize;let viewport=self.win.w.saturating_sub(57);
-        for i in 0..self.page.stylesheet_count{if browser_poll(){break;}let l=self.page.stylesheets[i];Self::load_stylesheet(nic,&l,buffer,css,&mut used,&mut sheets,&mut attempted,viewport,0,self.source[..self.source_len].starts_with(b"https://"));}
-        serial::metric("H5K: BROWSER_GRAPHICS_STACK_HEADROOM=",crate::cpu::stack_headroom()as u64);serial::line("H5K: BROWSER_EXTERNAL_CSS_PARSE_BEGIN");
-        self.page.parse_at_width(&self.web[..self.web_len],&self.source[..self.source_len],&css[..used],self.win.w.saturating_sub(57));serial::line("H5K: BROWSER_EXTERNAL_CSS_PARSE_END");for i in 0..self.page.image_count{if browser_poll(){break;}let l=self.page.image_urls[i];if let Ok((n,final_url,len,status))=nic.get_follow(&l.url[..l.len],buffer){if status==200&&(!self.source[..self.source_len].starts_with(b"https://")||final_url[..len].starts_with(b"https://")){self.page.load_image(i,&buffer[..n]);}}}
-        let cancelled=self.browser_busy_end();self.web_msg=if cancelled{"Graphics stopped - partial page retained"}else{"Graphics pass complete - limited CSS and images"};if !cancelled{self.web_document_diagnostics();}self.web_scroll=0;serial::metric("H5K: BROWSER_STYLESHEETS_DECLARED=",self.page.stylesheet_count as u64);serial::metric("H5K: BROWSER_CSS_RULES_ACCEPTED=",self.page.css_rules as u64);serial::metric("H5K: BROWSER_CSS_BYTES=",used as u64);serial::metric("H5K: BROWSER_STYLESHEETS_LOADED=",sheets as u64);serial::metric("H5K: BROWSER_STYLE_BLOCKS=",self.page.styled as u64);serial::metric("H5K: BROWSER_IMAGES_LOADED=",self.page.loaded_images as u64);self.draw();
+    fn load_graphics(&mut self){self.load_graphics_staged(false);}
+    fn load_graphics_staged(&mut self,run_script:bool){
+        if self.is_hi5script_demo()||!self.web_ok||!self.web_text||self.web_status!=200||self.nic.is_none(){return;}
+        self.live_js[self.tab_index]=None;
+        let start=crate::platform::ticks();
+        let(mut used,mut sheets)=(0usize,0usize);
+        self.web_msg="Loading stylesheets - Esc to stop";self.draw();self.browser_busy_begin();
+        {
+            let nic=self.nic.as_mut().unwrap();
+            let buffer=unsafe{&mut *ptr::addr_of_mut!(WEB_ASSET)};let mut extra=alloc::vec::Vec::new();let css:&mut[u8]=if crate::heap::capacity()>=512*1024*1024&&extra.try_reserve_exact(8*1024*1024).is_ok(){extra.resize(8*1024*1024,0u8);&mut extra[..]}else{unsafe{&mut *ptr::addr_of_mut!(WEB_CSS)}};
+            let mut attempted=0usize;let viewport=self.win.w.saturating_sub(57);
+            for i in 0..self.page.stylesheet_count{if browser_poll(){break;}let l=self.page.stylesheets[i];Self::load_stylesheet(nic,&l,buffer,css,&mut used,&mut sheets,&mut attempted,viewport,0,self.source[..self.source_len].starts_with(b"https://"));}
+            serial::metric("H5K: BROWSER_GRAPHICS_STACK_HEADROOM=",crate::cpu::stack_headroom()as u64);serial::line("H5K: BROWSER_EXTERNAL_CSS_PARSE_BEGIN");
+            self.page.parse_at_width(&self.web[..self.web_len],&self.source[..self.source_len],&css[..used],viewport);serial::line("H5K: BROWSER_EXTERNAL_CSS_PARSE_END");
+        }
+        let cancelled=self.browser_busy_end();
+        self.web_scroll=0;
+        self.web_msg=if cancelled{"Graphics stopped - partial page retained"}else if run_script{"Styles applied - loading page scripts"}else{"Styles applied - loading images"};
+        serial::metric("H5K: BROWSER_STYLESHEETS_DECLARED=",self.page.stylesheet_count as u64);serial::metric("H5K: BROWSER_CSS_RULES_ACCEPTED=",self.page.css_rules as u64);serial::metric("H5K: BROWSER_CSS_BYTES=",used as u64);serial::metric("H5K: BROWSER_STYLESHEETS_LOADED=",sheets as u64);serial::metric("H5K: BROWSER_STYLE_BLOCKS=",self.page.styled as u64);
+        self.draw();
+        if cancelled{return;}
+        serial::line("H5K: BROWSER_NATIVE_PAINT_CSS");serial::metric("H5K: BROWSER_NATIVE_CSS_TICKS=",crate::platform::ticks().saturating_sub(start));
+        if run_script&&self.page.scripts>0{
+            serial::line("H5K: BROWSER_NATIVE_SCRIPT_BEFORE_IMAGES");
+            self.dynamic_preview();
+            if self.web_msg=="JavaScript stopped - static page retained"{return;}
+        }
+        let script_status=self.web_msg;
+        let mut cancelled=false;
+        if self.page.image_count>0{
+            self.web_msg="Loading images progressively - Esc to stop";self.draw();
+            serial::line("H5K: BROWSER_NATIVE_IMAGES_BEGIN");
+            // Existing synchronous transport: repaint in groups, preserve TLS and cancellation.
+            for i in 0..self.page.image_count{
+                self.browser_busy_begin();
+                {
+                    let nic=self.nic.as_mut().unwrap();
+                    let buffer=unsafe{&mut *ptr::addr_of_mut!(WEB_ASSET)};
+                    let l=self.page.image_urls[i];
+                    if let Ok((n,final_url,len,status))=nic.get_follow(&l.url[..l.len],buffer){if status==200&&(!self.source[..self.source_len].starts_with(b"https://")||final_url[..len].starts_with(b"https://")){self.page.load_image(i,&buffer[..n]);}}
+                }
+                cancelled=self.browser_busy_end();
+                if cancelled||i==0||(i+1)%4==0||i+1==self.page.image_count{self.draw();serial::metric("H5K: BROWSER_NATIVE_PAINT_IMAGES=",self.page.loaded_images as u64);}
+                if cancelled{break;}
+            }
+        }
+        self.web_msg=if cancelled{"Graphics stopped - partial page retained"}else if run_script&&self.page.scripts>0{script_status}else{"Graphics pass complete - limited CSS and images"};
+        if !cancelled{self.web_document_diagnostics();}
+        serial::metric("H5K: BROWSER_IMAGES_LOADED=",self.page.loaded_images as u64);serial::metric("H5K: BROWSER_NATIVE_TOTAL_ASSET_TICKS=",crate::platform::ticks().saturating_sub(start));self.draw();
     }
     fn tab_save(&mut self){self.tabs[self.tab_index]=crate::http::Link{url:self.url,len:self.url_len};unsafe{(*ptr::addr_of_mut!(TAB_HISTORIES))[self.tab_index]=BrowserHistory{links:self.history,len:self.history_len,pos:self.history_pos};}}
     fn tab_cache_save(&mut self){let i=self.tab_index;unsafe{(*ptr::addr_of_mut!(WEB_CACHE))[i]=EMPTY_WEB;}if !self.web_ok||!self.web_text||self.web_len>CACHE_CAP||self.source_len==0{crate::webpage::Page::cache_discard(i);self.cancel_hi5script(i);self.live_js[i]=None;self.live_used[i]=0;return;}self.page.cache_save(i);unsafe{ptr::copy_nonoverlapping(self.web.as_ptr(),ptr::addr_of_mut!(WEB_CACHE_BYTES).cast::<[u8;CACHE_CAP]>().add(i).cast::<u8>(),self.web_len);(*ptr::addr_of_mut!(WEB_CACHE))[i]=CachedWeb{valid:true,len:self.web_len,source:crate::http::Link{url:self.source,len:self.source_len},status:self.web_status,links:self.web_links,link_count:self.web_link_count,scroll:self.web_scroll,msg:self.web_msg};}}
@@ -1462,7 +1510,12 @@ impl Ui{
         self.browser_busy_begin();if self.nic.is_none(){self.nic=Nic::open();}
         let mut metadata=crate::http::Metadata::UNKNOWN;
         if let Some(nic)=&mut self.nic{match nic.get_document(&self.url[..self.url_len],self.web){Ok((n,url,len,status,meta))=>{metadata=meta;self.web_len=n;self.web_ok=true;self.web_status=status;self.source=url;self.source_len=len;self.url=url;self.url_len=len;self.web_msg=if status!=200{"Server returned an HTTP error page"}else if url[..len].starts_with(b"https://"){"HTTPS - certificate validated"}else{"HTTP response complete - not authenticated"};},Err(e)=>{self.web_msg=e;if !browser_poll(){serial::line("H5K: HTTP_DOWNLOAD_FAILED");serial::line(e);}}}}else{self.web_msg=if crate::net::adapter_supported(){"Intel E1000 initialisation failed - check serial log"}else{"No supported E1000 network adapter"};}
-        self.classify_document(metadata);let cancelled=self.browser_busy_end();self.remember_page();self.tab_save();if cancelled{self.web_msg="Navigation stopped";}self.draw();if cancelled{return;}if self.auto_graphics&&self.web_text&&(self.page.stylesheet_count>0||self.page.image_count>0){self.load_graphics();if self.web_msg=="Graphics stopped - partial page retained"{return;}}if self.auto_script&&self.web_text{self.dynamic_preview();}
+        self.classify_document(metadata);let cancelled=self.browser_busy_end();self.remember_page();self.tab_save();if cancelled{self.web_msg="Navigation stopped";}self.draw();if cancelled{return;}
+        if self.web_text{
+            serial::line("H5K: BROWSER_NATIVE_PAINT_HTML");
+            if self.auto_graphics&&(self.page.stylesheet_count>0||self.page.image_count>0){self.load_graphics_staged(self.auto_script);}
+            else if self.auto_script{self.dynamic_preview();}
+        }
     }
     fn previous_download(&mut self){self.web_photo=None;if let Some(d)=self.store.load_previous_download(self.web){self.web_len=d.len;self.web_ok=true;self.web_status=200;self.source.fill(0);self.source[..d.url_len].copy_from_slice(&d.url[..d.url_len]);self.source_len=d.url_len;self.url=self.source;self.url_len=d.url_len;self.web_msg="Previous saved download - not authenticated";self.classify_web();serial::line("H5K: BROWSER_PREVIOUS_DOWNLOAD");}else{self.web_msg="No previous valid download";}self.draw();}
     fn open_web_image(&mut self,l:crate::http::Link){if l.len==0{return;}self.url=l.url;self.url_len=l.len;serial::line("H5K: BROWSER_IMAGE_LINK_OPENED");self.fetch_web();}

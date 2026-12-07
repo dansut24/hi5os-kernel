@@ -205,6 +205,16 @@ def main():
                     for ch in f"http://10.0.2.2:{server.server_port}/auto.html":key({":":"shift-semicolon","/":"slash",".":"dot"}.get(ch,ch))
                     tail=fresh(b"WEB_CORE_JS_DOM_UPDATES=0x0000000000000001",lambda:key("ret"),45)
                     assert b"HI5SCRIPT_BROWSER_WORKER_CANCELLED" in tail,"Navigation leaked worker"
+                    # Default-on HTML/CSS/script paint must precede the image stage.
+                    key("ctrl-l")
+                    for ch in f"http://10.0.2.2:{server.server_port}/index.html":key({":":"shift-semicolon","/":"slash",".":"dot"}.get(ch,ch))
+                    tail=fresh(b"BROWSER_NATIVE_PAINT_IMAGES=",lambda:key("ret"),90)
+                    markers=[b"BROWSER_NATIVE_PAINT_HTML",b"BROWSER_NATIVE_PAINT_CSS",b"BROWSER_NATIVE_SCRIPT_BEFORE_IMAGES",b"WEB_CORE_JS_DOM_UPDATES=",b"BROWSER_NATIVE_IMAGES_BEGIN",b"BROWSER_NATIVE_PAINT_IMAGES="]
+                    assert all(m in tail for m in markers),tail[-5000:]
+                    assert [tail.index(m) for m in markers]==sorted(tail.index(m) for m in markers),"Native paint order regression"
+                    wait(b"BROWSER_IMAGES_LOADED=0x0000000000000002",45)
+                    call("screendump",{"filename":str(ROOT/"dist"/"browser-native-progressive-512m.ppm")})
+                    print("PASS: native HTML/CSS paint and automatic JavaScript precede progressive images")
                     key("ctrl-s");key("2");wait(b"BROWSER_AUTO_SCRIPT=0x0000000000000000",5);key("1");wait(b"BROWSER_AUTO_GRAPHICS=0x0000000000000000",5);key("ctrl-s")
                     key("ctrl-l")
                     for ch in f"http://10.0.2.2:{server.server_port}/slow.html":key({":":"shift-semicolon","/":"slash",".":"dot"}.get(ch,ch))
