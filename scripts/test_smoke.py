@@ -52,6 +52,7 @@ class MarkerTests(unittest.TestCase):
             b'H5K: NATIVE_ELF_ABI_OK',
             b'H5K: HI5SCRIPT_WORKER_WIRE_CPL3_OK',
             b'H5K: HI5SCRIPT_WORKER_EXEC_CPL3_OK',
+            b'H5K: JS_PERF_NATIVE_CPL3_LOOP_OK',
             b'H5K: HI5SCRIPT_WORKER_SCALAR_CPL3_OK',
             b'H5K: HI5SCRIPT_WORKER_DOM_CPL3_OK',
             b'H5K: HI5SCRIPT_WORKER_SESSION_CPL3_OK',
