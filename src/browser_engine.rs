@@ -4,7 +4,7 @@
 pub enum Engine{Native,ChromiumRemote}
 #[derive(Clone,Copy,PartialEq,Eq,Debug)]
 pub enum Request{Automatic,Native,Advanced}
-pub const fn utm()->bool{matches!(option_env!("HI5_CHROMIUM_UTM"),Some("1"))}
+pub fn utm()->bool{matches!(option_env!("HI5_CHROMIUM_UTM"),Some("1"))}
 pub fn select(request:Request)->Engine{
     if utm()&&request!=Request::Native{Engine::ChromiumRemote}else{Engine::Native}
 }
