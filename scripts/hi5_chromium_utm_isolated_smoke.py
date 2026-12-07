@@ -63,6 +63,25 @@ def main():
             renderer.page.goto("data:text/html,<title>Hi5%20isolated%20startup</title><p>local</p>")
             assert renderer.page.title()=="Hi5 isolated startup"
             print("PASS: sandboxed Chromium executes local document",flush=True)
+            # Check actual renderer process state rather than trusting launch flags alone.
+            proc=pathlib.Path("/proc")
+            base=dict(line.split(":",1) for line in (proc/"self/status").read_text().splitlines() if ":" in line)
+            assert int(base["CapEff"].strip(),16)==0 and int(base["CapBnd"].strip(),16)==0
+            assert base["NoNewPrivs"].strip()=="1" and base["Seccomp"].strip()=="2"
+            rows=[]
+            for entry in proc.iterdir():
+                if not entry.name.isdigit():continue
+                try:
+                    cmd=(entry/"cmdline").read_bytes().split(b"\0")
+                    if b"--type=renderer" not in cmd:continue
+                    status=dict(line.split(":",1) for line in (entry/"status").read_text().splitlines() if ":" in line)
+                    filters=int(status["Seccomp_filters"].strip())
+                    rows.append({"pid":int(entry.name),"filters":filters,"seccomp":status["Seccomp"].strip(),"cap_eff":status["CapEff"].strip(),"no_new_privs":status["NoNewPrivs"].strip(),"pid_namespace_depth":len(status["NSpid"].split())})
+                except (FileNotFoundError,PermissionError,ProcessLookupError):continue
+            assert rows,"No visible Chromium renderer process"
+            assert all(r["filters"]>int(base["Seccomp_filters"].strip()) and r["seccomp"]=="2" and int(r["cap_eff"],16)==0 and r["no_new_privs"]=="1" and r["pid_namespace_depth"]>len(base["NSpid"].split()) for r in rows),rows
+            pathlib.Path("/evidence/sandbox-processes.json").write_text(json.dumps(rows,indent=2))
+            print("PASS: real renderer has additional seccomp filter, nested PID namespace, no effective capabilities",flush=True)
         except Exception:
             print("FAIL: sandboxed Chromium startup or local document",flush=True)
             traceback.print_exc()

@@ -200,7 +200,8 @@ jobs:
         run: |
           docker build -t hi5browser-utm-renderer:ci -f scripts/hi5_chromium_utm.Dockerfile .
           curl -fsSL --retry 2 https://raw.githubusercontent.com/microsoft/playwright/v1.56.1/utils/docker/seccomp_profile.json -o "$RUNNER_TEMP/hi5-seccomp.json"
-          python3 -c 'import json,sys; p=json.load(open(sys.argv[1])); assert p["defaultAction"]=="SCMP_ACT_ERRNO"; assert any({"clone","setns","unshare"}<=set(s.get("names",[])) and s["action"]=="SCMP_ACT_ALLOW" for s in p["syscalls"])' "$RUNNER_TEMP/hi5-seccomp.json"
+          python3 scripts/hi5_chromium_utm_seccomp.py "$RUNNER_TEMP/hi5-seccomp.json" "$RUNNER_TEMP/hi5-seccomp-qualified.json"
+          mv "$RUNNER_TEMP/hi5-seccomp-qualified.json" "$RUNNER_TEMP/hi5-seccomp.json"
       - name: Qualify isolated browser with restricted Unix socket proxy
         run: |
           mkdir -p "$RUNNER_TEMP/utm-isolation-evidence"
