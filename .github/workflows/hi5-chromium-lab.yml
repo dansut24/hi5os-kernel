@@ -175,15 +175,15 @@ jobs:
           mkdir -p utm-kit
           mcopy -i dist/hi5os-v0.3.4.img ::/EFI/BOOT/BASE.EFI utm-kit/verified-base.efi
           cmp dist/BASE.EFI utm-kit/verified-base.efi
-          grep -aq 'CHROMIUM_UTM_BUILD_14' utm-kit/verified-base.efi
+          grep -aq 'CHROMIUM_UTM_BUILD_16' utm-kit/verified-base.efi
           rm utm-kit/verified-base.efi
-          cp dist/hi5os-v0.3.4.img utm-kit/Hi5OS-Chromium-UTM-B14-system.img
-          cp dist/hi5os-data-v1.img utm-kit/Hi5OS-Chromium-UTM-B14-data.img
+          cp dist/hi5os-v0.3.4.img utm-kit/Hi5OS-Chromium-UTM-B16-system.img
+          cp dist/hi5os-data-v1.img utm-kit/Hi5OS-Chromium-UTM-B16-data.img
           cp docs/HI5BROWSER-CHROMIUM-UTM.md utm-kit/README.md
           (cd utm-kit && sha256sum *.img README.md > SHA256SUMS)
       - uses: actions/upload-artifact@v4
         with:
-          name: hi5browser-chromium-utm-build14
+          name: hi5browser-chromium-utm-build16
           path: utm-kit/
           if-no-files-found: error
           retention-days: 14

@@ -32,6 +32,18 @@ def main():
                 im.save(out/"ingress-bbc-scroll.png")
             with Image.open(out/"ingress-bbc.png") as a,Image.open(out/"ingress-bbc-scroll.png") as b:
                 assert ImageChops.difference(a.convert("RGB"),b.convert("RGB")).getbbox()
+            code,b=req("site/news/fit/960/420");assert code==200,code
+            with Image.open(io.BytesIO(b)) as im:
+                assert im.size==(960,420)
+                im.save(out/"ingress-bbc-wide.png")
+            code,b=req("v/resize/1024/600");assert code==200,code
+            with Image.open(io.BytesIO(b)) as im:
+                assert im.size==(1024,600)
+                im.save(out/"ingress-bbc-resized.png")
+            code,b=req("v/point/1023/767");assert code==422,code
+            code,b=req("v/scroll/down");assert code==200,code
+            with Image.open(io.BytesIO(b)) as im:assert im.size==(1024,600)
+            print("PASS: real BBC layout at negotiated dimensions, resize without reload, bounds and scroll",flush=True)
             server.expires=0;assert req("site/news")[0]==410
             print("PASS: actual isolated worker via private ingress renders and scrolls, expired session refused",flush=True)
         finally:server.shutdown();t.join(timeout=3)

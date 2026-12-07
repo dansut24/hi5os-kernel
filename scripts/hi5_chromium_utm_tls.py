@@ -15,7 +15,10 @@ class FakeFrame:
     def __init__(self):self.actions=[]
     def render(self,action):
         self.actions.append(action)
-        im=Image.new("RGB",(480,320),(36,85,164) if action[0]=="site" else (184,107,36))
+        kind,value=action
+        if kind=="site_fit":self.size=value[1:]
+        elif kind=="resize":self.size=value
+        im=Image.new("RGB",getattr(self,"size",(480,320)),(36,85,164) if kind in ("site","site_fit") else (184,107,36))
         out=io.BytesIO();im.save(out,format="PNG");return out.getvalue()
 def main():
     with tempfile.TemporaryDirectory(prefix="hi5-utm-tls-") as td:
@@ -74,24 +77,33 @@ def main():
                     prior=enter("http://www.bbc.co.uk/")
                     fresh(b"CHROMIUM_PUBLIC_FRAME_FAILED",prior)
                     if trusted:
-                        assert requests==[(PREFIX+"site/bbc",401)] and not fake.actions
+                        assert len(requests)==1 and requests[0][0].startswith(PREFIX+"site/bbc/fit/") and requests[0][1]==401 and not fake.actions
                         assert b"CHROMIUM_TLS_VERIFIED" in log.read_bytes()[prior:]
                         pair(TOKEN)
                         prior=enter("bbc.co.uk");fresh(b"CHROMIUM_PUBLIC_FRAME_READY",prior)
-                        assert requests[-1]==(PREFIX+"site/bbc",200) and fake.actions==[("site","bbc")]
+                        assert requests[-1][0].startswith(PREFIX+"site/bbc/fit/") and requests[-1][1]==200
+                        assert len(fake.actions)==1 and fake.actions[0][0]=="site_fit" and fake.actions[0][1][0]=="bbc"
                         assert b"CHROMIUM_TLS_VERIFIED" in log.read_bytes()[prior:]
                         path=t/"utm-verified-guest.ppm";call("screendump",{"filename":str(path)})
+                        import re
+                        geometry=re.findall(rb"CHROMIUM_VIEWPORT=(\d+),(\d+),(\d+),(\d+),(\d+),(\d+)",log.read_bytes())
+                        x,y,w,h,_,_=map(int,geometry[-1])
                         with Image.open(path) as im:
-                            count=sum(n for n,p in im.convert("RGB").getcolors(im.width*im.height) if p==(36,85,164))
-                            assert count>300,count
+                            rgb=im.convert("RGB")
+                            assert w>0 and h>0
+                            # Both edges and all four inset corners must be covered.
+                            for px,py in ((x+1,y+1),(x+w-2,y+1),(x+1,y+h-2),(x+w-2,y+h-2),(x+w//2,y+h//2)):
+                                assert rgb.getpixel((px,py))==(36,85,164),(px,py,rgb.getpixel((px,py)))
+                        print("PASS: fitted guest framebuffer covers all browser viewport corners",w,h,flush=True)
                         prior=enter("hi5:news");fresh(b"CHROMIUM_PUBLIC_FRAME_READY",prior)
-                        assert requests[-1]==(PREFIX+"site/news",200) and fake.actions[-1]==("site","news")
+                        assert requests[-1][0].startswith(PREFIX+"site/news/fit/") and requests[-1][1]==200 and fake.actions[-1][0]=="site_fit" and fake.actions[-1][1][0]=="news"
                         prior=enter("bbc.com/news/unknown");fresh(b"CHROMIUM_UTM_UNSUPPORTED_URL",prior)
                         assert len(requests)==3
                         print("PASS: real guest verified TLS, rejected wrong bearer, rendered BBC UK alias and News shortcut, blocked unsupported URL",flush=True)
                     else:
                         assert b"CHROMIUM_TLS_VERIFIED" not in log.read_bytes()[prior:]
-                        assert requests==[(PREFIX+"site/bbc",401),(PREFIX+"site/bbc",200),(PREFIX+"site/news",200)]
+                        assert len(requests)==3 and [r[1] for r in requests]==[401,200,200]
+                        assert requests[0][0].startswith(PREFIX+"site/bbc/fit/") and requests[1][0].startswith(PREFIX+"site/bbc/fit/") and requests[2][0].startswith(PREFIX+"site/news/fit/")
                         print("PASS: shipping guest rejects isolated private test CA before transmitting authorization",flush=True)
                     assert TOKEN.encode() not in log.read_bytes() and b"ffffffffffffffffffffffffffffffff" not in log.read_bytes()
                 return drive

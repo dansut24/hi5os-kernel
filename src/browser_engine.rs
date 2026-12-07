@@ -9,7 +9,7 @@ pub fn select(request:Request)->Engine{
     if utm()&&request!=Request::Native{Engine::ChromiumRemote}else{Engine::Native}
 }
 pub fn status()->&'static str{
-    if utm(){"Chromium UTM B14 | remote engine"}else{"Active engine: Hi5WebCore (native)"}
+    if utm(){"Chromium UTM B16 | remote engine"}else{"Active engine: Hi5WebCore (native)"}
 }
 #[derive(Clone,Copy,PartialEq,Eq,Debug)]
 pub enum Site{Google,Search,Images,Bbc,News}

@@ -22,6 +22,10 @@ impl Hi5Image{
     fn view(&self,a:Rect,zoom:usize)->(usize,usize,usize,usize){let fit=(a.w*100/self.w).min(a.h*100/self.h).max(1);let scale=fit.saturating_mul(zoom).max(100);let w=(self.w*scale/10000).max(1);let h=(self.h*scale/10000).max(1);(w,h,w.saturating_sub(a.w)/2,h.saturating_sub(a.h)/2)}
     fn view_point(&self,a:Rect,zoom:usize,x:usize,y:usize)->Option<(usize,usize)>{let(w,h,ox,oy)=self.view(a,zoom);if !a.hit(x,y){return None;}let xx=x-a.x;let yy=y-a.y;if xx>=w.min(a.w)||yy>=h.min(a.h){return None;}Some(((xx+ox)*self.w/w,(yy+oy)*self.h/h))}
     fn draw_view(&self,c:&Canvas,a:Rect,zoom:usize){if a.w==0||a.h==0{return;}let(w,h,ox,oy)=self.view(a,zoom);for y in 0..h.min(a.h){for x in 0..w.min(a.w){c.pixel(a.x+x,a.y+y,self.pixel((x+ox)*self.w/w,(y+oy)*self.h/h));}}}
+    // The browser negotiates the image aspect ratio with the remote renderer.
+    // Unlike Photos' fit/crop mode, the frame occupies the complete client area.
+    fn draw_browser_fill(&self,c:&Canvas,a:Rect){if a.w==0||a.h==0{return;}for y in 0..a.h{let sy=y*self.h/a.h;for x in 0..a.w{c.pixel(a.x+x,a.y+y,self.pixel(x*self.w/a.w,sy));}}}
+    fn browser_fill_point(&self,a:Rect,x:usize,y:usize)->Option<(usize,usize)>{if !a.hit(x,y)||a.w==0||a.h==0{return None;}Some(((x-a.x)*self.w/a.w,(y-a.y)*self.h/a.h))}
     fn pixel(&self,x:usize,y:usize)->Color{let n=(y*self.w+x)*3;[self.rgb[n],self.rgb[n+1],self.rgb[n+2]]}
     fn map(&self,w:usize,h:usize,mut src:impl FnMut(usize,usize)->(usize,usize))->Self{
         let mut rgb=alloc::vec![0;w*h*3];for y in 0..h{for x in 0..w{let(a,b)=src(x,y);let n=(y*w+x)*3;rgb[n..n+3].copy_from_slice(&self.pixel(a,b));}}Self{w,h,rgb}

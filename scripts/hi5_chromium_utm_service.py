@@ -26,6 +26,21 @@ def parse_action(path):
     if not path.startswith(PREFIX):return None
     p=path[len(PREFIX):]
     if p.startswith("site/") and p[5:] in SITES:return ("site",p[5:])
+    m=re.fullmatch(r"site/([a-z]+)/fit/([0-9]{3,4})/([0-9]{3,4})",p)
+    if m:
+        name,w,h=m.group(1),int(m.group(2)),int(m.group(3))
+        if name in SITES and 320<=w<=1024 and 200<=h<=768:return ("site_fit",(name,w,h))
+        return None
+    m=re.fullmatch(r"v/resize/([0-9]{3,4})/([0-9]{3,4})",p)
+    if m:
+        w,h=map(int,m.groups())
+        if 320<=w<=1024 and 200<=h<=768:return ("resize",(w,h))
+        return None
+    m=re.fullmatch(r"v/point/([0-9]{1,4})/([0-9]{1,3})",p)
+    if m:
+        x,y=map(int,m.groups())
+        if 0<=x<1024 and 0<=y<768:return ("point",(x,y))
+        return None
     if p in ("v/scroll/up","v/scroll/down"):return ("scroll",p.rsplit("/",1)[1])
     m=re.fullmatch(r"v/click/(\d{1,3})/(\d{1,3})",p)
     if m:
@@ -40,6 +55,8 @@ def parse_action(path):
 class Renderer:
     def __init__(self,proxy=None):
         self.proxy=proxy
+        self.frame_size=(480,320)
+        self.fitted=False
         self.pw=self.browser=self.context=self.page=None
     def start(self):
         from playwright.sync_api import sync_playwright
@@ -65,14 +82,34 @@ class Renderer:
         from PIL import Image
         kind,value=action
         if self.page is None:
-            if kind!="site":raise ValueError("Navigate first")
+            if kind not in ("site","site_fit"):raise ValueError("Navigate first")
             self.start()
         page=self.page
-        if kind=="site":page.goto(SITES[value],wait_until="domcontentloaded",timeout=25000)
+        if kind in ("site","site_fit"):
+            if kind=="site":
+                self.fitted=False;self.frame_size=(480,320)
+                page.set_viewport_size({"width":960,"height":640})
+                name=value
+            else:
+                name,w,h=value
+                self.fitted=True;self.frame_size=(w,h)
+                page.set_viewport_size({"width":w,"height":h})
+            page.goto(SITES[name],wait_until="domcontentloaded",timeout=25000)
         else:
             if not permitted(page.url):raise ValueError("Navigation outside approved origins")
-            if kind=="click":
-                x,y=value;x=x*2+1;y=y*2+1
+            if kind=="resize":
+                if not self.fitted:raise ValueError("Fitted viewport not negotiated")
+                w,h=value
+                page.set_viewport_size({"width":w,"height":h})
+                self.frame_size=(w,h)
+            elif kind in ("click","point"):
+                x,y=value
+                if kind=="point":
+                    if not self.fitted or not (0<=x<self.frame_size[0] and 0<=y<self.frame_size[1]):raise ValueError("Pointer outside current viewport")
+                else:
+                    viewport=page.viewport_size
+                    x=(2*x+1)*viewport["width"]//960
+                    y=(2*y+1)*viewport["height"]//640
                 allowed=page.evaluate("""([x,y])=>{const e=document.elementFromPoint(x,y);
                     if(!e)return false;const f=e.closest('input,textarea,select,button,[contenteditable],a');
                     if(!f)return true;if(f.matches('a'))return !f.hasAttribute('download');
@@ -91,9 +128,17 @@ class Renderer:
         if not permitted(page.url):raise ValueError("Navigation outside approved origins")
         raw=page.screenshot(timeout=12000,animations="disabled")
         with Image.open(io.BytesIO(raw)) as im:
-            image=im.convert("RGB").resize((480,320),Image.NEAREST)
+            image=im.convert("RGB")
+            if image.size!=self.frame_size:image=image.resize(self.frame_size,Image.NEAREST)
             buf=io.BytesIO();image.save(buf,format="PNG")
-        data=buf.getvalue()
+            data=buf.getvalue()
+            # Preserve dimensions and pixel mapping under the unchanged wire cap.
+            # Photo-heavy pages use a bounded palette rather than silently cropping.
+            if self.fitted and len(data)>512*1024:
+                for colors in (256,128,64,32,16):
+                    buf=io.BytesIO();image.quantize(colors=colors,method=Image.Quantize.FASTOCTREE,dither=Image.Dither.NONE).save(buf,format="PNG",optimize=True)
+                    data=buf.getvalue()
+                    if len(data)<=512*1024:break
         if len(data)>512*1024:raise ValueError("Frame limit")
         return data
 
