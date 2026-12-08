@@ -44,6 +44,11 @@ int main(int argc,char **argv){
     if(!result(ctx,"(()=>{for(const s of ['01','1.','1e','1e+','0x10','NaN','Infinity']){try{JSON.parse(s);return 0}catch(e){if(!(e instanceof SyntaxError))return 0}}return 42})()",42))return 24;
     if(!result(ctx,"JSON.parse('[1.25,-0,42]').length",3))return 25;
     puts("PASS: JSON decimal rounding, signed zero, overflow, subnormal and invalid syntax");
+    if(!result(ctx,"new Date(Date.UTC(2026,11,8,18,35,22)).toISOString()==='2026-12-08T18:35:22.000Z'?42:0",42))return 26;
+    if(!result(ctx,"new Date(-62198755200000).toISOString()==='-000001-01-01T00:00:00.000Z'?42:0",42))return 27;
+    if(!result(ctx,"(()=>{try{h5_missing_variable}catch(e){return e instanceof ReferenceError&&e.message.includes('h5_missing_variable')&&e.stack.includes('hi5-fixture.js')?42:0}return 0})()",42))return 28;
+    if(!result(ctx,"JSON.stringify('\\u0001')==='\"\\\\u0001\"'?42:0",42))return 29;
+    puts("PASS: candidate formatter date ISO strings, reference errors, stack traces and JSON escaping");
     if(!result(ctx,"new Uint8ClampedArray([2.5,3.5])[0]+new Uint8ClampedArray([2.5,3.5])[1]",6))return 17;
     if(!result(ctx,"/Hi5[A-Z]+/.test('Hi5OS')?42:0",42))return 18;
     if(!result(ctx,"Math.hypot(3,4)+Math.pow(2,3)",13))return 19;
