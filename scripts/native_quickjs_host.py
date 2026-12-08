@@ -365,7 +365,8 @@ entry.write_text(r"""
 #include "quickjs.h"
 #include <stdint.h>
 #include <stddef.h>
-#include <string.h>
+ #include <string.h>
+#include <stdlib.h>
 extern uint64_t hi5_monotonic_ns(void);
 extern int hi5_diag_printf(const char *,...);
 extern const char *hi5_diag_last(void);
@@ -452,8 +453,72 @@ static size_t exception_text(JSContext *ctx,unsigned char *out){
 }
 #define WIRE (1024U*1024U)
 #define SOURCE (2U*1024U*1024U)
+#define MODULE_NAME 2080U
+#define MODULE_COUNT 128U
+/* Private preloaded registry. No guest network requests, no filesystem.
+ * Allocation is independently bounded and also subject to kernel map caps. */
+typedef struct {char *name;char *source;size_t len;} ModuleSource;
+typedef struct {ModuleSource items[MODULE_COUNT];size_t count,bytes,cap;} ModuleRegistry;
+static ModuleRegistry modules;
+static ModuleSource *module_find(const char *name){
+    for(size_t i=0;i<modules.count;i++)if(!strcmp(modules.items[i].name,name))return &modules.items[i];
+    return NULL;
+}
+static int starts(const char *s,const char *p){return !strncmp(s,p,strlen(p));}
+static int absolute_name(const char *s){return starts(s,"https://")||starts(s,"http://");}
+static char *registered_name(JSContext *ctx,const char *name){
+    if(!module_find(name)){JS_ThrowReferenceError(ctx,"Module not preloaded");return NULL;}
+    size_t n=strlen(name);char *out=js_malloc(ctx,n+1);if(out)memcpy(out,name,n+1);return out;
+}
+static char *normalize_module(JSContext *ctx,const char *base,const char *name,void *opaque){
+    (void)opaque;
+    if(absolute_name(name))return registered_name(ctx,name);
+    if(!absolute_name(base)||!(starts(name,"./")||starts(name,"../")||name[0]=='/')||starts(name,"//")){
+        JS_ThrowReferenceError(ctx,"Unsupported module specifier");return NULL;
+    }
+    size_t bn=strlen(base),nn=strlen(name);if(bn>MODULE_NAME||nn>MODULE_NAME){JS_ThrowReferenceError(ctx,"Module URL limit");return NULL;}
+    size_t root=starts(base,"https://")?8:7;
+    while(root<bn&&base[root]!='/'&&base[root]!='?'&&base[root]!='#')root++;
+    size_t end=root;
+    if(name[0]!='/'){
+        size_t stop=root;while(stop<bn&&base[stop]!='?'&&base[stop]!='#')stop++;
+        for(size_t i=root;i<stop;i++)if(base[i]=='/')end=i+1;
+    }
+    char path[2*MODULE_NAME+2];size_t pn=0;
+    if(end>root){pn=end-root;memcpy(path,base+root,pn);}
+    memcpy(path+pn,name,nn+1);pn+=nn;
+    char result[MODULE_NAME+1];memcpy(result,base,root);size_t out=root;
+    for(size_t at=0;at<pn;){
+        size_t start=at;while(at<pn&&path[at]!='/')at++;size_t n=at-start;at++;
+        if(!n||(n==1&&path[start]=='.'))continue;
+        if(n==2&&path[start]=='.'&&path[start+1]=='.'){while(out>root&&result[out-1]!='/')out--;if(out>root)out--;continue;}
+        if(out+1+n>MODULE_NAME){JS_ThrowReferenceError(ctx,"Module URL limit");return NULL;}
+        result[out++]='/';memcpy(result+out,path+start,n);out+=n;
+    }
+    result[out]=0;return registered_name(ctx,result);
+}
+static JSModuleDef *load_module(JSContext *ctx,const char *name,void *opaque){
+    (void)opaque;ModuleSource *m=module_find(name);
+    if(!m){JS_ThrowReferenceError(ctx,"Module not preloaded");return NULL;}
+    JSValue v=JS_Eval(ctx,m->source,m->len,name,JS_EVAL_TYPE_MODULE|JS_EVAL_FLAG_COMPILE_ONLY);
+    if(JS_IsException(v))return NULL;
+    JSModuleDef *def=JS_VALUE_GET_PTR(v);JS_FreeValue(ctx,v);return def;
+}
+static int register_module(const unsigned char *data,size_t count){
+    if(count<5)return 0;
+    size_t n=get32(data),len=count-4;if(!n||n>MODULE_NAME||n>=len)return 0;
+    len-=n;const unsigned char *name=data+4,*src=name+n;
+    char key[MODULE_NAME+1];for(size_t i=0;i<n;i++){if(name[i]<=32||name[i]>=127||name[i]=='"'||name[i]=='\''||name[i]=='\\')return 0;key[i]=(char)name[i];}key[n]=0;
+    if(!absolute_name(key))return 0;
+    if(module_find(key))return 1;
+    if(modules.count>=MODULE_COUNT||len>modules.cap-modules.bytes||len>SOURCE)return 0;
+    char *k=malloc(n+1),*s=malloc(len+1);
+    if(!k||!s){free(k);free(s);return 0;}
+    memcpy(k,key,n+1);memcpy(s,src,len);s[len]=0;
+    modules.items[modules.count++]=(ModuleSource){k,s,len};modules.bytes+=len;return 1;
+}
 static int live_session(size_t budget){
-    if(budget!=4U*1024*1024&&budget!=8U*1024*1024)return 30;
+    if(budget!=4U*1024*1024&&budget!=8U*1024*1024&&budget!=12U*1024*1024)return 30;
     struct hi5_timespec wall;if(clock_gettime(0,&wall)!=0)return 31;
     hi5_libc_browser_region_minimum(budget/2);
     uint64_t addr=guest_call(12,769);
@@ -463,6 +528,8 @@ static int live_session(size_t budget){
     JS_SetMemoryLimit(rt,budget);JS_SetMaxStackSize(rt,64*1024);
     uint64_t deadline=UINT64_MAX;JS_SetInterruptHandler(rt,interrupt,&deadline);
     JSContext *ctx=JS_NewContext(rt);if(!ctx){JS_FreeRuntime(rt);return 34;}
+    modules.cap=budget>=12U*1024*1024?4U*1024*1024:2U*1024*1024;
+    JS_SetModuleLoaderFunc(rt,normalize_module,load_module,NULL);
     uint32_t last=0;size_t staged_len=0;int code=35;
     for(;;){
         uint64_t n=guest_call(14,0);
@@ -476,6 +543,31 @@ static int live_session(size_t budget){
         else if(op==4){
             if(!len||len>SOURCE-staged_len)status=3;
             else{memcpy(staged+staged_len,p+20,len);staged_len+=len;}
+        }else if(op==8||op==9){
+            const unsigned char *data=op==9?staged:p+20;size_t count=op==9?staged_len:len;
+            if((op==9&&len)||(op==8&&staged_len)||!register_module(data,count))status=1;
+            staged_len=0;
+        }else if(op==10){
+            if(!len||len>MODULE_NAME||staged_len)status=3;
+            else{
+                char name[MODULE_NAME+1];memcpy(name,p+20,len);name[len]=0;
+                if(!module_find(name))status=1;
+                else{
+                    JSValue v=JS_LoadModule(ctx,"hi5web",name);
+                    if(JS_IsException(v)){written=exception_text(ctx,p+16);status=1;}
+                    else{
+                        unsigned jobs=0;JSContext *job_ctx=NULL;
+                        while(JS_IsJobPending(rt)&&jobs<256&&hi5_monotonic_ns()<deadline){
+                            jobs++;if(JS_ExecutePendingJob(rt,&job_ctx)<0){
+                                if(job_ctx)written=exception_text(job_ctx,p+16);status=1;break;
+                            }
+                        }
+                        if(!status&&JS_IsJobPending(rt))status=5;
+                        else if(!status&&JS_PromiseState(ctx,v)!=JS_PROMISE_FULFILLED)status=1;
+                    }
+                    JS_FreeValue(ctx,v);
+                }
+            }
         }else if(op==1||op==2||op==6||op==7){
             const unsigned char *source=p+20;size_t count=len;
             if(op>=6){if(len||!staged_len)status=3;source=staged;count=staged_len;}
@@ -514,7 +606,7 @@ static int live_session(size_t budget){
         if(transfer(16,0,16+written)!=16+written)break;
         if(status>=2)break;
     }
-    JS_FreeContext(ctx);JS_FreeRuntime(rt);guest_call(13,addr);return code;
+    JS_FreeContext(ctx);JS_FreeRuntime(rt);for(size_t i=0;i<modules.count;i++){free(modules.items[i].name);free(modules.items[i].source);}guest_call(13,addr);return code;
 }
 __attribute__((section(".text.entry"),noreturn,used,force_align_arg_pointer))
 void hi5_entry(uint64_t mode){

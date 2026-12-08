@@ -302,7 +302,7 @@ const NATIVE_WIRE:usize=1024*1024;
 struct NativeSession{rt:crate::runtime::Runtime,pid:u32,id:u32,short:bool,errors:usize}
 impl NativeSession{
     fn new()->Result<Self,&'static str>{
-        let budget=if crate::heap::capacity()>=128*1024*1024{8*1024*1024}else{4*1024*1024};
+        let budget=if crate::heap::capacity()>=512*1024*1024{12*1024*1024}else if crate::heap::capacity()>=128*1024*1024{8*1024*1024}else{4*1024*1024};
         let mut rt=crate::runtime::Runtime::new();
         let pid=rt.spawn_quickjs_session(budget).ok_or("Native QuickJS worker unavailable")?;
         let mut s=Self{rt,pid,id:0,short:false,errors:0};
@@ -369,6 +369,20 @@ impl NativeSession{
         if data.len()>out.len(){return Err("JavaScript result too large");}
         out[..data.len()].copy_from_slice(&data);Ok(data.len())
     }
+    fn add_module(&mut self,name:&[u8],source:Vec<u8>)->bool{
+        if name.is_empty()||name.len()>crate::http::URL_CAP+32||source.is_empty()||source.len()>source_cap()||core::str::from_utf8(&source).is_err(){return false;}
+        let mut payload=Vec::new();let size=4+name.len()+source.len();
+        if size>2*1024*1024||payload.try_reserve_exact(size).is_err(){return false;}
+        payload.extend_from_slice(&(name.len()as u32).to_le_bytes());payload.extend_from_slice(name);payload.extend_from_slice(&source);
+        let result=if size<=NATIVE_WIRE-20{self.call(8,&payload)}else{
+            for chunk in payload.chunks(NATIVE_WIRE-20){if !self.call(4,chunk).is_ok_and(|r|r.is_empty()){return false;}}
+            self.call(9,b"")
+        };result.is_ok_and(|r|r.is_empty())
+    }
+    fn exec_module(&mut self,name:&[u8])->Result<(),&'static str>{
+        if name.is_empty()||name.len()>crate::http::URL_CAP+32{return Err("Invalid native module name");}
+        if !self.call(10,name)?.is_empty(){return Err("Invalid native module reply");}Ok(())
+    }
     fn drain_jobs(&mut self)->Result<(),&'static str>{
         let reply=self.call(3,b"")?;
         let n=u32::from_le_bytes(reply.as_slice().try_into().map_err(|_|"Invalid native job reply")?);
@@ -381,9 +395,9 @@ pub struct Session{backend:Backend}
 impl Session{
     pub fn new(ram_mib:u64)->Result<Self,&'static str>{Ok(Self{backend:Backend::Wasm(WasmSession::new(ram_mib)?)})}
     pub fn for_page(ram_mib:u64,modules:bool)->Result<Self,&'static str>{
-        // Module loader port follows separately. Choose before page execution,
+        // Low-memory module pages retain WASM; choose before page execution,
         // never replay a partially executed native document on WASM.
-        if !modules{
+        if !modules||crate::heap::capacity()>=128*1024*1024{
             match NativeSession::new(){
                 Ok(s)=>{crate::serial::line("H5K: WEB_CORE_NATIVE_QUICKJS_ACTIVE");return Ok(Self{backend:Backend::Native(s)});}
                 Err(e)=>{crate::serial::line("H5K: WEB_CORE_NATIVE_QUICKJS_START_FAILED");crate::serial::line(e);if crate::desktop::browser_poll(){return Err("JavaScript cancelled");}}
@@ -395,8 +409,8 @@ impl Session{
     pub fn short_calls(&mut self,on:bool){match &mut self.backend{Backend::Wasm(s)=>s.short_calls(on),Backend::Native(s)=>s.short=on}}
     pub fn fuel_used(&self)->u64{match &self.backend{Backend::Wasm(s)=>s.fuel_used(),Backend::Native(_)=>0}}
     pub fn job_errors(&self)->usize{match &self.backend{Backend::Wasm(s)=>s.job_errors(),Backend::Native(s)=>s.errors}}
-    pub fn add_module(&mut self,name:&[u8],source:Vec<u8>)->bool{match &mut self.backend{Backend::Wasm(s)=>s.add_module(name,source),Backend::Native(_)=>false}}
-    pub fn exec_module(&mut self,name:&[u8])->Result<(),&'static str>{match &mut self.backend{Backend::Wasm(s)=>s.exec_module(name),Backend::Native(_)=>Err("Native module loader not enabled")}}
+    pub fn add_module(&mut self,name:&[u8],source:Vec<u8>)->bool{match &mut self.backend{Backend::Wasm(s)=>s.add_module(name,source),Backend::Native(s)=>s.add_module(name,source)}}
+    pub fn exec_module(&mut self,name:&[u8])->Result<(),&'static str>{match &mut self.backend{Backend::Wasm(s)=>s.exec_module(name),Backend::Native(s)=>s.exec_module(name)}}
     pub fn exec(&mut self,src:&[u8])->Result<(),&'static str>{match &mut self.backend{Backend::Wasm(s)=>s.exec(src),Backend::Native(s)=>s.exec(src)}}
     pub fn eval(&mut self,src:&[u8],out:&mut[u8])->Result<usize,&'static str>{match &mut self.backend{Backend::Wasm(s)=>s.eval(src,out),Backend::Native(s)=>s.eval(src,out)}}
     pub fn drain_jobs(&mut self)->Result<(),&'static str>{match &mut self.backend{Backend::Wasm(s)=>s.drain_jobs(),Backend::Native(s)=>s.drain_jobs()}}
@@ -411,6 +425,11 @@ pub(crate) fn native_session_test()->bool{
         let n=b.eval(b"String(count)",&mut out)?;if &out[..n]!=b"7"{return Err("Native realm B");}
         if a.exec(b"throw new Error('fixture')")!=Err("JavaScript exception - unsupported API or syntax"){return Err("Native exception handling");}
         let n=a.eval(b"String(++count)",&mut out)?;if &out[..n]!=b"43"{return Err("Native realm recovery");}
+        if !a.add_module(b"https://example.test/lib.js",b"export const answer=42".to_vec())||
+            !a.add_module(b"https://example.test/main.js",b"import {answer} from './lib.js'; globalThis.moduleAnswer=answer;".to_vec()){return Err("Native module registration");}
+        a.exec_module(b"https://example.test/main.js")?;
+        let n=a.eval(b"String(moduleAnswer)",&mut out)?;if &out[..n]!=b"42"{return Err("Native relative module import");}
+        if a.exec_module(b"https://example.test/missing.js")!=Err("JavaScript exception - unsupported API or syntax"){return Err("Native missing module isolation");}
         drop(a);
         let n=b.eval(b"String(++count)",&mut out)?;if &out[..n]!=b"8"{return Err("Native independent realm");}
         Ok(())

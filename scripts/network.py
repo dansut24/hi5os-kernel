@@ -360,7 +360,7 @@ def main():
                     prior=len(log.read_bytes());key("ctrl-j");deadline=time.monotonic()+90
                     while b"WEB_CORE_JS_MODULES=0x0000000000000002" not in log.read_bytes()[prior:] and time.monotonic()<deadline:time.sleep(.1)
                     tail=log.read_bytes()[prior:]
-                    assert b"WEB_CORE_JS_MODULE_REUSED" in tail and b"WEB_CORE_JS_MODULES=0x0000000000000002" in tail and b"WEB_CORE_JS_DOM_UPDATES=0x0000000000000002" in tail and b"WEB_CORE_JS_MODULE_ERRORS=0x0000000000000000" in tail,"Module import or Promise DOM update failed"
+                    assert b"WEB_CORE_NATIVE_QUICKJS_ACTIVE" in tail and b"WEB_CORE_JS_MODULE_REUSED" in tail and b"WEB_CORE_JS_MODULES=0x0000000000000002" in tail and b"WEB_CORE_JS_DOM_UPDATES=0x0000000000000002" in tail and b"WEB_CORE_JS_MODULE_ERRORS=0x0000000000000000" in tail,"Module import or Promise DOM update failed"
                     assert getattr(server,"module_received",0)==2,"Module resources not downloaded"
                     call("screendump",{"filename":str(ROOT/"dist"/"browser-module-512m.ppm")})
                     key("ctrl-l")

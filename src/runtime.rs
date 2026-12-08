@@ -519,7 +519,7 @@ impl Runtime{
     }
     // Dedicated browser realm: same trusted ELF and narrow worker broker.
     pub(crate) fn spawn_quickjs_session(&mut self,limit:usize)->Option<u32>{
-        if !matches!(limit,4194304|8388608){return None;}
+        if !matches!(limit,4194304|8388608|12582912){return None;}
         let pid=self.spawn_inner(Program::BrowserWorker,0,&[],true)?;
         let i=self.index(pid)?;let p=self.slots[i].as_mut()?;
         p.quickjs_live=true;p.threads[0].as_mut()?.frame.r[5]=limit as u64;
