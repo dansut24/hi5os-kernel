@@ -295,3 +295,170 @@ with (OUT/"qualification.txt").open("a") as report:
     report.write("Remaining imports (not yet a guest executable):\n"+"\n".join(candidate_remaining)+"\n")
     report.write("Candidate relocatable bytes: "+str(candidate_partial.stat().st_size)+"\n")
 print("Native single-thread candidate: remaining",len(candidate_remaining),"imports (not guest)")
+
+
+# Build 321: guest-specific port, separate from unchanged host reference.
+guest=candidate/"guest"
+guest.mkdir(exist_ok=True)
+source=adapted.read_text()
+# Remove only host FILE-based memory printing; structured memory usage remains.
+a="void JS_DumpMemoryUsage(FILE *fp, const JSMemoryUsage *s, JSRuntime *rt)"
+b="JSValue JS_GetGlobalObject(JSContext *ctx)"
+assert source.count(a)==1 and source.count(b)==1
+i=source.index(a);j=source.index(b,i)
+assert "fprintf(fp," in source[i:j] and source[i:j].rstrip().endswith("}")
+guest_c=guest/"quickjs.c"
+guest_c.write_text(source[:i]+source[j:])
+guest_objects=[]
+for name in ("quickjs.c","dtoa.c","libregexp.c","libunicode.c"):
+    obj=guest/(name+".o")
+    run(*flags,"-Dprintf=hi5_diag_printf","-I",src,"-c",
+        guest_c if name=="quickjs.c" else src/name,"-o",obj)
+    guest_objects.append(obj)
+diag=guest/"diagnostic.c"
+diag.write_text(r"""
+#include <stddef.h>
+#include <stdarg.h>
+extern int vsnprintf(char *,size_t,const char *,va_list);
+/* Private last diagnostic, not a host stream. No I/O or IPC authority. */
+static char diagnostic[1024];
+const char *hi5_diag_last(void){return diagnostic;}
+int hi5_diag_printf(const char *fmt,...){
+    va_list ap;va_start(ap,fmt);
+    int n=vsnprintf(diagnostic,sizeof diagnostic,fmt,ap);va_end(ap);
+    if(n<0||(size_t)n>=sizeof diagnostic){diagnostic[0]=0;return -1;}
+    return n;
+}
+""")
+diag_obj=guest/"diagnostic.o"
+run(*flags,"-c",diag,"-o",diag_obj)
+guest_objects.append(diag_obj)
+test=guest/"diagnostic-test.c"
+test.write_text(r"""
+#include <string.h>
+extern int hi5_diag_printf(const char *,...);
+extern const char *hi5_diag_last(void);
+int main(void){
+    if(hi5_diag_printf("native %d %s",42,"Hi5")!=13||
+       strcmp(hi5_diag_last(),"native 42 Hi5"))return 1;
+    if(hi5_diag_printf("%2048s","x")!=-1||*hi5_diag_last())return 2;
+    int n=42;
+    if(hi5_diag_printf("%n",&n)!=-1||n!=42||*hi5_diag_last())return 3;
+    return 0;
+}
+""")
+run("clang","-fno-builtin",test,diag_obj,format_obj,"-o",guest/"diagnostic-test")
+run(guest/"diagnostic-test",timeout=10)
+# Run the adapted engine on Linux only; this still uses host allocation/time.
+host=guest/"guest-adapted-host"
+run("clang","-DHI5_SINGLE_THREAD_CANDIDATE","-I",src,
+    ROOT/"fixtures/native-quickjs-host.c",*guest_objects,format_obj,math_archive,"-lm","-o",host)
+run(host,ROOT/"fixtures/js-perf-loop.js",timeout=20)
+guest_partial=guest/"closure.o"
+run("ld.lld","-r",*guest_objects,libc,format_obj,math_archive,"-o",guest_partial)
+guest_remaining=sorted(object_undefined(guest_partial))
+assert not guest_remaining,guest_remaining
+
+# Static guest entry. It is not embedded or executed by this build.
+entry=guest/"entry.c"
+entry.write_text(r"""
+#include "quickjs.h"
+#include <stdint.h>
+#include <stddef.h>
+#include <string.h>
+extern uint64_t hi5_monotonic_ns(void);
+extern int hi5_diag_printf(const char *,...);
+extern const char *hi5_diag_last(void);
+struct hi5_timespec {int64_t sec,nsec;};
+extern int clock_gettime(int,struct hi5_timespec *);
+__attribute__((section(".data.marker"),used)) static volatile uint64_t marker=0x12345678ULL;
+static int interrupt(JSContext *ctx,void *p){
+    (void)ctx;return hi5_monotonic_ns()>=*(uint64_t*)p;
+}
+static int evaluate(JSContext *ctx,const char *source,int expected){
+    JSValue v=JS_Eval(ctx,source,strlen(source),"hi5-guest.js",JS_EVAL_TYPE_GLOBAL);
+    int32_t n=0;
+    int ok=!JS_IsException(v)&&JS_ToInt32(ctx,&n,v)==0&&n==expected;
+    JS_FreeValue(ctx,v);return ok;
+}
+static int probe(void){
+    struct hi5_timespec wall;
+    if(marker!=0x12345678ULL||clock_gettime(0,&wall)!=0)return 10;
+    if(hi5_diag_printf("Hi5 %d",42)!=6||strcmp(hi5_diag_last(),"Hi5 42"))return 11;
+    JSRuntime *rt=JS_NewRuntime();if(!rt)return 12;
+    JS_SetMemoryLimit(rt,4*1024*1024);
+    JS_SetMaxStackSize(rt,64*1024);
+    uint64_t deadline=hi5_monotonic_ns()+3000000000ULL;
+    JS_SetInterruptHandler(rt,interrupt,&deadline);
+    JSContext *ctx=JS_NewContext(rt);if(!ctx){JS_FreeRuntime(rt);return 13;}
+    int status=0;
+    if(!evaluate(ctx,"JSON.parse('42')",42))status=14;
+    else if(!evaluate(ctx,"let total=0;Promise.resolve().then(()=>{total=42});0",0))status=15;
+    else {
+        int jobs=0;JSContext *job_ctx=NULL;
+        while(JS_IsJobPending(rt)){
+            if(++jobs>16||JS_ExecutePendingJob(rt,&job_ctx)<=0){status=16;break;}
+        }
+        if(!status&&!evaluate(ctx,"total",42))status=17;
+    }
+    JS_FreeContext(ctx);JS_FreeRuntime(rt);return status;
+}
+__attribute__((section(".text.entry"),noreturn,used,force_align_arg_pointer))
+void hi5_entry(void){
+    uint64_t code=(uint64_t)probe();
+    register uint64_t a __asm__("rax")=1;
+    register uint64_t c __asm__("rcx")=code;
+    __asm__ volatile("int $0x82":"+a"(a),"+c"(c)::"memory","cc");
+    __asm__ volatile("ud2");__builtin_unreachable();
+}
+""")
+entry_obj=guest/"entry.o"
+run(*flags,"-I",src,"-c",entry,"-o",entry_obj)
+linker=guest/"guest.ld"
+linker.write_text("""
+ENTRY(hi5_entry)
+PHDRS { text PT_LOAD FLAGS(5); data PT_LOAD FLAGS(6); }
+SECTIONS {
+ . = 0x100000000;
+ .text : { KEEP(*(.text.entry)) *(.text*) *(.ltext*) *(.rodata*) *(.lrodata*) *(.gcc_except_table*) } :text
+ ASSERT(. <= 0x100180000, "guest text exceeds worker RX capacity")
+ . = 0x100180000;
+ .data : { KEEP(*(.data.marker)) *(.data*) *(.ldata*) *(.got*) *(.sdata*) } :data
+ .bss : { *(.bss*) *(.lbss*) *(.sbss*) *(COMMON) } :data
+ ASSERT(. <= 0x1001c0000, "guest data exceeds worker RW capacity")
+ /DISCARD/ : { *(.eh_frame*) *(.comment*) *(.note*) }
+}
+""")
+elf=guest/"quickjs-worker.elf"
+run("ld.lld","--gc-sections","--no-undefined","--fatal-warnings","-z","max-page-size=4096",
+    "-T",linker,entry_obj,*guest_objects,libc,format_obj,math_archive,"-o",elf)
+assert not object_undefined(elf),object_undefined(elf)
+# Validate actual binary independently against existing worker loader bounds.
+import struct,hashlib
+blob=elf.read_bytes()
+assert len(blob)<=2*1024*1024 and blob[:7]==b"\x7fELF\x02\x01\x01"
+h=struct.unpack_from("<16sHHIQQQIHHHHHH",blob)
+assert h[1:4]==(2,62,1) and h[4]==0x100000000 and h[8:11]==(64,56,2)
+ph=[struct.unpack_from("<IIQQQQQQ",blob,h[5]+i*56) for i in range(2)]
+for p,flags_,addr,cap in zip(ph,(5,6),(0x100000000,0x100180000),(1536*1024,256*1024)):
+    typ,fl,off,va,pa,fs,ms,align=p
+    assert (typ,fl,va,align)==(1,flags_,addr,4096)
+    assert off%4096==0 and 0<fs<=ms<=cap and off+fs<=len(blob)
+assert struct.unpack_from("<Q",blob,ph[1][2])[0]==0x12345678
+assert h[11]==64 and h[12]>0 and h[6]+h[11]*h[12]<=len(blob)
+for i in range(h[12]):
+    name,typ,fl,addr,off,size,link,info,align,entsize=struct.unpack_from("<IIQQQQIIQQ",blob,h[6]+i*64)
+    assert typ not in (4,6,9)
+    if fl&2 and size:
+        assert fl&5!=5
+        owners=[p for p in ph if p[3]<=addr and addr+size<=p[3]+p[6]]
+        assert len(owners)==1
+        assert not(fl&1) or owners[0][1]==6
+        assert not(fl&4) or owners[0][1]==5
+with (OUT/"qualification.txt").open("a") as report:
+    report.write("\nBuild 321 guest-specific static link: PASS (not executed in Hi5OS)\n")
+    report.write("Guest-adapted host engine and bounded private diagnostics: PASS\n")
+    report.write("Guest unresolved imports: 0; no dynamic loader, relocation sections or W+X\n")
+    report.write(f"Static worker ELF bytes={len(blob)} RX={ph[0][6]} RW={ph[1][6]} sha256={hashlib.sha256(blob).hexdigest()}\n")
+    report.write("Guest execution, runtime clock failure handling, arena/stack qualification and browser IPC integration remain outstanding.\n")
+print("PASS: static guest QuickJS ELF link and existing worker layout; guest execution NOT TESTED")
