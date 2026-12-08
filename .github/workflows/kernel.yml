@@ -421,6 +421,16 @@ jobs:
             dist/*-readiness.txt
           if-no-files-found: warn
           retention-days: 14
+      - name: Full-checkpoint public website gate
+        if: always() && needs.plan.outputs.mode == 'full'
+        env:
+          SITE: ${{ matrix.site }}
+          SITE_OUTCOME: ${{ steps.public_site.outcome }}
+        run: |
+          if [[ "$SITE_OUTCOME" != success ]]; then
+            echo "::error::$SITE public website qualification blocked. Technical build artifacts remain available; do not mark website readiness green."
+            exit 1
+          fi
 
   chromium-host-reference:
     # Real Blink/V8 reference rendering on disposable Linux; NOT a native port.

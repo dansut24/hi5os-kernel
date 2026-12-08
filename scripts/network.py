@@ -24,6 +24,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         if MODE=="browse":
             self.server.browser_paths=getattr(self.server,"browser_paths",[])+[self.path]
+        if MODE=="browse" and self.path=="/layout.html":
+            body=b"""<!doctype html><html><body><style>:root{--left:#36d5c0;--right:#ff875b}.cards{display:grid;grid-template-columns:1fr 1fr;gap:10px}.left h3{background:var(--left)}.right h3{background:var(--right)}.left nav{display:flex;gap:4px}.left a:first-child{color:black}.one{background:#296fbd}.two{background:#8d3ce3}</style><div class='cards'><section class='left'><h3>Left card</h3><nav><a class='one' href='/index.html'>One</a><a class='two' href='/index.html'>Two</a></nav></section><section class='right'><h3 id='paint'>Before</h3><p>Right content</p></section></div><script>document.getElementById('paint').textContent='Right card';</script></body></html>"""
+            self.send_response(200);self.send_header("Content-Type","text/html");self.send_header("Content-Length",str(len(body)));self.send_header("Connection","close");self.end_headers();self.wfile.write(body);self.close_connection=True;return
         if MODE=="browse" and self.path=="/auto.html":
             body=b"<html><body><p id=\x27auto\x27>Before</p><script>document.getElementById(\x27auto\x27).textContent=\x27Automatic JS\x27;</script></body></html>"
             self.send_response(200);self.send_header("Content-Type","text/html");self.send_header("Content-Length",str(len(body)));self.send_header("Connection","close");self.end_headers();self.wfile.write(body);self.close_connection=True;return
@@ -434,6 +437,31 @@ def main():
                     assert getattr(server,"api_paths",[])==["/api-data","/api-missing","/api-redirect"],"Unexpected API requests"
                     event_click(1)
                     call("screendump",{"filename":str(ROOT/"dist"/"browser-api-512m.ppm")})
+                    tail=event_load("layout.html")
+                    assert b"WEB_CORE_JS_DOM_UPDATES=0x0000000000000001" in tail and b"WEB_CORE_JS_ERRORS=0x0000000000000000" in tail,"Nested page script did not update the document"
+                    image=ROOT/"dist"/"browser-nested-layout-512m.ppm"
+                    call("screendump",{"filename":str(image)})
+                    # Inspect actual guest framebuffer pixels, not synthetic layout metrics.
+                    import re
+                    ppm=image.read_bytes();header=re.match(rb"P6\s+(\d+)\s+(\d+)\s+255\n",ppm)
+                    assert header,"Unexpected QEMU screenshot format"
+                    w,h=map(int,header.groups());pixels=ppm[header.end():]
+                    assert 0<w<=4096 and 0<h<=4096 and len(pixels)==w*h*3,"Invalid screenshot dimensions"
+                    def bounds(rgb):
+                        points=[];at=0
+                        while True:
+                            i=pixels.find(rgb,at)
+                            if i<0:break
+                            at=i+1
+                            if i%3==0:
+                                q=i//3;points.append((q%w,q//w))
+                        assert len(points)>=100,f"Missing painted region {rgb.hex()}"
+                        return min(x for x,y in points),min(y for x,y in points),max(x for x,y in points),max(y for x,y in points)
+                    left=bounds(bytes.fromhex("36d5c0"));right=bounds(bytes.fromhex("ff875b"))
+                    one=bounds(bytes.fromhex("296fbd"));two=bounds(bytes.fromhex("8d3ce3"))
+                    assert left[2]<right[0] and abs(left[1]-right[1])<=2,"Grid cards are not side by side"
+                    assert one[2]<two[0] and abs(one[1]-two[1])<=2 and one[1]>left[1] and two[2]<right[0],"Nested navigation is not horizontal within left card"
+                    print("PASS: actual guest framebuffer nested CSS grid, flex navigation and inherited custom properties")
                     prior=len(log.read_bytes());event_load("js-nav.html")
                     deadline=time.monotonic()+30
                     nav_marker=b"H5K: WEB_CORE_JS_NAVIGATION\r\n"

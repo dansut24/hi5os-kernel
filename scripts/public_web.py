@@ -98,7 +98,7 @@ def main():
                         assert b"BROWSER_PAGE_RENDERED" in last and b"WEB_CORE_JS_REQUIRED" not in last and b"WEB_CORE_EMPTY_DOCUMENT" not in last,"Google navigation did not yield a visible non-interstitial document"
                         tail=last
                         call("screendump",{"filename":str(ROOT/"dist"/"google-search-final-public.ppm")})
-                    assert b"WEB_CORE_EMPTY_DOCUMENT" not in tail,"Google search response had no visible content"
+                    assert b"WEB_CORE_EMPTY_DOCUMENT" not in tail and b"WEB_CORE_JS_REQUIRED" not in tail and b"WEB_CORE_JS_FAILED" not in tail,"Google search response was empty, interstitial or script failed"
                     print("Google search document produced visible content; actual results require visual verification")
                 else:
                     # Graphics are now automatic; avoid repeating the same resource requests.
@@ -115,8 +115,9 @@ def main():
                         if b"WEB_CORE_JS_MODULE_ERRORS=" in b or b"WEB_CORE_JS_FAILED" in b or p.poll() is not None:break
                         time.sleep(.2)
                     call("screendump",{"filename":str(ROOT/"dist"/"bbc-script-public.ppm")})
-                    assert b"WEB_CORE_JS_MODULE_ERRORS=" in b,"BBC script execution did not complete"
-                    print("BBC HTML, graphics and script diagnostic completed; inspect evidence for actual compatibility")
+                    assert b"WEB_CORE_JS_MODULE_ERRORS=" in b and b"WEB_CORE_JS_FAILED" not in b,"BBC script execution did not complete"
+                    assert b"WEB_CORE_JS_MODULE_ERRORS=0x0000000000000000" in b,"BBC native module execution reported errors"
+                    print("BBC HTML, graphics and module execution diagnostic completed; visual layout and interactions still require inspection")
                 call("quit")
         finally:
             if p.poll() is None:p.terminate();p.wait(timeout=10)
