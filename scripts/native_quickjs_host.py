@@ -128,6 +128,33 @@ pub unsafe extern "C" fn modf(x:f64,n:*mut f64)->f64 {
     let (f,i)=libm::modf(x); n.write(i); f
 }
 """
+# Additional imports exposed by the actual Clang candidate in Build 316.
+# Keep the baseline import audit separate (some were compiler intrinsics in GCC).
+candidate_numeric={"abs","ceil","copysign","fabs","floor","lrint"}
+math_source+="""
+#[no_mangle]
+pub extern "C" fn abs(x:i32)->i32 { x.wrapping_abs() }
+#[no_mangle]
+pub extern "C" fn ceil(x:f64)->f64 { libm::ceil(x) }
+#[no_mangle]
+pub extern "C" fn floor(x:f64)->f64 { libm::floor(x) }
+#[no_mangle]
+pub extern "C" fn fabs(x:f64)->f64 { f64::from_bits(x.to_bits() & 0x7fff_ffff_ffff_ffff) }
+#[no_mangle]
+pub extern "C" fn copysign(x:f64,y:f64)->f64 {
+    f64::from_bits((x.to_bits() & 0x7fff_ffff_ffff_ffff) | (y.to_bits() & 0x8000_0000_0000_0000))
+}
+// x86-64 SysV long is i64. SSE2 conversion respects the current MXCSR
+// rounding mode and raises the hardware invalid/inexact exceptions as usual.
+#[no_mangle]
+pub extern "C" fn lrint(x:f64)->i64 {
+    let result:i64;
+    unsafe { core::arch::asm!("cvtsd2si {result}, {value}",
+        result=out(reg) result, value=in(xmm_reg) x,
+        options(nomem,nostack,preserves_flags)); }
+    result
+}
+"""
 (math_dir/"src/lib.rs").write_text(math_source)
 env=os.environ.copy()
 env["RUSTFLAGS"]="-C no-redzone=yes -C relocation-model=pic -C panic=abort"
@@ -139,6 +166,7 @@ probe=math_dir/"probe.c"
 probe.write_text("""
 #include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
 int main(void) {
     volatile double zero=0.0, negzero=-0.0, two=2.0, three=3.0, minus=-1.0;
     int e=99; double i=99.0;
@@ -149,12 +177,23 @@ int main(void) {
     double s=sin(0.5)-0.479425538604203, a=atan2(1.0,1.0)-0.7853981633974483;
     if(!(s>=-1e-12 && s<=1e-12 && a>=-1e-12 && a<=1e-12)) return 5;
     if(exp(zero)!=1.0 || expm1(zero)!=zero || log(two)<=zero || hypot(three,4.0)!=5.0) return 6;
+    if(abs(-42)!=42 || ceil(-2.25)!=-2.0 || floor(-2.25)!=-3.0 || fabs(minus)!=1.0) return 7;
+    if(!signbit(ceil(-0.25)) || !signbit(floor(negzero)) || signbit(fabs(negzero))) return 8;
+    if(!signbit(copysign(two,negzero)) || copysign(minus,two)!=1.0) return 9;
+    if(lrint(2.5)!=2 || lrint(3.5)!=4 || lrint(-2.5)!=-2 || lrint(-3.5)!=-4) return 10;
     puts("PASS: native Rust math C ABI and numeric edge cases (Linux host)");
+    puts("PASS: six candidate numeric ABI functions, signed zero and nearest-even rounding");
     return 0;
 }
 """)
 run("clang","-fno-builtin",probe,math_archive,"-o",math_dir/"probe")
 run(math_dir/"probe",timeout=10)
+# Prove the probe linked our definitions rather than silently using Linux libc.
+assert candidate_numeric.issubset(object_defined := {
+    line.split()[0] for line in subprocess.check_output(
+        ["nm","-g","--defined-only","--format=posix",str(math_dir/"probe")],text=True
+    ).splitlines() if len(line.split())>=2
+}), sorted(candidate_numeric-object_defined)
 math_partial=OUT/"quickjs-hi5-math-closure.o"
 run("ld.lld","-r",partial,math_archive,"-o",math_partial)
 math_remaining=sorted(object_undefined(math_partial))
@@ -179,16 +218,35 @@ flags=["clang","--target=x86_64-linux-gnu","-std=gnu11","-D_GNU_SOURCE",
        "-D__STDC_NO_ATOMICS__=1","-DNDEBUG","-U_FORTIFY_SOURCE","-D_FORTIFY_SOURCE=0",
        "-ffreestanding","-fno-builtin","-fno-stack-protector","-fpie",
        "-mno-red-zone","-ffunction-sections","-fdata-sections","-Os"]
+# Candidate-only source adaptation: retain upstream's JSON number grammar,
+# but use its own already-pinned decimal converter instead of libc strtod.
+# Do not mutate the source checkout or bypass upstream syntax validation.
+old="    s->token.u.num.val = js_float64(strtod((const char *)p_start, NULL));"
+new="""    JSATODTempMem tmp;
+    const char *end;
+    double number = js_atod((const char *)p_start, &end, 10, 0, &tmp);
+    if (end != (const char *)p)
+        return json_parse_error(s, p, "Invalid number conversion");
+    s->token.u.num.val = js_float64(number);"""
+source=(src/"quickjs.c").read_text()
+assert source.count(old)==1, "Pinned JSON parser anchor changed"
+adapted=candidate/"quickjs.c"
+adapted.write_text(source.replace(old,new))
 objects=[]
 for name in ("quickjs.c","dtoa.c","libregexp.c","libunicode.c"):
     obj=candidate/(name+".o")
-    run(*flags,"-I",src,"-c",src/name,"-o",obj)
+    run(*flags,"-I",src,"-c",adapted if name=="quickjs.c" else src/name,"-o",obj)
     objects.append(obj)
 # Execute this exact candidate engine on the Linux host, with the host OS
 # services only for the reference fixture. Never advertise a guest pass.
 candidate_exe=candidate/"candidate-host"
 run("clang","-DHI5_SINGLE_THREAD_CANDIDATE","-I",src,ROOT/"fixtures/native-quickjs-host.c",
-    *objects,"-lm","-o",candidate_exe)
+    *objects,math_archive,"-lm","-o",candidate_exe)
+# Verify the same real numeric runtime is used in the candidate executable.
+candidate_defs=set(line.split()[0] for line in subprocess.check_output(
+    ["nm","-g","--defined-only","--format=posix",str(candidate_exe)],text=True
+).splitlines() if len(line.split())>=2)
+assert candidate_numeric.issubset(candidate_defs), sorted(candidate_numeric-candidate_defs)
 run(candidate_exe,ROOT/"fixtures/js-perf-loop.js",timeout=20)
 candidate_partial=candidate/"quickjs-hi5.o"
 run("ld.lld","-r",*objects,libc,math_archive,"-o",candidate_partial)
@@ -196,10 +254,14 @@ candidate_remaining=sorted(object_undefined(candidate_partial))
 assert not any(s.startswith("pthread_") for s in candidate_remaining),candidate_remaining
 assert not any(s in ("__stack_chk_fail","__fprintf_chk","__printf_chk","__snprintf_chk","__vsnprintf_chk") for s in candidate_remaining),candidate_remaining
 assert not expected_math.intersection(candidate_remaining),candidate_remaining
+assert not (candidate_numeric|{"strtod"}).intersection(candidate_remaining),candidate_remaining
+# The remaining port surface must stay explicit; no fake clock or stdio shims.
+assert set(candidate_remaining).issubset({"abort","clock_gettime","gettimeofday","localtime_r","fprintf","printf","snprintf","vsnprintf","_GLOBAL_OFFSET_TABLE_"}),candidate_remaining
 # Record all unresolved symbols, never substitute fake implementations.
 with (OUT/"qualification.txt").open("a") as report:
     report.write("\nSingle-thread x86_64 candidate machine code: Linux host fixture PASS\n")
     report.write("No pthread or host fortify imports in candidate closure\n")
+    report.write("Six numeric imports closed and candidate JSON parsing uses pinned js_atod\n")
     report.write("Remaining imports (not yet a guest executable):\n"+"\n".join(candidate_remaining)+"\n")
     report.write("Candidate relocatable bytes: "+str(candidate_partial.stat().st_size)+"\n")
 print("Native single-thread candidate: remaining",len(candidate_remaining),"imports (not guest)")

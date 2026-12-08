@@ -40,6 +40,10 @@ int main(int argc,char **argv){
     if(!result(ctx,"typeof Atomics==='undefined'?1:0",1))return 14;
     if(!result(ctx,"JSON.parse('{\"a\":42,\"b\":-1.25e2}').a",42))return 15;
     if(!result(ctx,"JSON.parse('-1.25e2')",-125))return 16;
+    if(!result(ctx,"(()=>{let cases=['-0','0','-0.0','1e309','-1e-400','5e-324','2.2250738585072014e-308','9007199254740993','0.10000000000000001','-123456789.987654321e-12'];return cases.every(s=>Object.is(JSON.parse(s),Number(s)))?42:0})()",42))return 23;
+    if(!result(ctx,"(()=>{for(const s of ['01','1.','1e','1e+','0x10','NaN','Infinity']){try{JSON.parse(s);return 0}catch(e){if(!(e instanceof SyntaxError))return 0}}return 42})()",42))return 24;
+    if(!result(ctx,"JSON.parse('[1.25,-0,42]').length",3))return 25;
+    puts("PASS: JSON decimal rounding, signed zero, overflow, subnormal and invalid syntax");
     if(!result(ctx,"new Uint8ClampedArray([2.5,3.5])[0]+new Uint8ClampedArray([2.5,3.5])[1]",6))return 17;
     if(!result(ctx,"/Hi5[A-Z]+/.test('Hi5OS')?42:0",42))return 18;
     if(!result(ctx,"Math.hypot(3,4)+Math.pow(2,3)",13))return 19;
