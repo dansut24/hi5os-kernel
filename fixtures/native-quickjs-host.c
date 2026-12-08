@@ -7,7 +7,7 @@
 #include <string.h>
 #include <stdlib.h>
 static uint64_t now_ms(void){struct timespec t;clock_gettime(CLOCK_MONOTONIC,&t);return (uint64_t)t.tv_sec*1000+t.tv_nsec/1000000;}
-static int interrupt(JSRuntime *rt,void *opaque){(void)rt;return now_ms()>=*(uint64_t*)opaque;}
+static int interrupt(JSContext *ctx,void *opaque){(void)ctx;return now_ms()>=*(uint64_t*)opaque;}
 static JSValue run(JSContext *ctx,const char *s){return JS_Eval(ctx,s,strlen(s),"hi5-fixture.js",JS_EVAL_TYPE_GLOBAL);}
 static int result(JSContext *ctx,const char *s,int expected){JSValue v=run(ctx,s);int32_t n=0;int ok=!JS_IsException(v)&&JS_ToInt32(ctx,&n,v)==0&&n==expected;JS_FreeValue(ctx,v);return ok;}
 int main(int argc,char **argv){
