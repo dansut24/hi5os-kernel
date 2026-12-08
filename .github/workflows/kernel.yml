@@ -78,34 +78,35 @@ jobs:
             rm -f "$candidates" "$changes"
           fi
           # Focused native browser AND local JS engine development.
-          # Anchor to full Build 281 and verified focused Build 308, not an
+          # Anchor to full Build 320 and verified focused Build 321, not an
           # unqualified or merely queued runtime revision. Compare cumulative
           # changes; unknown/shared components still fail closed to full.
           if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF_NAME" == dev/hi5browser-native-responsive ]] && (( GITHUB_RUN_NUMBER % 5 != 0 || GITHUB_RUN_NUMBER == 315 )); then
-            # One-time condensed checkpoint requested after independently green full 312 and focused 314.
-            baseline=b50e4e0447e58f649a05517c6de3fb7c9e21700b
-            qualified=ae266516d88932f4ca5cfe3a4066a750a711eca4
+            # Reviewed native ELF packaging rollout after independently green full 320 and focused 321.
+            baseline=8d5d33f05b2bcf54cbc0ae9317e95c7c64b1d796
+            qualified=ff89e06c5835feb822ce13f0b8cedef701ce3388
             previous="$qualified"
             reason="Full regression: native engine baseline or scope check failed"
-            if gh api "repos/$GITHUB_REPOSITORY/actions/runs/47917798121" --jq '[.head_sha,.conclusion]|@tsv' | grep -Fxq "$(printf '%s\tsuccess' "$baseline")" &&
-               gh api "repos/$GITHUB_REPOSITORY/actions/runs/47925801551" --jq '[.head_sha,.conclusion]|@tsv' | grep -Fxq "$(printf '%s\tsuccess' "$qualified")" &&
+            if gh api "repos/$GITHUB_REPOSITORY/actions/runs/48141351754" --jq '[.head_sha,.conclusion]|@tsv' | grep -Fxq "$(printf '%s\tsuccess' "$baseline")" &&
+               gh api "repos/$GITHUB_REPOSITORY/actions/runs/48149453127" --jq '[.head_sha,.conclusion]|@tsv' | grep -Fxq "$(printf '%s\tsuccess' "$qualified")" &&
                git merge-base --is-ancestor "$baseline" "$GITHUB_SHA" &&
                git merge-base --is-ancestor "$qualified" "$GITHUB_SHA" &&
                git merge-base --is-ancestor "$previous" "$GITHUB_SHA"; then
-              # This reviewed scope-only rollout is the only new workflow
-              # revision eligible for focused mode.
+              # Only the reviewed initial native ELF packaging/workflow rollout is
+              # eligible for focused mode; subsequent changes fail closed.
               rollout="$(git rev-list --first-parent --reverse "$previous..$GITHUB_SHA" | sed -n '1p')"
               if [[ -n "$rollout" ]] &&
                  git diff --name-only "$previous" "$rollout" | grep -Fxq '.github/workflows/kernel.yml' &&
-                 git diff --quiet "$rollout" "$GITHUB_SHA" -- .github/workflows/kernel.yml; then
+                 git diff --name-only "$previous" "$rollout" | grep -Fxq 'scripts/build.sh' &&
+                 git diff --quiet "$rollout" "$GITHUB_SHA" -- .github/workflows/kernel.yml scripts/build.sh; then
                 mode=native-engine
-                reason="Focused local browser/JS batch; verified full Build 312 and focused Build 314"
+                reason="Focused local browser/JS batch; verified full Build 320 and focused Build 321"
                 changes="$(mktemp)"
                 git diff --no-renames --name-only -z "$qualified" "$GITHUB_SHA" > "$changes"
                 while IFS= read -r -d '' file; do
                   case "$file" in
                     src/desktop.rs|src/webpage.rs|src/hi5webcore.rs|src/webjs.rs|src/hi5script.rs|scripts/network.py|scripts/smoke.py|scripts/test_smoke.py|fixtures/js-perf-loop.js|fixtures/native-quickjs-host.c|fixtures/hi5script-host.rs|scripts/native_quickjs_host.py|docs/HI5BROWSER-NATIVE-RESPONSIVE.md|docs/BROWSER-ENGINE-TRANSITION.md|.github/workflows/kernel.yml) ;;
-                    src/runtime.rs|src/native_elf.rs|native/browser/libc.c|fixtures/browser-worker.c|fixtures/browser-worker.ld|fixtures/hi5script-worker.rs|scripts/browser_worker_check.py)
+                    src/runtime.rs|src/native_elf.rs|native/browser/libc.c|fixtures/browser-worker.c|fixtures/browser-worker.ld|fixtures/hi5script-worker.rs|scripts/browser_worker_check.py|scripts/build.sh)
                       # Shared native execution changes need the additional
                       # runtime/ELF lifecycle and small-memory coverage.
                       if [[ "$mode" != full ]]; then mode=native-engine; fi

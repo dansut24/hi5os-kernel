@@ -383,8 +383,8 @@ impl Arena{
 impl Drop for Arena{fn drop(&mut self){unsafe{ptr::write_bytes(self.p,0,self.pages*PAGE);dealloc(self.p,Layout::from_size_align_unchecked(self.pages*PAGE,PAGE));}}}
 struct Space{p:*mut u8,pages:usize,data_page:usize,heap_pages:usize,arena:Option<Arena>,regions:[Option<Arena>;REGION_SLOTS]}
 impl Space{
-    fn new(program:Program)->Option<Self>{
-        let worker=program==Program::BrowserWorker;let image=if worker{Some(crate::native_elf::parse_worker(crate::native_elf::WORKER_FIXTURE)?)}else if program==Program::NativeElf{Some(crate::native_elf::parse(crate::native_elf::FIXTURE)?)}else{None};let code=image.as_ref().map_or_else(||program.code(),|i|i.code);if code.is_empty(){return None;}
+    fn new(program:Program,quickjs_probe:bool)->Option<Self>{
+        let worker=program==Program::BrowserWorker;let image=if worker{Some(crate::native_elf::parse_worker(if quickjs_probe{crate::native_elf::QUICKJS_FIXTURE}else{crate::native_elf::WORKER_FIXTURE})?)}else if program==Program::NativeElf{Some(crate::native_elf::parse(crate::native_elf::FIXTURE)?)}else{None};let code=image.as_ref().map_or_else(||program.code(),|i|i.code);if code.is_empty(){return None;}
         let pages=if worker{WORKER_PAGES}else if image.is_some(){ELF_PAGES}else{PAGES};let layout=Layout::from_size_align(pages*PAGE,PAGE).ok()?;let p=unsafe{alloc_zeroed(layout)};if p.is_null(){return None;}let mut s=Self{p,pages,data_page:if worker{WORKER_DATA}else if image.is_some(){ELF_DATA}else{5},heap_pages:0,arena:None,regions:core::array::from_fn(|_|None)};
         if p as usize>=0x1_0000_0000-pages*PAGE||!(0..pages).all(|i|cpu::writable_identity(s.addr(i))){return None;}
         unsafe{
@@ -500,17 +500,22 @@ impl Drop for Space{fn drop(&mut self){unsafe{ptr::write_bytes(self.p,0,self.pag
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]pub enum State{Ready,Sleeping,Suspended,Exited,Faulted}
 #[derive(Clone,Copy)]struct Thread{frame:Frame,fx:Fx,state:State,prior:State,due:u64,ticks:u64,slices:u64,preemptions:u64,code:u64}
 impl Thread{fn new(slot:usize,arg:u64)->Self{Self{frame:Frame::new(BASE,BASE+(4+slot as u64*2)*4096-16,arg),fx:Fx::fresh(),state:State::Ready,prior:State::Ready,due:0,ticks:0,slices:0,preemptions:0,code:0}}}
-struct Process{pid:u32,program:Program,space:Space,threads:[Option<Thread>;THREADS],mail:Vec<(u32,u64)>,file:Vec<u8>,worker_request:Option<Vec<u8>>,worker_reply:Option<Vec<u8>>,worker_received:bool,allocator_owner:Option<usize>,allocator_poisoned:bool}
+struct Process{pid:u32,program:Program,quickjs_probe:bool,space:Space,threads:[Option<Thread>;THREADS],mail:Vec<(u32,u64)>,file:Vec<u8>,worker_request:Option<Vec<u8>>,worker_reply:Option<Vec<u8>>,worker_received:bool,allocator_owner:Option<usize>,allocator_poisoned:bool}
 #[derive(Clone,Copy)]pub struct Info{pub pid:u32,pub name:&'static str,pub threads:usize,pub state:State,pub ticks:u64,pub slices:u64,pub preemptions:u64,pub value:u64,pub code:u64,pub bytes:usize}
 pub struct Runtime{slots:Vec<Option<Process>>,next:u32,cursor:usize,pub switches:u64}
 impl Runtime{
     pub fn new()->Self{Self{slots:(0..LIMIT).map(|_|None).collect(),next:100,cursor:0,switches:0}}
     pub fn spawn(&mut self,program:Program,arg:u64,file:&[u8])->Option<u32>{
+        self.spawn_inner(program,arg,file,false)
+    }
+    // Private boot qualification only, never arbitrary user-selected ELF.
+    fn spawn_inner(&mut self,program:Program,arg:u64,file:&[u8],quickjs_probe:bool)->Option<u32>{
+        if quickjs_probe&&program!=Program::BrowserWorker{return None;}
         if !supported()||file.len()>PAGE||(!file.is_empty()&&program!=Program::File){return None;}
         let slot=self.slots.iter().position(|p|p.is_none())?;let pid=self.next;self.next=self.next.checked_add(1)?;
-        let space=Space::new(program)?;let mut initial=Thread::new(0,arg);if program==Program::NativeElf{initial.frame.r[15]=crate::native_elf::parse(crate::native_elf::FIXTURE)?.entry;initial.frame.r[18]=crate::native_elf::STACK_TOP-8;}else if program==Program::BrowserWorker{initial.frame.r[15]=crate::native_elf::parse_worker(crate::native_elf::WORKER_FIXTURE)?.entry;initial.frame.r[18]=crate::native_elf::WORKER_STACK_TOP-8;}let mut payload=Vec::new();payload.try_reserve_exact(file.len()).ok()?;payload.extend_from_slice(file);
+        let space=Space::new(program,quickjs_probe)?;let mut initial=Thread::new(0,arg);if program==Program::NativeElf{initial.frame.r[15]=crate::native_elf::parse(crate::native_elf::FIXTURE)?.entry;initial.frame.r[18]=crate::native_elf::STACK_TOP-8;}else if program==Program::BrowserWorker{initial.frame.r[15]=crate::native_elf::parse_worker(if quickjs_probe{crate::native_elf::QUICKJS_FIXTURE}else{crate::native_elf::WORKER_FIXTURE})?.entry;initial.frame.r[18]=crate::native_elf::WORKER_STACK_TOP-8;}let mut payload=Vec::new();payload.try_reserve_exact(file.len()).ok()?;payload.extend_from_slice(file);
         let mut mail=Vec::new();mail.try_reserve_exact(8).ok()?;
-        self.slots[slot]=Some(Process{pid,program,space,threads:[Some(initial),None],mail,file:payload,worker_request:None,worker_reply:None,worker_received:false,allocator_owner:None,allocator_poisoned:false});Some(pid)
+        self.slots[slot]=Some(Process{pid,program,quickjs_probe,space,threads:[Some(initial),None],mail,file:payload,worker_request:None,worker_reply:None,worker_received:false,allocator_owner:None,allocator_poisoned:false});Some(pid)
     }
     // Kernel-side broker: one request/reply transaction at a time. No raw user
     // pointers, cross-process memory handles, ambient sockets or filesystem authority.
@@ -552,12 +557,12 @@ impl Runtime{
     pub fn worker_send(&mut self,pid:u32,data:&[u8])->bool{
         if data.is_empty()||data.len()>WORKER_MESSAGE_CAP{return false;}
         let Some(i)=self.index(pid)else{return false;};let p=self.slots[i].as_mut().unwrap();
-        if p.program!=Program::BrowserWorker||p.worker_request.is_some()||p.worker_reply.is_some()||p.worker_received||!p.threads[0].is_some_and(|t|matches!(t.state,State::Ready|State::Sleeping)){return false;}
+        if p.program!=Program::BrowserWorker||p.quickjs_probe||p.worker_request.is_some()||p.worker_reply.is_some()||p.worker_received||!p.threads[0].is_some_and(|t|matches!(t.state,State::Ready|State::Sleeping)){return false;}
         let mut request=Vec::new();if request.try_reserve_exact(data.len()).is_err(){return false;}request.extend_from_slice(data);p.worker_request=Some(request);true
     }
     pub fn worker_take(&mut self,pid:u32)->Option<Vec<u8>>{
         let i=self.index(pid)?;let p=self.slots[i].as_mut()?;
-        if p.program!=Program::BrowserWorker{return None;}let reply=p.worker_reply.take()?;p.worker_received=false;Some(reply)
+        if p.program!=Program::BrowserWorker||p.quickjs_probe{return None;}let reply=p.worker_reply.take()?;p.worker_received=false;Some(reply)
     }
     fn index(&self,pid:u32)->Option<usize>{self.slots.iter().position(|p|p.as_ref().is_some_and(|p|p.pid==pid))}
     pub fn thread(&mut self,pid:u32)->bool{let Some(i)=self.index(pid)else{return false;};let p=self.slots[i].as_mut().unwrap();if p.program!=Program::Counter||p.threads[1].is_some()||!p.threads[0].is_some_and(|t|matches!(t.state,State::Ready|State::Sleeping)){return false;}p.threads[1]=Some(Thread::new(1,0));true}
@@ -607,6 +612,10 @@ impl Runtime{
     }
     fn syscall(&mut self,i:usize,j:usize){
         let p=self.slots[i].as_ref().unwrap();let pid=p.pid;let r=p.threads[j].unwrap().frame.r;
+        // Boot-only QuickJS has no IPC, thread, filesystem or general process authority.
+        if p.quickjs_probe&&!matches!(r[0],1|3|8|17|18|21|22|24){
+            self.slots[i].as_mut().unwrap().threads[j].as_mut().unwrap().frame.r[0]=ERR;return;
+        }
         // Secondary thread has no IPC/broker, file or process authority.
         // Anonymous mapping is allowed only under its allocator lock.
         if p.program==Program::BrowserWorker&&((j!=0&&!matches!(r[0],1|2|3|6|8|9|17|18|21|22|23))||
@@ -764,6 +773,33 @@ pub fn self_test()->bool{
         if !r.terminate(worker){return None;}
         serial::metric("H5K: BROWSER_WORKER_IPC_BYTES=",reply.len()as u64);serial::line("H5K: BROWSER_WORKER_IPC_OK");
         serial::line("H5K: BROWSER_WORKER_NATIVE_ABI_OK");
+        // Execute exact linked QuickJS ELF in two fresh CPL3 address spaces.
+        for attempt in 0..2{
+            let pid=r.spawn_inner(Program::BrowserWorker,0,&[],true)?;
+            if r.worker_send(pid,b"untrusted")||r.worker_take(pid).is_some(){return None;}
+            let start=platform::ticks();
+            for _ in 0..12000{
+                if platform::ticks().saturating_sub(start)>=600{break;}
+                if !r.run_one(){platform::wait_tick();}
+                if r.info().iter().any(|v|v.pid==pid&&matches!(v.state,State::Exited|State::Faulted)){break;}
+            }
+            let info=r.info().into_iter().find(|v|v.pid==pid)?;
+            let clean={
+                let p=r.slots[r.index(pid)?].as_ref()?;
+                p.space.arena.is_none()&&p.space.regions.iter().all(|a|a.is_none())&&
+                p.space.anonymous_bytes()==0&&p.allocator_owner.is_none()&&!p.allocator_poisoned&&
+                unsafe{p.space.table(3).add(worker_tls_vpage(0)).read()}==0
+            };
+            if info.state!=State::Exited||info.code!=0||info.threads!=1||!clean{
+                serial::metric("H5K: QUICKJS_GUEST_FAILURE_ATTEMPT=",attempt);
+                serial::metric("H5K: QUICKJS_GUEST_FAILURE_CODE=",info.code);
+                serial::metric("H5K: QUICKJS_GUEST_CLEAN=",clean as u64);
+                r.terminate(pid);return None;
+            }
+            serial::metric("H5K: QUICKJS_GUEST_TICKS=",platform::ticks().saturating_sub(start));
+            if !r.terminate(pid){return None;}
+        }
+        serial::line("H5K: QUICKJS_NATIVE_CPL3_OK");
         // Exercise actual versioned H5JS bytes through the existing CPL3
         // request/reply transport. The worker acknowledges framing only.
         // No script interpreter or public content executes across it yet.

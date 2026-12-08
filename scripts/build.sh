@@ -16,6 +16,8 @@ clang --target=x86_64-unknown-none-elf -ffreestanding -fno-builtin -fno-stack-pr
 rustc --edition=2021 --crate-type staticlib --target x86_64-unknown-linux-gnu -C panic=abort -C opt-level=2 -C relocation-model=pic -C code-model=small -C no-redzone=yes -o target/hi5-fixture/libhi5script-worker.a fixtures/hi5script-worker.rs
 ld.lld -static --gc-sections -z max-page-size=4096 -T fixtures/browser-worker.ld -o target/hi5-fixture/browser-worker.elf target/hi5-fixture/browser-worker.o target/hi5-fixture/browser-libc.o target/hi5-fixture/libhi5script-worker.a
 python3 scripts/browser_worker_check.py target/hi5-fixture/browser-worker.elf
+# Compile pinned guest candidate independently in the image build job.
+python3 scripts/native_quickjs_host.py
 /usr/bin/python3 scripts/prepare7zip.py
 /usr/bin/python3 scripts/prepare_gui.py
 clang --target=x86_64-pc-windows-msvc -c fixtures/hello.s -o target/hi5-fixture/hello.obj

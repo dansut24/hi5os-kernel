@@ -40,6 +40,7 @@ fn parse_layout(b:&[u8],worker:bool)->Option<Image<'_>>{
     let (data,data_mem)=data.unwrap_or((&[],0));Some(Image{entry,code,code_mem,data,data_mem})
 }
 pub const WORKER_FIXTURE:&[u8]=include_bytes!("../target/hi5-fixture/browser-worker.elf");
+pub const QUICKJS_FIXTURE:&[u8]=include_bytes!("../target/native-quickjs-host/single-thread-candidate/guest/quickjs-worker.elf");
 pub fn worker_test()->bool{
     let Some(i)=parse_worker(WORKER_FIXTURE)else{return false;};
     if i.code_mem<=512*1024||i.data_mem<=64*1024||i.entry!=BASE||parse(WORKER_FIXTURE).is_some(){return false;}

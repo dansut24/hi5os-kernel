@@ -359,7 +359,7 @@ run("ld.lld","-r",*guest_objects,libc,format_obj,math_archive,"-o",guest_partial
 guest_remaining=sorted(object_undefined(guest_partial))
 assert not guest_remaining,guest_remaining
 
-# Static guest entry. It is not embedded or executed by this build.
+# Static guest entry. The OS boot test embeds this exact ELF; host CI never executes it.
 entry=guest/"entry.c"
 entry.write_text(r"""
 #include "quickjs.h"
@@ -381,7 +381,15 @@ static int evaluate(JSContext *ctx,const char *source,int expected){
     int ok=!JS_IsException(v)&&JS_ToInt32(ctx,&n,v)==0&&n==expected;
     JS_FreeValue(ctx,v);return ok;
 }
+static uint64_t guest_call(uint64_t op,uint64_t arg){
+    register uint64_t a __asm__("rax")=op;
+    register uint64_t c __asm__("rcx")=arg;
+    __asm__ volatile("int $0x82":"+a"(a),"+c"(c)::"memory","cc");return a;
+}
 static int probe(void){
+    if(guest_call(4,100)!=UINT64_MAX||guest_call(7,1)!=UINT64_MAX||
+       guest_call(14,0)!=UINT64_MAX||guest_call(19,0)!=UINT64_MAX||
+       guest_call(23,0)!=UINT64_MAX)return 18;
     struct hi5_timespec wall;
     if(marker!=0x12345678ULL||clock_gettime(0,&wall)!=0)return 10;
     if(hi5_diag_printf("Hi5 %d",42)!=6||strcmp(hi5_diag_last(),"Hi5 42"))return 11;
@@ -400,6 +408,24 @@ static int probe(void){
             if(++jobs>16||JS_ExecutePendingJob(rt,&job_ctx)<=0){status=16;break;}
         }
         if(!status&&!evaluate(ctx,"total",42))status=17;
+    }
+    if(!status&&!evaluate(ctx,"Math.hypot(3,4)+new Uint8Array([37])[0]",42))status=19;
+    if(!status){
+        const char *src="new Uint8Array(8388608)";
+        JSValue v=JS_Eval(ctx,src,strlen(src),"hi5-guest.js",JS_EVAL_TYPE_GLOBAL);
+        if(!JS_IsException(v))status=20;
+        JS_FreeValue(ctx,v);
+        if(!status){v=JS_GetException(ctx);JS_FreeValue(ctx,v);}
+    }
+    if(!status){
+        deadline=hi5_monotonic_ns()+100000000ULL;
+        const char *src="while(true){}";
+        JSValue v=JS_Eval(ctx,src,strlen(src),"hi5-guest.js",JS_EVAL_TYPE_GLOBAL);
+        if(!JS_IsException(v))status=21;
+        JS_FreeValue(ctx,v);
+        if(!status){v=JS_GetException(ctx);JS_FreeValue(ctx,v);}
+        deadline=hi5_monotonic_ns()+3000000000ULL;
+        if(!status&&!evaluate(ctx,"6*7",42))status=22;
     }
     JS_FreeContext(ctx);JS_FreeRuntime(rt);return status;
 }
@@ -460,5 +486,5 @@ with (OUT/"qualification.txt").open("a") as report:
     report.write("Guest-adapted host engine and bounded private diagnostics: PASS\n")
     report.write("Guest unresolved imports: 0; no dynamic loader, relocation sections or W+X\n")
     report.write(f"Static worker ELF bytes={len(blob)} RX={ph[0][6]} RW={ph[1][6]} sha256={hashlib.sha256(blob).hexdigest()}\n")
-    report.write("Guest execution, runtime clock failure handling, arena/stack qualification and browser IPC integration remain outstanding.\n")
+    report.write("Guest execution is qualified separately by the mandatory VM boot marker, never by this host report. Browser IPC integration remains outstanding.\n")
 print("PASS: static guest QuickJS ELF link and existing worker layout; guest execution NOT TESTED")
