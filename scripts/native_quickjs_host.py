@@ -168,3 +168,38 @@ with (OUT/"qualification.txt").open("a") as report:
     report.write("Remaining imports after math (including any new toolchain imports):\n"+"\n".join(math_remaining)+"\n")
     report.write("Partial object bytes: "+str(math_partial.stat().st_size)+"\n")
 print("Native math link audit: resolved",len(math_resolved),"additional original imports; remaining",len(math_remaining))
+
+# Native single-thread candidate, separate from the hardened Linux baseline.
+# Linux headers are used for declarations only. No Linux libc is linked into
+# the relocatable candidate. Disable atomics (and hence pthread-backed Atomics).
+# No libc OS modules, dynamic loading, or guest execution.
+candidate=OUT/"single-thread-candidate"
+candidate.mkdir(exist_ok=True)
+flags=["clang","--target=x86_64-linux-gnu","-std=gnu11","-D_GNU_SOURCE",
+       "-D__STDC_NO_ATOMICS__=1","-DNDEBUG","-U_FORTIFY_SOURCE","-D_FORTIFY_SOURCE=0",
+       "-ffreestanding","-fno-builtin","-fno-stack-protector","-fpie",
+       "-mno-red-zone","-ffunction-sections","-fdata-sections","-Os"]
+objects=[]
+for name in ("quickjs.c","dtoa.c","libregexp.c","libunicode.c"):
+    obj=candidate/(name+".o")
+    run(*flags,"-I",src,"-c",src/name,"-o",obj)
+    objects.append(obj)
+# Execute this exact candidate engine on the Linux host, with the host OS
+# services only for the reference fixture. Never advertise a guest pass.
+candidate_exe=candidate/"candidate-host"
+run("clang","-DHI5_SINGLE_THREAD_CANDIDATE","-I",src,ROOT/"fixtures/native-quickjs-host.c",
+    *objects,"-lm","-o",candidate_exe)
+run(candidate_exe,ROOT/"fixtures/js-perf-loop.js",timeout=20)
+candidate_partial=candidate/"quickjs-hi5.o"
+run("ld.lld","-r",*objects,libc,math_archive,"-o",candidate_partial)
+candidate_remaining=sorted(object_undefined(candidate_partial))
+assert not any(s.startswith("pthread_") for s in candidate_remaining),candidate_remaining
+assert not any(s in ("__stack_chk_fail","__fprintf_chk","__printf_chk","__snprintf_chk","__vsnprintf_chk") for s in candidate_remaining),candidate_remaining
+assert not expected_math.intersection(candidate_remaining),candidate_remaining
+# Record all unresolved symbols, never substitute fake implementations.
+with (OUT/"qualification.txt").open("a") as report:
+    report.write("\nSingle-thread x86_64 candidate machine code: Linux host fixture PASS\n")
+    report.write("No pthread or host fortify imports in candidate closure\n")
+    report.write("Remaining imports (not yet a guest executable):\n"+"\n".join(candidate_remaining)+"\n")
+    report.write("Candidate relocatable bytes: "+str(candidate_partial.stat().st_size)+"\n")
+print("Native single-thread candidate: remaining",len(candidate_remaining),"imports (not guest)")

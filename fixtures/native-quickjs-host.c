@@ -36,5 +36,18 @@ int main(int argc,char **argv){
     uint64_t begin=now_ms();
     if(!result(ctx,source,499500))return 13;
     printf("PASS: shared numeric loop, native Linux QuickJS elapsed_ms=%llu (not guest)\n",(unsigned long long)(now_ms()-begin));
+#ifdef HI5_SINGLE_THREAD_CANDIDATE
+    if(!result(ctx,"typeof Atomics==='undefined'?1:0",1))return 14;
+    if(!result(ctx,"JSON.parse('{\"a\":42,\"b\":-1.25e2}').a",42))return 15;
+    if(!result(ctx,"JSON.parse('-1.25e2')",-125))return 16;
+    if(!result(ctx,"new Uint8ClampedArray([2.5,3.5])[0]+new Uint8ClampedArray([2.5,3.5])[1]",6))return 17;
+    if(!result(ctx,"/Hi5[A-Z]+/.test('Hi5OS')?42:0",42))return 18;
+    if(!result(ctx,"Math.hypot(3,4)+Math.pow(2,3)",13))return 19;
+    JSRuntime *other=JS_NewRuntime();if(!other)return 20;
+    JS_SetMemoryLimit(other,4*1024*1024);JSContext *other_ctx=JS_NewContext(other);if(!other_ctx)return 21;
+    if(!result(other_ctx,"typeof h5bench==='undefined'?42:0",42))return 22;
+    JS_FreeContext(other_ctx);JS_FreeRuntime(other);
+    puts("PASS: single-thread native candidate JSON, RegExp, maths, typed arrays and realm separation");
+#endif
     JS_FreeContext(ctx);JS_FreeRuntime(rt);return 0;
 }
