@@ -333,15 +333,19 @@ int hi5_libc_probe(void){
     if(calloc(huge,2)!=NULL||malloc(huge)!=NULL)return 0;
     for(size_t i=0;i<REGIONS;i++)if(regions[i].base)return 0;
     uint64_t t=h5_call(8,0);if(h5_call(8,0)<t)return 0;
+    /* Error-path tests must not leave errno changed for the independent TLS probe. */
+    int *const error_slot=__errno_location();const int saved_error=*error_slot;
     struct hi5_timespec mt,rt;struct hi5_timeval tv;
     if(clock_gettime(1,&mt)||mt.tv_sec<0||mt.tv_nsec<0||mt.tv_nsec>=1000000000||mt.tv_nsec%10000000)return 0;
     uint64_t epoch=h5_call(24,0);
-    if(epoch==ERR){if(clock_gettime(0,&rt)!=-1||gettimeofday(&tv,NULL)!=-1)return 0;}
+    if(epoch==ERR){if(clock_gettime(0,&rt)!=-1||*error_slot!=5||gettimeofday(&tv,NULL)!=-1||*error_slot!=5)return 0;}
     else{if(clock_gettime(0,&rt)||gettimeofday(&tv,NULL)||rt.tv_sec<(int64_t)epoch||tv.tv_sec<rt.tv_sec||rt.tv_nsec||tv.tv_usec)return 0;}
-    if(clock_gettime(7,&mt)!=-1||h5_call(24,1)!=ERR)return 0;
+    if(clock_gettime(7,&mt)!=-1||*error_slot!=22||h5_call(24,1)!=ERR)return 0;
     struct hi5_tm calendar;int64_t date=-1;
     if(!localtime_r(&date,&calendar)||calendar.tm_year!=69||calendar.tm_mon!=11||calendar.tm_mday!=31||calendar.tm_hour!=23||calendar.tm_min!=59||calendar.tm_sec!=59||calendar.tm_wday!=3||calendar.tm_yday!=364||calendar.tm_gmtoff!=0)return 0;
     date=951782400;if(!localtime_r(&date,&calendar)||calendar.tm_year!=100||calendar.tm_mon!=1||calendar.tm_mday!=29||calendar.tm_yday!=59)return 0;
-    date=8640000000001LL;if(localtime_r(&date,&calendar))return 0;
+    date=8640000000001LL;if(localtime_r(&date,&calendar)||*error_slot!=75)return 0;
+    date=-8640000000001LL;if(localtime_r(&date,&calendar)||*error_slot!=75)return 0;
+    *error_slot=saved_error;
     return 1;
 }
