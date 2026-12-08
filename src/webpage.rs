@@ -30,8 +30,13 @@ const EMPTY_RULE:Rule=Rule{selector:[0;96],len:0,style:EMPTY,spec:0,important:fa
 const RULE_CAP:usize=3072;
 static mut RULES:[Rule;RULE_CAP]=[EMPTY_RULE;RULE_CAP];
 const TEXT:usize=192;
-#[derive(Clone,Copy)]struct Block{buf:[u8;TEXT],len:usize,kind:u8,color:Option<Color>,bg:Option<Color>,id:[u8;32],id_len:usize,link:u16,image:u8,align:u8,padding:u8,margin:u8,hidden:bool,display:Option<bool>,align_set:bool,layout:u8,columns:u8,tracks:[u16;4],gap:u8,group:u16,item:u16,group_cols:u8,group_tracks:[u16;4],group_gap:u8,flow:u16,node:u16,width_px:u16,width_pct:u8,max_px:u16,max_pct:u8,min_h:u16,auto_margin:bool,list_none:bool,abs_pos:bool,clip_hidden:bool,button:bool,declared:u32,flex_column:bool,inline_display:bool,underline:Option<bool>,font_px:u8,font_bold:Option<bool>}
-const EMPTY:Block=Block{buf:[0;TEXT],len:0,kind:0,color:None,bg:None,id:[0;32],id_len:0,link:0,image:0,align:0,padding:0,margin:0,hidden:false,display:None,align_set:false,layout:0,columns:0,tracks:[0;4],gap:0,group:0,item:0,group_cols:0,group_tracks:[0;4],group_gap:0,flow:0,node:0,width_px:0,width_pct:0,max_px:0,max_pct:0,min_h:0,auto_margin:false,list_none:false,abs_pos:false,clip_hidden:false,button:false,declared:0,flex_column:false,inline_display:false,underline:None,font_px:0,font_bold:None};
+// Store up to two enclosing horizontal groups, then the innermost group.
+// The page cache owns this geometry; it does not rely on another tab's DOM.
+#[derive(Clone,Copy)]struct LayoutGroup{id:u16,item:u16,cols:u8,tracks:[u16;4],gap:u8}
+const NO_GROUP:LayoutGroup=LayoutGroup{id:0,item:0,cols:0,tracks:[0;4],gap:0};
+const GROUP_DEPTH:usize=3;
+#[derive(Clone,Copy)]struct Block{buf:[u8;TEXT],len:usize,kind:u8,color:Option<Color>,bg:Option<Color>,id:[u8;32],id_len:usize,link:u16,image:u8,align:u8,padding:u8,margin:u8,hidden:bool,display:Option<bool>,align_set:bool,layout:u8,columns:u8,tracks:[u16;4],gap:u8,group:u16,item:u16,group_cols:u8,group_tracks:[u16;4],group_gap:u8,outer:[LayoutGroup;GROUP_DEPTH-1],outer_len:u8,flow:u16,node:u16,width_px:u16,width_pct:u8,max_px:u16,max_pct:u8,min_h:u16,auto_margin:bool,list_none:bool,abs_pos:bool,clip_hidden:bool,button:bool,declared:u32,flex_column:bool,inline_display:bool,underline:Option<bool>,font_px:u8,font_bold:Option<bool>}
+const EMPTY:Block=Block{buf:[0;TEXT],len:0,kind:0,color:None,bg:None,id:[0;32],id_len:0,link:0,image:0,align:0,padding:0,margin:0,hidden:false,display:None,align_set:false,layout:0,columns:0,tracks:[0;4],gap:0,group:0,item:0,group_cols:0,group_tracks:[0;4],group_gap:0,outer:[NO_GROUP;GROUP_DEPTH-1],outer_len:0,flow:0,node:0,width_px:0,width_pct:0,max_px:0,max_pct:0,min_h:0,auto_margin:false,list_none:false,abs_pos:false,clip_hidden:false,button:false,declared:0,flex_column:false,inline_display:false,underline:None,font_px:0,font_bold:None};
 #[derive(Clone,Copy)]pub struct Page{viewport:usize,links:[(u32,u16);PAGE_LINK_CAP],link_count:usize,link_bytes:[u8;PAGE_URL_BYTES],link_used:usize,blocks:[Block;MAX],pub count:usize,pub styled:usize,pub css_rules:usize,pub images:usize,pub scripts:usize,pub stylesheets:[Link;CSS_LIMIT],pub stylesheet_count:usize,pub image_urls:[Link;IMAGE_LIMIT],pub image_count:usize,pub loaded_images:usize,pub dom_nodes:usize,pub requires_js:bool,pub empty_document:bool,pub truncated:bool,pub form:Form,pub form_focus:bool,title:[u8;96],title_len:usize}
 pub static mut PAGE:Page=Page::new();
 static mut TAB_PAGES:[Page;4]=[Page::new();4];
@@ -286,7 +291,11 @@ impl Page{
             if depth>=coreweb::DEPTH&&!void{self.push(&mut b);overflow=1;continue;}
             // Keep each source element with explicit parent/child/sibling relationships.
             let node=dom.append(parents[depth-1],start,p-start,false).unwrap_or(parents[depth-1]);
-            let mut next=computed[depth-1];next.len=0;next.id_len=0;next.image=0;next.node=node as u16;next.padding=0;next.margin=0;next.display=None;next.align_set=false;next.declared=0;next.flex_column=false;next.inline_display=false;next.layout=0;next.columns=0;next.tracks=[0;4];next.gap=0;next.width_px=0;next.width_pct=0;next.max_px=0;next.max_pct=0;next.auto_margin=false;next.min_h=0;next.abs_pos=false;next.clip_hidden=false;next.button=tag.eq_ignore_ascii_case(b"button");if !void&&!inline_tag(tag){next.flow=node as u16;}let parent=computed[depth-1];if parent.layout==1||parent.layout==2{next.group=parent.node;next.item=node as u16;next.group_cols=if parent.layout==2{if parent.columns==0{2}else{parent.columns.min(4)}}else{FLOW_CELLS as u8};next.group_tracks=if parent.layout==2{parent.tracks}else{[0;4]};next.group_gap=parent.gap.max(4);}
+            let mut next=computed[depth-1];next.len=0;next.id_len=0;next.image=0;next.node=node as u16;next.padding=0;next.margin=0;next.display=None;next.align_set=false;next.declared=0;next.flex_column=false;next.inline_display=false;next.layout=0;next.columns=0;next.tracks=[0;4];next.gap=0;next.width_px=0;next.width_pct=0;next.max_px=0;next.max_pct=0;next.auto_margin=false;next.min_h=0;next.abs_pos=false;next.clip_hidden=false;next.button=tag.eq_ignore_ascii_case(b"button");if !void&&!inline_tag(tag){next.flow=node as u16;}let parent=computed[depth-1];if parent.layout==1||parent.layout==2{
+                if parent.group!=0&&parent.group!=parent.node{
+                    if (next.outer_len as usize)<next.outer.len(){let n=next.outer_len as usize;next.outer[n]=LayoutGroup{id:parent.group,item:parent.item,cols:parent.group_cols,tracks:parent.group_tracks,gap:parent.group_gap};next.outer_len+=1;}
+                }
+                next.group=parent.node;next.item=node as u16;next.group_cols=if parent.layout==2{if parent.columns==0{2}else{parent.columns.min(4)}}else{FLOW_CELLS as u8};next.group_tracks=if parent.layout==2{parent.tracks}else{[0;4]};next.group_gap=parent.gap.max(4);}
             self.push(&mut b);
             if heading||tag.eq_ignore_ascii_case(b"strong"){next.kind=1;}
             if tag.eq_ignore_ascii_case(b"center")||attr(a,b"align").is_some_and(|v|v.eq_ignore_ascii_case(b"center")){next.align=1;}
@@ -606,23 +615,33 @@ Object.defineProperty(document,'location',{get:()=>__h5location,set:__h5navigate
     fn height(b:&Block)->usize{(if matches!(b.kind,3|4){38}else if b.font_px>0{(32*Self::font_zoom(b)/100).max(12)}else if b.kind==1{30}else{22})+2*(b.padding as usize+b.margin as usize)}
     fn box_width(b:&Block,w:usize)->usize{let mut n=w;if b.width_px>0{n=n.min(b.width_px as usize);}else if b.width_pct>0{n=n.min(w*b.width_pct as usize/100);}if b.max_px>0{n=n.min(b.max_px as usize);}else if b.max_pct>0{n=n.min(w*b.max_pct as usize/100);}n.max(1)}
     fn photo(b:&Block)->Option<PhotoView<'static>>{let i=(b.image as usize).checked_sub(1)?;if i<BASE_IMAGES{let p=unsafe{&(*core::ptr::addr_of!(PHOTOS))[i]};(p.w>0&&p.h>0).then_some(PhotoView{w:p.w,h:p.h,bytes:&p.bytes})}else{let p=unsafe{(&*core::ptr::addr_of!(EXTRA_PHOTOS)).get(i-BASE_IMAGES)?.as_deref()?};Some(PhotoView{w:p.w,h:p.h,bytes:&p.bytes})}}
-    fn image_size(p:&PhotoView<'_>,width:usize)->(usize,usize){let w=p.w.min(width.saturating_sub(8)).max(1);(w,(w*p.h/p.w).max(1))}
-    fn cell_height(b:&Block,width:usize)->usize{Self::photo(b).map_or(Self::height(b),|p|Self::image_size(&p,width).1+8)}
+    fn image_size(b:&Block,p:&PhotoView<'_>,width:usize)->(usize,usize){let max=width.saturating_sub(8).max(1);let desired=if b.width_px!=0||b.width_pct!=0{max.min(600)}else{p.w.min(max)};let w=desired.min(480*p.w/p.h).max(1);(w,(w*p.h/p.w).max(1))}
+    fn cell_height(b:&Block,width:usize)->usize{Self::photo(b).map_or(Self::height(b),|p|Self::image_size(b,&p,width).1+8)}
     fn line_end(b:&Block,width:usize,off:usize)->usize{
         if Self::photo(b).is_some()||matches!(b.kind,3|4){return b.len;}
         let avail=width.saturating_sub(2*(b.padding as usize+b.margin as usize+3));let mut end=off;
         while end<b.len{if end>off&&Self::text_width(b,&b.buf[off..=end])>avail{break;}end+=1;}
         if end<b.len{b.buf[off..end].iter().rposition(|v|*v==b' ').filter(|n|*n>0).map_or(end,|n|off+n+1)}else{end}
     }
-    fn card_height(&self,cell:&Cell)->usize{let mut h=0;for b in &self.blocks[cell.index..cell.last]{if b.len==0{continue;}let bw=Self::box_width(b,cell.w);let mut off=0;let mut bh=0;while off<b.len{off=Self::line_end(b,bw,off);bh+=Self::cell_height(b,bw);}h+=bh.max((b.min_h as usize).min(180));}h}
+    fn group_at(b:&Block,level:usize)->LayoutGroup{
+        if level<(b.outer_len as usize){return b.outer[level];}
+        if level==b.outer_len as usize{return LayoutGroup{id:b.group,item:b.item,cols:b.group_cols,tracks:b.group_tracks,gap:b.group_gap};}
+        NO_GROUP
+    }
+    fn card_height(&self,cell:&Cell,level:usize)->usize{
+        let(mut i,mut off,mut h)=(cell.index,0,0usize);
+        while let Some(row)=self.next_row_in(cell.w,&mut i,&mut off,cell.last,level){h=h.saturating_add(row.h);if h>200{break;}}
+        h
+    }
     // A single row iterator is used by rendering, scrolling and hit-testing.
     // Horizontal layout is deliberately limited to simple consecutive one-block siblings.
-    fn next_row(&self,width:usize,index:&mut usize,offset:&mut usize)->Option<LayoutRow>{
-        while *index<self.count&&self.blocks[*index].len==0{*index+=1;*offset=0;}if *index>=self.count{return None;}let b=&self.blocks[*index];let mut row=LayoutRow{cells:[Cell{index:*index,start:*offset,end:b.len,x:0,w:width,last:0};FLOW_CELLS],len:1,h:Self::cell_height(b,width)};
-        if *offset==0&&b.group!=0&&b.group_cols>=2&&width>=220{
-            let limit=(b.group_cols as usize).min(FLOW_CELLS);let mut starts=[0usize;FLOW_CELLS];let mut ends=[0usize;FLOW_CELLS];let mut count=0;let mut at=*index;
-            while count<limit&&at<self.count{let v=&self.blocks[at];if v.group!=b.group||v.item==0{break;}let item=v.item;let begin=at;while at<self.count&&self.blocks[at].group==b.group&&self.blocks[at].item==item{at+=1;}starts[count]=begin;ends[count]=at;count+=1;}
-            let gap=b.group_gap as usize;let explicit=b.group_tracks[0]!=0;let flex=b.group_cols as usize==FLOW_CELLS;let tracks=if flex{count}else if explicit||b.group_cols<4{b.group_cols as usize}else{count};
+    fn next_row(&self,width:usize,index:&mut usize,offset:&mut usize)->Option<LayoutRow>{self.next_row_in(width,index,offset,self.count,0)}
+    fn next_row_in(&self,width:usize,index:&mut usize,offset:&mut usize,end_index:usize,level:usize)->Option<LayoutRow>{
+        while *index<end_index&&self.blocks[*index].len==0{*index+=1;*offset=0;}if *index>=end_index{return None;}let b=&self.blocks[*index];let group=Self::group_at(b,level);let mut row=LayoutRow{cells:[Cell{index:*index,start:*offset,end:b.len,x:0,w:width,last:0};FLOW_CELLS],len:1,h:Self::cell_height(b,width)};
+        if *offset==0&&level<GROUP_DEPTH&&group.id!=0&&group.cols>=2&&width>=160{
+            let limit=(group.cols as usize).min(FLOW_CELLS);let mut starts=[0usize;FLOW_CELLS];let mut ends=[0usize;FLOW_CELLS];let mut count=0;let mut at=*index;
+            while count<limit&&at<end_index{let v=Self::group_at(&self.blocks[at],level);if v.id!=group.id||v.item==0{break;}let item=v.item;let begin=at;while at<end_index{let v=Self::group_at(&self.blocks[at],level);if v.id!=group.id||v.item!=item{break;}at+=1;}starts[count]=begin;ends[count]=at;count+=1;}
+            let gap=group.gap as usize;let explicit=group.tracks[0]!=0;let flex=group.cols as usize==FLOW_CELLS;let tracks=if flex{count}else if explicit||group.cols<4{group.cols as usize}else{count};
             if flex&&count>1{
                 // Intrinsic-width text-only flex items can share one navigation row.
                 // Stop before overflowing; remaining siblings stay available for scrolling.
@@ -636,15 +655,16 @@ Object.defineProperty(document,'location',{get:()=>__h5location,set:__h5navigate
                 count=count.min(4);at=ends[count-1];
             }
             let tracks=if flex{count}else{tracks};
-            if (count>1||explicit)&&count>0{if let Some(widths)=track_widths(width,gap,tracks,b.group_tracks){
+            let nested=count>0&&(starts[0]..ends[count-1]).any(|i|Self::group_at(&self.blocks[i],level+1).id!=0);
+            if (count>1||explicit||nested)&&count>0{if let Some(widths)=track_widths(width,gap,tracks,group.tracks){
                 row.len=count;row.h=0;let mut x=0;for i in 0..count{let v=&self.blocks[starts[i]];let cw=widths[i];let cell=Cell{index:starts[i],start:0,end:v.len,x,w:cw,last:ends[i]};
-                    row.h=row.h.max(self.card_height(&cell));row.cells[i]=cell;x+=cw+gap;
+                    row.h=row.h.max(self.card_height(&cell,level+1));row.cells[i]=cell;x+=cw+gap;
                 }if row.h<=200{*index=at;return Some(row);}row=LayoutRow{cells:[Cell{index:*index,start:*offset,end:b.len,x:0,w:width,last:0};FLOW_CELLS],len:1,h:Self::cell_height(b,width)};
             }}
         }
-        if *offset==0&&b.width_px==0&&b.width_pct==0&&b.max_px==0&&b.max_pct==0&&b.flow!=0&&b.group==0&&b.kind==0&&b.align==0&&b.bg.is_none()&&b.padding==0&&b.margin==0{
+        if *offset==0&&b.width_px==0&&b.width_pct==0&&b.max_px==0&&b.max_pct==0&&b.flow!=0&&group.id==0&&b.kind==0&&b.align==0&&b.bg.is_none()&&b.padding==0&&b.margin==0{
             let mut count=0;let mut used=0usize;
-            while count<FLOW_CELLS&&*index+count<self.count{let v=&self.blocks[*index+count];if v.flow!=b.flow||v.width_px!=0||v.width_pct!=0||v.max_px!=0||v.max_pct!=0||v.group!=0||v.kind!=0||v.align!=0||v.bg.is_some()||v.padding!=0||v.margin!=0||v.len==0{break;}
+            while count<FLOW_CELLS&&*index+count<end_index{let v=&self.blocks[*index+count];if v.flow!=b.flow||v.width_px!=0||v.width_pct!=0||v.max_px!=0||v.max_pct!=0||Self::group_at(v,level).id!=0||v.kind!=0||v.align!=0||v.bg.is_some()||v.padding!=0||v.margin!=0||v.len==0{break;}
                 let cw=Self::text_width(v,&v.buf[..v.len])+8;if used+cw>width{break;}row.cells[count]=Cell{index:*index+count,start:0,end:v.len,x:used,w:cw,last:0};used+=cw;count+=1;
             }if count>1{row.len=count;row.h=(0..count).map(|j|Self::height(&self.blocks[*index+j])).max().unwrap_or(22);*index+=count;return Some(row);}row.cells[0]=Cell{index:*index,start:*offset,end:b.len,x:0,w:width,last:0};
         }
@@ -658,17 +678,32 @@ Object.defineProperty(document,'location',{get:()=>__h5location,set:__h5navigate
     pub fn first_image(&self)->Option<Link>{self.blocks[..self.count].iter().find_map(|b|if !b.hidden&&b.kind==2&&b.image>0{self.image_urls.get(b.image as usize-1).copied().filter(|l|l.len>0)}else{None})}
     pub fn hit_xy(&self,width:usize,y:usize,floor:usize,scroll:usize,x:usize,click:usize)->Option<Link>{self.cell_hit(width,y,floor,scroll,x,click).and_then(|b|self.resolve_link(b.link))}
     pub fn hit(&self,width:usize,y:usize,floor:usize,scroll:usize,click:usize)->Option<Link>{self.hit_xy(width,y,floor,scroll,0,click)}
+    fn hit_row(&self,r:&LayoutRow,y:usize,floor:usize,x:usize,click:usize,level:usize)->Option<&Block>{
+        if click<y||click>=floor||click>=y.saturating_add(r.h){return None;}
+        for cell in &r.cells[..r.len]{
+            if x<cell.x||x>=cell.x+cell.w{continue;}
+            if cell.last==0{
+                let b=&self.blocks[cell.index];if click<y+Self::cell_height(b,cell.w){return Some(b);}
+            }else if level<GROUP_DEPTH{
+                let(mut i,mut off,mut cy)=(cell.index,0,y);
+                while cy<floor{
+                    let Some(child)=self.next_row_in(cell.w,&mut i,&mut off,cell.last,level+1)else{break;};
+                    if let Some(b)=self.hit_row(&child,cy,floor,x-cell.x,click,level+1){return Some(b);}
+                    cy=cy.saturating_add(child.h);if cy>click{break;}
+                }
+            }
+        }None
+    }
     fn cell_hit(&self,width:usize,mut y:usize,floor:usize,scroll:usize,x:usize,click:usize)->Option<&Block>{
         let(mut i,mut off,mut row)=(0,0,0);
-        while let Some(r)=self.next_row(width,&mut i,&mut off){if row>=scroll{if y>=floor{return None;}for cell in &r.cells[..r.len]{
-            if x<cell.x||x>=cell.x+cell.w||click<y||click>=floor{continue;}
-            if cell.last==0{let b=&self.blocks[cell.index];if click<y+Self::cell_height(b,cell.w){return Some(b);}}
-            else{let mut cy=y;for b in &self.blocks[cell.index..cell.last]{if b.len==0{continue;}let bw=Self::box_width(b,cell.w);let bx=cell.x+if b.auto_margin{(cell.w-bw)/2}else{0};let start=cy;let mut off=0;while off<b.len{off=Self::line_end(b,bw,off);let h=Self::cell_height(b,bw);if x>=bx&&x<bx+bw&&click>=cy&&click<cy+h{return Some(b);}cy+=h;}cy=cy.max(start+(b.min_h as usize).min(180));}}
-        }y+=r.h;}row+=1;}None
+        while let Some(r)=self.next_row(width,&mut i,&mut off){
+            if row>=scroll{if y>=floor{return None;}if let Some(b)=self.hit_row(&r,y,floor,x,click,0){return Some(b);}y=y.saturating_add(r.h);}
+            row+=1;
+        }None
     }
     fn draw_line(&self,c:&Canvas,b:&Block,x:usize,y:usize,width:usize,start:usize,end:usize,floor:usize,ink:Color,sub:Color){
         if y>=floor{return;}let right=x+width;let height=Self::cell_height(b,width);let visible=height.min(floor-y);
-        if let Some(p)=Self::photo(b){let(w,h)=Self::image_size(&p,width);let ox=if b.align==1{x+(width-w)/2}else if b.align==2{x+width-w}else{x+3};for j in 0..h.min(floor-y){for k in 0..w{let at=((j*p.h/h)*p.w+k*p.w/w)*3;c.pixel(ox+k,y+j,[p.bytes[at],p.bytes[at+1],p.bytes[at+2]]);}}return;}
+        if let Some(p)=Self::photo(b){let(w,h)=Self::image_size(b,&p,width);let ox=if b.align==1{x+(width-w)/2}else if b.align==2{x+width-w}else{x+3.min(width.saturating_sub(w))};for j in 0..h.min(floor-y){for k in 0..w{let at=((j*p.h/h)*p.w+k*p.w/w)*3;c.pixel(ox+k,y+j,[p.bytes[at],p.bytes[at+1],p.bytes[at+2]]);}}return;}
         if let Some(bg)=b.bg{c.rect(x,y,width,visible,bg);}else if b.kind==2{c.rect(x,y,width,visible,sub);}else if b.button{c.rect(x,y,width.min(180),visible,[227,231,237]);}
         if y+height>floor{return;}
         if let Ok(t)=core::str::from_utf8(trim(&b.buf[start..end])){let big=b.kind==1;let mut color=b.color.unwrap_or(if b.link!=0{[31,97,185]}else{ink});let bg=b.bg.unwrap_or(if b.kind==2{sub}else{[255,255,255]});let lum=|c:Color| (299*c[0]as i32+587*c[1]as i32+114*c[2]as i32)/1000;if (lum(color)-lum(bg)).abs()<45{color=if lum(bg)>128{[30,34,40]}else{[240,243,247]};}let inset=b.padding as usize+b.margin as usize+3;let tw=Self::text_width(b,t.as_bytes());let tx=if b.align==1{x+width.saturating_sub(tw)/2}else if b.align==2{right.saturating_sub(tw+inset).max(x)}else{x+inset};
@@ -676,13 +711,24 @@ Object.defineProperty(document,'location',{get:()=>__h5location,set:__h5navigate
             else{if b.font_px>0||b.font_bold.is_some(){let z=if b.font_px==0{100}else{Self::font_zoom(b)};c.office_text_zoom(tx,y+inset,t,Self::font_style(b),color,right,(y+height).min(floor),z);}else{c.text_limit(tx,y+inset,t,color,big,right);}if b.underline.unwrap_or(b.link!=0)&&tx<right{c.rect(tx,y+height-3,tw.min(right-tx),1,color);}}
         }
     }
+    fn draw_row(&self,c:&Canvas,r:&LayoutRow,x:usize,y:usize,floor:usize,ink:Color,sub:Color,level:usize){
+        if y>=floor{return;}
+        for cell in &r.cells[..r.len]{
+            if cell.last==0{self.draw_line(c,&self.blocks[cell.index],x+cell.x,y,cell.w,cell.start,cell.end,floor,ink,sub);}
+            else if level<GROUP_DEPTH{
+                let(mut i,mut off,mut cy)=(cell.index,0,y);
+                while cy<floor{let Some(child)=self.next_row_in(cell.w,&mut i,&mut off,cell.last,level+1)else{break;};
+                    self.draw_row(c,&child,x+cell.x,cy,floor,ink,sub,level+1);cy=cy.saturating_add(child.h);}
+            }
+        }
+    }
     pub fn draw(&self,c:&Canvas,x:usize,mut y:usize,right:usize,floor:usize,scroll:usize,ink:Color,sub:Color){
         let width=right.saturating_sub(x);if width<40{return;}let(mut i,mut off,mut row)=(0,0,0);
-        while let Some(r)=self.next_row(width,&mut i,&mut off){if row>=scroll{if y>=floor{return;}for cell in &r.cells[..r.len]{
-            if cell.last==0{self.draw_line(c,&self.blocks[cell.index],x+cell.x,y,cell.w,cell.start,cell.end,floor,ink,sub);}
-            else{let mut cy=y;for b in &self.blocks[cell.index..cell.last]{if b.len==0{continue;}let bw=Self::box_width(b,cell.w);let bx=x+cell.x+if b.auto_margin{(cell.w-bw)/2}else{0};let start=cy;let mut off=0;while off<b.len&&cy<floor{let end=Self::line_end(b,bw,off);self.draw_line(c,b,bx,cy,bw,off,end,floor,ink,sub);cy+=Self::cell_height(b,bw);off=end;}cy=cy.max(start+(b.min_h as usize).min(180));if cy>=floor{break;}}}
-        }y+=r.h;}row+=1;}
+        while let Some(r)=self.next_row(width,&mut i,&mut off){
+            if row>=scroll{if y>=floor{return;}self.draw_row(c,&r,x,y,floor,ink,sub,0);y=y.saturating_add(r.h);}row+=1;
+        }
     }
+
 
 }
 fn ascii_codepoint(v:u32)->u8{match v{32..=126=>v as u8,160=>b' ',0x2018|0x2019|0x2032=>b'\'',0x201c|0x201d|0x2033=>b'"',0x2010..=0x2015|0x2212=>b'-',0x2022=>b'*',0x2026=>b'.',0xa9=>b'c',0xae=>b'r',_=>b'?'}}
@@ -1100,5 +1146,10 @@ pub fn self_test()->bool{
     p.parse_at_width(b"<section class='area'><p class='news'>News</p><p class='sports disabled'>Disabled</p><p class='sports'>Sports</p></section>",b"https://example.test/",b":where(.area) p{color:#111111} .area p:is(.news, .sports):not(.disabled){color:#123456}",600);
     let pseudo_ok=p.count==3&&p.blocks[0].color==Some([18,52,86])&&p.blocks[1].color==Some([17,17,17])&&p.blocks[2].color==Some([18,52,86])&&selector_spec(b":where(#one)")==Some(0)&&selector_spec(b":is(p,#one)")==Some(256)&&selector_spec(b"p:hover").is_none();
     crate::serial::line(if pseudo_ok{"H5K: BROWSER_FUNCTIONAL_SELECTORS_OK"}else{"H5K: BROWSER_FUNCTIONAL_SELECTORS_FAILED"});
-    let hi5script_ok=hi5script_page_fixture(p)&&isolated_page_fixture(p);p.clear();pseudo_ok&&var_ok&&nav_ok&&typography_ok&&modern_grid_ok&&percentage_max_ok&&long_ok&&margin_ok&&expanded&&hi5script_ok&&images_ok&&lexical_ok&&modern_ok&&cascade_ok&&inline_ok&&flex_ok&&mixed_grid_ok&&media_ok&&tracks_ok&&ok&&css_ok&&form_ok&&result_ok&&interstitial_ok&&empty_ok&&layout_ok&&script_ok&&responsive_ok&&wide_ok&&box_ok&&child_ok&&grid_ok&&entity_ok&&rgb_ok&&coreweb::self_test()&&Bitmap::parse(b"BM").is_none()
+    p.parse_at_width(b"<div style='display:grid;grid-template-columns:1fr 1fr;gap:10px'><section><h3>Left</h3><nav style='display:flex;gap:4px'><a href='/one'>One</a><a href='/two'>Two</a></nav></section><section><h3>Right</h3><a href='/three'>Three</a></section></div>",b"https://example.test/",&[],600);
+    let nested_ok=p.count==5&&p.rows(600)==1&&p.blocks[1].outer_len==1&&p.hit_xy(600,0,200,0,8,35).is_some_and(|l|&l.url[..l.len]==b"https://example.test/one")&&p.hit_xy(600,0,200,0,310,35).is_some_and(|l|&l.url[..l.len]==b"https://example.test/three")&&{let(mut i,mut off)=(1,0);p.next_row_in(295,&mut i,&mut off,3,1).is_some_and(|r|r.len==2&&p.hit_xy(600,0,200,0,r.cells[1].x+2,35).is_some_and(|l|&l.url[..l.len]==b"https://example.test/two"))};
+    let mut sized=EMPTY;sized.width_pct=100;let photo=PhotoView{w:320,h:180,bytes:&[]};
+    let picture_ok=Page::image_size(&sized,&photo,500)==(492,276)&&Page::image_size(&EMPTY,&photo,500)==(320,180);
+    crate::serial::line(if nested_ok&&picture_ok{"H5K: BROWSER_NESTED_LAYOUT_IMAGES_OK"}else{"H5K: BROWSER_NESTED_LAYOUT_IMAGES_FAILED"});
+    let hi5script_ok=hi5script_page_fixture(p)&&isolated_page_fixture(p);p.clear();nested_ok&&picture_ok&&pseudo_ok&&var_ok&&nav_ok&&typography_ok&&modern_grid_ok&&percentage_max_ok&&long_ok&&margin_ok&&expanded&&hi5script_ok&&images_ok&&lexical_ok&&modern_ok&&cascade_ok&&inline_ok&&flex_ok&&mixed_grid_ok&&media_ok&&tracks_ok&&ok&&css_ok&&form_ok&&result_ok&&interstitial_ok&&empty_ok&&layout_ok&&script_ok&&responsive_ok&&wide_ok&&box_ok&&child_ok&&grid_ok&&entity_ok&&rgb_ok&&coreweb::self_test()&&Bitmap::parse(b"BM").is_none()
 }
