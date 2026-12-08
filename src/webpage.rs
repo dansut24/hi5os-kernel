@@ -25,8 +25,8 @@ const PIX_W:usize=320;const PIX_H:usize=180;const PIX_CAP:usize=PIX_W*PIX_H*3;
 const NO_PHOTO:Photo=Photo{w:0,h:0,bytes:[0;PIX_CAP]};
 static mut PHOTOS:[Photo;BASE_IMAGES]=[NO_PHOTO;BASE_IMAGES];
 #[link(name="hi5image",kind="static")]extern "C"{fn hi5_image_decode(data:*const u8,len:usize,out:*mut u8,cap:usize,w:*mut u32,h:*mut u32)->i32;}
-#[derive(Clone,Copy)]struct Rule{selector:[u8;96],len:usize,style:Block,spec:u16,important:bool,order:u32}
-const EMPTY_RULE:Rule=Rule{selector:[0;96],len:0,style:EMPTY,spec:0,important:false,order:0};
+#[derive(Clone,Copy)]struct Rule{selector:[u8;96],len:usize,style:Block,spec:u16,important:bool,order:u32,deferred:u32}
+const EMPTY_RULE:Rule=Rule{selector:[0;96],len:0,style:EMPTY,spec:0,important:false,order:0,deferred:0};
 const RULE_CAP:usize=3072;
 static mut RULES:[Rule;RULE_CAP]=[EMPTY_RULE;RULE_CAP];
 const TEXT:usize=192;
@@ -120,11 +120,62 @@ fn without_comments(s:&[u8])->alloc::vec::Vec<u8>{
         if quote!=0{if escaped{escaped=false;}else if b==b'\\'{escaped=true;}else if b==quote{quote=0;}}else if matches!(b,b'\''|b'"'){quote=b;}out.push(b);i+=1;
     }out
 }
-fn style(b:&mut Block,s:&[u8],important:bool){
+// Bounded inherited CSS custom-property cascade. Resolve against the element's
+// final variable map before applying ordinary declarations. No script execution.
+use alloc::{vec::Vec as CssVec,rc::Rc as CssRc};
+#[derive(Clone)]struct CssVar{name:CssRc<[u8]>,value:Option<CssRc<[u8]>>}
+type CssVars=CssVec<CssVar>;
+const CSS_VAR_LIMIT:usize=128;
+fn css_var_declarations(vars:&mut CssVars,body:&[u8],important:bool){
+    for decl in css_parts(body,b';'){
+        let Some(at)=css_delimiter(decl,b':')else{continue;};
+        let name=trim(&decl[..at]);if name.len()<3||name.len()>64||!name.starts_with(b"--")||!name[2..].iter().all(|b|ident(*b)){continue;}
+        let mut value=trim(&decl[at+1..]);
+        let imp=css_delimiter(value,b'!').filter(|&n|trim(&value[n+1..]).eq_ignore_ascii_case(b"important"));
+        if imp.is_some()!=important{continue;}if let Some(n)=imp{value=trim(&value[..n]);}if value.len()>512{continue;}
+        // CSS-wide inheritance is already the starting map. 'initial' is invalid.
+        if matches!(value,b"inherit"|b"unset"|b"revert"|b"revert-layer"){continue;}
+        let value=if value==b"initial"{None}else{Some(CssRc::from(value))};
+        if let Some(v)=vars.iter_mut().find(|v|v.name.as_ref()==name){v.value=value;}
+        else if vars.len()<CSS_VAR_LIMIT{vars.push(CssVar{name:CssRc::from(name),value});}
+    }
+}
+fn substitute_vars(s:&[u8],vars:&[CssVar],visiting:&mut CssVec<usize>,depth:usize)->Option<CssVec<u8>>{
+    if depth>8||s.len()>8192{return None;}
+    let mut out=CssVec::new();let mut at=0usize;let mut quote=0u8;let mut escaped=false;
+    while at<s.len(){
+        let b=s[at];
+        if quote!=0{out.push(b);at+=1;if escaped{escaped=false;}else if b==b'\\'{escaped=true;}else if b==quote{quote=0;}continue;}
+        if matches!(b,b'\''|b'"'){quote=b;out.push(b);at+=1;continue;}
+        if s[at..].starts_with(b"var("){
+            let start=at+4;let mut nested=1usize;let mut end=start;let mut q=0u8;let mut esc=false;
+            while end<s.len(){let c=s[end];if q!=0{if esc{esc=false;}else if c==b'\\'{esc=true;}else if c==q{q=0;}}else if matches!(c,b'\''|b'"'){q=c;}else if c==b'(' {nested+=1;}else if c==b')'{nested-=1;if nested==0{break;}}end+=1;}
+            if nested!=0{return None;}
+            let inside=&s[start..end];let comma=css_delimiter(inside,b',');let key=trim(comma.map_or(inside,|i|&inside[..i]));
+            if !key.starts_with(b"--"){return None;}
+            let replacement=if let Some(i)=vars.iter().position(|v|v.name.as_ref()==key){
+                if visiting.contains(&i){return None;}
+                if let Some(value)=&vars[i].value{visiting.push(i);let r=substitute_vars(value,vars,visiting,depth+1);visiting.pop();r}else{None}
+            }else{None};
+            let replacement=match replacement{Some(v)=>v,None=>substitute_vars(trim(&inside[comma?+1..]),vars,visiting,depth+1)?};
+            if out.len().checked_add(replacement.len())?>8192{return None;}out.extend_from_slice(&replacement);at=end+1;
+        }else{out.push(b);at+=1;}
+        if out.len()>8192{return None;}
+    }Some(out)
+}
+fn resolve_css_vars(vars:&mut CssVars){
+    if !vars.iter().any(|v|v.value.as_ref().is_some_and(|v|v.windows(4).any(|w|w==b"var("))){return;}
+    let source=vars.clone();
+    for (i,var) in vars.iter_mut().enumerate(){
+        if let Some(v)=&var.value{if v.windows(4).any(|w|w==b"var("){let mut stack=CssVec::new();stack.push(i);var.value=substitute_vars(v,&source,&mut stack,0).map(|v|CssRc::from(v.into_boxed_slice()));}}
+    }
+}
+fn style(b:&mut Block,s:&[u8],important:bool,vars:Option<&[CssVar]>){
     for decl in css_parts(s,b';'){
         let Some(i)=css_delimiter(decl,b':')else{continue;};let k=trim(&decl[..i]);let mut v=trim(&decl[i+1..]);
         let imp=css_delimiter(v,b'!').filter(|&n|trim(&v[n+1..]).eq_ignore_ascii_case(b"important"));
         if imp.is_some()!=important{continue;}if let Some(n)=imp{v=trim(&v[..n]);}
+        let resolved;if v.windows(4).any(|w|w==b"var("){let Some(vars)=vars else{continue;};let Some(r)=substitute_vars(v,vars,&mut CssVec::new(),0)else{continue;};resolved=r;v=trim(&resolved);}
         let bit=if k.eq_ignore_ascii_case(b"color"){if let Some(c)=rgb(v){b.color=Some(c);COLOR}else{0}}
         else if k.eq_ignore_ascii_case(b"background-color")||k.eq_ignore_ascii_case(b"background"){if v==b"transparent"||v==b"none"{b.bg=None;BG}else if let Some(c)=background(v){b.bg=Some(c);BG}else{0}}
         else if k.eq_ignore_ascii_case(b"font-weight"){if matches!(v,b"bold"|b"bolder"|b"600"|b"700"|b"800"|b"900"){b.font_bold=Some(true);FONT_WEIGHT}else if matches!(v,b"normal"|b"lighter"|b"100"|b"200"|b"300"|b"400"|b"500"){b.font_bold=Some(false);FONT_WEIGHT}else{0}}
@@ -159,7 +210,8 @@ fn merge_style(b:&mut Block,s:&Block){
     if f&DECORATION!=0{b.underline=s.underline;}if f&FONT_SIZE!=0{b.font_px=s.font_px;}if f&FONT_WEIGHT!=0{b.font_bold=s.font_bold;}if f&DISPLAY!=0{b.display=s.display;b.layout=s.layout;b.inline_display=s.inline_display;}b.declared|=f;
 }
 #[derive(Clone,Copy)]struct Cell{index:usize,start:usize,end:usize,x:usize,w:usize,last:usize}
-struct LayoutRow{cells:[Cell;4],len:usize,h:usize}
+const FLOW_CELLS:usize=12;
+struct LayoutRow{cells:[Cell;FLOW_CELLS],len:usize,h:usize}
 #[derive(Default)]pub struct JsReport{pub executed:usize,pub skipped:usize,pub errors:usize,pub external:usize,pub changes:usize,pub modules:usize,pub module_errors:usize}
 pub struct LivePage{session:crate::webjs::Session,targets:alloc::vec::Vec<usize>,added:[Option<usize>;8],next_timer:Option<u64>,api_pending:bool,navigation:Option<Link>}
 impl LivePage{pub fn timer_due(&self,now:u64)->bool{self.next_timer.is_some_and(|t|now>=t)}pub fn api_pending(&self)->bool{self.api_pending}pub fn take_navigation(&mut self)->Option<Link>{self.navigation.take()}}
@@ -191,7 +243,7 @@ impl Page{
     pub fn parse(&mut self,src:&[u8]){self.parse_at(src,b"http://example.test/",&[]);}
     pub fn parse_at(&mut self,src:&[u8],base:&[u8],css:&[u8]){self.parse_at_width(src,base,css,1024);}
     pub fn parse_at_width(&mut self,src:&[u8],base:&[u8],css:&[u8],viewport:usize){
-        self.clear();self.viewport=viewport;self.requires_js=src.windows(b"/httpservice/retry/enablejs".len()).any(|v|v.eq_ignore_ascii_case(b"/httpservice/retry/enablejs"));let mut extra=alloc::vec::Vec::new();let cap=rule_cap();let rules:&mut[Rule]=if cap>RULE_CAP&&extra.try_reserve_exact(cap).is_ok(){extra.resize(cap,EMPTY_RULE);&mut extra[..]}else{unsafe{&mut *core::ptr::addr_of_mut!(RULES)}};let mut nr=0;let cleaned=without_comments(css);css_rules(&cleaned,rules,&mut nr,viewport,0);drop(cleaned);
+        self.clear();self.viewport=viewport;self.requires_js=src.windows(b"/httpservice/retry/enablejs".len()).any(|v|v.eq_ignore_ascii_case(b"/httpservice/retry/enablejs"));let mut extra=alloc::vec::Vec::new();let cap=rule_cap();let rules:&mut[Rule]=if cap>RULE_CAP&&extra.try_reserve_exact(cap).is_ok(){extra.resize(cap,EMPTY_RULE);&mut extra[..]}else{unsafe{&mut *core::ptr::addr_of_mut!(RULES)}};let mut nr=0;let mut deferred:CssVec<CssVec<u8>>=CssVec::new();let mut deferred_bytes=0usize;let cleaned=without_comments(css);css_rules(&cleaned,rules,&mut nr,viewport,0,&mut deferred,&mut deferred_bytes);drop(cleaned);
         // Collect embedded stylesheet blocks and external stylesheet references.
         let mut scan=0;while scan<src.len(){crate::desktop::browser_poll();
             let Some(e)=src[scan..].iter().position(|v|*v==b'<')else{break;};scan+=e;if src[scan..].starts_with(b"<!--"){if let Some(end)=src[scan+4..].windows(3).position(|v|v==b"-->"){scan+=end+7;continue;}break;}
@@ -201,7 +253,7 @@ impl Page{
             if t.eq_ignore_ascii_case(b"script")||t.eq_ignore_ascii_case(b"style"){
                 let stop=if t.eq_ignore_ascii_case(b"style"){b"</style".as_slice()}else{b"</script".as_slice()};
                 let Some(end)=src[scan..].windows(stop.len()).position(|v|v.eq_ignore_ascii_case(stop))else{break;};
-                if t.eq_ignore_ascii_case(b"style"){let cleaned=without_comments(&src[scan..scan+end]);css_rules(&cleaned,rules,&mut nr,viewport,0);}scan+=end;continue;
+                if t.eq_ignore_ascii_case(b"style"){let cleaned=without_comments(&src[scan..scan+end]);css_rules(&cleaned,rules,&mut nr,viewport,0,&mut deferred,&mut deferred_bytes);}scan+=end;continue;
             }
             if t.eq_ignore_ascii_case(b"link")&&self.stylesheet_count<css_link_cap()&&attr(a,b"rel").is_some_and(|v|v.split(|c|c.is_ascii_whitespace()).any(|x|x.eq_ignore_ascii_case(b"stylesheet")))&&attr(a,b"media").map_or(true,|v|trim(v).is_empty()||media_applies(v,viewport)){
                 if let Some(h)=attr(a,b"href"){if let Some(l)=url(base,h){if !self.stylesheets[..self.stylesheet_count].iter().any(|v|v.url[..v.len]==l.url[..l.len]){self.stylesheets[self.stylesheet_count]=l;self.stylesheet_count+=1;}}else{crate::serial::line("H5K: BROWSER_STYLESHEET_URL_REJECTED");}}
@@ -212,7 +264,7 @@ impl Page{
         rules[..nr].sort_unstable_by_key(|r|(r.important,r.spec,r.order));
         let mut p=0;let mut b=EMPTY;let mut skip=0u8;let mut active=0u16;
         let dom=unsafe{&mut *core::ptr::addr_of_mut!(coreweb::DOM)};dom.clear();let mut parents=[0usize;coreweb::DEPTH];// Allocate the fixed-depth cascade scratch in the heap, not on the shared kernel stack.
-        let mut computed=alloc::vec::Vec::new();if computed.try_reserve_exact(coreweb::DEPTH).is_err(){self.truncated=true;return;}computed.resize(coreweb::DEPTH,EMPTY);let mut tags=[(0usize,0usize);coreweb::DEPTH];let mut depth=1usize;let mut overflow=0usize;let mut in_form=false;let mut submit=false;let mut placeholders=0usize;
+        let mut computed=alloc::vec::Vec::new();if computed.try_reserve_exact(coreweb::DEPTH).is_err(){self.truncated=true;return;}computed.resize(coreweb::DEPTH,EMPTY);let mut variable_scopes:CssVec<CssVars>=CssVec::new();variable_scopes.resize_with(coreweb::DEPTH,CssVars::new);let mut tags=[(0usize,0usize);coreweb::DEPTH];let mut depth=1usize;let mut overflow=0usize;let mut in_form=false;let mut submit=false;let mut placeholders=0usize;
         while p<src.len()&&self.count<MAX{crate::desktop::browser_poll();
             if src[p]!=b'<'{let e=src[p..].iter().position(|v|*v==b'<').unwrap_or(src.len()-p);if skip==0&&overflow==0{if e>0&&src[p..p+e].iter().any(|v|!v.is_ascii_whitespace()){let _=dom.append(parents[depth-1],p,e,true);}b.link=active;if !b.hidden{self.text(&mut b,&src[p..p+e]);}}else if skip==4{let t=trim(&src[p..p+e]);let n=t.len().min(96);self.title[..n].copy_from_slice(&t[..n]);self.title_len=n;}p+=e;continue;}
             if src[p..].starts_with(b"<!--"){if let Some(e)=src[p+4..].windows(3).position(|v|v==b"-->"){p+=e+7;continue;}break;}
@@ -234,15 +286,27 @@ impl Page{
             if depth>=coreweb::DEPTH&&!void{self.push(&mut b);overflow=1;continue;}
             // Keep each source element with explicit parent/child/sibling relationships.
             let node=dom.append(parents[depth-1],start,p-start,false).unwrap_or(parents[depth-1]);
-            let mut next=computed[depth-1];next.len=0;next.id_len=0;next.image=0;next.node=node as u16;next.padding=0;next.margin=0;next.display=None;next.align_set=false;next.declared=0;next.flex_column=false;next.inline_display=false;next.layout=0;next.columns=0;next.tracks=[0;4];next.gap=0;next.width_px=0;next.width_pct=0;next.max_px=0;next.max_pct=0;next.auto_margin=false;next.min_h=0;next.abs_pos=false;next.clip_hidden=false;next.button=tag.eq_ignore_ascii_case(b"button");if !void&&!inline_tag(tag){next.flow=node as u16;}let parent=computed[depth-1];if parent.layout==1||parent.layout==2{next.group=parent.node;next.item=node as u16;next.group_cols=if parent.layout==2{if parent.columns==0{2}else{parent.columns.min(4)}}else{4};next.group_tracks=if parent.layout==2{parent.tracks}else{[0;4]};next.group_gap=parent.gap.max(4);}
+            let mut next=computed[depth-1];next.len=0;next.id_len=0;next.image=0;next.node=node as u16;next.padding=0;next.margin=0;next.display=None;next.align_set=false;next.declared=0;next.flex_column=false;next.inline_display=false;next.layout=0;next.columns=0;next.tracks=[0;4];next.gap=0;next.width_px=0;next.width_pct=0;next.max_px=0;next.max_pct=0;next.auto_margin=false;next.min_h=0;next.abs_pos=false;next.clip_hidden=false;next.button=tag.eq_ignore_ascii_case(b"button");if !void&&!inline_tag(tag){next.flow=node as u16;}let parent=computed[depth-1];if parent.layout==1||parent.layout==2{next.group=parent.node;next.item=node as u16;next.group_cols=if parent.layout==2{if parent.columns==0{2}else{parent.columns.min(4)}}else{FLOW_CELLS as u8};next.group_tracks=if parent.layout==2{parent.tracks}else{[0;4]};next.group_gap=parent.gap.max(4);}
             self.push(&mut b);
             if heading||tag.eq_ignore_ascii_case(b"strong"){next.kind=1;}
             if tag.eq_ignore_ascii_case(b"center")||attr(a,b"align").is_some_and(|v|v.eq_ignore_ascii_case(b"center")){next.align=1;}
             if tag.eq_ignore_ascii_case(b"a"){next.link=attr(a,b"href").and_then(|v|url(base,v)).map_or(0,|l|self.intern_link(l));}
-            // Author normal rules, inline normal, author important rules, inline important.
+            // Match once; custom properties inherit and cascade before normal declarations.
+            let mut matched=CssVec::new();
+            for (i,rule) in rules[..nr].iter().enumerate(){if selector_match(&rule.selector[..rule.len],tag,a,src,dom,parents[depth-1]){matched.push(i);}}
+            let mut vars=variable_scopes[depth-1].clone();
             for important in [false,true]{
-                for rule in &rules[..nr]{if rule.important==important&&selector_match(&rule.selector[..rule.len],tag,a,src,dom,parents[depth-1]){merge_style(&mut next,&rule.style);}}
-                if let Some(v)=attr(a,b"style"){let mut st=EMPTY;style(&mut st,v,important);merge_style(&mut next,&st);}
+                for &i in &matched{let rule=&rules[i];if rule.important==important&&rule.deferred>0{css_var_declarations(&mut vars,&deferred[rule.deferred as usize-1],important);}}
+                if let Some(v)=attr(a,b"style"){css_var_declarations(&mut vars,v,important);}
+            }
+            resolve_css_vars(&mut vars);
+            // Author normal, inline normal, author important, inline important.
+            for important in [false,true]{
+                for &i in &matched{let rule=&rules[i];if rule.important!=important{continue;}
+                    if rule.deferred>0{let mut st=EMPTY;style(&mut st,&deferred[rule.deferred as usize-1],important,Some(&vars));merge_style(&mut next,&st);}
+                    else{merge_style(&mut next,&rule.style);}
+                }
+                if let Some(v)=attr(a,b"style"){let mut st=EMPTY;style(&mut st,v,important,Some(&vars));merge_style(&mut next,&st);}
             }
             if next.layout==1&&next.flex_column{next.layout=3;}if next.inline_display{next.flow=parent.flow;}else if next.display==Some(true)&&!void{next.flow=node as u16;}
             if let Some(v)=attr(a,b"id"){let n=v.len().min(32);next.id[..n].copy_from_slice(&v[..n]);next.id_len=n;}
@@ -264,7 +328,7 @@ impl Page{
                 let mut pic=next;pic.kind=2;if pic.width_px==0&&pic.width_pct==0{pic.width_px=attr(a,b"width").and_then(dim).unwrap_or(0); }if !pic.hidden{self.images+=1;if self.image_count<image_cap(){if let Some(l)=attr(a,b"src").and_then(|v|url(base,v)).or_else(||attr(a,b"data-src").and_then(|v|url(base,v))).or_else(||attr(a,b"srcset").and_then(|v|v.split(|c|*c==b',').next()).and_then(|v|trim(v).split(|c|c.is_ascii_whitespace()).next()).and_then(|v|url(base,v))){self.image_urls[self.image_count]=l;self.image_count+=1;pic.image=self.image_count as u8;}}self.text(&mut pic,b"[Image] ");if let Some(v)=attr(a,b"alt"){self.text(&mut pic,v);}self.push(&mut pic);}
             }
             if !void{
-                tags[depth]=(tag.as_ptr() as usize-src.as_ptr() as usize,tag.len());parents[depth]=node;computed[depth]=next;depth+=1;b=next;active=b.link;
+                tags[depth]=(tag.as_ptr() as usize-src.as_ptr() as usize,tag.len());parents[depth]=node;computed[depth]=next;variable_scopes[depth]=vars;depth+=1;b=next;active=b.link;
                 if tag.eq_ignore_ascii_case(b"li")&&!next.list_none{self.text(&mut b,b"- ");}
             }else{b=computed[depth-1];active=b.link;}
 
@@ -554,20 +618,33 @@ Object.defineProperty(document,'location',{get:()=>__h5location,set:__h5navigate
     // A single row iterator is used by rendering, scrolling and hit-testing.
     // Horizontal layout is deliberately limited to simple consecutive one-block siblings.
     fn next_row(&self,width:usize,index:&mut usize,offset:&mut usize)->Option<LayoutRow>{
-        while *index<self.count&&self.blocks[*index].len==0{*index+=1;*offset=0;}if *index>=self.count{return None;}let b=&self.blocks[*index];let mut row=LayoutRow{cells:[Cell{index:*index,start:*offset,end:b.len,x:0,w:width,last:0};4],len:1,h:Self::cell_height(b,width)};
+        while *index<self.count&&self.blocks[*index].len==0{*index+=1;*offset=0;}if *index>=self.count{return None;}let b=&self.blocks[*index];let mut row=LayoutRow{cells:[Cell{index:*index,start:*offset,end:b.len,x:0,w:width,last:0};FLOW_CELLS],len:1,h:Self::cell_height(b,width)};
         if *offset==0&&b.group!=0&&b.group_cols>=2&&width>=220{
-            let limit=b.group_cols.min(4)as usize;let mut starts=[0usize;4];let mut ends=[0usize;4];let mut count=0;let mut at=*index;
+            let limit=(b.group_cols as usize).min(FLOW_CELLS);let mut starts=[0usize;FLOW_CELLS];let mut ends=[0usize;FLOW_CELLS];let mut count=0;let mut at=*index;
             while count<limit&&at<self.count{let v=&self.blocks[at];if v.group!=b.group||v.item==0{break;}let item=v.item;let begin=at;while at<self.count&&self.blocks[at].group==b.group&&self.blocks[at].item==item{at+=1;}starts[count]=begin;ends[count]=at;count+=1;}
-            let gap=b.group_gap as usize;let explicit=b.group_tracks[0]!=0;let tracks=if explicit||b.group_cols<4{b.group_cols as usize}else{count};
+            let gap=b.group_gap as usize;let explicit=b.group_tracks[0]!=0;let flex=b.group_cols as usize==FLOW_CELLS;let tracks=if flex{count}else if explicit||b.group_cols<4{b.group_cols as usize}else{count};
+            if flex&&count>1{
+                // Intrinsic-width text-only flex items can share one navigation row.
+                // Stop before overflowing; remaining siblings stay available for scrolling.
+                let mut x=0usize;let mut accepted=0usize;let mut h=0usize;
+                for j in 0..count{let v=&self.blocks[starts[j]];if ends[j]!=starts[j]+1||v.kind>=2||v.len==0||v.width_px!=0||v.width_pct!=0{break;}
+                    let cw=Self::text_width(v,&v.buf[..v.len])+2*(v.padding as usize+v.margin as usize+4);
+                    if x+cw>width{break;}row.cells[j]=Cell{index:starts[j],start:0,end:v.len,x,w:cw,last:0};h=h.max(Self::height(v));x+=cw+gap;accepted+=1;
+                }
+                if accepted>=2{row.len=accepted;row.h=h;*index=ends[accepted-1];return Some(row);}
+                // Otherwise keep the legacy 4-column equal-track card fallback.
+                count=count.min(4);at=ends[count-1];
+            }
+            let tracks=if flex{count}else{tracks};
             if (count>1||explicit)&&count>0{if let Some(widths)=track_widths(width,gap,tracks,b.group_tracks){
                 row.len=count;row.h=0;let mut x=0;for i in 0..count{let v=&self.blocks[starts[i]];let cw=widths[i];let cell=Cell{index:starts[i],start:0,end:v.len,x,w:cw,last:ends[i]};
                     row.h=row.h.max(self.card_height(&cell));row.cells[i]=cell;x+=cw+gap;
-                }if row.h<=200{*index=at;return Some(row);}row=LayoutRow{cells:[Cell{index:*index,start:*offset,end:b.len,x:0,w:width,last:0};4],len:1,h:Self::cell_height(b,width)};
+                }if row.h<=200{*index=at;return Some(row);}row=LayoutRow{cells:[Cell{index:*index,start:*offset,end:b.len,x:0,w:width,last:0};FLOW_CELLS],len:1,h:Self::cell_height(b,width)};
             }}
         }
         if *offset==0&&b.width_px==0&&b.width_pct==0&&b.max_px==0&&b.max_pct==0&&b.flow!=0&&b.group==0&&b.kind==0&&b.align==0&&b.bg.is_none()&&b.padding==0&&b.margin==0{
             let mut count=0;let mut used=0usize;
-            while count<4&&*index+count<self.count{let v=&self.blocks[*index+count];if v.flow!=b.flow||v.width_px!=0||v.width_pct!=0||v.max_px!=0||v.max_pct!=0||v.group!=0||v.kind!=0||v.align!=0||v.bg.is_some()||v.padding!=0||v.margin!=0||v.len==0{break;}
+            while count<FLOW_CELLS&&*index+count<self.count{let v=&self.blocks[*index+count];if v.flow!=b.flow||v.width_px!=0||v.width_pct!=0||v.max_px!=0||v.max_pct!=0||v.group!=0||v.kind!=0||v.align!=0||v.bg.is_some()||v.padding!=0||v.margin!=0||v.len==0{break;}
                 let cw=Self::text_width(v,&v.buf[..v.len])+8;if used+cw>width{break;}row.cells[count]=Cell{index:*index+count,start:0,end:v.len,x:used,w:cw,last:0};used+=cw;count+=1;
             }if count>1{row.len=count;row.h=(0..count).map(|j|Self::height(&self.blocks[*index+j])).max().unwrap_or(22);*index+=count;return Some(row);}row.cells[0]=Cell{index:*index,start:*offset,end:b.len,x:0,w:width,last:0};
         }
@@ -703,7 +780,7 @@ pub fn stylesheet_imports(css:&[u8],base:&[u8],viewport:usize)->alloc::vec::Vec<
         if let Some(l)=url(base,href){if out.len()==16{break;}out.push(l);}
     }out
 }
-fn css_rules(mut css:&[u8],out:&mut[Rule],count:&mut usize,viewport:usize,level:usize){
+fn css_rules(mut css:&[u8],out:&mut[Rule],count:&mut usize,viewport:usize,level:usize,deferred:&mut CssVec<CssVec<u8>>,deferred_bytes:&mut usize){
     while !css.is_empty()&&*count<out.len(){crate::desktop::browser_poll();
         css=trim(css);if css.starts_with(b"/*"){let Some(e)=css[2..].windows(2).position(|v|v==b"*/")else{break;};css=&css[e+4..];continue;}
         let Some(i)=css_delimiter(css,b'{')else{break;};
@@ -712,10 +789,12 @@ fn css_rules(mut css:&[u8],out:&mut[Rule],count:&mut usize,viewport:usize,level:
         // Skip balanced nested rules (@media/@supports etc.) rather than treating inner selectors as global.
         let mut depth=1usize;let mut end=None;let mut quote=0u8;let mut escaped=false;
         for (j,&v) in css[i+1..].iter().enumerate(){if quote!=0{if escaped{escaped=false;}else if v==b'\\'{escaped=true;}else if v==quote{quote=0;}continue;}if matches!(v,b'\''|b'"'){quote=v;continue;}if v==b'{'{depth+=1;}else if v==b'}'{depth-=1;if depth==0{end=Some(i+1+j);break;}}}
-        let Some(j)=end else{break;};let sel=trim(&css[..i]);let body=&css[i+1..j];css=&css[j+1..];if sel.starts_with(b"@"){if level<4{if let Some(q)=sel.strip_prefix(b"@media"){if media_applies(q,viewport){css_rules(body,out,count,viewport,level+1);}}}continue;}
+        let Some(j)=end else{break;};let sel=trim(&css[..i]);let body=&css[i+1..j];css=&css[j+1..];if sel.starts_with(b"@"){if level<4{if let Some(q)=sel.strip_prefix(b"@media"){if media_applies(q,viewport){css_rules(body,out,count,viewport,level+1,deferred,deferred_bytes);}}}continue;}
+        let has_vars=body.windows(4).any(|w|w==b"var(")||css_parts(body,b';').any(|d|trim(d).starts_with(b"--"));
+        let raw=if has_vars&&body.len()<=65536&&deferred.len()<4096&&deferred_bytes.saturating_add(body.len())<=1024*1024{*deferred_bytes+=body.len();deferred.push(body.to_vec());deferred.len()as u32}else{0};
         for important in [false,true]{
-            let mut b=EMPTY;style(&mut b,body,important);if b.declared==0{continue;}
-            for s in css_parts(sel,b','){let s=trim(s);if s.len()>96||*count>=out.len(){continue;}let Some(spec)=selector_spec(s)else{continue;};let mut r=EMPTY_RULE;r.selector[..s.len()].copy_from_slice(s);r.len=s.len();r.spec=spec;r.important=important;r.style=b;r.order=*count as u32;out[*count]=r;*count+=1;}
+            let mut b=EMPTY;style(&mut b,body,important,None);if b.declared==0&&raw==0{continue;}
+            for s in css_parts(sel,b','){let s=trim(s);if s.len()>96||*count>=out.len(){continue;}let Some(spec)=selector_spec(s)else{continue;};let mut r=EMPTY_RULE;r.selector[..s.len()].copy_from_slice(s);r.len=s.len();r.spec=spec;r.important=important;r.style=b;r.order=*count as u32;r.deferred=raw;out[*count]=r;*count+=1;}
         }
     }
 }
@@ -998,5 +1077,10 @@ pub fn self_test()->bool{
     p.parse_at_width(b"<div style='font-size:20px;font-weight:700'><a href='/a'>First</a><span style='font-size:12px;font-weight:400'>Second</span></div>",b"https://example.test/",&[],600);
     let typography_ok=p.count==2&&p.blocks[0].font_px==20&&p.blocks[0].font_bold==Some(true)&&p.blocks[1].font_px==12&&p.blocks[1].font_bold==Some(false)&&Page::height(&p.blocks[0])>Page::height(&p.blocks[1]);
     crate::serial::line(if typography_ok{"H5K: BROWSER_FONT_SIZE_LAYOUT_OK"}else{"H5K: BROWSER_FONT_SIZE_LAYOUT_FAILED"});
-    let hi5script_ok=hi5script_page_fixture(p)&&isolated_page_fixture(p);p.clear();typography_ok&&modern_grid_ok&&percentage_max_ok&&long_ok&&margin_ok&&expanded&&hi5script_ok&&images_ok&&lexical_ok&&modern_ok&&cascade_ok&&inline_ok&&flex_ok&&mixed_grid_ok&&media_ok&&tracks_ok&&ok&&css_ok&&form_ok&&result_ok&&interstitial_ok&&empty_ok&&layout_ok&&script_ok&&responsive_ok&&wide_ok&&box_ok&&child_ok&&grid_ok&&entity_ok&&rgb_ok&&coreweb::self_test()&&Bitmap::parse(b"BM").is_none()
+    p.parse_at_width(b"<html><body><div class='box'><p>Default</p><p class='alt'>Override</p><p class='fallback'>Fallback</p></div></body></html>",b"https://example.test/",b":root{--ink:#123456;--space:6px} .box{color:var(--ink);padding:var(--space)} p{color:var(--ink)} .alt{--ink:#445566} .fallback{color:var(--missing,#778899)}",600);
+    let var_ok=p.count==3&&p.blocks[0].color==Some([18,52,86])&&p.blocks[1].color==Some([68,85,102])&&p.blocks[2].color==Some([119,136,153]);
+    p.parse_at_width(b"<nav style='display:flex;gap:4px'><a href='/a'>Home</a><a href='/b'>News</a><a href='/c'>Sport</a><a href='/d'>Weather</a><a href='/e'>Travel</a><a href='/f'>Food</a></nav>",b"https://example.test/",&[],800);
+    let nav_ok=p.count==6&&p.rows(800)==1&&{let(mut i,mut off)=(0,0);p.next_row(800,&mut i,&mut off).is_some_and(|r|r.len==6&&p.hit_xy(800,0,200,0,r.cells[5].x+2,5).is_some_and(|l|&l.url[..l.len]==b"https://example.test/f"))};
+    crate::serial::line(if var_ok&&nav_ok{"H5K: BROWSER_SCOPED_VARS_NAV_OK"}else{"H5K: BROWSER_SCOPED_VARS_NAV_FAILED"});
+    let hi5script_ok=hi5script_page_fixture(p)&&isolated_page_fixture(p);p.clear();var_ok&&nav_ok&&typography_ok&&modern_grid_ok&&percentage_max_ok&&long_ok&&margin_ok&&expanded&&hi5script_ok&&images_ok&&lexical_ok&&modern_ok&&cascade_ok&&inline_ok&&flex_ok&&mixed_grid_ok&&media_ok&&tracks_ok&&ok&&css_ok&&form_ok&&result_ok&&interstitial_ok&&empty_ok&&layout_ok&&script_ok&&responsive_ok&&wide_ok&&box_ok&&child_ok&&grid_ok&&entity_ok&&rgb_ok&&coreweb::self_test()&&Bitmap::parse(b"BM").is_none()
 }
