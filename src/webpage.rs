@@ -715,11 +715,26 @@ fn attribute_matches(actual:&[u8],op:u8,value:&[u8])->bool{
         b'^'=>!value.is_empty()&&actual.starts_with(value),b'$'=>!value.is_empty()&&actual.ends_with(value),
         b'*'=>!value.is_empty()&&actual.windows(value.len()).any(|v|v==value),_=>false}
 }
-fn compound_spec(s:&[u8],element:Option<(&[u8],&[u8])>)->Option<u16>{
+fn compound_spec(s:&[u8],element:Option<(&[u8],&[u8])>)->Option<u16>{compound_spec_depth(s,element,0)}
+fn compound_spec_depth(s:&[u8],element:Option<(&[u8],&[u8])>,depth:usize)->Option<u16>{
+    if depth>4{return None;}
     let mut score=0u16;let mut i=0;if s.first()==Some(&b'*'){i=1;}else if s.first().is_some_and(|b|ident(*b)){i=s.iter().position(|b|!ident(*b)).unwrap_or(s.len());if element.is_some_and(|(tag,_)|!tag.eq_ignore_ascii_case(&s[..i])){return None;}score+=1;}
     while i<s.len(){let k=s[i];i+=1;
         if k==b'['{let e=i+s[i..].iter().position(|b|*b==b']')?;let (name,op,value)=selector_attribute(&s[i..e])?;if let Some((_,attrs))=element{let actual=attr(attrs,name)?;if value.is_some_and(|v|!attribute_matches(actual,op,v)){return None;}}i=e+1;score=score.saturating_add(16);continue;}
         if !matches!(k,b'.'|b'#'|b':'){return None;}let e=s[i..].iter().position(|b|!ident(*b)).map_or(s.len(),|n|i+n);if e==i{return None;}let v=&s[i..e];
+        if k==b':'&&matches!(v,b"is"|b"where"|b"not")&&s.get(e)==Some(&b'('){
+            let start=e+1;let mut p=start;let mut nesting=1usize;let mut quote=0u8;let mut escaped=false;
+            while p<s.len(){let c=s[p];if quote!=0{if escaped{escaped=false;}else if c==b'\\'{escaped=true;}else if c==quote{quote=0;}}else if matches!(c,b'\''|b'"'){quote=c;}else if c==b'(' {nesting+=1;}else if c==b')'{nesting-=1;if nesting==0{break;}}p+=1;}
+            if nesting!=0{return None;}let mut max=0u16;let mut any=false;let mut count=0usize;
+            for arg in css_parts(&s[start..p],b','){
+                let arg=trim(arg);count+=1;if count>16{return None;}
+                let spec=compound_spec_depth(arg,None,depth+1)?;
+                max=max.max(spec);
+                if let Some(el)=element{any|=compound_spec_depth(arg,Some(el),depth+1).is_some();}
+            }
+            if count==0{return None;}if element.is_some()&&((v==b"not"&&any)||(v!=b"not"&&!any)){return None;}
+            if v!=b"where"{score=score.saturating_add(max);}i=p+1;continue;
+        }
         if k==b':'{if !matches!(v,b"root"|b"link"|b"any-link"){return None;}if let Some((tag,attrs))=element{if v==b"root"{if !tag.eq_ignore_ascii_case(b"html"){return None;}}else if !tag.eq_ignore_ascii_case(b"a")||attr(attrs,b"href").is_none(){return None;}}}
         else if let Some((_,attrs))=element{if k==b'.'{if !attr(attrs,b"class").is_some_and(|a|a.split(|b|b.is_ascii_whitespace()).any(|x|x==v)){return None;}}else if attr(attrs,b"id")!=Some(v){return None;}}
         score=score.saturating_add(if k==b'#'{256}else{16});i=e;
@@ -730,9 +745,9 @@ fn selector_parts(s:&[u8])->Option<([&[u8];8],[bool;8],usize)>{
     let mut parts=[b"".as_slice();8];let mut direct=[false;8];let mut n=0;let mut p=0;let mut child=false;
     while p<s.len(){while p<s.len()&&s[p].is_ascii_whitespace(){p+=1;}if p==s.len(){break;}
         if s[p]==b'>'{if n==0||child{return None;}child=true;p+=1;continue;}
-        if n==parts.len(){return None;}let start=p;let(mut bracket,mut quote)=(false,0u8);
-        while p<s.len(){let v=s[p];if quote!=0{if v==quote{quote=0;}}else if bracket{if matches!(v,b'\''|b'"'){quote=v;}else if v==b']'{bracket=false;}}else if v==b'['{bracket=true;}else if v.is_ascii_whitespace()||v==b'>'{break;}p+=1;}
-        if bracket||quote!=0||p==start{return None;}parts[n]=&s[start..p];direct[n]=child;n+=1;child=false;
+        if n==parts.len(){return None;}let start=p;let(mut bracket,mut quote,mut parens)=(false,0u8,0usize);
+        while p<s.len(){let v=s[p];if quote!=0{if v==quote{quote=0;}}else if bracket{if matches!(v,b'\''|b'"'){quote=v;}else if v==b']'{bracket=false;}}else if v==b'['{bracket=true;}else if v==b'(' {parens+=1;}else if v==b')'{parens=parens.checked_sub(1)?;}else if parens==0&&(v.is_ascii_whitespace()||v==b'>'){break;}p+=1;}
+        if bracket||quote!=0||parens!=0||p==start{return None;}parts[n]=&s[start..p];direct[n]=child;n+=1;child=false;
     }if n==0||child{None}else{Some((parts,direct,n))}
 }
 fn selector_spec(s:&[u8])->Option<u16>{
@@ -1082,5 +1097,8 @@ pub fn self_test()->bool{
     p.parse_at_width(b"<nav style='display:flex;gap:4px'><a href='/a'>Home</a><a href='/b'>News</a><a href='/c'>Sport</a><a href='/d'>Weather</a><a href='/e'>Travel</a><a href='/f'>Food</a></nav>",b"https://example.test/",&[],800);
     let nav_ok=p.count==6&&p.rows(800)==1&&{let(mut i,mut off)=(0,0);p.next_row(800,&mut i,&mut off).is_some_and(|r|r.len==6&&p.hit_xy(800,0,200,0,r.cells[5].x+2,5).is_some_and(|l|&l.url[..l.len]==b"https://example.test/f"))};
     crate::serial::line(if var_ok&&nav_ok{"H5K: BROWSER_SCOPED_VARS_NAV_OK"}else{"H5K: BROWSER_SCOPED_VARS_NAV_FAILED"});
-    let hi5script_ok=hi5script_page_fixture(p)&&isolated_page_fixture(p);p.clear();var_ok&&nav_ok&&typography_ok&&modern_grid_ok&&percentage_max_ok&&long_ok&&margin_ok&&expanded&&hi5script_ok&&images_ok&&lexical_ok&&modern_ok&&cascade_ok&&inline_ok&&flex_ok&&mixed_grid_ok&&media_ok&&tracks_ok&&ok&&css_ok&&form_ok&&result_ok&&interstitial_ok&&empty_ok&&layout_ok&&script_ok&&responsive_ok&&wide_ok&&box_ok&&child_ok&&grid_ok&&entity_ok&&rgb_ok&&coreweb::self_test()&&Bitmap::parse(b"BM").is_none()
+    p.parse_at_width(b"<section class='area'><p class='news'>News</p><p class='sports disabled'>Disabled</p><p class='sports'>Sports</p></section>",b"https://example.test/",b":where(.area) p{color:#111111} .area p:is(.news, .sports):not(.disabled){color:#123456}",600);
+    let pseudo_ok=p.count==3&&p.blocks[0].color==Some([18,52,86])&&p.blocks[1].color==Some([17,17,17])&&p.blocks[2].color==Some([18,52,86])&&selector_spec(b":where(#one)")==Some(0)&&selector_spec(b":is(p,#one)")==Some(256)&&selector_spec(b"p:hover").is_none();
+    crate::serial::line(if pseudo_ok{"H5K: BROWSER_FUNCTIONAL_SELECTORS_OK"}else{"H5K: BROWSER_FUNCTIONAL_SELECTORS_FAILED"});
+    let hi5script_ok=hi5script_page_fixture(p)&&isolated_page_fixture(p);p.clear();pseudo_ok&&var_ok&&nav_ok&&typography_ok&&modern_grid_ok&&percentage_max_ok&&long_ok&&margin_ok&&expanded&&hi5script_ok&&images_ok&&lexical_ok&&modern_ok&&cascade_ok&&inline_ok&&flex_ok&&mixed_grid_ok&&media_ok&&tracks_ok&&ok&&css_ok&&form_ok&&result_ok&&interstitial_ok&&empty_ok&&layout_ok&&script_ok&&responsive_ok&&wide_ok&&box_ok&&child_ok&&grid_ok&&entity_ok&&rgb_ok&&coreweb::self_test()&&Bitmap::parse(b"BM").is_none()
 }

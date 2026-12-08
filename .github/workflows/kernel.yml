@@ -384,7 +384,7 @@ jobs:
     # Real independent public-site diagnostics on the exact guest artifact.
     # Network/interstitial failures are explicitly non-blocking for development.
     needs: [plan, build-and-boot]
-    if: needs.plan.outputs.mode == 'native-engine' || needs.plan.outputs.mode == 'native-browser'
+    if: needs.plan.outputs.mode == 'native-engine' || needs.plan.outputs.mode == 'native-browser' || needs.plan.outputs.mode == 'full'
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     strategy:
@@ -400,6 +400,7 @@ jobs:
           name: hi5os-v0.3.4-UTM
           path: dist
       - name: Public website diagnostic (not manual acceptance)
+        id: public_site
         env:
           SITE: ${{ matrix.site }}
         continue-on-error: true
@@ -410,6 +411,23 @@ jobs:
             images) python3 scripts/public_web.py --images ;;
             *) exit 1 ;;
           esac
+      - name: Record website readiness separately
+        if: always()
+        env:
+          SITE: ${{ matrix.site }}
+          SITE_OUTCOME: ${{ steps.public_site.outcome }}
+        run: |
+          mkdir -p dist
+          {
+            printf 'Site: %s\nCommit: %s\n' "$SITE" "$GITHUB_SHA"
+            if [[ "$SITE_OUTCOME" == success ]]; then
+              echo 'Automated public diagnostic: PASS'
+              echo 'Website readiness: NOT QUALIFIED — actual rendered layout and interactions need visual/manual verification.'
+            else
+              echo 'Automated public diagnostic: FAIL or not executed'
+              echo 'Website readiness: BLOCKED — inspect site-specific logs and screenshots.'
+            fi
+          } | tee "dist/$SITE-readiness.txt" >> "$GITHUB_STEP_SUMMARY"
       - name: Retain public-site evidence
         if: always()
         uses: actions/upload-artifact@v4
@@ -418,6 +436,7 @@ jobs:
           path: |
             dist/*public.log
             dist/*public.ppm
+            dist/*-readiness.txt
           if-no-files-found: warn
           retention-days: 14
 

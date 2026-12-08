@@ -61,17 +61,19 @@ def main():
                             if tail.count(b"BROWSER_BUSY_BEGIN")<=tail.count(b"BROWSER_BUSY_END"):return
                             time.sleep(.2)
                         raise AssertionError("Browser did not become idle")
-                    idle();key("ctrl-g")
+                    idle()
+                    b=log.read_bytes();phase=len(b);prior=b.count(b"BROWSER_PAGE_RENDERED")
+                    key("ctrl-g")
                     for ch in "bbc news":key("spc" if ch==" " else ch)
-                    prior=b.count(b"BROWSER_PAGE_RENDERED")
                     key("ret")
                     end=time.monotonic()+85
                     while time.monotonic()<end:
                         b=log.read_bytes()
-                        if b.count(b"BROWSER_PAGE_RENDERED")>prior or b"HTTP_DOWNLOAD_FAILED" in b or p.poll() is not None:break
+                        if b.count(b"BROWSER_PAGE_RENDERED")>prior or b"HTTP_DOWNLOAD_FAILED" in b[phase:] or p.poll() is not None:break
                         time.sleep(.2)
                     call("screendump",{"filename":str(ROOT/"dist"/"google-search-public.ppm")})
-                    tail=b.rsplit(b"WEB_CORE_FORM_SUBMITTED",1)[-1]
+                    assert b"WEB_CORE_FORM_SUBMITTED" in b[phase:],"Google search form submission was not observed"
+                    tail=b[phase:].rsplit(b"WEB_CORE_FORM_SUBMITTED",1)[-1]
                     assert b.count(b"BROWSER_PAGE_RENDERED")>prior,"Google search response not processed"
                     if b"WEB_CORE_JS_REQUIRED" in tail:
                         # Exercise the genuine interstitial's script without declaring it a search result.
