@@ -686,6 +686,11 @@ impl Runtime{
                 }
             },
             23=>{if p.program==Program::BrowserWorker&&r[2]==0{result=worker_tls_base(j);}},
+            24=>{ // Read-only UTC epoch seconds, with the existing firmware-clock validity policy.
+                if j==0&&p.program==Program::BrowserWorker&&r[2]==0{
+                    result=crate::security::now().unwrap_or(ERR);
+                }
+            },
             _=>{}
         }
         self.slots[i].as_mut().unwrap().threads[j].as_mut().unwrap().frame.r[0]=result;

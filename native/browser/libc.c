@@ -28,6 +28,64 @@ uint64_t hi5_monotonic_ns(void){
     uint64_t ticks=h5_call(8,0);
     return ticks>UINT64_MAX/10000000ULL?UINT64_MAX:ticks*10000000ULL;
 }
+/* H5_TIME_ABI_BEGIN
+ * x86-64 LP64 time ABI used by the pinned QuickJS candidate.
+ * Realtime is firmware-derived UTC, seconds resolution; monotonic is 10 ms.
+ * No host timezone database, DST, clock setting or other process access. */
+struct hi5_timespec {int64_t tv_sec,tv_nsec;};
+struct hi5_timeval {int64_t tv_sec,tv_usec;};
+struct hi5_tm {int tm_sec,tm_min,tm_hour,tm_mday,tm_mon,tm_year,tm_wday,tm_yday,tm_isdst;long tm_gmtoff;const char *tm_zone;};
+_Static_assert(sizeof(struct hi5_timespec)==16 && sizeof(struct hi5_timeval)==16,"LP64 time ABI");
+_Static_assert(sizeof(struct hi5_tm)==56 && offsetof(struct hi5_tm,tm_gmtoff)==40 && offsetof(struct hi5_tm,tm_zone)==48,"LP64 tm ABI");
+static int clock_error(int e){*__errno_location()=e;return -1;}
+int clock_gettime(int id,struct hi5_timespec *out){
+    if(!out)return clock_error(22);
+    uint64_t t;
+    if(id==0){
+        t=h5_call(24,0);
+        if(t==ERR||t>INT64_MAX)return clock_error(5);
+        out->tv_sec=(int64_t)t;out->tv_nsec=0;return 0;
+    }
+    if(id==1){
+        t=h5_call(8,0);
+        if(t==ERR)return clock_error(5);
+        out->tv_sec=(int64_t)(t/100);out->tv_nsec=(int64_t)(t%100)*10000000;
+        return 0;
+    }
+    return clock_error(22);
+}
+int gettimeofday(struct hi5_timeval *out,void *zone){
+    if(!out||zone)return clock_error(22);
+    struct hi5_timespec t;
+    if(clock_gettime(0,&t))return -1;
+    out->tv_sec=t.tv_sec;out->tv_usec=t.tv_nsec/1000;return 0;
+}
+/* Proleptic Gregorian conversion, supporting the full ECMAScript Date range.
+ * Hi5OS initially exposes UTC as local time; this is an explicit policy. */
+struct hi5_tm *localtime_r(const int64_t *input,struct hi5_tm *out){
+    if(!input||!out){clock_error(22);return NULL;}
+    int64_t seconds=*input;
+    if(seconds < -8640000000000LL || seconds > 8640000000000LL){clock_error(75);return NULL;}
+    int64_t day=seconds/86400,rem=seconds%86400;
+    if(rem<0){day--;rem+=86400;}
+    int64_t z=day+719468,era=(z>=0?z:z-146096)/146097;
+    unsigned doe=(unsigned)(z-era*146097),yoe=(doe-doe/1460+doe/36524-doe/146096)/365;
+    int64_t y=(int64_t)yoe+era*400;
+    unsigned doy=doe-(365*yoe+yoe/4-yoe/100),mp=(5*doy+2)/153;
+    unsigned m=mp<10?mp+3:mp-9,dom=doy-(153*mp+2)/5+1;
+    y+=m<=2;
+    static const int cumulative[]={0,31,59,90,120,151,181,212,243,273,304,334};
+    int wd=(int)((day+4)%7);if(wd<0)wd+=7;
+    int leap=y%4==0&&(y%100!=0||y%400==0);
+    *out=(struct hi5_tm){(int)(rem%60),(int)(rem/60%60),(int)(rem/3600),(int)dom,
+        (int)m-1,(int)(y-1900),wd,cumulative[m-1]+(int)dom-1+(m>2&&leap),0,0,"UTC"};
+    return out;
+}
+__attribute__((noreturn)) void abort(void){
+    h5_call(1,134); /* Existing private worker exit, not a kernel halt. */
+    __asm__ volatile("ud2");__builtin_unreachable();
+}
+/* H5_TIME_ABI_END */
 void *memset(void *dst,int c,size_t n) {
     unsigned char *d=dst;
     for(size_t i=0;i<n;i++)d[i]=(unsigned char)c;
@@ -275,5 +333,15 @@ int hi5_libc_probe(void){
     if(calloc(huge,2)!=NULL||malloc(huge)!=NULL)return 0;
     for(size_t i=0;i<REGIONS;i++)if(regions[i].base)return 0;
     uint64_t t=h5_call(8,0);if(h5_call(8,0)<t)return 0;
+    struct hi5_timespec mt,rt;struct hi5_timeval tv;
+    if(clock_gettime(1,&mt)||mt.tv_sec<0||mt.tv_nsec<0||mt.tv_nsec>=1000000000||mt.tv_nsec%10000000)return 0;
+    uint64_t epoch=h5_call(24,0);
+    if(epoch==ERR){if(clock_gettime(0,&rt)!=-1||gettimeofday(&tv,NULL)!=-1)return 0;}
+    else{if(clock_gettime(0,&rt)||gettimeofday(&tv,NULL)||rt.tv_sec<(int64_t)epoch||tv.tv_sec<rt.tv_sec||rt.tv_nsec||tv.tv_usec)return 0;}
+    if(clock_gettime(7,&mt)!=-1||h5_call(24,1)!=ERR)return 0;
+    struct hi5_tm calendar;int64_t date=-1;
+    if(!localtime_r(&date,&calendar)||calendar.tm_year!=69||calendar.tm_mon!=11||calendar.tm_mday!=31||calendar.tm_hour!=23||calendar.tm_min!=59||calendar.tm_sec!=59||calendar.tm_wday!=3||calendar.tm_yday!=364||calendar.tm_gmtoff!=0)return 0;
+    date=951782400;if(!localtime_r(&date,&calendar)||calendar.tm_year!=100||calendar.tm_mon!=1||calendar.tm_mday!=29||calendar.tm_yday!=59)return 0;
+    date=8640000000001LL;if(localtime_r(&date,&calendar))return 0;
     return 1;
 }
