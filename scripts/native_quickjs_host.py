@@ -429,9 +429,88 @@ static int probe(void){
     }
     JS_FreeContext(ctx);JS_FreeRuntime(rt);return status;
 }
+
+/* Live document RPC: one request/reply at a time, no guest pointers. */
+extern void hi5_libc_browser_region_minimum(size_t);
+static uint64_t transfer(uint64_t op,uint64_t off,uint64_t len){
+    register uint64_t a __asm__("rax")=op;
+    register uint64_t c __asm__("rcx")=off;
+    register uint64_t d __asm__("rdx")=len;
+    __asm__ volatile("int $0x82":"+a"(a),"+c"(c),"+d"(d)::"memory","cc");return a;
+}
+static uint32_t get32(const unsigned char *p){
+    return (uint32_t)p[0]|((uint32_t)p[1]<<8)|((uint32_t)p[2]<<16)|((uint32_t)p[3]<<24);
+}
+static void put32(unsigned char *p,uint32_t v){for(unsigned i=0;i<4;i++)p[i]=(unsigned char)(v>>(i*8));}
+#define WIRE (1024U*1024U)
+#define SOURCE (2U*1024U*1024U)
+static int live_session(size_t budget){
+    if(budget!=4U*1024*1024&&budget!=8U*1024*1024)return 30;
+    struct hi5_timespec wall;if(clock_gettime(0,&wall)!=0)return 31;
+    hi5_libc_browser_region_minimum(budget/2);
+    uint64_t addr=guest_call(12,769);
+    if(addr!=0x100200000ULL)return 32;
+    unsigned char *p=(unsigned char*)(uintptr_t)addr,*staged=p+WIRE;
+    JSRuntime *rt=JS_NewRuntime();if(!rt)return 33;
+    JS_SetMemoryLimit(rt,budget);JS_SetMaxStackSize(rt,64*1024);
+    uint64_t deadline=UINT64_MAX;JS_SetInterruptHandler(rt,interrupt,&deadline);
+    JSContext *ctx=JS_NewContext(rt);if(!ctx){JS_FreeRuntime(rt);return 34;}
+    uint32_t last=0;size_t staged_len=0;int code=35;
+    for(;;){
+        uint64_t n=guest_call(14,0);
+        if(n==UINT64_MAX){guest_call(3,1);continue;}
+        if(n<20||n>WIRE||transfer(15,0,n)!=n)break;
+        uint32_t id=get32(p+8),len=get32(p+12),ms=get32(p+16);
+        unsigned op=p[5],status=0;size_t written=0;
+        if(memcmp(p,"H5Q1",4)||p[4]!=1||p[6]||p[7]||!id||id<=last||n!=20ULL+len||ms<10||ms>15000)break;
+        last=id;deadline=hi5_monotonic_ns()+(uint64_t)ms*1000000ULL;
+        if(op==0){if(len||staged_len)status=3;}
+        else if(op==4){
+            if(!len||len>SOURCE-staged_len)status=3;
+            else{memcpy(staged+staged_len,p+20,len);staged_len+=len;}
+        }else if(op==1||op==2||op==6||op==7){
+            const unsigned char *source=p+20;size_t count=len;
+            if(op>=6){if(len||!staged_len)status=3;source=staged;count=staged_len;}
+            else if(staged_len)status=3;
+            if(!status){
+                ((unsigned char*)source)[count]=0;
+                JSValue v=JS_Eval(ctx,(const char*)source,count,"hi5web",JS_EVAL_TYPE_GLOBAL);
+                if(JS_IsException(v)){JSValue e=JS_GetException(ctx);JS_FreeValue(ctx,e);status=1;}
+                else if(op==2||op==7){
+                    size_t size=0;const char *str=JS_ToCStringLen(ctx,&size,v);
+                    if(!str){JSValue e=JS_GetException(ctx);JS_FreeValue(ctx,e);status=1;}
+                    else{if(size>WIRE-16)status=4;else{memcpy(p+16,str,size);written=size;}JS_FreeCString(ctx,str);}
+                }
+                JS_FreeValue(ctx,v);
+            }
+            staged_len=0;
+        }else if(op==3){
+            if(len||staged_len)status=3;
+            else{
+                uint32_t errors=0;unsigned jobs=0;JSContext *job_ctx=NULL;
+                while(JS_IsJobPending(rt)&&jobs<256&&hi5_monotonic_ns()<deadline){
+                    jobs++;
+                    if(JS_ExecutePendingJob(rt,&job_ctx)<0){
+                        if(!job_ctx){status=3;break;}
+                        JSValue e=JS_GetException(job_ctx);JS_FreeValue(job_ctx,e);errors++;
+                    }
+                }
+                if(!status&&JS_IsJobPending(rt))status=5;
+                if(!status){put32(p+16,errors);written=4;}
+            }
+        }else status=3;
+        if(hi5_monotonic_ns()>=deadline)status=2;
+        if(status)written=0;
+        memcpy(p,"H5QR",4);p[4]=1;p[5]=(unsigned char)status;p[6]=p[7]=0;
+        put32(p+8,id);put32(p+12,(uint32_t)written);
+        if(transfer(16,0,16+written)!=16+written)break;
+        if(status>=2)break;
+    }
+    JS_FreeContext(ctx);JS_FreeRuntime(rt);guest_call(13,addr);return code;
+}
 __attribute__((section(".text.entry"),noreturn,used,force_align_arg_pointer))
-void hi5_entry(void){
-    uint64_t code=(uint64_t)probe();
+void hi5_entry(uint64_t mode){
+    uint64_t code=(uint64_t)(mode?live_session((size_t)mode):probe());
     register uint64_t a __asm__("rax")=1;
     register uint64_t c __asm__("rcx")=code;
     __asm__ volatile("int $0x82":"+a"(a),"+c"(c)::"memory","cc");
@@ -486,5 +565,5 @@ with (OUT/"qualification.txt").open("a") as report:
     report.write("Guest-adapted host engine and bounded private diagnostics: PASS\n")
     report.write("Guest unresolved imports: 0; no dynamic loader, relocation sections or W+X\n")
     report.write(f"Static worker ELF bytes={len(blob)} RX={ph[0][6]} RW={ph[1][6]} sha256={hashlib.sha256(blob).hexdigest()}\n")
-    report.write("Guest execution is qualified separately by the mandatory VM boot marker, never by this host report. Browser IPC integration remains outstanding.\n")
+    report.write("Guest execution is qualified separately by the mandatory VM boot marker, never by this host report. Live browser IPC is qualified by separate mandatory guest and browser tests.\n")
 print("PASS: static guest QuickJS ELF link and existing worker layout; guest execution NOT TESTED")

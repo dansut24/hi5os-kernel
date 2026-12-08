@@ -296,7 +296,7 @@ impl Page{
             pos+=end;
         }
         if script_count==snippets.len()&&pos<src.len(){report.skipped+=1;}if script_count==0{return Ok((report,None));}
-        let mut session=crate::webjs::Session::new(ram_mib)?;
+        let mut session=crate::webjs::Session::for_page(ram_mib,snippets[..script_count].iter().any(|s|s.3))?;
         let mut bootstrap=Vec::with_capacity(8192);
         bootstrap.extend_from_slice(br#"globalThis.window=globalThis;globalThis.self=globalThis;
 const __h5nodes=Object.create(null),__h5bound=[],__h5added=[],__h5events=[];
@@ -329,7 +329,7 @@ globalThis.queueMicrotask=f=>{if(typeof f!=='function')throw new TypeError('Micr
         bootstrap.extend_from_slice(br#"globalThis.matchMedia=q=>{q=String(q);const m=/^\s*\(\s*(min-width|max-width|width)\s*:\s*(\d+)px\s*\)\s*$/.exec(q);let matches=false;if(m){const n=Number(m[2]);matches=m[1]==='min-width'?innerWidth>=n:m[1]==='max-width'?innerWidth<=n:innerWidth===n;}return {media:q,matches,addListener(){},removeListener(){},addEventListener(){},removeEventListener(){}}};"#);
         // Frame callbacks share the bounded native timer queue and monotonic clock.
         bootstrap.extend_from_slice(b"globalThis.requestAnimationFrame=f=>{if(typeof f!=='function')throw new TypeError('Animation frame callback required');return __h5schedule(false,()=>f(performance.now()),16,[])};globalThis.cancelAnimationFrame=globalThis.clearTimeout;");
-        // Network work is queued, never performed from inside the WASM interpreter.
+        // Network work is queued, never performed inside either isolated JS engine.
         bootstrap.extend_from_slice(br#"const __h5requests=new Map();let __h5requestId=0;
 const __h5abortState=new WeakMap();
 globalThis.DOMException=class DOMException extends Error{constructor(message='',name='Error'){super(String(message));this.name=String(name)}};
@@ -411,7 +411,7 @@ Object.defineProperty(document,'location',{get:()=>__h5location,set:__h5navigate
                 report.external+=1;downloaded.as_slice()
             }else{&src[start..start+len]};
             if source.len()>crate::webjs::source_cap()||source.len()>crate::webjs::document_source_cap().saturating_sub(total)||core::str::from_utf8(source).is_err(){report.skipped+=1;continue;}total+=source.len();
-            crate::serial::metric("H5K: WEB_CORE_JS_SCRIPT_ORDINAL=", (report.executed+report.errors) as u64);crate::serial::metric("H5K: WEB_CORE_JS_SCRIPT_BYTES=",source.len() as u64);crate::serial::metric("H5K: WEB_CORE_JS_FUEL_USED=",session.fuel_used());
+            crate::serial::metric("H5K: WEB_CORE_JS_SCRIPT_ORDINAL=", (report.executed+report.errors) as u64);crate::serial::metric("H5K: WEB_CORE_JS_SCRIPT_BYTES=",source.len() as u64);if !session.is_native(){crate::serial::metric("H5K: WEB_CORE_JS_FUEL_USED=",session.fuel_used());}
             match session.exec(source){Ok(())=>{report.executed+=1;session.drain_jobs()?;},Err("JavaScript exception - unsupported API or syntax")=>report.errors+=1,Err(e)=>return Err(e)}
         }
         session.exec(b"document.readyState='interactive'")?;
@@ -423,7 +423,7 @@ Object.defineProperty(document,'location',{get:()=>__h5location,set:__h5navigate
         let mut count=[0u8;32];let n=session.eval(b"String(__h5eventErrors)",&mut count)?;
         let event_errors=core::str::from_utf8(&count[..n]).ok().and_then(|v|v.parse::<usize>().ok()).ok_or("Invalid event error count")?;
         crate::serial::metric("H5K: WEB_CORE_JS_EVENT_ERRORS=",event_errors as u64);
-        crate::serial::metric("H5K: WEB_CORE_JS_FUEL_USED=",session.fuel_used());report.errors+=session.job_errors()+event_errors;
+        if !session.is_native(){crate::serial::metric("H5K: WEB_CORE_JS_FUEL_USED=",session.fuel_used());}report.errors+=session.job_errors()+event_errors;
         let mut live=LivePage{session,targets:targets[..target_count].to_vec(),added:[None;8],next_timer:None,api_pending:false,navigation:None};
         report.changes=self.sync_live(&mut live)?;Self::refresh_timer(&mut live)?;Ok((report,Some(live)))
     }

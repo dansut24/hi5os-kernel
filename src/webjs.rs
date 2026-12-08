@@ -66,8 +66,8 @@ fn module_cap()->usize{if crate::heap::capacity()>=512*1024*1024{8*1024*1024}els
 fn memory_budget(heap:usize)->(usize,i32){const M:usize=1024*1024;let(wasm,js)=if heap>=1024*M{(256,128)}else if heap>=768*M{(192,128)}else if heap>=512*M{(128,48)}else if heap>=256*M{(64,24)}else if heap>=192*M{(48,20)}else if heap>=128*M{(32,12)}else if heap>=96*M{(24,8)}else if heap>=40*M{(16,6)}else{(8,3)};(wasm*M,(js*M)as i32)}
 pub fn session_limit(heap:usize)->usize{if heap>=128*1024*1024{2}else{1}}
 struct Host{limits:StoreLimits,modules:Vec<(Vec<u8>,Vec<u8>)>,bytes:usize,deadline:u64,job_errors:usize}
-pub struct Session{store:Store<Host>,instance:Instance,memory:Memory,call_ticks:u64,fuel_window:u64,fuel_granted:u64,fuel_ceiling:u64}
-impl Session{
+struct WasmSession{store:Store<Host>,instance:Instance,memory:Memory,call_ticks:u64,fuel_window:u64,fuel_granted:u64,fuel_ceiling:u64}
+impl WasmSession{
     pub fn new(ram_mib:u64)->Result<Self,&'static str>{
         let (memory_limit,js_limit)=memory_budget(crate::heap::capacity());
         crate::serial::metric("H5K: WEB_CORE_JS_LINEAR_LIMIT=",memory_limit as u64);crate::serial::metric("H5K: WEB_CORE_JS_HEAP_LIMIT=",js_limit as u64);
@@ -236,7 +236,7 @@ fn module_host(c:&mut Caller<'_,Host>,kind:i32,params:&[Value])->Option<i32>{
 // Fresh isolated compatibility session. Report setup separately from eval.
 pub fn benchmark_js(ram_mib:u64)->Result<(u64,u64),&'static str>{
     let start=crate::platform::ticks();
-    let mut session=Session::new(ram_mib)?;
+    let mut session=WasmSession::new(ram_mib)?;
     let setup=crate::platform::ticks().saturating_sub(start);
     session.short_calls(true);
     let mut out=[0u8;64];
@@ -250,7 +250,7 @@ pub fn self_test()->bool{
     const M:usize=1024*1024;if load_call_ticks(32*M)!=1500||load_call_ticks(128*M)!=3000||load_call_ticks(768*M)!=12000||load_call_ticks(512*M)!=9000{return false;}let low=interpreter_stack_budget(32*M);let medium=interpreter_stack_budget(128*M);let high=interpreter_stack_budget(768*M);if low.2!=1024||medium!=(low.0,low.1*2,2048)||high!=(low.0,low.1*4,4096){return false;}for (initial,maximum,depth) in [low,medium,high]{if StackLimits::new(initial,maximum,depth).is_err(){return false;}}if fuel_refill(100,100,20,800)!=20||fuel_refill(100,790,750,800)!=10||fuel_refill(100,100,20,100)!=0||fuel_refill(100,800,800,800)!=0{return false;}if fuel_budget(32*M,256)!=480_000_000||fuel_budget(128*M,512)!=1_600_000_000||fuel_budget(256*M,2048)!=3_000_000_000{return false;}if session_limit(32*M)!=1||session_limit(96*M)!=1||session_limit(128*M)!=2||session_limit(256*M)!=2{return false;}if memory_budget(32*M)!=(8*M,(3*M)as i32)||memory_budget(128*M)!=(32*M,(12*M)as i32)||memory_budget(256*M)!=(64*M,(24*M)as i32){return false;}
     if memory_budget(512*M)!=(128*M,(48*M)as i32)||memory_budget(768*M)!=(192*M,(128*M)as i32)||memory_budget(1024*M)!=(256*M,(128*M)as i32)||session_limit(768*M)!=2||session_limit(1024*M)!=2||fuel_budget(768*M,2048)!=256_000_000_000||fuel_budget(512*M,2048)!=96_000_000_000{return false;}
     for m in [32,128,256,512,768,1024]{let heap=m*M;if memory_budget(heap).0*session_limit(heap)>heap/2{return false;}}
-    let mut s=match Session::new(256){Ok(s)=>s,Err(e)=>{crate::serial::line(e);return false;}};
+    let mut s=match WasmSession::new(256){Ok(s)=>s,Err(e)=>{crate::serial::line(e);return false;}};
     let mut out=[0u8;64];
     let a=s.eval(b"let sum=0; for(let i=1;i<=7;i++){sum+=i}; String(sum)",&mut out);
     if a!=Ok(2)||&out[..2]!=b"28"{return false;}
@@ -284,7 +284,7 @@ pub fn self_test()->bool{
     if crate::heap::capacity()>=128*M{
         // A second instance must get a separate realm, module table, memory,
         // store limits and fuel accounting even though code is reused.
-        let mut other=match Session::new(256){Ok(v)=>v,Err(_)=>return false};
+        let mut other=match WasmSession::new(256){Ok(v)=>v,Err(_)=>return false};
         if other.eval(b"typeof h5bench",&mut out)!=Ok(9)||&out[..9]!=b"undefined"{return false;}
         if other.eval(b"let h5bench=7; h5bench",&mut out)!=Ok(1)||&out[..1]!=b"7"{return false;}
         if s.eval(b"String(h5bench)",&mut out)!=Ok(6)||&out[..6]!=b"499500"{return false;}
@@ -293,4 +293,122 @@ pub fn self_test()->bool{
     crate::serial::line("H5K: JS_PERF_WASM_LOOP_OK");
     let b=s.eval(b"const f=(x)=>x*2; String(f(sum))",&mut out);
     b==Ok(2)&&&out[..2]==b"56"&&s.fuel_used()>0&&s.fuel_granted<=s.fuel_ceiling&&s.fuel_granted.saturating_sub(s.fuel_used())<=s.fuel_window&&s.exec(b"throw new Error('fixture')")==Err("JavaScript exception - unsupported API or syntax")&&s.eval(b"String(sum+1)",&mut out)==Ok(2)&&&out[..2]==b"29"
+}
+
+
+// Each document owns its native Runtime. Eviction, reload or closing a tab
+// drops all guest memory and pending IPC. The kernel never executes JS itself.
+const NATIVE_WIRE:usize=1024*1024;
+struct NativeSession{rt:crate::runtime::Runtime,pid:u32,id:u32,short:bool,errors:usize}
+impl NativeSession{
+    fn new()->Result<Self,&'static str>{
+        let budget=if crate::heap::capacity()>=128*1024*1024{8*1024*1024}else{4*1024*1024};
+        let mut rt=crate::runtime::Runtime::new();
+        let pid=rt.spawn_quickjs_session(budget).ok_or("Native QuickJS worker unavailable")?;
+        let mut s=Self{rt,pid,id:0,short:false,errors:0};
+        if !s.call(0,b"")?.is_empty(){return Err("Native QuickJS handshake");}
+        crate::serial::metric("H5K: WEB_CORE_NATIVE_JS_HEAP_LIMIT=",budget as u64);
+        Ok(s)
+    }
+    fn exchange(&mut self,op:u8,src:&[u8])->Result<Vec<u8>,&'static str>{
+        if src.len()>NATIVE_WIRE-20{return Err("Native JS packet too large");}
+        self.id=self.id.checked_add(1).ok_or("Native JS request ID exhausted")?;
+        let ms=if self.short{1000u32}else{15000};
+        let mut req=Vec::new();req.try_reserve_exact(20+src.len()).map_err(|_|"Native JS request allocation")?;
+        req.extend_from_slice(b"H5Q1");req.extend_from_slice(&[1,op,0,0]);
+        req.extend_from_slice(&self.id.to_le_bytes());req.extend_from_slice(&(src.len()as u32).to_le_bytes());
+        req.extend_from_slice(&ms.to_le_bytes());req.extend_from_slice(src);
+        if !self.rt.worker_send(self.pid,&req){return Err("Native JS request rejected");}
+        let deadline=crate::platform::ticks().saturating_add(ms as u64/10+200);
+        loop{
+            if crate::desktop::browser_poll(){return Err("JavaScript cancelled");}
+            if crate::platform::ticks()>=deadline{return Err("JavaScript time slice exceeded");}
+            if let Some(reply)=self.rt.worker_take(self.pid){
+                if reply.len()<16||&reply[..4]!=b"H5QR"||reply[4]!=1||reply[6]!=0||reply[7]!=0||
+                    u32::from_le_bytes(reply[8..12].try_into().unwrap())!=self.id||
+                    u32::from_le_bytes(reply[12..16].try_into().unwrap())as usize!=reply.len()-16{return Err("Invalid native JavaScript reply");}
+                if reply[5]!=0&&reply.len()!=16{return Err("Invalid native JavaScript error reply");}
+                return match reply[5]{
+                    0=>Ok(reply),
+                    1=>Err("JavaScript exception - unsupported API or syntax"),
+                    2=>Err("JavaScript time slice exceeded"),
+                    4=>Err("JavaScript result too large"),
+                    5=>Err("Promise job budget exhausted"),
+                    _=>Err("Native JavaScript protocol failure"),
+                };
+            }
+            if !self.rt.run_one(){
+                if !self.rt.info().iter().any(|p|p.pid==self.pid&&matches!(p.state,crate::runtime::State::Ready|crate::runtime::State::Sleeping)){return Err("Native JavaScript worker stopped");}
+                crate::platform::wait_tick();
+            }
+        }
+    }
+    fn call(&mut self,op:u8,src:&[u8])->Result<Vec<u8>,&'static str>{
+        let result=self.exchange(op,src);
+        match result{
+            Ok(mut reply)=>{reply.drain(..16);Ok(reply)},
+            Err(e)=>{if e!="JavaScript exception - unsupported API or syntax"{self.rt.clear();}Err(e)}
+        }
+    }
+    fn evaluate(&mut self,op:u8,src:&[u8])->Result<Vec<u8>,&'static str>{
+        if src.len()>source_cap()||core::str::from_utf8(src).is_err(){return Err("JS size or UTF-8 limit");}
+        if src.len()<=NATIVE_WIRE-20{return self.call(op,src);}
+        for chunk in src.chunks(NATIVE_WIRE-20){if !self.call(4,chunk)?.is_empty(){self.rt.clear();return Err("Native JS staging reply");}}
+        self.call(op+5,b"")
+    }
+    fn exec(&mut self,src:&[u8])->Result<(),&'static str>{
+        if !self.evaluate(1,src)?.is_empty(){return Err("Invalid native exec reply");}Ok(())
+    }
+    fn eval(&mut self,src:&[u8],out:&mut[u8])->Result<usize,&'static str>{
+        let data=self.evaluate(2,src)?;
+        if data.len()>out.len(){return Err("JavaScript result too large");}
+        out[..data.len()].copy_from_slice(&data);Ok(data.len())
+    }
+    fn drain_jobs(&mut self)->Result<(),&'static str>{
+        let reply=self.call(3,b"")?;
+        let n=u32::from_le_bytes(reply.as_slice().try_into().map_err(|_|"Invalid native job reply")?);
+        if n>256{return Err("Invalid native job count");}
+        self.errors=self.errors.saturating_add(n as usize);Ok(())
+    }
+}
+enum Backend{Wasm(WasmSession),Native(NativeSession)}
+pub struct Session{backend:Backend}
+impl Session{
+    pub fn new(ram_mib:u64)->Result<Self,&'static str>{Ok(Self{backend:Backend::Wasm(WasmSession::new(ram_mib)?)})}
+    pub fn for_page(ram_mib:u64,modules:bool)->Result<Self,&'static str>{
+        // Module loader port follows separately. Choose before page execution,
+        // never replay a partially executed native document on WASM.
+        if !modules{
+            match NativeSession::new(){
+                Ok(s)=>{crate::serial::line("H5K: WEB_CORE_NATIVE_QUICKJS_ACTIVE");return Ok(Self{backend:Backend::Native(s)});}
+                Err(e)=>{crate::serial::line("H5K: WEB_CORE_NATIVE_QUICKJS_START_FAILED");crate::serial::line(e);if crate::desktop::browser_poll(){return Err("JavaScript cancelled");}}
+            }
+        }
+        crate::serial::line("H5K: WEB_CORE_WASM_QUICKJS_ACTIVE");Self::new(ram_mib)
+    }
+    pub fn is_native(&self)->bool{matches!(&self.backend,Backend::Native(_))}
+    pub fn short_calls(&mut self,on:bool){match &mut self.backend{Backend::Wasm(s)=>s.short_calls(on),Backend::Native(s)=>s.short=on}}
+    pub fn fuel_used(&self)->u64{match &self.backend{Backend::Wasm(s)=>s.fuel_used(),Backend::Native(_)=>0}}
+    pub fn job_errors(&self)->usize{match &self.backend{Backend::Wasm(s)=>s.job_errors(),Backend::Native(s)=>s.errors}}
+    pub fn add_module(&mut self,name:&[u8],source:Vec<u8>)->bool{match &mut self.backend{Backend::Wasm(s)=>s.add_module(name,source),Backend::Native(_)=>false}}
+    pub fn exec_module(&mut self,name:&[u8])->Result<(),&'static str>{match &mut self.backend{Backend::Wasm(s)=>s.exec_module(name),Backend::Native(_)=>Err("Native module loader not enabled")}}
+    pub fn exec(&mut self,src:&[u8])->Result<(),&'static str>{match &mut self.backend{Backend::Wasm(s)=>s.exec(src),Backend::Native(s)=>s.exec(src)}}
+    pub fn eval(&mut self,src:&[u8],out:&mut[u8])->Result<usize,&'static str>{match &mut self.backend{Backend::Wasm(s)=>s.eval(src,out),Backend::Native(s)=>s.eval(src,out)}}
+    pub fn drain_jobs(&mut self)->Result<(),&'static str>{match &mut self.backend{Backend::Wasm(s)=>s.drain_jobs(),Backend::Native(s)=>s.drain_jobs()}}
+}
+pub(crate) fn native_session_test()->bool{
+    let test=||->Result<(),&'static str>{
+        let mut a=NativeSession::new()?;let mut b=NativeSession::new()?;
+        a.exec(b"let count=1;Promise.resolve().then(()=>count+=41);")?;a.drain_jobs()?;
+        b.exec(b"let count=7;")?;
+        let mut out=[0u8;16];
+        let n=a.eval(b"String(count)",&mut out)?;if &out[..n]!=b"42"{return Err("Native realm A");}
+        let n=b.eval(b"String(count)",&mut out)?;if &out[..n]!=b"7"{return Err("Native realm B");}
+        if a.exec(b"throw new Error('fixture')")!=Err("JavaScript exception - unsupported API or syntax"){return Err("Native exception handling");}
+        let n=a.eval(b"String(++count)",&mut out)?;if &out[..n]!=b"43"{return Err("Native realm recovery");}
+        drop(a);
+        let n=b.eval(b"String(++count)",&mut out)?;if &out[..n]!=b"8"{return Err("Native independent realm");}
+        Ok(())
+    };
+    match test(){Ok(())=>true,Err(e)=>{crate::serial::line("H5K: QUICKJS_NATIVE_SESSION_FAILED");crate::serial::line(e);false}}
 }

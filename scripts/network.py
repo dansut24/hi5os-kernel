@@ -346,7 +346,8 @@ def main():
                     assert log.read_bytes().count(b"BROWSER_PAGE_RENDERED")>prior,"Dynamic fixture did not render"
                     key("ctrl-j");wait(b"WEB_CORE_JS_EXECUTED=0x0000000000000002",90);wait(b"WEB_CORE_JS_DOM_UPDATES=0x0000000000000005",5)
                     wait(b"WEB_CORE_JS_EXTERNAL=0x0000000000000001",5);wait(b"WEB_CORE_JS_SKIPPED=0x0000000000000002",5);wait(b"WEB_CORE_JS_ERRORS=0x0000000000000001",5)
-                    wait(b"WEB_CORE_JS_HEAP_LIMIT=0x0000000000c00000",5) # 12 MiB on the qualified 512 MiB VM
+                    wait(b"WEB_CORE_NATIVE_QUICKJS_ACTIVE",5)
+                    wait(b"WEB_CORE_NATIVE_JS_HEAP_LIMIT=0x0000000000800000",5) # 8 MiB native heap on the qualified 512 MiB VM
                     assert getattr(server,"script_received",False),"External script request missing"
                     call("screendump",{"filename":str(ROOT/"dist"/"browser-dynamic-512m.ppm")})
                     key("ctrl-l")

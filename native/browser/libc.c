@@ -159,6 +159,9 @@ typedef struct {size_t span,requested;} Block; /* requested==0: free */
 typedef struct {unsigned char *base;size_t bytes;} Region;
 _Static_assert(sizeof(Block)==ALIGN,"aligned allocation header");
 static Region regions[REGIONS];
+/* Private live QuickJS allocator tuning; boot and legacy probes keep 64 KiB. */
+static size_t region_minimum=MIN_MAP;
+void hi5_libc_browser_region_minimum(size_t bytes){if(bytes==2*1024*1024UL||bytes==4*1024*1024UL)region_minimum=bytes;}
 
 static int allocator_lock(void){
     for(unsigned i=0;i<100;i++){
@@ -200,7 +203,7 @@ static void *malloc_locked(size_t n){
     }
     for(size_t i=0;i<REGIONS;i++)if(!regions[i].base){
         size_t bytes=(aligned+sizeof(Block)+PAGE-1)&~(PAGE-1);
-        if(bytes<MIN_MAP)bytes=MIN_MAP;
+        if(bytes<region_minimum)bytes=region_minimum;
         uint64_t addr=h5_call(17,bytes/PAGE);
         if(addr==ERR)return NULL;
         regions[i]=(Region){(unsigned char*)(uintptr_t)addr,bytes};
