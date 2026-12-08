@@ -327,7 +327,12 @@ impl NativeSession{
                 if reply.len()<16||&reply[..4]!=b"H5QR"||reply[4]!=1||reply[6]!=0||reply[7]!=0||
                     u32::from_le_bytes(reply[8..12].try_into().unwrap())!=self.id||
                     u32::from_le_bytes(reply[12..16].try_into().unwrap())as usize!=reply.len()-16{return Err("Invalid native JavaScript reply");}
-                if reply[5]!=0&&reply.len()!=16{return Err("Invalid native JavaScript error reply");}
+                if reply[5]==1{
+                    if reply.len()>176{return Err("Invalid native exception detail");}
+                    let mut hex=[0u8;320];let digits=b"0123456789abcdef";
+                    for (i,&b) in reply[16..].iter().enumerate(){hex[2*i]=digits[(b>>4)as usize];hex[2*i+1]=digits[(b&15)as usize];}
+                    if let Ok(s)=core::str::from_utf8(&hex[..2*(reply.len()-16)]){crate::serial::line(&alloc::format!("H5K: NATIVE_JS_EXCEPTION_HEX={}",s));}
+                }else if reply[5]!=0&&reply.len()!=16{return Err("Invalid native JavaScript error reply");}
                 return match reply[5]{
                     0=>Ok(reply),
                     1=>Err("JavaScript exception - unsupported API or syntax"),

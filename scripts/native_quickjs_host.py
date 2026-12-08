@@ -442,6 +442,14 @@ static uint32_t get32(const unsigned char *p){
     return (uint32_t)p[0]|((uint32_t)p[1]<<8)|((uint32_t)p[2]<<16)|((uint32_t)p[3]<<24);
 }
 static void put32(unsigned char *p,uint32_t v){for(unsigned i=0;i<4;i++)p[i]=(unsigned char)(v>>(i*8));}
+/* Bound and hex-encode at the broker; exception text never becomes a log marker. */
+static size_t exception_text(JSContext *ctx,unsigned char *out){
+    JSValue e=JS_GetException(ctx);
+    size_t len=0;const char *s=JS_ToCStringLen(ctx,&len,e);
+    if(s){if(len>160)len=160;memcpy(out,s,len);JS_FreeCString(ctx,s);}
+    else{JSValue secondary=JS_GetException(ctx);JS_FreeValue(ctx,secondary);len=0;}
+    JS_FreeValue(ctx,e);return len;
+}
 #define WIRE (1024U*1024U)
 #define SOURCE (2U*1024U*1024U)
 static int live_session(size_t budget){
@@ -475,10 +483,10 @@ static int live_session(size_t budget){
             if(!status){
                 ((unsigned char*)source)[count]=0;
                 JSValue v=JS_Eval(ctx,(const char*)source,count,"hi5web",JS_EVAL_TYPE_GLOBAL);
-                if(JS_IsException(v)){JSValue e=JS_GetException(ctx);JS_FreeValue(ctx,e);status=1;}
+                if(JS_IsException(v)){written=exception_text(ctx,p+16);status=1;}
                 else if(op==2||op==7){
                     size_t size=0;const char *str=JS_ToCStringLen(ctx,&size,v);
-                    if(!str){JSValue e=JS_GetException(ctx);JS_FreeValue(ctx,e);status=1;}
+                    if(!str){written=exception_text(ctx,p+16);status=1;}
                     else{if(size>WIRE-16)status=4;else{memcpy(p+16,str,size);written=size;}JS_FreeCString(ctx,str);}
                 }
                 JS_FreeValue(ctx,v);
@@ -500,7 +508,7 @@ static int live_session(size_t budget){
             }
         }else status=3;
         if(hi5_monotonic_ns()>=deadline)status=2;
-        if(status)written=0;
+        if(status!=0&&status!=1)written=0;
         memcpy(p,"H5QR",4);p[4]=1;p[5]=(unsigned char)status;p[6]=p[7]=0;
         put32(p+8,id);put32(p+12,(uint32_t)written);
         if(transfer(16,0,16+written)!=16+written)break;

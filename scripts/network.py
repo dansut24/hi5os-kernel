@@ -65,7 +65,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 self.send_response(404);self.send_header("Content-Type","text/plain");body=b"Missing"
             self.send_header("Content-Length",str(len(body)));self.send_header("Connection","close");self.end_headers();self.wfile.write(body);self.close_connection=True;return
         if MODE=="browse" and self.path=="/timers.html":
-            body=b"<html><body><button id='run'>Verify</button><p id='out'>Before</p><script>let count=0,done=false,bad=false;const out=document.getElementById('out');const cancelled=setTimeout(()=>{bad=true;out.textContent='Bad'},100);clearTimeout(cancelled);let interval=setInterval(()=>{count++;out.textContent='Tick '+count;if(count===2){clearInterval(interval);setTimeout(()=>Promise.resolve().then(()=>{done=true;out.textContent='Done'}),300)}},300);document.getElementById('run').onclick=()=>{if(count===2&&done&&!bad)out.textContent='Verified';};</script></body></html>"
+            body=b"<html><body><button id='run'>Verify</button><p id='out'>Before</p><script>let count=0,done=false,bad=false;const out=document.getElementById('out');const cancelled=setTimeout(()=>{bad=true;out.textContent='Bad'},100);clearTimeout(cancelled);let interval=setInterval(()=>{count++;out.textContent='Tick '+count;if(count===2){clearInterval(interval);setTimeout(()=>{Promise.resolve().then(()=>{done=true;out.textContent='Done'});throw new Error('timer fixture')},300)}},300);document.getElementById('run').onclick=()=>{if(count===2&&done&&!bad)out.textContent='Verified';};</script></body></html>"
             self.send_response(200);self.send_header("Content-Type","text/html");self.send_header("Content-Length",str(len(body)));self.send_header("Connection","close");self.end_headers();self.wfile.write(body);self.close_connection=True;return
         if MODE=="browse" and self.path in ("/events.html","/events2.html","/events3.html"):
             body=b"<html><body><button id='run'>Run</button><p id='out'>Before</p><script>let count=0;const button=document.getElementById('run');button.addEventListener('click',()=>{count++;if(count<=2)document.getElementById('out').textContent='Count '+count;});</script></body></html>"
@@ -347,6 +347,7 @@ def main():
                     key("ctrl-j");wait(b"WEB_CORE_JS_EXECUTED=0x0000000000000002",90);wait(b"WEB_CORE_JS_DOM_UPDATES=0x0000000000000005",5)
                     wait(b"WEB_CORE_JS_EXTERNAL=0x0000000000000001",5);wait(b"WEB_CORE_JS_SKIPPED=0x0000000000000002",5);wait(b"WEB_CORE_JS_ERRORS=0x0000000000000001",5)
                     wait(b"WEB_CORE_NATIVE_QUICKJS_ACTIVE",5)
+                    wait(b"NATIVE_JS_EXCEPTION_HEX=4572726f723a2066697874757265",5)
                     wait(b"WEB_CORE_NATIVE_JS_HEAP_LIMIT=0x0000000000800000",5) # 8 MiB native heap on the qualified 512 MiB VM
                     assert getattr(server,"script_received",False),"External script request missing"
                     call("screendump",{"filename":str(ROOT/"dist"/"browser-dynamic-512m.ppm")})
@@ -422,7 +423,7 @@ def main():
                     while log.read_bytes()[prior:].count(marker)<3 and time.monotonic()<deadline:time.sleep(.1)
                     time.sleep(1.2)
                     tail=log.read_bytes()[prior:]
-                    assert tail.count(marker)==3 and tail.count(b"WEB_CORE_JS_TIMER_UPDATES=0x0000000000000001")==3 and b"WEB_CORE_JS_TIMER_FAILED" not in tail,"Timer callbacks, cancellation, interval or Promise update failed"
+                    assert tail.count(marker)==3 and tail.count(b"WEB_CORE_JS_TIMER_UPDATES=0x0000000000000001")==3 and b"WEB_CORE_JS_TIMER_ERRORS=0x0000000000000001" in tail and b"WEB_CORE_JS_TIMER_FAILED" not in tail,"Timer callbacks, cancellation, interval or Promise update failed"
                     event_click(1)
                     call("screendump",{"filename":str(ROOT/"dist"/"browser-timers-512m.ppm")})
                     prior=len(log.read_bytes());event_load("api.html")

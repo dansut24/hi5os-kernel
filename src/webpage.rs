@@ -30,8 +30,8 @@ const EMPTY_RULE:Rule=Rule{selector:[0;96],len:0,style:EMPTY,spec:0,important:fa
 const RULE_CAP:usize=3072;
 static mut RULES:[Rule;RULE_CAP]=[EMPTY_RULE;RULE_CAP];
 const TEXT:usize=192;
-#[derive(Clone,Copy)]struct Block{buf:[u8;TEXT],len:usize,kind:u8,color:Option<Color>,bg:Option<Color>,id:[u8;32],id_len:usize,link:u16,image:u8,align:u8,padding:u8,margin:u8,hidden:bool,display:Option<bool>,align_set:bool,layout:u8,columns:u8,tracks:[u16;4],gap:u8,group:u16,item:u16,group_cols:u8,group_tracks:[u16;4],group_gap:u8,flow:u16,node:u16,width_px:u16,width_pct:u8,max_px:u16,max_pct:u8,min_h:u16,auto_margin:bool,list_none:bool,abs_pos:bool,clip_hidden:bool,button:bool,declared:u32,flex_column:bool,inline_display:bool}
-const EMPTY:Block=Block{buf:[0;TEXT],len:0,kind:0,color:None,bg:None,id:[0;32],id_len:0,link:0,image:0,align:0,padding:0,margin:0,hidden:false,display:None,align_set:false,layout:0,columns:0,tracks:[0;4],gap:0,group:0,item:0,group_cols:0,group_tracks:[0;4],group_gap:0,flow:0,node:0,width_px:0,width_pct:0,max_px:0,max_pct:0,min_h:0,auto_margin:false,list_none:false,abs_pos:false,clip_hidden:false,button:false,declared:0,flex_column:false,inline_display:false};
+#[derive(Clone,Copy)]struct Block{buf:[u8;TEXT],len:usize,kind:u8,color:Option<Color>,bg:Option<Color>,id:[u8;32],id_len:usize,link:u16,image:u8,align:u8,padding:u8,margin:u8,hidden:bool,display:Option<bool>,align_set:bool,layout:u8,columns:u8,tracks:[u16;4],gap:u8,group:u16,item:u16,group_cols:u8,group_tracks:[u16;4],group_gap:u8,flow:u16,node:u16,width_px:u16,width_pct:u8,max_px:u16,max_pct:u8,min_h:u16,auto_margin:bool,list_none:bool,abs_pos:bool,clip_hidden:bool,button:bool,declared:u32,flex_column:bool,inline_display:bool,underline:Option<bool>}
+const EMPTY:Block=Block{buf:[0;TEXT],len:0,kind:0,color:None,bg:None,id:[0;32],id_len:0,link:0,image:0,align:0,padding:0,margin:0,hidden:false,display:None,align_set:false,layout:0,columns:0,tracks:[0;4],gap:0,group:0,item:0,group_cols:0,group_tracks:[0;4],group_gap:0,flow:0,node:0,width_px:0,width_pct:0,max_px:0,max_pct:0,min_h:0,auto_margin:false,list_none:false,abs_pos:false,clip_hidden:false,button:false,declared:0,flex_column:false,inline_display:false,underline:None};
 #[derive(Clone,Copy)]pub struct Page{viewport:usize,links:[(u32,u16);PAGE_LINK_CAP],link_count:usize,link_bytes:[u8;PAGE_URL_BYTES],link_used:usize,blocks:[Block;MAX],pub count:usize,pub styled:usize,pub css_rules:usize,pub images:usize,pub scripts:usize,pub stylesheets:[Link;CSS_LIMIT],pub stylesheet_count:usize,pub image_urls:[Link;IMAGE_LIMIT],pub image_count:usize,pub loaded_images:usize,pub dom_nodes:usize,pub requires_js:bool,pub empty_document:bool,pub truncated:bool,pub form:Form,pub form_focus:bool,title:[u8;96],title_len:usize}
 pub static mut PAGE:Page=Page::new();
 static mut TAB_PAGES:[Page;4]=[Page::new();4];
@@ -64,6 +64,12 @@ fn dim(s:&[u8])->Option<u16>{length(s)}
 // Unsupported syntax is rejected atomically rather than partially applied.
 const FIXED_TRACK:u16=0x8000;
 fn track(s:&[u8])->Option<u16>{
+    let s=trim(s);
+    // In the bounded grid model zero-minimum fractional tracks map to fr.
+    // Non-zero minimum and intrinsic sizing still require a full box model.
+    let s=if let Some(inner)=s.strip_prefix(b"minmax(").and_then(|v|v.strip_suffix(b")")){
+        let at=css_delimiter(inner,b',')?;if !matches!(trim(&inner[..at]),b"0"|b"0px"){return None;}let max=trim(&inner[at+1..]);if !max.ends_with(b"fr"){return None;}max
+    }else{s};
     if s==b"auto"{return Some(1);}
     let (n,fixed)=if let Some(v)=s.strip_suffix(b"px"){(v,true)}else{(s.strip_suffix(b"fr")?,false)};
     if n.is_empty()||n.len()>4||!n.iter().all(u8::is_ascii_digit){return None;}
@@ -75,7 +81,14 @@ fn grid_tracks(s:&[u8])->Option<(u8,[u16;4])>{
     if let Some(inner)=s.strip_prefix(b"repeat(").and_then(|v|v.strip_suffix(b")")){
         let comma=inner.iter().position(|b|*b==b',')?;let count=trim(&inner[..comma]);if count.len()!=1||!(b'1'..=b'4').contains(&count[0]){return None;}
         n=(count[0]-48)as usize;let t=track(trim(&inner[comma+1..]))?;tracks[..n].fill(t);
-    }else{for part in s.split(|b|b.is_ascii_whitespace()).filter(|v|!v.is_empty()){if n==4{return None;}tracks[n]=track(part)?;n+=1;}}
+     }else{
+        let mut start=0;let mut depth=0usize;
+        for i in 0..=s.len(){
+            if i==s.len()||(depth==0&&s[i].is_ascii_whitespace()){
+                if i>start{if n==4{return None;}tracks[n]=track(&s[start..i])?;n+=1;}start=i+1;
+            }else if s[i]==b'(' {depth+=1;}else if s[i]==b')'{depth=depth.checked_sub(1)?;}
+        }if depth!=0{return None;}
+    }
     (n>0).then_some((n as u8,tracks))
 }
 fn track_widths(width:usize,gap:usize,count:usize,tracks:[u16;4])->Option<[usize;4]>{
@@ -91,7 +104,7 @@ fn track_widths(width:usize,gap:usize,count:usize,tracks:[u16;4])->Option<[usize
 const COLOR:u32=1<<0;const BG:u32=1<<1;const FONT:u32=1<<2;const ALIGN:u32=1<<3;
 const POSITION:u32=1<<4;const CLIP:u32=1<<5;const WIDTH:u32=1<<6;const MAX_WIDTH:u32=1<<7;
 const HEIGHT:u32=1<<8;const LIST:u32=1<<9;const PADDING:u32=1<<10;const MARGIN:u32=1<<11;
-const GAP:u32=1<<12;const GRID:u32=1<<13;const DIRECTION:u32=1<<14;const DISPLAY:u32=1<<15;
+const GAP:u32=1<<12;const GRID:u32=1<<13;const DIRECTION:u32=1<<14;const DISPLAY:u32=1<<15;const DECORATION:u32=1<<16;
 fn css_delimiter(s:&[u8],wanted:u8)->Option<usize>{
     let(mut quote,mut escaped,mut parens,mut brackets)=(0u8,false,0usize,0usize);
     for(i,&b)in s.iter().enumerate(){if quote!=0{if escaped{escaped=false;}else if b==b'\\'{escaped=true;}else if b==quote{quote=0;}continue;}if matches!(b,b'\''|b'"'){quote=b;continue;}
@@ -117,6 +130,7 @@ fn style(b:&mut Block,s:&[u8],important:bool){
         else if k.eq_ignore_ascii_case(b"font-weight"){if matches!(v,b"bold"|b"bolder"|b"600"|b"700"|b"800"|b"900"){b.kind=1;FONT}else if matches!(v,b"normal"|b"lighter"|b"100"|b"200"|b"300"|b"400"|b"500"){b.kind=0;FONT}else{0}}
         else if k.eq_ignore_ascii_case(b"font-size"){if let Some(n)=length(v){b.kind=if n>=24{1}else{0};FONT}else{0}}
         else if k.eq_ignore_ascii_case(b"text-align"){if matches!(v,b"left"|b"start"|b"center"|b"right"|b"end"){b.align_set=true;b.align=if v==b"center"{1}else if matches!(v,b"right"|b"end"){2}else{0};ALIGN}else{0}}
+        else if k.eq_ignore_ascii_case(b"text-decoration")||k.eq_ignore_ascii_case(b"text-decoration-line"){if matches!(v,b"none"|b"underline"){b.underline=Some(v==b"underline");DECORATION}else{0}}
         else if k.eq_ignore_ascii_case(b"position"){if matches!(v,b"static"|b"relative"|b"absolute"|b"fixed"|b"sticky"){b.abs_pos=matches!(v,b"absolute"|b"fixed");POSITION}else{0}}
         else if k.eq_ignore_ascii_case(b"clip")||k.eq_ignore_ascii_case(b"clip-path"){if v.starts_with(b"rect(0")||v.starts_with(b"inset(50%"){b.clip_hidden=true;CLIP}else if matches!(v,b"auto"|b"none"){b.clip_hidden=false;CLIP}else{0}}
         else if k.eq_ignore_ascii_case(b"width"){if v==b"auto"{b.width_px=0;b.width_pct=0;WIDTH}else if let Some(n)=v.strip_suffix(b"%").and_then(dim).filter(|n|*n>0){b.width_pct=n.min(100)as u8;b.width_px=0;WIDTH}else if let Some(n)=dim(v).filter(|n|*n>0){b.width_px=n;b.width_pct=0;WIDTH}else{0}}
@@ -141,7 +155,7 @@ fn merge_style(b:&mut Block,s:&Block){
     if f&WIDTH!=0{b.width_px=s.width_px;b.width_pct=s.width_pct;}if f&MAX_WIDTH!=0{b.max_px=s.max_px;b.max_pct=s.max_pct;}if f&HEIGHT!=0{b.min_h=s.min_h;}
     if f&LIST!=0{b.list_none=s.list_none;}if f&PADDING!=0{b.padding=s.padding;}if f&MARGIN!=0{b.margin=s.margin;b.auto_margin=s.auto_margin;}
     if f&GAP!=0{b.gap=s.gap;}if f&GRID!=0{b.columns=s.columns;b.tracks=s.tracks;}if f&DIRECTION!=0{b.flex_column=s.flex_column;}
-    if f&DISPLAY!=0{b.display=s.display;b.layout=s.layout;b.inline_display=s.inline_display;}b.declared|=f;
+    if f&DECORATION!=0{b.underline=s.underline;}if f&DISPLAY!=0{b.display=s.display;b.layout=s.layout;b.inline_display=s.inline_display;}b.declared|=f;
 }
 #[derive(Clone,Copy)]struct Cell{index:usize,start:usize,end:usize,x:usize,w:usize,last:usize}
 struct LayoutRow{cells:[Cell;4],len:usize,h:usize}
@@ -323,7 +337,7 @@ globalThis.queueMicrotask=f=>{if(typeof f!=='function')throw new TypeError('Micr
 "#);
         // Timer deadlines use the kernel's 100 Hz monotonic tick counter.
         // At most 16 queued callbacks; interval ticks coalesce, no catch-up bursts.
-        bootstrap.extend_from_slice(b"let __h5now=0,__h5timerId=0;const __h5timers=new Map();const __h5advance=t=>{__h5now=Math.max(__h5now,t)};const __h5schedule=(repeat,f,ms,args)=>{if(typeof f!=='function'||__h5timers.size>=16||__h5timerId>=2147483647)return 0;const d=Math.max(10,Math.min(6000,Math.ceil((Number(ms)||0)/10)));const id=++__h5timerId;__h5timers.set(id,{f,args,d,at:__h5now+d,repeat});return id};globalThis.setTimeout=(f,ms,...args)=>__h5schedule(false,f,ms,args);globalThis.setInterval=(f,ms,...args)=>__h5schedule(true,f,ms,args);globalThis.clearTimeout=globalThis.clearInterval=id=>{__h5timers.delete(Number(id))};const __h5next=()=>{let at=-1;for(const t of __h5timers.values())if(at<0||t.at<at)at=t.at;return String(at)};const __h5runTimers=now=>{__h5advance(now);let ran=0;for(const [id,t] of Array.from(__h5timers)){if(ran>=4)break;if(!__h5timers.has(id)||t.at>__h5now)continue;if(t.repeat)t.at=__h5now+t.d;else __h5timers.delete(id);ran++;t.f.apply(window,t.args)}return String(ran)};");
+        bootstrap.extend_from_slice(b"let __h5now=0,__h5timerId=0,__h5timerErrors=0;const __h5timers=new Map();const __h5advance=t=>{__h5now=Math.max(__h5now,t)};const __h5schedule=(repeat,f,ms,args)=>{if(typeof f!=='function'||__h5timers.size>=16||__h5timerId>=2147483647)return 0;const d=Math.max(10,Math.min(6000,Math.ceil((Number(ms)||0)/10)));const id=++__h5timerId;__h5timers.set(id,{f,args,d,at:__h5now+d,repeat});return id};globalThis.setTimeout=(f,ms,...args)=>__h5schedule(false,f,ms,args);globalThis.setInterval=(f,ms,...args)=>__h5schedule(true,f,ms,args);globalThis.clearTimeout=globalThis.clearInterval=id=>{__h5timers.delete(Number(id))};const __h5next=()=>{let at=-1;for(const t of __h5timers.values())if(at<0||t.at<at)at=t.at;return String(at)};const __h5runTimers=now=>{__h5advance(now);let ran=0;for(const [id,t] of Array.from(__h5timers)){if(ran>=4)break;if(!__h5timers.has(id)||t.at>__h5now)continue;if(t.repeat)t.at=__h5now+t.d;else __h5timers.delete(id);ran++;try{t.f.apply(window,t.args)}catch(e){__h5timerErrors=Math.min(2147483647,__h5timerErrors+1)}}return String(ran)};");
         // Read-only viewport properties and bounded width media queries.
         bootstrap.extend_from_slice(alloc::format!("globalThis.innerWidth={};", self.viewport).as_bytes());
         bootstrap.extend_from_slice(br#"globalThis.matchMedia=q=>{q=String(q);const m=/^\s*\(\s*(min-width|max-width|width)\s*:\s*(\d+)px\s*\)\s*$/.exec(q);let matches=false;if(m){const n=Number(m[2]);matches=m[1]==='min-width'?innerWidth>=n:m[1]==='max-width'?innerWidth<=n:innerWidth===n;}return {media:q,matches,addListener(){},removeListener(){},addEventListener(){},removeEventListener(){}}};"#);
@@ -368,7 +382,7 @@ const __h5navigate=v=>{const s=String(v);if(s.length>0&&s.length<=2048)__h5navig
 const __h5readNavigation=()=>{const s=__h5navigation;__h5navigation='';return s};
 const __h5href=__h5location.href;
 Object.defineProperty(__h5location,'href',{get:()=>__h5href,set:__h5navigate});
-__h5location.assign=__h5navigate;__h5location.replace=__h5navigate;
+__h5location.assign=__h5navigate;__h5location.replace=__h5navigate;__h5location.toString=()=>__h5href;
 Object.defineProperty(globalThis,'location',{get:()=>__h5location,set:__h5navigate});
 Object.defineProperty(document,'location',{get:()=>__h5location,set:__h5navigate});
 "#);
@@ -455,7 +469,7 @@ Object.defineProperty(document,'location',{get:()=>__h5location,set:__h5navigate
     }
     pub fn dispatch_timers(&mut self,live:&mut LivePage,now:u64)->Result<(usize,usize),&'static str>{
         live.session.short_calls(true);
-        let result=(||{let cmd=alloc::format!("__h5runTimers({})",now);let mut out=[0u8;8];let n=live.session.eval(cmd.as_bytes(),&mut out)?;let ran=core::str::from_utf8(&out[..n]).ok().and_then(|v|v.parse::<usize>().ok()).filter(|&v|v<=4).ok_or("Invalid timer result")?;live.session.drain_jobs()?;let changed=if ran>0{self.sync_live(live)?}else{0};Self::refresh_timer(live)?;Ok((ran,changed))})();
+        let result=(||{let cmd=alloc::format!("__h5runTimers({})",now);let mut out=[0u8;8];let n=live.session.eval(cmd.as_bytes(),&mut out)?;let ran=core::str::from_utf8(&out[..n]).ok().and_then(|v|v.parse::<usize>().ok()).filter(|&v|v<=4).ok_or("Invalid timer result")?;live.session.drain_jobs()?;let mut errors=[0u8;32];let n=live.session.eval(b"String(__h5timerErrors)",&mut errors)?;let count=core::str::from_utf8(&errors[..n]).ok().and_then(|v|v.parse::<u32>().ok()).ok_or("Invalid timer error count")?;if count>0{crate::serial::metric("H5K: WEB_CORE_JS_TIMER_ERRORS=",count as u64);live.session.exec(b"__h5timerErrors=0")?;}let changed=if ran>0{self.sync_live(live)?}else{0};Self::refresh_timer(live)?;Ok((ran,changed))})();
         live.session.short_calls(false);result
     }
     pub fn click_id(&self,width:usize,y:usize,floor:usize,scroll:usize,x:usize,click:usize)->Option<([u8;32],usize)>{let b=self.cell_hit(width,y,floor,scroll,x,click)?;if b.id_len==0||b.hidden||b.kind>=2||b.link!=0{return None;}Some((b.id,b.id_len))}
@@ -535,7 +549,7 @@ Object.defineProperty(document,'location',{get:()=>__h5location,set:__h5navigate
         if y+height>floor{return;}
         if let Ok(t)=core::str::from_utf8(trim(&b.buf[start..end])){let big=b.kind==1;let mut color=b.color.unwrap_or(if b.link!=0{[31,97,185]}else{ink});let bg=b.bg.unwrap_or(if b.kind==2{sub}else{[255,255,255]});let lum=|c:Color| (299*c[0]as i32+587*c[1]as i32+114*c[2]as i32)/1000;if (lum(color)-lum(bg)).abs()<45{color=if lum(bg)>128{[30,34,40]}else{[240,243,247]};}let inset=b.padding as usize+b.margin as usize+3;let tw=Canvas::measure_text(t.as_bytes(),big);let tx=if b.align==1{x+width.saturating_sub(tw)/2}else if b.align==2{right.saturating_sub(tw+inset).max(x)}else{x+inset};
             if matches!(b.kind,3|4){let cw=if b.kind==3{width.min(420)}else{width.min(180)};let ox=if b.align==1{x+(width-cw)/2}else{x};if cw<14{return;}c.round(ox+2,y+2,cw-4,height-4,5,if b.kind==3&&self.form_focus{[207,224,247]}else{[227,231,237]});let val=if b.kind==3&&self.form.len>0{core::str::from_utf8(&self.form.value[..self.form.len]).unwrap_or("")}else{t};c.text_limit(ox+10,y+10,val,[30,34,40],false,ox+cw-5);}
-            else{c.text_limit(tx,y+inset,t,color,big,right);if b.link!=0&&tx<right{c.rect(tx,y+height-3,tw.min(right-tx),1,color);}}
+            else{c.text_limit(tx,y+inset,t,color,big,right);if b.underline.unwrap_or(b.link!=0)&&tx<right{c.rect(tx,y+height-3,tw.min(right-tx),1,color);}}
         }
     }
     pub fn draw(&self,c:&Canvas,x:usize,mut y:usize,right:usize,floor:usize,scroll:usize,ink:Color,sub:Color){
@@ -565,14 +579,22 @@ fn tag_end(s:&[u8])->Option<usize>{let mut q=0;for(i,b)in s.iter().enumerate().s
 fn ident(b:u8)->bool{b.is_ascii_alphanumeric()||matches!(b,b'-'|b'_')}
 // A bounded compound selector matcher with presence/equality attributes and
 // :root/:link. Reject unknown pseudo classes rather than applying them globally.
-fn selector_attribute(s:&[u8])->Option<(&[u8],Option<&[u8]>)>{
-    let s=trim(s);let n=s.iter().position(|b|!ident(*b)).unwrap_or(s.len());if n==0{return None;}let name=&s[..n];let rest=trim(&s[n..]);if rest.is_empty(){return Some((name,None));}
-    let val=trim(rest.strip_prefix(b"=")?);let v=if let Some(q)=val.first().filter(|&&q|matches!(q,b'\''|b'"')){if val.len()<2||val.last()!=Some(q){return None;}&val[1..val.len()-1]}else{if val.is_empty()||!val.iter().all(|b|ident(*b)){return None;}val};Some((name,Some(v)))
+fn selector_attribute(s:&[u8])->Option<(&[u8],u8,Option<&[u8]>)>{
+    let s=trim(s);let n=s.iter().position(|b|!ident(*b)).unwrap_or(s.len());if n==0{return None;}let name=&s[..n];let rest=trim(&s[n..]);if rest.is_empty(){return Some((name,0,None));}
+    let (op,tail)=if let Some(v)=rest.strip_prefix(b"="){(b'=',v)}
+        else if rest.len()>=2&&rest[1]==b'='&&matches!(rest[0],b'~'|b'|'|b'^'|b'$'|b'*'){(rest[0],&rest[2..])}else{return None;};
+    let val=trim(tail);let v=if let Some(q)=val.first().filter(|&&q|matches!(q,b'\''|b'"')){if val.len()<2||val.last()!=Some(q){return None;}&val[1..val.len()-1]}else{if val.is_empty()||!val.iter().all(|b|ident(*b)){return None;}val};Some((name,op,Some(v)))
+}
+fn attribute_matches(actual:&[u8],op:u8,value:&[u8])->bool{
+    match op{b'='=>actual==value,b'~'=>!value.is_empty()&&actual.split(|b|b.is_ascii_whitespace()).any(|v|v==value),
+        b'|'=>actual==value||actual.strip_prefix(value).is_some_and(|tail|tail.starts_with(b"-")),
+        b'^'=>!value.is_empty()&&actual.starts_with(value),b'$'=>!value.is_empty()&&actual.ends_with(value),
+        b'*'=>!value.is_empty()&&actual.windows(value.len()).any(|v|v==value),_=>false}
 }
 fn compound_spec(s:&[u8],element:Option<(&[u8],&[u8])>)->Option<u16>{
     let mut score=0u16;let mut i=0;if s.first()==Some(&b'*'){i=1;}else if s.first().is_some_and(|b|ident(*b)){i=s.iter().position(|b|!ident(*b)).unwrap_or(s.len());if element.is_some_and(|(tag,_)|!tag.eq_ignore_ascii_case(&s[..i])){return None;}score+=1;}
     while i<s.len(){let k=s[i];i+=1;
-        if k==b'['{let e=i+s[i..].iter().position(|b|*b==b']')?;let (name,value)=selector_attribute(&s[i..e])?;if let Some((_,attrs))=element{let actual=attr(attrs,name)?;if value.is_some_and(|v|v!=actual){return None;}}i=e+1;score=score.saturating_add(16);continue;}
+        if k==b'['{let e=i+s[i..].iter().position(|b|*b==b']')?;let (name,op,value)=selector_attribute(&s[i..e])?;if let Some((_,attrs))=element{let actual=attr(attrs,name)?;if value.is_some_and(|v|!attribute_matches(actual,op,v)){return None;}}i=e+1;score=score.saturating_add(16);continue;}
         if !matches!(k,b'.'|b'#'|b':'){return None;}let e=s[i..].iter().position(|b|!ident(*b)).map_or(s.len(),|n|i+n);if e==i{return None;}let v=&s[i..e];
         if k==b':'{if !matches!(v,b"root"|b"link"|b"any-link"){return None;}if let Some((tag,attrs))=element{if v==b"root"{if !tag.eq_ignore_ascii_case(b"html"){return None;}}else if !tag.eq_ignore_ascii_case(b"a")||attr(attrs,b"href").is_none(){return None;}}}
         else if let Some((_,attrs))=element{if k==b'.'{if !attr(attrs,b"class").is_some_and(|a|a.split(|b|b.is_ascii_whitespace()).any(|x|x==v)){return None;}}else if attr(attrs,b"id")!=Some(v){return None;}}
@@ -923,5 +945,8 @@ pub fn self_test()->bool{
     p.parse(b"<p style='width:600px;max-width:50%;margin:auto'>Responsive</p>");
     let percentage_max_ok={let(mut i,mut off)=(0,0);p.next_row(400,&mut i,&mut off).is_some_and(|r|r.cells[0].w==200&&r.cells[0].x==100)};
     crate::serial::line(if percentage_max_ok{"H5K: BROWSER_RESPONSIVE_PERCENT_MAX_OK"}else{"H5K: BROWSER_RESPONSIVE_PERCENT_MAX_FAILED"});
-    let hi5script_ok=hi5script_page_fixture(p)&&isolated_page_fixture(p);p.clear();percentage_max_ok&&long_ok&&margin_ok&&expanded&&hi5script_ok&&images_ok&&lexical_ok&&modern_ok&&cascade_ok&&inline_ok&&flex_ok&&mixed_grid_ok&&media_ok&&tracks_ok&&ok&&css_ok&&form_ok&&result_ok&&interstitial_ok&&empty_ok&&layout_ok&&script_ok&&responsive_ok&&wide_ok&&box_ok&&child_ok&&grid_ok&&entity_ok&&rgb_ok&&coreweb::self_test()&&Bitmap::parse(b"BM").is_none()
+    p.parse_at_width(b"<div class='cards'><a href='/first' data-kind='nav active'>One</a><a href='/second' data-kind='news'>Two</a></div>",b"https://example.test/",b".cards{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}a[data-kind~='active']{color:#123456;text-decoration:none}a[href$='second']{color:#445566}",600);
+    let modern_grid_ok=p.count==2&&p.rows(600)==1&&p.blocks[0].color==Some([18,52,86])&&p.blocks[0].underline==Some(false)&&p.blocks[1].color==Some([68,85,102])&&grid_tracks(b"minmax(0, 1fr) 2fr")==Some((2,[1,2,0,0]))&&grid_tracks(b"minmax(50px, 1fr)").is_none();
+    crate::serial::line(if modern_grid_ok{"H5K: BROWSER_MODERN_GRID_SELECTORS_OK"}else{"H5K: BROWSER_MODERN_GRID_SELECTORS_FAILED"});
+    let hi5script_ok=hi5script_page_fixture(p)&&isolated_page_fixture(p);p.clear();modern_grid_ok&&percentage_max_ok&&long_ok&&margin_ok&&expanded&&hi5script_ok&&images_ok&&lexical_ok&&modern_ok&&cascade_ok&&inline_ok&&flex_ok&&mixed_grid_ok&&media_ok&&tracks_ok&&ok&&css_ok&&form_ok&&result_ok&&interstitial_ok&&empty_ok&&layout_ok&&script_ok&&responsive_ok&&wide_ok&&box_ok&&child_ok&&grid_ok&&entity_ok&&rgb_ok&&coreweb::self_test()&&Bitmap::parse(b"BM").is_none()
 }
