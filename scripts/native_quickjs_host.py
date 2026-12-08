@@ -444,13 +444,14 @@ static uint32_t get32(const unsigned char *p){
 }
 static void put32(unsigned char *p,uint32_t v){for(unsigned i=0;i<4;i++)p[i]=(unsigned char)(v>>(i*8));}
 /* Bound and hex-encode at the broker; exception text never becomes a log marker. */
-static size_t exception_text(JSContext *ctx,unsigned char *out){
-    JSValue e=JS_GetException(ctx);
+static size_t value_text(JSContext *ctx,JSValueConst e,unsigned char *out){
     size_t len=0;const char *s=JS_ToCStringLen(ctx,&len,e);
     if(s){if(len>160)len=160;memcpy(out,s,len);JS_FreeCString(ctx,s);}
     else{JSValue secondary=JS_GetException(ctx);JS_FreeValue(ctx,secondary);len=0;}
-    JS_FreeValue(ctx,e);return len;
+    return len;
 }
+static size_t exception_text(JSContext *ctx,unsigned char *out){JSValue e=JS_GetException(ctx);size_t n=value_text(ctx,e,out);JS_FreeValue(ctx,e);return n;}
+static size_t literal_error(unsigned char *out,const char *msg){size_t n=strlen(msg);if(n>160)n=160;memcpy(out,msg,n);return n;}
 #define WIRE (1024U*1024U)
 #define SOURCE (2U*1024U*1024U)
 #define MODULE_NAME 2080U
@@ -458,7 +459,7 @@ static size_t exception_text(JSContext *ctx,unsigned char *out){
 /* Private preloaded registry. No guest network requests, no filesystem.
  * Allocation is independently bounded and also subject to kernel map caps. */
 typedef struct {char *name;char *source;size_t len;} ModuleSource;
-typedef struct {ModuleSource items[MODULE_COUNT];size_t count,bytes,cap;} ModuleRegistry;
+typedef struct {ModuleSource items[MODULE_COUNT];size_t count,bytes,cap;unsigned char *pool;size_t pool_used,pool_cap;} ModuleRegistry;
 static ModuleRegistry modules;
 static ModuleSource *module_find(const char *name){
     for(size_t i=0;i<modules.count;i++)if(!strcmp(modules.items[i].name,name))return &modules.items[i];
@@ -512,23 +513,25 @@ static int register_module(const unsigned char *data,size_t count){
     if(!absolute_name(key))return 0;
     if(module_find(key))return 1;
     if(modules.count>=MODULE_COUNT||len>modules.cap-modules.bytes||len>SOURCE)return 0;
-    char *k=malloc(n+1),*s=malloc(len+1);
-    if(!k||!s){free(k);free(s);return 0;}
+    char *k,*s;
+    if(modules.pool){size_t need=n+1+len+1;if(need>modules.pool_cap-modules.pool_used)return 0;k=(char*)modules.pool+modules.pool_used;s=k+n+1;modules.pool_used+=need;}
+    else{k=malloc(n+1);s=malloc(len+1);if(!k||!s){free(k);free(s);return 0;}}
     memcpy(k,key,n+1);memcpy(s,src,len);s[len]=0;
     modules.items[modules.count++]=(ModuleSource){k,s,len};modules.bytes+=len;return 1;
 }
 static int live_session(size_t budget){
-    if(budget!=4U*1024*1024&&budget!=8U*1024*1024&&budget!=12U*1024*1024)return 30;
+    if(budget!=4U*1024*1024&&budget!=8U*1024*1024&&budget!=16U*1024*1024)return 30;
     struct hi5_timespec wall;if(clock_gettime(0,&wall)!=0)return 31;
     hi5_libc_browser_region_minimum(budget/2);
-    uint64_t addr=guest_call(12,769);
+    uint64_t addr=guest_call(12,budget>=16U*1024*1024?2048:769);
     if(addr!=0x100200000ULL)return 32;
     unsigned char *p=(unsigned char*)(uintptr_t)addr,*staged=p+WIRE;
     JSRuntime *rt=JS_NewRuntime();if(!rt)return 33;
-    JS_SetMemoryLimit(rt,budget);JS_SetMaxStackSize(rt,64*1024);
+    JS_SetMemoryLimit(rt,budget);JS_SetMaxStackSize(rt,768*1024);
     uint64_t deadline=UINT64_MAX;JS_SetInterruptHandler(rt,interrupt,&deadline);
     JSContext *ctx=JS_NewContext(rt);if(!ctx){JS_FreeRuntime(rt);return 34;}
-    modules.cap=budget>=12U*1024*1024?4U*1024*1024:2U*1024*1024;
+    modules.cap=budget>=16U*1024*1024?4U*1024*1024:2U*1024*1024;
+    if(budget>=16U*1024*1024){modules.pool=p+WIRE+SOURCE+4096;modules.pool_cap=8U*1024*1024-WIRE-SOURCE-4096;}
     JS_SetModuleLoaderFunc(rt,normalize_module,load_module,NULL);
     uint32_t last=0;size_t staged_len=0;int code=35;
     for(;;){
@@ -545,13 +548,13 @@ static int live_session(size_t budget){
             else{memcpy(staged+staged_len,p+20,len);staged_len+=len;}
         }else if(op==8||op==9){
             const unsigned char *data=op==9?staged:p+20;size_t count=op==9?staged_len:len;
-            if((op==9&&len)||(op==8&&staged_len)||!register_module(data,count))status=1;
+            if((op==9&&len)||(op==8&&staged_len)||!register_module(data,count)){status=1;written=literal_error(p+16,"Module registry rejected: source, name or capacity limit");}
             staged_len=0;
         }else if(op==10){
             if(!len||len>MODULE_NAME||staged_len)status=3;
             else{
                 char name[MODULE_NAME+1];memcpy(name,p+20,len);name[len]=0;
-                if(!module_find(name))status=1;
+                if(!module_find(name)){status=1;written=literal_error(p+16,"Module not preloaded");}
                 else{
                     JSValue v=JS_LoadModule(ctx,"hi5web",name,JS_UNDEFINED);
                     if(JS_IsException(v)){written=exception_text(ctx,p+16);status=1;}
@@ -563,7 +566,7 @@ static int live_session(size_t budget){
                             }
                         }
                         if(!status&&JS_IsJobPending(rt))status=5;
-                        else if(!status&&JS_PromiseState(ctx,v)!=JS_PROMISE_FULFILLED)status=1;
+                        else if(!status&&JS_PromiseState(ctx,v)!=JS_PROMISE_FULFILLED){status=1;if(JS_PromiseState(ctx,v)==JS_PROMISE_REJECTED){JSValue reason=JS_PromiseResult(ctx,v);written=value_text(ctx,reason,p+16);JS_FreeValue(ctx,reason);}else{written=literal_error(p+16,"Module did not settle within synchronous job checkpoint");}}
                     }
                     JS_FreeValue(ctx,v);
                 }
@@ -606,7 +609,7 @@ static int live_session(size_t budget){
         if(transfer(16,0,16+written)!=16+written)break;
         if(status>=2)break;
     }
-    JS_FreeContext(ctx);JS_FreeRuntime(rt);for(size_t i=0;i<modules.count;i++){free(modules.items[i].name);free(modules.items[i].source);}guest_call(13,addr);return code;
+    JS_FreeContext(ctx);JS_FreeRuntime(rt);if(!modules.pool)for(size_t i=0;i<modules.count;i++){free(modules.items[i].name);free(modules.items[i].source);}guest_call(13,addr);return code;
 }
 __attribute__((section(".text.entry"),noreturn,used,force_align_arg_pointer))
 void hi5_entry(uint64_t mode){

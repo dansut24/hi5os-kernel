@@ -161,7 +161,7 @@ _Static_assert(sizeof(Block)==ALIGN,"aligned allocation header");
 static Region regions[REGIONS];
 /* Private live QuickJS allocator tuning; boot and legacy probes keep 64 KiB. */
 static size_t region_minimum=MIN_MAP;
-void hi5_libc_browser_region_minimum(size_t bytes){if(bytes==2*1024*1024UL||bytes==4*1024*1024UL||bytes==6*1024*1024UL)region_minimum=bytes;}
+void hi5_libc_browser_region_minimum(size_t bytes){if(bytes==2*1024*1024UL||bytes==4*1024*1024UL||bytes==8*1024*1024UL)region_minimum=bytes;}
 
 static int allocator_lock(void){
     for(unsigned i=0;i<100;i++){

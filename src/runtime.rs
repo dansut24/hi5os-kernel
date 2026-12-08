@@ -352,6 +352,11 @@ const REGION_SLOTS:usize=3;
 const REGION_FIRST_PD:usize=6;
 const REGION_PD_STRIDE:usize=5;
 const REGION_CAP_BYTES:usize=24*1024*1024;
+const QUICKJS_HIGH_CAP_BYTES:usize=36*1024*1024;
+// Dedicated stack PDE, beyond all IPC/allocator regions and their guards.
+const QUICKJS_STACK_PD:usize=22;
+const QUICKJS_STACK_PAGES:usize=256;
+const QUICKJS_STACK_TOP:u64=BASE+(QUICKJS_STACK_PD as u64)*0x200000+(QUICKJS_STACK_PAGES*PAGE)as u64;
 fn region_pd(slot:usize)->usize{REGION_FIRST_PD+slot*REGION_PD_STRIDE}
 fn region_base(slot:usize)->u64{BASE+(region_pd(slot) as u64)*0x200000}
 struct Arena{p:*mut u8,pages:usize,tables:usize}
@@ -381,11 +386,11 @@ impl Arena{
     fn write_message(&mut self,off:u64,data:&[u8])->bool{let Some((start,n))=self.transfer_range(off,data.len()as u64)else{return false;};unsafe{ptr::copy_nonoverlapping(data.as_ptr(),self.p.add(start),n);}true}
 }
 impl Drop for Arena{fn drop(&mut self){unsafe{ptr::write_bytes(self.p,0,self.pages*PAGE);dealloc(self.p,Layout::from_size_align_unchecked(self.pages*PAGE,PAGE));}}}
-struct Space{p:*mut u8,pages:usize,data_page:usize,heap_pages:usize,arena:Option<Arena>,regions:[Option<Arena>;REGION_SLOTS]}
+struct Space{p:*mut u8,pages:usize,data_page:usize,heap_pages:usize,arena:Option<Arena>,regions:[Option<Arena>;REGION_SLOTS],quickjs_stack:Option<Arena>}
 impl Space{
     fn new(program:Program,quickjs_probe:bool)->Option<Self>{
         let worker=program==Program::BrowserWorker;let image=if worker{Some(crate::native_elf::parse_worker(if quickjs_probe{crate::native_elf::QUICKJS_FIXTURE}else{crate::native_elf::WORKER_FIXTURE})?)}else if program==Program::NativeElf{Some(crate::native_elf::parse(crate::native_elf::FIXTURE)?)}else{None};let code=image.as_ref().map_or_else(||program.code(),|i|i.code);if code.is_empty(){return None;}
-        let pages=if worker{WORKER_PAGES}else if image.is_some(){ELF_PAGES}else{PAGES};let layout=Layout::from_size_align(pages*PAGE,PAGE).ok()?;let p=unsafe{alloc_zeroed(layout)};if p.is_null(){return None;}let mut s=Self{p,pages,data_page:if worker{WORKER_DATA}else if image.is_some(){ELF_DATA}else{5},heap_pages:0,arena:None,regions:core::array::from_fn(|_|None)};
+        let pages=if worker{WORKER_PAGES}else if image.is_some(){ELF_PAGES}else{PAGES};let layout=Layout::from_size_align(pages*PAGE,PAGE).ok()?;let p=unsafe{alloc_zeroed(layout)};if p.is_null(){return None;}let mut s=Self{p,pages,data_page:if worker{WORKER_DATA}else if image.is_some(){ELF_DATA}else{5},heap_pages:0,arena:None,regions:core::array::from_fn(|_|None),quickjs_stack:None};
         if p as usize>=0x1_0000_0000-pages*PAGE||!(0..pages).all(|i|cpu::writable_identity(s.addr(i))){return None;}
         unsafe{
             // PML4, PDPT, PD, PT, read-only code, writable NX data,
@@ -399,7 +404,13 @@ impl Space{
                 for n in 0..i.code_mem.div_ceil(PAGE){s.table(3).add(n).write(s.addr(WORKER_CODE+n)|5);}
                 for n in 0..i.data_mem.div_ceil(PAGE){s.table(3).add(384+n).write(s.addr(WORKER_DATA+n)|7|NX);}
                 // Guard page 448 is unmapped; 449..480 form a 128 KiB stack.
-                for n in 0..crate::native_elf::WORKER_STACK_PAGES{s.table(3).add(449+n).write(s.addr(WORKER_STACK+n)|7|NX);}
+                if quickjs_probe{
+                    // Dedicated guarded 1 MiB RW/NX stack, not a guest mapping syscall.
+                    let stack=Arena::new(QUICKJS_STACK_PAGES)?;
+                    if stack.tables!=1||s.table(2).add(QUICKJS_STACK_PD-1).read()!=0||s.table(2).add(QUICKJS_STACK_PD+1).read()!=0{return None;}
+                    s.table(2).add(QUICKJS_STACK_PD).write(stack.addr(0)|7);
+                    s.quickjs_stack=Some(stack);
+                }else{for n in 0..crate::native_elf::WORKER_STACK_PAGES{s.table(3).add(449+n).write(s.addr(WORKER_STACK+n)|7|NX);}}
                 ptr::copy_nonoverlapping(code.as_ptr(),s.p.add(WORKER_CODE*PAGE),code.len());
                 ptr::copy_nonoverlapping(i.data.as_ptr(),s.p.add(WORKER_DATA*PAGE),i.data.len());
                 s.worker_tls(0,true);
@@ -458,7 +469,9 @@ impl Space{
     fn can_map(&self,n:usize)->bool{
         if !(1..=ARENA_MAX_PAGES).contains(&n){return false;}
         let bytes=(n+n.div_ceil(512))*PAGE;
-        self.anonymous_bytes().checked_add(bytes).is_some_and(|total|total<=REGION_CAP_BYTES&&total<=crate::heap::capacity()/4)
+        let high=self.quickjs_stack.is_some()&&crate::heap::capacity()>=512*1024*1024;
+        let cap=if high{QUICKJS_HIGH_CAP_BYTES}else{REGION_CAP_BYTES};
+        self.anonymous_bytes().checked_add(bytes).is_some_and(|total|total<=cap&&total<=crate::heap::capacity()/4)
     }
     fn map_region(&mut self,n:u64)->u64{
         if self.pages!=WORKER_PAGES{return ERR;}
@@ -494,6 +507,7 @@ impl Space{
         unsafe{for k in 0..a.tables{self.table(2).add(1+k).write(0);}}
         drop(a);0
     }
+    fn release_quickjs_stack(&mut self){if let Some(stack)=self.quickjs_stack.take(){unsafe{self.table(2).add(QUICKJS_STACK_PD).write(0);}drop(stack);}}
     fn unmap_heap(&mut self,addr:u64)->u64{if self.heap_pages==0||addr!=crate::native_elf::HEAP{return ERR;}unsafe{for k in 0..self.heap_pages{self.table(3).add(64+k).write(0);}ptr::write_bytes(self.p.add(ELF_HEAP*PAGE),0,self.heap_pages*PAGE);}self.heap_pages=0;0}
 }
 impl Drop for Space{fn drop(&mut self){unsafe{ptr::write_bytes(self.p,0,self.pages*PAGE);dealloc(self.p,Layout::from_size_align_unchecked(self.pages*PAGE,PAGE));}}}
@@ -513,13 +527,13 @@ impl Runtime{
         if quickjs_probe&&program!=Program::BrowserWorker{return None;}
         if !supported()||file.len()>PAGE||(!file.is_empty()&&program!=Program::File){return None;}
         let slot=self.slots.iter().position(|p|p.is_none())?;let pid=self.next;self.next=self.next.checked_add(1)?;
-        let space=Space::new(program,quickjs_probe)?;let mut initial=Thread::new(0,arg);if program==Program::NativeElf{initial.frame.r[15]=crate::native_elf::parse(crate::native_elf::FIXTURE)?.entry;initial.frame.r[18]=crate::native_elf::STACK_TOP-8;}else if program==Program::BrowserWorker{initial.frame.r[15]=crate::native_elf::parse_worker(if quickjs_probe{crate::native_elf::QUICKJS_FIXTURE}else{crate::native_elf::WORKER_FIXTURE})?.entry;initial.frame.r[18]=crate::native_elf::WORKER_STACK_TOP-8;}let mut payload=Vec::new();payload.try_reserve_exact(file.len()).ok()?;payload.extend_from_slice(file);
+        let space=Space::new(program,quickjs_probe)?;let mut initial=Thread::new(0,arg);if program==Program::NativeElf{initial.frame.r[15]=crate::native_elf::parse(crate::native_elf::FIXTURE)?.entry;initial.frame.r[18]=crate::native_elf::STACK_TOP-8;}else if program==Program::BrowserWorker{initial.frame.r[15]=crate::native_elf::parse_worker(if quickjs_probe{crate::native_elf::QUICKJS_FIXTURE}else{crate::native_elf::WORKER_FIXTURE})?.entry;initial.frame.r[18]=if quickjs_probe{QUICKJS_STACK_TOP-8}else{crate::native_elf::WORKER_STACK_TOP-8};}let mut payload=Vec::new();payload.try_reserve_exact(file.len()).ok()?;payload.extend_from_slice(file);
         let mut mail=Vec::new();mail.try_reserve_exact(8).ok()?;
         self.slots[slot]=Some(Process{pid,program,quickjs_probe,quickjs_live:false,space,threads:[Some(initial),None],mail,file:payload,worker_request:None,worker_reply:None,worker_received:false,allocator_owner:None,allocator_poisoned:false});Some(pid)
     }
     // Dedicated browser realm: same trusted ELF and narrow worker broker.
     pub(crate) fn spawn_quickjs_session(&mut self,limit:usize)->Option<u32>{
-        if !matches!(limit,4194304|8388608|12582912){return None;}
+        if !matches!(limit,4194304|8388608|16777216){return None;}
         let pid=self.spawn_inner(Program::BrowserWorker,0,&[],true)?;
         let i=self.index(pid)?;let p=self.slots[i].as_mut()?;
         p.quickjs_live=true;p.threads[0].as_mut()?.frame.r[5]=limit as u64;
@@ -607,7 +621,7 @@ impl Runtime{
                 if p.allocator_owner==Some(j)||(j==0&&p.allocator_owner.is_some()){
                     p.allocator_owner=None;p.allocator_poisoned=true;
                 }
-                if j==0{Self::reap_worker_child(p);if p.program==Program::BrowserWorker{p.space.worker_tls(0,false);}}
+                if j==0{Self::reap_worker_child(p);if p.program==Program::BrowserWorker{p.space.worker_tls(0,false);p.space.release_quickjs_stack();}}
             }
         }
         true
@@ -784,6 +798,16 @@ pub fn self_test()->bool{
         // Execute exact linked QuickJS ELF in two fresh CPL3 address spaces.
         for attempt in 0..2{
             let pid=r.spawn_inner(Program::BrowserWorker,0,&[],true)?;
+            {
+                let p=r.slots[r.index(pid)?].as_ref()?;let s=&p.space;let stack=s.quickjs_stack.as_ref()?;
+                if stack.pages!=QUICKJS_STACK_PAGES+1||stack.tables!=1{return None;}
+                unsafe{
+                    if s.table(2).add(QUICKJS_STACK_PD-1).read()!=0||s.table(2).add(QUICKJS_STACK_PD+1).read()!=0||
+                        s.table(2).add(QUICKJS_STACK_PD).read()!=stack.addr(0)|7||
+                        s.table(3).add(449).read()!=0||stack.p.cast::<u64>().add(QUICKJS_STACK_PAGES).read()!=0{return None;}
+                    for i in 0..QUICKJS_STACK_PAGES{if stack.p.cast::<u64>().add(i).read()!=(stack.addr(1+i)|7|NX){return None;}}
+                }
+            }
             if r.worker_send(pid,b"untrusted")||r.worker_take(pid).is_some(){return None;}
             let start=platform::ticks();
             for _ in 0..12000{
@@ -795,7 +819,8 @@ pub fn self_test()->bool{
             let clean={
                 let p=r.slots[r.index(pid)?].as_ref()?;
                 p.space.arena.is_none()&&p.space.regions.iter().all(|a|a.is_none())&&
-                p.space.anonymous_bytes()==0&&p.allocator_owner.is_none()&&!p.allocator_poisoned&&
+                p.space.anonymous_bytes()==0&&p.space.quickjs_stack.is_none()&&p.allocator_owner.is_none()&&!p.allocator_poisoned&&
+                unsafe{p.space.table(2).add(QUICKJS_STACK_PD).read()}==0&&
                 unsafe{p.space.table(3).add(worker_tls_vpage(0)).read()}==0
             };
             if info.state!=State::Exited||info.code!=0||info.threads!=1||!clean{
@@ -807,6 +832,7 @@ pub fn self_test()->bool{
             serial::metric("H5K: QUICKJS_GUEST_TICKS=",platform::ticks().saturating_sub(start));
             if !r.terminate(pid){return None;}
         }
+        serial::line("H5K: QUICKJS_GUARDED_STACK_OK");
         serial::line("H5K: QUICKJS_NATIVE_CPL3_OK");
         if !crate::webjs::native_session_test(){return None;}
         serial::line("H5K: QUICKJS_NATIVE_SESSION_OK");

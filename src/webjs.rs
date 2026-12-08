@@ -302,12 +302,13 @@ const NATIVE_WIRE:usize=1024*1024;
 struct NativeSession{rt:crate::runtime::Runtime,pid:u32,id:u32,short:bool,errors:usize}
 impl NativeSession{
     fn new()->Result<Self,&'static str>{
-        let budget=if crate::heap::capacity()>=512*1024*1024{12*1024*1024}else if crate::heap::capacity()>=128*1024*1024{8*1024*1024}else{4*1024*1024};
+        let budget=if crate::heap::capacity()>=512*1024*1024{16*1024*1024}else if crate::heap::capacity()>=128*1024*1024{8*1024*1024}else{4*1024*1024};
         let mut rt=crate::runtime::Runtime::new();
         let pid=rt.spawn_quickjs_session(budget).ok_or("Native QuickJS worker unavailable")?;
         let mut s=Self{rt,pid,id:0,short:false,errors:0};
         if !s.call(0,b"")?.is_empty(){return Err("Native QuickJS handshake");}
         crate::serial::metric("H5K: WEB_CORE_NATIVE_JS_HEAP_LIMIT=",budget as u64);
+        crate::serial::metric("H5K: WEB_CORE_NATIVE_JS_STACK_LIMIT=",768*1024);
         Ok(s)
     }
     fn exchange(&mut self,op:u8,src:&[u8])->Result<Vec<u8>,&'static str>{
@@ -419,6 +420,11 @@ pub(crate) fn native_session_test()->bool{
     let test=||->Result<(),&'static str>{
         let mut a=NativeSession::new()?;let mut b=NativeSession::new()?;
         a.exec(b"let count=1;Promise.resolve().then(()=>count+=41);")?;a.drain_jobs()?;
+        let mut stack_result=[0u8;16];
+        let n=a.eval(b"function nested(n){return n?1+nested(n-1):0};String(nested(400))",&mut stack_result)?;
+        if &stack_result[..n]!=b"400"{return Err("Native extended stack recursion");}
+        if a.exec(b"nested(1000000)")!=Err("JavaScript exception - unsupported API or syntax"){return Err("Native stack limit not enforced");}
+        crate::serial::line("H5K: QUICKJS_DEEP_STACK_RECOVERY_OK");
         b.exec(b"let count=7;")?;
         let mut out=[0u8;16];
         let n=a.eval(b"String(count)",&mut out)?;if &out[..n]!=b"42"{return Err("Native realm A");}
