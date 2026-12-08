@@ -553,7 +553,7 @@ static int live_session(size_t budget){
                 char name[MODULE_NAME+1];memcpy(name,p+20,len);name[len]=0;
                 if(!module_find(name))status=1;
                 else{
-                    JSValue v=JS_LoadModule(ctx,"hi5web",name);
+                    JSValue v=JS_LoadModule(ctx,"hi5web",name,JS_UNDEFINED);
                     if(JS_IsException(v)){written=exception_text(ctx,p+16);status=1;}
                     else{
                         unsigned jobs=0;JSContext *job_ctx=NULL;

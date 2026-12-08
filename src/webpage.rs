@@ -30,8 +30,8 @@ const EMPTY_RULE:Rule=Rule{selector:[0;96],len:0,style:EMPTY,spec:0,important:fa
 const RULE_CAP:usize=3072;
 static mut RULES:[Rule;RULE_CAP]=[EMPTY_RULE;RULE_CAP];
 const TEXT:usize=192;
-#[derive(Clone,Copy)]struct Block{buf:[u8;TEXT],len:usize,kind:u8,color:Option<Color>,bg:Option<Color>,id:[u8;32],id_len:usize,link:u16,image:u8,align:u8,padding:u8,margin:u8,hidden:bool,display:Option<bool>,align_set:bool,layout:u8,columns:u8,tracks:[u16;4],gap:u8,group:u16,item:u16,group_cols:u8,group_tracks:[u16;4],group_gap:u8,flow:u16,node:u16,width_px:u16,width_pct:u8,max_px:u16,max_pct:u8,min_h:u16,auto_margin:bool,list_none:bool,abs_pos:bool,clip_hidden:bool,button:bool,declared:u32,flex_column:bool,inline_display:bool,underline:Option<bool>}
-const EMPTY:Block=Block{buf:[0;TEXT],len:0,kind:0,color:None,bg:None,id:[0;32],id_len:0,link:0,image:0,align:0,padding:0,margin:0,hidden:false,display:None,align_set:false,layout:0,columns:0,tracks:[0;4],gap:0,group:0,item:0,group_cols:0,group_tracks:[0;4],group_gap:0,flow:0,node:0,width_px:0,width_pct:0,max_px:0,max_pct:0,min_h:0,auto_margin:false,list_none:false,abs_pos:false,clip_hidden:false,button:false,declared:0,flex_column:false,inline_display:false,underline:None};
+#[derive(Clone,Copy)]struct Block{buf:[u8;TEXT],len:usize,kind:u8,color:Option<Color>,bg:Option<Color>,id:[u8;32],id_len:usize,link:u16,image:u8,align:u8,padding:u8,margin:u8,hidden:bool,display:Option<bool>,align_set:bool,layout:u8,columns:u8,tracks:[u16;4],gap:u8,group:u16,item:u16,group_cols:u8,group_tracks:[u16;4],group_gap:u8,flow:u16,node:u16,width_px:u16,width_pct:u8,max_px:u16,max_pct:u8,min_h:u16,auto_margin:bool,list_none:bool,abs_pos:bool,clip_hidden:bool,button:bool,declared:u32,flex_column:bool,inline_display:bool,underline:Option<bool>,font_px:u8,font_bold:Option<bool>}
+const EMPTY:Block=Block{buf:[0;TEXT],len:0,kind:0,color:None,bg:None,id:[0;32],id_len:0,link:0,image:0,align:0,padding:0,margin:0,hidden:false,display:None,align_set:false,layout:0,columns:0,tracks:[0;4],gap:0,group:0,item:0,group_cols:0,group_tracks:[0;4],group_gap:0,flow:0,node:0,width_px:0,width_pct:0,max_px:0,max_pct:0,min_h:0,auto_margin:false,list_none:false,abs_pos:false,clip_hidden:false,button:false,declared:0,flex_column:false,inline_display:false,underline:None,font_px:0,font_bold:None};
 #[derive(Clone,Copy)]pub struct Page{viewport:usize,links:[(u32,u16);PAGE_LINK_CAP],link_count:usize,link_bytes:[u8;PAGE_URL_BYTES],link_used:usize,blocks:[Block;MAX],pub count:usize,pub styled:usize,pub css_rules:usize,pub images:usize,pub scripts:usize,pub stylesheets:[Link;CSS_LIMIT],pub stylesheet_count:usize,pub image_urls:[Link;IMAGE_LIMIT],pub image_count:usize,pub loaded_images:usize,pub dom_nodes:usize,pub requires_js:bool,pub empty_document:bool,pub truncated:bool,pub form:Form,pub form_focus:bool,title:[u8;96],title_len:usize}
 pub static mut PAGE:Page=Page::new();
 static mut TAB_PAGES:[Page;4]=[Page::new();4];
@@ -104,7 +104,7 @@ fn track_widths(width:usize,gap:usize,count:usize,tracks:[u16;4])->Option<[usize
 const COLOR:u32=1<<0;const BG:u32=1<<1;const FONT:u32=1<<2;const ALIGN:u32=1<<3;
 const POSITION:u32=1<<4;const CLIP:u32=1<<5;const WIDTH:u32=1<<6;const MAX_WIDTH:u32=1<<7;
 const HEIGHT:u32=1<<8;const LIST:u32=1<<9;const PADDING:u32=1<<10;const MARGIN:u32=1<<11;
-const GAP:u32=1<<12;const GRID:u32=1<<13;const DIRECTION:u32=1<<14;const DISPLAY:u32=1<<15;const DECORATION:u32=1<<16;
+const GAP:u32=1<<12;const GRID:u32=1<<13;const DIRECTION:u32=1<<14;const DISPLAY:u32=1<<15;const DECORATION:u32=1<<16;const FONT_SIZE:u32=1<<17;const FONT_WEIGHT:u32=1<<18;
 fn css_delimiter(s:&[u8],wanted:u8)->Option<usize>{
     let(mut quote,mut escaped,mut parens,mut brackets)=(0u8,false,0usize,0usize);
     for(i,&b)in s.iter().enumerate(){if quote!=0{if escaped{escaped=false;}else if b==b'\\'{escaped=true;}else if b==quote{quote=0;}continue;}if matches!(b,b'\''|b'"'){quote=b;continue;}
@@ -127,8 +127,8 @@ fn style(b:&mut Block,s:&[u8],important:bool){
         if imp.is_some()!=important{continue;}if let Some(n)=imp{v=trim(&v[..n]);}
         let bit=if k.eq_ignore_ascii_case(b"color"){if let Some(c)=rgb(v){b.color=Some(c);COLOR}else{0}}
         else if k.eq_ignore_ascii_case(b"background-color")||k.eq_ignore_ascii_case(b"background"){if v==b"transparent"||v==b"none"{b.bg=None;BG}else if let Some(c)=background(v){b.bg=Some(c);BG}else{0}}
-        else if k.eq_ignore_ascii_case(b"font-weight"){if matches!(v,b"bold"|b"bolder"|b"600"|b"700"|b"800"|b"900"){b.kind=1;FONT}else if matches!(v,b"normal"|b"lighter"|b"100"|b"200"|b"300"|b"400"|b"500"){b.kind=0;FONT}else{0}}
-        else if k.eq_ignore_ascii_case(b"font-size"){if let Some(n)=length(v){b.kind=if n>=24{1}else{0};FONT}else{0}}
+        else if k.eq_ignore_ascii_case(b"font-weight"){if matches!(v,b"bold"|b"bolder"|b"600"|b"700"|b"800"|b"900"){b.font_bold=Some(true);FONT_WEIGHT}else if matches!(v,b"normal"|b"lighter"|b"100"|b"200"|b"300"|b"400"|b"500"){b.font_bold=Some(false);FONT_WEIGHT}else{0}}
+        else if k.eq_ignore_ascii_case(b"font-size"){if let Some(n)=length(v).filter(|n|*n>0){b.font_px=n.clamp(8,48)as u8;FONT_SIZE}else{0}}
         else if k.eq_ignore_ascii_case(b"text-align"){if matches!(v,b"left"|b"start"|b"center"|b"right"|b"end"){b.align_set=true;b.align=if v==b"center"{1}else if matches!(v,b"right"|b"end"){2}else{0};ALIGN}else{0}}
         else if k.eq_ignore_ascii_case(b"text-decoration")||k.eq_ignore_ascii_case(b"text-decoration-line"){if matches!(v,b"none"|b"underline"){b.underline=Some(v==b"underline");DECORATION}else{0}}
         else if k.eq_ignore_ascii_case(b"position"){if matches!(v,b"static"|b"relative"|b"absolute"|b"fixed"|b"sticky"){b.abs_pos=matches!(v,b"absolute"|b"fixed");POSITION}else{0}}
@@ -137,6 +137,7 @@ fn style(b:&mut Block,s:&[u8],important:bool){
         else if k.eq_ignore_ascii_case(b"max-width"){if v==b"none"{b.max_px=0;b.max_pct=0;MAX_WIDTH}else if let Some(n)=v.strip_suffix(b"%").and_then(dim).filter(|n|*n>0){b.max_pct=n.min(100)as u8;b.max_px=0;MAX_WIDTH}else if let Some(n)=dim(v){b.max_px=n;b.max_pct=0;MAX_WIDTH}else{0}}
         else if k.eq_ignore_ascii_case(b"height")||k.eq_ignore_ascii_case(b"min-height"){if v==b"auto"{b.min_h=0;HEIGHT}else if let Some(n)=dim(v){b.min_h=n.min(600);HEIGHT}else{0}}
         else if k.eq_ignore_ascii_case(b"list-style")||k.eq_ignore_ascii_case(b"list-style-type"){if matches!(v,b"none"|b"disc"|b"circle"|b"square"|b"decimal"){b.list_none=v==b"none";LIST}else{0}}
+        else if k.eq_ignore_ascii_case(b"padding-inline")||k.eq_ignore_ascii_case(b"padding-block"){if let Some(n)=spacing(v){b.padding=n;PADDING}else{0}}
         else if k.eq_ignore_ascii_case(b"padding"){if let Some(n)=spacing(v){b.padding=n;PADDING}else{0}}
         else if k.eq_ignore_ascii_case(b"margin"){if let Some(n)=spacing(v){b.margin=n;b.auto_margin=false;MARGIN}else if v==b"auto"||v.ends_with(b" auto"){b.margin=0;b.auto_margin=true;MARGIN}else{0}}
         else if k.eq_ignore_ascii_case(b"margin-inline"){if v==b"auto"||v==b"auto auto"{b.margin=0;b.auto_margin=true;MARGIN}else if let Some(n)=spacing(v){b.margin=n;b.auto_margin=false;MARGIN}else{0}}
@@ -155,7 +156,7 @@ fn merge_style(b:&mut Block,s:&Block){
     if f&WIDTH!=0{b.width_px=s.width_px;b.width_pct=s.width_pct;}if f&MAX_WIDTH!=0{b.max_px=s.max_px;b.max_pct=s.max_pct;}if f&HEIGHT!=0{b.min_h=s.min_h;}
     if f&LIST!=0{b.list_none=s.list_none;}if f&PADDING!=0{b.padding=s.padding;}if f&MARGIN!=0{b.margin=s.margin;b.auto_margin=s.auto_margin;}
     if f&GAP!=0{b.gap=s.gap;}if f&GRID!=0{b.columns=s.columns;b.tracks=s.tracks;}if f&DIRECTION!=0{b.flex_column=s.flex_column;}
-    if f&DECORATION!=0{b.underline=s.underline;}if f&DISPLAY!=0{b.display=s.display;b.layout=s.layout;b.inline_display=s.inline_display;}b.declared|=f;
+    if f&DECORATION!=0{b.underline=s.underline;}if f&FONT_SIZE!=0{b.font_px=s.font_px;}if f&FONT_WEIGHT!=0{b.font_bold=s.font_bold;}if f&DISPLAY!=0{b.display=s.display;b.layout=s.layout;b.inline_display=s.inline_display;}b.declared|=f;
 }
 #[derive(Clone,Copy)]struct Cell{index:usize,start:usize,end:usize,x:usize,w:usize,last:usize}
 struct LayoutRow{cells:[Cell;4],len:usize,h:usize}
@@ -313,7 +314,7 @@ impl Page{
         let mut session=crate::webjs::Session::for_page(ram_mib,snippets[..script_count].iter().any(|s|s.3))?;
         let mut bootstrap=Vec::with_capacity(8192);
         bootstrap.extend_from_slice(br#"globalThis.window=globalThis;globalThis.self=globalThis;
-const __h5nodes=Object.create(null),__h5bound=[],__h5added=[],__h5events=[];
+const __h5nodes=Object.create(null),__h5bound=[],__h5added=[],__h5events=[],__h5tree=[];
 let __h5eventErrors=0;
 const __h5origin=Date.now();let __h5lastNow=0;
 // Guest UTC is anchored to boot time and the 100 Hz PIT; expose reduced precision.
@@ -322,15 +323,39 @@ const __h5tokens=s=>String(s).trim().split(/\s+/).filter(Boolean);
 const __h5validateToken=v=>{v=String(v);if(!v||/\s/.test(v))throw new TypeError('Invalid class token');return v;};
 const __h5make=(id,text,tag='',classes='')=>{const listeners=[];const attributes=Object.create(null);if(id)attributes.id=id;if(classes)attributes.class=classes;return {id,tagName:tag.toUpperCase(),nodeType:1,textContent:text,onclick:null,get className(){return attributes.class||''},set className(v){attributes.class=String(v)},getAttribute(k){k=String(k).toLowerCase();return Object.prototype.hasOwnProperty.call(attributes,k)?attributes[k]:null},hasAttribute(k){return this.getAttribute(k)!==null},hasAttributes(){return Object.keys(attributes).length!==0},getAttributeNames(){return Object.keys(attributes)},toggleAttribute(k,force){k=String(k).toLowerCase();if(!/^[a-z_][a-z0-9_.:-]*$/.test(k))throw new TypeError('Invalid attribute name');const has=this.hasAttribute(k),on=arguments.length>1?Boolean(force):!has;if(on&&!has)this.setAttribute(k,'');if(!on&&has)this.removeAttribute(k);return on},matches(s){if(typeof s!=='string'||s.length>4096)return false;return s.split(',').some(q=>__h5compile(q)(this))},setAttribute(k,v){k=String(k).toLowerCase();attributes[k]=String(v);if(k==='id')this.id=String(v)},removeAttribute(k){k=String(k).toLowerCase();delete attributes[k];if(k==='id')this.id=''},get classList(){const node=this;const read=()=>__h5tokens(node.className);const write=a=>{node.className=a.join(' ')};return {contains(v){return read().includes(__h5validateToken(v))},add(...v){v=v.map(__h5validateToken);write([...new Set(read().concat(v))])},remove(...v){v=v.map(__h5validateToken);write(read().filter(t=>!v.includes(t)))},toggle(v,force){v=__h5validateToken(v);const a=read(),has=a.includes(v),on=arguments.length>1?Boolean(force):!has;if(on&&!has)a.push(v);else if(!on&&has)a.splice(a.indexOf(v),1);write(a);return on},replace(oldToken,newToken){oldToken=__h5validateToken(oldToken);newToken=__h5validateToken(newToken);const a=read(),i=a.indexOf(oldToken);if(i<0)return false;if(oldToken!==newToken){if(a.includes(newToken))a.splice(i,1);else a[i]=newToken;write(a)}return true},item(i){return read()[i]??null},get value(){return node.className},set value(v){node.className=String(v)},get length(){return read().length}}},addEventListener(t,f){if(t==='click'&&typeof f==='function'&&listeners.length<16&&!listeners.includes(f))listeners.push(f)},removeEventListener(t,f){if(t==='click'){const i=listeners.indexOf(f);if(i>=0)listeners.splice(i,1)}},__click(){let handled=false;const e={type:'click',target:this,currentTarget:this,defaultPrevented:false,preventDefault(){this.defaultPrevented=true}};if(typeof this.onclick==='function'){handled=true;this.onclick.call(this,e)}for(const f of listeners.slice()){handled=true;f.call(this,e)}return handled}}};
 // Compile each supported selector once, rather than repeatedly parsing it for every node.
-const __h5compile=s=>{s=s.trim();if(!s||s.length>4096)return n=>false;let attrs=[];const at=s.indexOf('[');if(at>=0){let rest=s.slice(at);s=s.slice(0,at);while(rest){if(attrs.length>=8)return n=>false;const a=/^\[([a-zA-Z_][a-zA-Z0-9_.:-]*)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([a-zA-Z0-9_-]+)))?\]/.exec(rest);if(!a)return n=>false;attrs.push([a[1],a[2]??a[3]??a[4]]);rest=rest.slice(a[0].length);}}if(!s||s==='*')return n=>attrs.every(([k,v])=>v===undefined?n.hasAttribute(k):n.getAttribute(k)===v);const m=/^([a-zA-Z][a-zA-Z0-9_-]*)?(#[a-zA-Z0-9_-]+)?(\.[a-zA-Z0-9_-]+)*$/.exec(s);if(!m)return n=>false;const tag=m[1]?.toUpperCase(),id=m[2]?.slice(1),classes=s.split('.').slice(1);return n=>(!tag||n.tagName===tag)&&(!id||n.id===id)&&(!classes.length||classes.every(c=>__h5tokens(n.className).includes(c)))&&attrs.every(([k,v])=>v===undefined?n.hasAttribute(k):n.getAttribute(k)===v)};
+const __h5compound=s=>{s=s.trim();if(!s||s.length>4096)return n=>false;let attrs=[];const at=s.indexOf('[');if(at>=0){let rest=s.slice(at);s=s.slice(0,at);while(rest){if(attrs.length>=8)return n=>false;const a=/^\[([a-zA-Z_][a-zA-Z0-9_.:-]*)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([a-zA-Z0-9_-]+)))?\]/.exec(rest);if(!a)return n=>false;attrs.push([a[1],a[2]??a[3]??a[4]]);rest=rest.slice(a[0].length);}}if(!s||s==='*')return n=>attrs.every(([k,v])=>v===undefined?n.hasAttribute(k):n.getAttribute(k)===v);const m=/^([a-zA-Z][a-zA-Z0-9_-]*)?(#[a-zA-Z0-9_-]+)?(\.[a-zA-Z0-9_-]+)*$/.exec(s);if(!m)return n=>false;const tag=m[1]?.toUpperCase(),id=m[2]?.slice(1),classes=s.split('.').slice(1);return n=>(!tag||n.tagName===tag)&&(!id||n.id===id)&&(!classes.length||classes.every(c=>__h5tokens(n.className).includes(c)))&&attrs.every(([k,v])=>v===undefined?n.hasAttribute(k):n.getAttribute(k)===v)};
+// Bounded structural selectors over the actual parsed source hierarchy.
+const __h5compile=s=>{
+ s=s.trim();if(!s||s.length>4096)return n=>false;
+ if(s.includes('[')||!/[>\s]/.test(s))return __h5compound(s);
+ const parts=s.replace(/>/g,' > ').split(/\s+/).filter(Boolean),tests=[],direct=[];
+ let child=false;
+ for(const part of parts){if(part==='>'){if(!tests.length||child)return n=>false;child=true;continue;}
+ if(tests.length>=8)return n=>false;tests.push(__h5compound(part));direct.push(child);child=false;}
+ if(child||!tests.length)return n=>false;
+ return node=>{if(!tests[tests.length-1](node))return false;let n=node;
+ for(let i=tests.length-2;i>=0;i--){n=n.parentElement;if(direct[i+1]){if(!n||!tests[i](n))return false;}else{let guard=0;while(n&&!tests[i](n)&&guard++<64)n=n.parentElement;if(!n||guard>64)return false;}}return true;};
+};
+const __h5decorate=n=>{
+ if(Object.prototype.hasOwnProperty.call(n,'children'))return n;
+ n.parentElement=null;n.parentNode=null;n.children=[];
+ Object.defineProperties(n,{firstElementChild:{get(){return this.children[0]||null}},lastElementChild:{get(){return this.children[this.children.length-1]||null}},childElementCount:{get(){return this.children.length}},childNodes:{get(){return this.children.slice()}},firstChild:{get(){return this.children[0]||null}},lastChild:{get(){return this.children[this.children.length-1]||null}},nextElementSibling:{get(){const p=this.parentElement;if(!p)return null;return p.children[p.children.indexOf(this)+1]||null}},previousElementSibling:{get(){const p=this.parentElement;if(!p)return null;return p.children[p.children.indexOf(this)-1]||null}}});
+ n.contains=function(v){for(let i=0;v&&i<64;i++,v=v.parentElement)if(v===this)return true;return false;};
+ n.closest=function(s){const tests=String(s).split(',').map(__h5compile);for(let v=this,i=0;v&&i<64;v=v.parentElement,i++)if(tests.some(f=>f(v)))return v;return null;};
+ n.querySelectorAll=function(s){return __h5all(String(s)).filter(v=>v!==this&&this.contains(v))};
+ n.querySelector=function(s){return this.querySelectorAll(s)[0]||null};
+ return n;
+};
+const __h5attach=(index,parent,n)=>{n=__h5decorate(n);const p=__h5tree[parent]||null;if(p){n.parentNode=p;n.parentElement=p;p.children.push(n)}__h5tree[index]=n;
+ if(n.tagName==='HTML')document.documentElement=n;else if(n.tagName==='BODY')document.body=n;return n;};
 const __h5selectors=new Map();
-const __h5all=s=>{if(typeof s!=='string'||s.length>4096)return [];let matches=__h5selectors.get(s);if(!matches){matches=s.split(',').map(__h5compile);if(__h5selectors.size>=64)__h5selectors.delete(__h5selectors.keys().next().value);__h5selectors.set(s,matches)}const result=[];for(const list of [__h5bound,__h5added])for(const n of list){if(!n||n.nodeType!==1)continue;for(const f of matches){if(f(n)){result.push(n);break;}}}return result;};
+const __h5all=s=>{if(typeof s!=='string'||s.length>4096)return [];let matches=__h5selectors.get(s);if(!matches){matches=s.split(',').map(__h5compile);if(__h5selectors.size>=64)__h5selectors.delete(__h5selectors.keys().next().value);__h5selectors.set(s,matches)}const result=[];const seen=new Set();for(const list of [__h5tree,__h5bound,__h5added])for(const n of list){if(!n||n.nodeType!==1||seen.has(n))continue;seen.add(n);for(const f of matches){if(f(n)){result.push(n);break;}}}return result;};
 const __h5snapshot=()=>{const a=[];for(const n of __h5bound)a.push(String(n?.textContent??'').slice(0,192));for(let i=0;i<8;i++)a.push(String(__h5added[i]?.textContent??'').slice(0,192));return a.map(v=>v.replace(/\u001f/g,' ')).join('\u001f');};
-const __h5byId=id=>{id=String(id);if(!id)return null;const old=__h5nodes[id];if(old&&old.id===id)return old;return __h5bound.concat(__h5added).find(n=>n&&n.id===id)||null;};
+const __h5byId=id=>{id=String(id);if(!id)return null;const old=__h5nodes[id];if(old&&old.id===id)return old;return __h5tree.concat(__h5bound,__h5added).find(n=>n&&n.id===id)||null;};
 const __h5on=(target,t,f)=>{if((t==='DOMContentLoaded'||t==='load')&&typeof f==='function'&&__h5events.length<32&&!__h5events.some(e=>e.target===target&&e.t===t&&e.f===f))__h5events.push({target,t,f})};
 const __h5off=(target,t,f)=>{const i=__h5events.findIndex(e=>e.target===target&&e.t===t&&e.f===f);if(i>=0)__h5events.splice(i,1)};
 const __h5fire=(t)=>{for(const e of __h5events.slice()){if(e.t!==t)continue;try{e.f.call(e.target,{type:t,target:document,currentTarget:e.target})}catch(err){__h5eventErrors++;}}};
-globalThis.document={readyState:'loading',getElementById:__h5byId,querySelector:s=>__h5all(s)[0]||null,querySelectorAll:__h5all,getElementsByClassName:s=>{const classes=__h5tokens(s);return classes.length?__h5all('*').filter(n=>{const tokens=__h5tokens(n.className);return classes.every(c=>tokens.includes(c))}):[]},getElementsByTagName:s=>__h5all('*').filter(n=>s==='*'||n.tagName===String(s).toUpperCase()),createElement:t=>__h5make('','',String(t)),createTextNode:t=>({nodeType:3,textContent:String(t)}),body:{appendChild(n){if(n&&__h5added.length<8&&!__h5added.includes(n))__h5added.push(n);return n}},addEventListener(t,f){__h5on(this,t,f)},removeEventListener(t,f){__h5off(this,t,f)}};
+globalThis.document={readyState:'loading',getElementById:__h5byId,querySelector:s=>__h5all(s)[0]||null,querySelectorAll:__h5all,getElementsByClassName:s=>{const classes=__h5tokens(s);return classes.length?__h5all('*').filter(n=>{const tokens=__h5tokens(n.className);return classes.every(c=>tokens.includes(c))}):[]},getElementsByTagName:s=>__h5all('*').filter(n=>s==='*'||n.tagName===String(s).toUpperCase()),createElement:t=>__h5decorate(__h5make('','',String(t))),createTextNode:t=>({nodeType:3,textContent:String(t)}),body:{appendChild(n){if(n&&__h5added.length<8&&!__h5added.includes(n))__h5added.push(n);return n}},addEventListener(t,f){__h5on(this,t,f)},removeEventListener(t,f){__h5off(this,t,f)}};
 globalThis.addEventListener=(t,f)=>__h5on(window,t,f);globalThis.removeEventListener=(t,f)=>__h5off(window,t,f);globalThis.console={log(){},warn(){},error(){}};
 // Bounded by the native Promise checkpoint; no independent execution thread.
 globalThis.queueMicrotask=f=>{if(typeof f!=='function')throw new TypeError('Microtask callback required');Promise.resolve().then(f);};
@@ -400,6 +425,25 @@ Object.defineProperty(document,'location',{get:()=>__h5location,set:__h5navigate
             for key in [b"name".as_slice(),b"type",b"role",b"href",b"src",b"title",b"aria-label"]{if let Some(value)=attr(&raw[k..],key).filter(|v|v.len()<=crate::http::URL_CAP){bootstrap.extend_from_slice(b"__h5bound[__h5bound.length-1].setAttribute(");js_quote(&mut bootstrap,key);bootstrap.push(b',');js_quote(&mut bootstrap,value);bootstrap.extend_from_slice(b");");}}
             if !id.is_empty(){bootstrap.extend_from_slice(b"__h5nodes[");js_quote(&mut bootstrap,id);bootstrap.extend_from_slice(b"]=__h5bound[__h5bound.length-1];");}
         }}
+        // Source hierarchy is separate from the existing bounded renderer projection.
+        // Reuse projected node identities; unprojected source nodes are read-only geometry.
+        let dom=unsafe{&*core::ptr::addr_of!(coreweb::DOM)};
+        let tree_cap=if crate::heap::capacity()>=512*1024*1024{2048}else{512};
+        let mut tree_count=0usize;
+        for index in 1..dom.len.min(tree_cap+1){
+            let node=dom.nodes[index];if node.text{continue;}
+            let Some(raw)=src.get(node.start..node.start.saturating_add(node.len))else{continue;};
+            let Some(raw)=raw.strip_prefix(b"<").and_then(|v|v.strip_suffix(b">"))else{continue;};
+            let raw=trim(raw);let k=raw.iter().position(|v|v.is_ascii_whitespace()||*v==b'/').unwrap_or(raw.len());if k==0{continue;}
+            bootstrap.extend_from_slice(alloc::format!("__h5attach({},{},",index,node.parent).as_bytes());
+            if let Some(bound)=targets[..target_count].iter().position(|&i|self.blocks[i].node as usize==index){bootstrap.extend_from_slice(alloc::format!("__h5bound[{}]",bound).as_bytes());}
+            else{
+                bootstrap.extend_from_slice(b"__h5make(");js_quote(&mut bootstrap,attr(&raw[k..],b"id").unwrap_or(&[]));bootstrap.extend_from_slice(b",'' ,");js_quote(&mut bootstrap,&raw[..k]);bootstrap.push(b',');js_quote(&mut bootstrap,attr(&raw[k..],b"class").unwrap_or(&[]));bootstrap.push(b')');
+            }
+            bootstrap.extend_from_slice(b");");tree_count+=1;
+        }
+        bootstrap.extend_from_slice(br#"if(document.body&&document.body.nodeType===1){document.body.appendChild=function(n){if(n&&__h5added.length<8&&!__h5added.includes(n)){__h5added.push(n);if(n.nodeType===1){__h5decorate(n);n.parentElement=this;n.parentNode=this;this.children.push(n)}}return n}};"#);
+        crate::serial::metric("H5K: WEB_CORE_JS_HIERARCHY_NODES=",tree_count as u64);
         crate::serial::metric("H5K: WEB_CORE_JS_BOUND_BLOCKS=",target_count as u64);
         if bootstrap.len()>crate::webjs::source_cap(){return Err("DOM bootstrap exceeds budget");}
         session.exec(&bootstrap)?;
@@ -492,7 +536,10 @@ Object.defineProperty(document,'location',{get:()=>__h5location,set:__h5navigate
         true
     }
     fn cols(b:&Block,width:usize)->usize{if matches!(b.kind,3|4){return TEXT;}(width.saturating_sub((b.padding as usize+b.margin as usize)*2)/if b.kind==1{14}else{9}).clamp(8,TEXT)}
-    fn height(b:&Block)->usize{(if b.kind==1{30}else if matches!(b.kind,3|4){38}else{22})+2*(b.padding as usize+b.margin as usize)}
+    fn font_style(b:&Block)->u8{if b.font_bold.unwrap_or(b.kind==1){crate::office::BOLD}else{0}}
+    fn font_zoom(b:&Block)->usize{(b.font_px as usize*100/16).clamp(50,200)}
+    fn text_width(b:&Block,t:&[u8])->usize{if b.font_px==0&&b.font_bold.is_none(){Canvas::measure_text(t,b.kind==1)}else{let z=if b.font_px==0{100}else{Self::font_zoom(b)};t.iter().map(|&c|Canvas::office_advance(c,Self::font_style(b),z)).sum()}}
+    fn height(b:&Block)->usize{(if matches!(b.kind,3|4){38}else if b.font_px>0{(32*Self::font_zoom(b)/100).max(12)}else if b.kind==1{30}else{22})+2*(b.padding as usize+b.margin as usize)}
     fn box_width(b:&Block,w:usize)->usize{let mut n=w;if b.width_px>0{n=n.min(b.width_px as usize);}else if b.width_pct>0{n=n.min(w*b.width_pct as usize/100);}if b.max_px>0{n=n.min(b.max_px as usize);}else if b.max_pct>0{n=n.min(w*b.max_pct as usize/100);}n.max(1)}
     fn photo(b:&Block)->Option<PhotoView<'static>>{let i=(b.image as usize).checked_sub(1)?;if i<BASE_IMAGES{let p=unsafe{&(*core::ptr::addr_of!(PHOTOS))[i]};(p.w>0&&p.h>0).then_some(PhotoView{w:p.w,h:p.h,bytes:&p.bytes})}else{let p=unsafe{(&*core::ptr::addr_of!(EXTRA_PHOTOS)).get(i-BASE_IMAGES)?.as_deref()?};Some(PhotoView{w:p.w,h:p.h,bytes:&p.bytes})}}
     fn image_size(p:&PhotoView<'_>,width:usize)->(usize,usize){let w=p.w.min(width.saturating_sub(8)).max(1);(w,(w*p.h/p.w).max(1))}
@@ -500,7 +547,7 @@ Object.defineProperty(document,'location',{get:()=>__h5location,set:__h5navigate
     fn line_end(b:&Block,width:usize,off:usize)->usize{
         if Self::photo(b).is_some()||matches!(b.kind,3|4){return b.len;}
         let avail=width.saturating_sub(2*(b.padding as usize+b.margin as usize+3));let mut end=off;
-        while end<b.len{if end>off&&Canvas::measure_text(&b.buf[off..=end],b.kind==1)>avail{break;}end+=1;}
+        while end<b.len{if end>off&&Self::text_width(b,&b.buf[off..=end])>avail{break;}end+=1;}
         if end<b.len{b.buf[off..end].iter().rposition(|v|*v==b' ').filter(|n|*n>0).map_or(end,|n|off+n+1)}else{end}
     }
     fn card_height(&self,cell:&Cell)->usize{let mut h=0;for b in &self.blocks[cell.index..cell.last]{if b.len==0{continue;}let bw=Self::box_width(b,cell.w);let mut off=0;let mut bh=0;while off<b.len{off=Self::line_end(b,bw,off);bh+=Self::cell_height(b,bw);}h+=bh.max((b.min_h as usize).min(180));}h}
@@ -521,8 +568,8 @@ Object.defineProperty(document,'location',{get:()=>__h5location,set:__h5navigate
         if *offset==0&&b.width_px==0&&b.width_pct==0&&b.max_px==0&&b.max_pct==0&&b.flow!=0&&b.group==0&&b.kind==0&&b.align==0&&b.bg.is_none()&&b.padding==0&&b.margin==0{
             let mut count=0;let mut used=0usize;
             while count<4&&*index+count<self.count{let v=&self.blocks[*index+count];if v.flow!=b.flow||v.width_px!=0||v.width_pct!=0||v.max_px!=0||v.max_pct!=0||v.group!=0||v.kind!=0||v.align!=0||v.bg.is_some()||v.padding!=0||v.margin!=0||v.len==0{break;}
-                let cw=Canvas::measure_text(&v.buf[..v.len],false)+8;if used+cw>width{break;}row.cells[count]=Cell{index:*index+count,start:0,end:v.len,x:used,w:cw,last:0};used+=cw;count+=1;
-            }if count>1{row.len=count;row.h=22;*index+=count;return Some(row);}row.cells[0]=Cell{index:*index,start:*offset,end:b.len,x:0,w:width,last:0};
+                let cw=Self::text_width(v,&v.buf[..v.len])+8;if used+cw>width{break;}row.cells[count]=Cell{index:*index+count,start:0,end:v.len,x:used,w:cw,last:0};used+=cw;count+=1;
+            }if count>1{row.len=count;row.h=(0..count).map(|j|Self::height(&self.blocks[*index+j])).max().unwrap_or(22);*index+=count;return Some(row);}row.cells[0]=Cell{index:*index,start:*offset,end:b.len,x:0,w:width,last:0};
         }
         let bw=Self::box_width(b,width);let bx=if b.auto_margin||(b.align==1&&matches!(b.kind,2|3|4)){width.saturating_sub(bw)/2}else{0};row.cells[0].x=bx;row.cells[0].w=bw;row.h=Self::cell_height(b,bw);
         let end=Self::line_end(b,bw,*offset);if *offset==0&&end==b.len{row.h=row.h.max((b.min_h as usize).min(180));}
@@ -547,9 +594,9 @@ Object.defineProperty(document,'location',{get:()=>__h5location,set:__h5navigate
         if let Some(p)=Self::photo(b){let(w,h)=Self::image_size(&p,width);let ox=if b.align==1{x+(width-w)/2}else if b.align==2{x+width-w}else{x+3};for j in 0..h.min(floor-y){for k in 0..w{let at=((j*p.h/h)*p.w+k*p.w/w)*3;c.pixel(ox+k,y+j,[p.bytes[at],p.bytes[at+1],p.bytes[at+2]]);}}return;}
         if let Some(bg)=b.bg{c.rect(x,y,width,visible,bg);}else if b.kind==2{c.rect(x,y,width,visible,sub);}else if b.button{c.rect(x,y,width.min(180),visible,[227,231,237]);}
         if y+height>floor{return;}
-        if let Ok(t)=core::str::from_utf8(trim(&b.buf[start..end])){let big=b.kind==1;let mut color=b.color.unwrap_or(if b.link!=0{[31,97,185]}else{ink});let bg=b.bg.unwrap_or(if b.kind==2{sub}else{[255,255,255]});let lum=|c:Color| (299*c[0]as i32+587*c[1]as i32+114*c[2]as i32)/1000;if (lum(color)-lum(bg)).abs()<45{color=if lum(bg)>128{[30,34,40]}else{[240,243,247]};}let inset=b.padding as usize+b.margin as usize+3;let tw=Canvas::measure_text(t.as_bytes(),big);let tx=if b.align==1{x+width.saturating_sub(tw)/2}else if b.align==2{right.saturating_sub(tw+inset).max(x)}else{x+inset};
+        if let Ok(t)=core::str::from_utf8(trim(&b.buf[start..end])){let big=b.kind==1;let mut color=b.color.unwrap_or(if b.link!=0{[31,97,185]}else{ink});let bg=b.bg.unwrap_or(if b.kind==2{sub}else{[255,255,255]});let lum=|c:Color| (299*c[0]as i32+587*c[1]as i32+114*c[2]as i32)/1000;if (lum(color)-lum(bg)).abs()<45{color=if lum(bg)>128{[30,34,40]}else{[240,243,247]};}let inset=b.padding as usize+b.margin as usize+3;let tw=Self::text_width(b,t.as_bytes());let tx=if b.align==1{x+width.saturating_sub(tw)/2}else if b.align==2{right.saturating_sub(tw+inset).max(x)}else{x+inset};
             if matches!(b.kind,3|4){let cw=if b.kind==3{width.min(420)}else{width.min(180)};let ox=if b.align==1{x+(width-cw)/2}else{x};if cw<14{return;}c.round(ox+2,y+2,cw-4,height-4,5,if b.kind==3&&self.form_focus{[207,224,247]}else{[227,231,237]});let val=if b.kind==3&&self.form.len>0{core::str::from_utf8(&self.form.value[..self.form.len]).unwrap_or("")}else{t};c.text_limit(ox+10,y+10,val,[30,34,40],false,ox+cw-5);}
-            else{c.text_limit(tx,y+inset,t,color,big,right);if b.underline.unwrap_or(b.link!=0)&&tx<right{c.rect(tx,y+height-3,tw.min(right-tx),1,color);}}
+            else{if b.font_px>0||b.font_bold.is_some(){let z=if b.font_px==0{100}else{Self::font_zoom(b)};c.office_text_zoom(tx,y+inset,t,Self::font_style(b),color,right,(y+height).min(floor),z);}else{c.text_limit(tx,y+inset,t,color,big,right);}if b.underline.unwrap_or(b.link!=0)&&tx<right{c.rect(tx,y+height-3,tw.min(right-tx),1,color);}}
         }
     }
     pub fn draw(&self,c:&Canvas,x:usize,mut y:usize,right:usize,floor:usize,scroll:usize,ink:Color,sub:Color){
@@ -948,5 +995,8 @@ pub fn self_test()->bool{
     p.parse_at_width(b"<div class='cards'><a href='/first' data-kind='nav active'>One</a><a href='/second' data-kind='news'>Two</a></div>",b"https://example.test/",b".cards{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}a[data-kind~='active']{color:#123456;text-decoration:none}a[href$='second']{color:#445566}",600);
     let modern_grid_ok=p.count==2&&p.rows(600)==1&&p.blocks[0].color==Some([18,52,86])&&p.blocks[0].underline==Some(false)&&p.blocks[1].color==Some([68,85,102])&&grid_tracks(b"minmax(0, 1fr) 2fr")==Some((2,[1,2,0,0]))&&grid_tracks(b"minmax(50px, 1fr)").is_none();
     crate::serial::line(if modern_grid_ok{"H5K: BROWSER_MODERN_GRID_SELECTORS_OK"}else{"H5K: BROWSER_MODERN_GRID_SELECTORS_FAILED"});
-    let hi5script_ok=hi5script_page_fixture(p)&&isolated_page_fixture(p);p.clear();modern_grid_ok&&percentage_max_ok&&long_ok&&margin_ok&&expanded&&hi5script_ok&&images_ok&&lexical_ok&&modern_ok&&cascade_ok&&inline_ok&&flex_ok&&mixed_grid_ok&&media_ok&&tracks_ok&&ok&&css_ok&&form_ok&&result_ok&&interstitial_ok&&empty_ok&&layout_ok&&script_ok&&responsive_ok&&wide_ok&&box_ok&&child_ok&&grid_ok&&entity_ok&&rgb_ok&&coreweb::self_test()&&Bitmap::parse(b"BM").is_none()
+    p.parse_at_width(b"<div style='font-size:20px;font-weight:700'><a href='/a'>First</a><span style='font-size:12px;font-weight:400'>Second</span></div>",b"https://example.test/",&[],600);
+    let typography_ok=p.count==2&&p.blocks[0].font_px==20&&p.blocks[0].font_bold==Some(true)&&p.blocks[1].font_px==12&&p.blocks[1].font_bold==Some(false)&&Page::height(&p.blocks[0])>Page::height(&p.blocks[1]);
+    crate::serial::line(if typography_ok{"H5K: BROWSER_FONT_SIZE_LAYOUT_OK"}else{"H5K: BROWSER_FONT_SIZE_LAYOUT_FAILED"});
+    let hi5script_ok=hi5script_page_fixture(p)&&isolated_page_fixture(p);p.clear();typography_ok&&modern_grid_ok&&percentage_max_ok&&long_ok&&margin_ok&&expanded&&hi5script_ok&&images_ok&&lexical_ok&&modern_ok&&cascade_ok&&inline_ok&&flex_ok&&mixed_grid_ok&&media_ok&&tracks_ok&&ok&&css_ok&&form_ok&&result_ok&&interstitial_ok&&empty_ok&&layout_ok&&script_ok&&responsive_ok&&wide_ok&&box_ok&&child_ok&&grid_ok&&entity_ok&&rgb_ok&&coreweb::self_test()&&Bitmap::parse(b"BM").is_none()
 }
