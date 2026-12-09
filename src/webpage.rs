@@ -231,6 +231,7 @@ pub struct PendingJs{
     phase:u8,index:usize,stage_start:u64,work:u8,batches:u16,
 }
 impl PendingJs{
+    pub fn worker_slice(&self)->bool{self.phase==1&&self.work!=0}
     pub fn progress(&self)->(usize,usize){(self.index,if self.phase==2{self.module_keys.len()}else{self.snippets.len()})}
     pub fn status(&self)->&'static str{match self.phase{0=>"Loading JavaScript modules - Esc to stop",1=>"Running page scripts - Esc to stop",2=>"Executing JavaScript modules - Esc to stop",_=>"Finalising JavaScript - Esc to stop"}}
 }
