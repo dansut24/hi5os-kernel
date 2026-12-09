@@ -222,6 +222,18 @@ fn merge_style(b:&mut Block,s:&Block){
 const FLOW_CELLS:usize=12;
 struct LayoutRow{cells:[Cell;FLOW_CELLS],len:usize,h:usize}
 #[derive(Default)]pub struct JsReport{pub executed:usize,pub skipped:usize,pub errors:usize,pub external:usize,pub changes:usize,pub modules:usize,pub module_errors:usize}
+// Active-document initial script pipeline. Each step performs at most one
+// script fetch/registration, classic evaluation or module evaluation.
+pub struct PendingJs{
+    session:Option<crate::webjs::Session>,targets:alloc::vec::Vec<usize>,
+    snippets:alloc::vec::Vec<(usize,usize,Link,bool)>,report:JsReport,
+    total:usize,external:usize,module_keys:alloc::vec::Vec<alloc::vec::Vec<u8>>,
+    phase:u8,index:usize,stage_start:u64,
+}
+impl PendingJs{
+    pub fn progress(&self)->(usize,usize){(self.index,if self.phase==2{self.module_keys.len()}else{self.snippets.len()})}
+    pub fn status(&self)->&'static str{match self.phase{0=>"Loading JavaScript modules",1=>"Running page scripts",2=>"Executing JavaScript modules",_=>"Finalising JavaScript"}}
+}
 pub struct LivePage{session:crate::webjs::Session,targets:alloc::vec::Vec<usize>,added:[Option<usize>;8],next_timer:Option<u64>,api_pending:bool,navigation:Option<Link>}
 impl LivePage{pub fn timer_due(&self,now:u64)->bool{self.next_timer.is_some_and(|t|now>=t)}pub fn api_pending(&self)->bool{self.api_pending}pub fn take_navigation(&mut self)->Option<Link>{self.navigation.take()}}
 impl Page{
@@ -406,6 +418,14 @@ impl Page{
     }
 
     pub fn run_js(&mut self,src:&[u8],base:&[u8],ram_mib:u64,mut fetch:impl FnMut(&Link)->Option<alloc::vec::Vec<u8>>)->Result<(JsReport,Option<LivePage>),&'static str>{
+        match self.begin_js(src,base,ram_mib)?{
+            Err(report)=>Ok((report,None)),
+            Ok(mut pending)=>loop{
+                if let Some((r,live))=self.step_js(&mut pending,src,base,ram_mib,&mut fetch)?{return Ok((r,Some(live)));}
+            }
+        }
+    }
+    pub fn begin_js(&mut self,src:&[u8],base:&[u8],ram_mib:u64)->Result<Result<PendingJs,JsReport>,&'static str>{
         use alloc::vec::Vec;
         let mut snippets=alloc::vec::Vec::new();let cap=crate::webjs::script_candidates();snippets.try_reserve_exact(cap).map_err(|_|"script list allocation")?;snippets.resize(cap,(0usize,0usize,EMPTY_LINK,false));let mut script_count=0usize;let mut pos=0usize;let mut report=JsReport::default();
         while pos<src.len()&&script_count<snippets.len(){
@@ -427,7 +447,7 @@ impl Page{
             }
             pos+=end;
         }
-        if script_count==snippets.len()&&pos<src.len(){report.skipped+=1;}if script_count==0{return Ok((report,None));}
+        if script_count==snippets.len()&&pos<src.len(){report.skipped+=1;}if script_count==0{return Ok(Err(report));}
         let mut session=crate::webjs::Session::for_page(ram_mib,snippets[..script_count].iter().any(|s|s.3))?;
         let mut bootstrap=Vec::with_capacity(8192);
         bootstrap.extend_from_slice(br#"globalThis.window=globalThis;globalThis.self=globalThis;
@@ -565,53 +585,67 @@ Object.defineProperty(document,'location',{get:()=>__h5location,set:__h5navigate
         if bootstrap.len()>crate::webjs::source_cap(){return Err("DOM bootstrap exceeds budget");}
         session.exec(&bootstrap)?;
         session.exec(alloc::format!("__h5advance({})",crate::platform::ticks()).as_bytes())?;
-        let mut total=0usize;let mut external=0usize;let mut module_keys:Vec<Vec<u8>>=Vec::new();let preload_start=crate::platform::ticks();
-        // Preload only the modules explicitly named by this document. No recursive network fetches or dynamic network import.
-        for (ordinal,&(start,len,link,module)) in snippets[..script_count].iter().enumerate(){if crate::desktop::browser_poll(){return Err("JavaScript cancelled");}
-            if !module{continue;}
-            let mut key=Vec::new();let source=if link.len>0{
-                key.extend_from_slice(&link.url[..link.len]);
-                if module_keys.iter().any(|k|k==&key){crate::serial::line("H5K: WEB_CORE_JS_MODULE_REUSED");continue;}
-                if external>=crate::webjs::external_cap(ram_mib){report.skipped+=1;continue;}external+=1;
-                match fetch(&link){Some(v)=>{report.external+=1;v},None=>{report.skipped+=1;continue;}}
-            }else{key.extend_from_slice(base.split(|v|*v==b'#').next().unwrap_or(base));key.extend_from_slice(b"#h5inline");key.extend_from_slice(alloc::format!("{:03}",ordinal).as_bytes());src[start..start+len].to_vec()};
-            if source.len()>crate::webjs::source_cap()||source.len()>crate::webjs::document_source_cap().saturating_sub(total){report.skipped+=1;continue;}total+=source.len();
-            if session.add_module(&key,source){module_keys.push(key);}else{report.skipped+=1;}
-        }
-        crate::serial::metric("H5K: WEB_CORE_JS_PRELOAD_TICKS=",crate::platform::ticks().saturating_sub(preload_start));
-        let classic_start=crate::platform::ticks();
-        for &(start,len,link,module) in &snippets[..script_count]{if crate::desktop::browser_poll(){return Err("JavaScript cancelled");}
-            if module{continue;}let downloaded;
-            let source=if link.len>0{
-                if external>=crate::webjs::external_cap(ram_mib){report.skipped+=1;continue;}external+=1;
-                downloaded=match fetch(&link){Some(v)=>v,None=>{report.skipped+=1;continue;}};
-                report.external+=1;downloaded.as_slice()
-            }else{&src[start..start+len]};
-            if source.len()>crate::webjs::source_cap()||source.len()>crate::webjs::document_source_cap().saturating_sub(total)||core::str::from_utf8(source).is_err(){report.skipped+=1;continue;}total+=source.len();
-            crate::serial::metric("H5K: WEB_CORE_JS_SCRIPT_ORDINAL=", (report.executed+report.errors) as u64);crate::serial::metric("H5K: WEB_CORE_JS_SCRIPT_BYTES=",source.len() as u64);if !session.is_native(){crate::serial::metric("H5K: WEB_CORE_JS_FUEL_USED=",session.fuel_used());}
-            match session.exec(source){Ok(())=>{report.executed+=1;session.drain_jobs()?;},Err("JavaScript exception - unsupported API or syntax")=>report.errors+=1,Err(e)=>return Err(e)}
-        }
-        crate::serial::metric("H5K: WEB_CORE_JS_CLASSIC_TICKS=",crate::platform::ticks().saturating_sub(classic_start));
-        session.exec(b"document.readyState='interactive'")?;
-        let module_start=crate::platform::ticks();
-        for (ordinal,key) in module_keys.iter().enumerate(){
-            let start=crate::platform::ticks();
-            let result=session.exec_module(key);
-            crate::serial::metric("H5K: WEB_CORE_JS_MODULE_ORDINAL=",ordinal as u64);
-            crate::serial::metric("H5K: WEB_CORE_JS_MODULE_TICKS=",crate::platform::ticks().saturating_sub(start));
-            match result{Ok(())=>{report.executed+=1;report.modules+=1;},Err("JavaScript exception - unsupported API or syntax")=>{report.errors+=1;report.module_errors+=1;},Err(e)=>return Err(e)}
-        }
-        crate::serial::metric("H5K: WEB_CORE_JS_MODULE_TOTAL_TICKS=",crate::platform::ticks().saturating_sub(module_start));
-        // The DOMContentLoaded checkpoint must finish before the load event.
-        for lifecycle in [b"document.readyState='interactive';__h5fire('DOMContentLoaded');".as_slice(),b"document.readyState='complete';__h5fire('load');".as_slice()]{
-            match session.exec(lifecycle){Ok(())=>session.drain_jobs()?,Err("JavaScript exception - unsupported API or syntax")=>report.errors+=1,Err(e)=>return Err(e)}
-        }
-        let mut count=[0u8;32];let n=session.eval(b"String(__h5eventErrors)",&mut count)?;
-        let event_errors=core::str::from_utf8(&count[..n]).ok().and_then(|v|v.parse::<usize>().ok()).ok_or("Invalid event error count")?;
-        crate::serial::metric("H5K: WEB_CORE_JS_EVENT_ERRORS=",event_errors as u64);
-        if !session.is_native(){crate::serial::metric("H5K: WEB_CORE_JS_FUEL_USED=",session.fuel_used());}report.errors+=session.job_errors()+event_errors;
-        let mut live=LivePage{session,targets:targets[..target_count].to_vec(),added:[None;8],next_timer:None,api_pending:false,navigation:None};
-        report.changes=self.sync_live(&mut live)?;Self::refresh_timer(&mut live)?;Ok((report,Some(live)))
+        snippets.truncate(script_count);
+        Ok(Ok(PendingJs{session:Some(session),targets:targets[..target_count].to_vec(),snippets,report,total:0,external:0,module_keys:Vec::new(),phase:0,index:0,stage_start:crate::platform::ticks()}))
+    }
+    pub fn step_js(&mut self,p:&mut PendingJs,src:&[u8],base:&[u8],ram_mib:u64,mut fetch:impl FnMut(&Link)->Option<alloc::vec::Vec<u8>>)->Result<Option<(JsReport,LivePage)>,&'static str>{
+        use alloc::vec::Vec;
+        if crate::desktop::browser_poll(){return Err("JavaScript cancelled");}
+        let session=p.session.as_mut().ok_or("JavaScript pipeline already completed")?;
+        match p.phase{
+            0=>{
+                while p.index<p.snippets.len(){
+                    let ordinal=p.index;let (start,len,link,module)=p.snippets[ordinal];p.index+=1;
+                    if !module{continue;}
+                    let mut key=Vec::new();let source=if link.len>0{
+                        key.extend_from_slice(&link.url[..link.len]);
+                        if p.module_keys.iter().any(|k|k==&key){crate::serial::line("H5K: WEB_CORE_JS_MODULE_REUSED");return Ok(None);}
+                        if p.external>=crate::webjs::external_cap(ram_mib){p.report.skipped+=1;return Ok(None);}p.external+=1;
+                        match fetch(&link){Some(v)=>{p.report.external+=1;v},None=>{p.report.skipped+=1;return Ok(None);}}
+                    }else{key.extend_from_slice(base.split(|v|*v==b'#').next().unwrap_or(base));key.extend_from_slice(b"#h5inline");key.extend_from_slice(alloc::format!("{:03}",ordinal).as_bytes());src.get(start..start.saturating_add(len)).ok_or("Stale script document")?.to_vec()};
+                    if source.len()>crate::webjs::source_cap()||source.len()>crate::webjs::document_source_cap().saturating_sub(p.total){p.report.skipped+=1;return Ok(None);}p.total+=source.len();
+                    if session.add_module(&key,source){p.module_keys.push(key);}else{p.report.skipped+=1;}
+                    return Ok(None);
+                }
+                crate::serial::metric("H5K: WEB_CORE_JS_PRELOAD_TICKS=",crate::platform::ticks().saturating_sub(p.stage_start));p.phase=1;p.index=0;p.stage_start=crate::platform::ticks();
+            }
+            1=>{
+                while p.index<p.snippets.len(){
+                    let (start,len,link,module)=p.snippets[p.index];p.index+=1;if module{continue;}
+                    let downloaded;let source=if link.len>0{
+                        if p.external>=crate::webjs::external_cap(ram_mib){p.report.skipped+=1;return Ok(None);}p.external+=1;
+                        downloaded=match fetch(&link){Some(v)=>v,None=>{p.report.skipped+=1;return Ok(None);}};p.report.external+=1;downloaded.as_slice()
+                    }else{src.get(start..start.saturating_add(len)).ok_or("Stale script document")?};
+                    if source.len()>crate::webjs::source_cap()||source.len()>crate::webjs::document_source_cap().saturating_sub(p.total)||core::str::from_utf8(source).is_err(){p.report.skipped+=1;return Ok(None);}p.total+=source.len();
+                    crate::serial::metric("H5K: WEB_CORE_JS_SCRIPT_ORDINAL=",(p.report.executed+p.report.errors)as u64);crate::serial::metric("H5K: WEB_CORE_JS_SCRIPT_BYTES=",source.len()as u64);if !session.is_native(){crate::serial::metric("H5K: WEB_CORE_JS_FUEL_USED=",session.fuel_used());}
+                    match session.exec(source){Ok(())=>{p.report.executed+=1;session.drain_jobs()?;},Err("JavaScript exception - unsupported API or syntax")=>p.report.errors+=1,Err(e)=>return Err(e)}
+                    return Ok(None);
+                }
+                crate::serial::metric("H5K: WEB_CORE_JS_CLASSIC_TICKS=",crate::platform::ticks().saturating_sub(p.stage_start));
+                session.exec(b"document.readyState='interactive'")?;p.phase=2;p.index=0;p.stage_start=crate::platform::ticks();
+            }
+            2=>{
+                if let Some(key)=p.module_keys.get(p.index){
+                    let start=crate::platform::ticks();let result=session.exec_module(key);
+                    crate::serial::metric("H5K: WEB_CORE_JS_MODULE_ORDINAL=",p.index as u64);crate::serial::metric("H5K: WEB_CORE_JS_MODULE_TICKS=",crate::platform::ticks().saturating_sub(start));p.index+=1;
+                    match result{Ok(())=>{p.report.executed+=1;p.report.modules+=1;},Err("JavaScript exception - unsupported API or syntax")=>{p.report.errors+=1;p.report.module_errors+=1;},Err(e)=>return Err(e)}
+                    return Ok(None);
+                }
+                crate::serial::metric("H5K: WEB_CORE_JS_MODULE_TOTAL_TICKS=",crate::platform::ticks().saturating_sub(p.stage_start));p.phase=3;p.index=0;
+            }
+            3|4=>{
+                let code=if p.phase==3{b"document.readyState='interactive';__h5fire('DOMContentLoaded');".as_slice()}else{b"document.readyState='complete';__h5fire('load');".as_slice()};
+                match session.exec(code){Ok(())=>session.drain_jobs()?,Err("JavaScript exception - unsupported API or syntax")=>p.report.errors+=1,Err(e)=>return Err(e)}p.phase+=1;
+            }
+            5=>{
+                let mut count=[0u8;32];let n=session.eval(b"String(__h5eventErrors)",&mut count)?;
+                let event_errors=core::str::from_utf8(&count[..n]).ok().and_then(|v|v.parse::<usize>().ok()).ok_or("Invalid event error count")?;
+                crate::serial::metric("H5K: WEB_CORE_JS_EVENT_ERRORS=",event_errors as u64);if !session.is_native(){crate::serial::metric("H5K: WEB_CORE_JS_FUEL_USED=",session.fuel_used());}p.report.errors+=session.job_errors()+event_errors;
+                let mut live=LivePage{session:p.session.take().ok_or("JavaScript pipeline completed")?,targets:core::mem::take(&mut p.targets),added:[None;8],next_timer:None,api_pending:false,navigation:None};
+                p.report.changes=self.sync_live(&mut live)?;Self::refresh_timer(&mut live)?;return Ok(Some((core::mem::take(&mut p.report),live)));
+            }
+            _=>return Err("Invalid JavaScript pipeline stage"),
+        }Ok(None)
     }
     fn sync_live(&mut self,live:&mut LivePage)->Result<usize,&'static str>{
         use alloc::vec::Vec;
