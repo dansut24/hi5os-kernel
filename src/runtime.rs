@@ -693,7 +693,7 @@ impl Runtime{
         let mut result=ERR;match r[0]{
             1=>{self.exits=self.exits.saturating_add(1);let t=self.slots[i].as_mut().unwrap().threads[j].as_mut().unwrap();t.state=State::Exited;t.code=r[2];serial::metric("H5K: NATIVE_EXIT_PID=",pid as u64);serial::metric("H5K: NATIVE_EXIT_CODE=",r[2]);return;},
             2=>result=0,
-            3=>{let p=self.slots[i].as_mut().unwrap();if p.program==Program::Service&&u64::from_le_bytes(p.space.data()[..8].try_into().unwrap())==2{serial::metric("H5K: RUNTIME2_SERVICE_HEARTBEAT_PID=",p.pid as u64);}let t=p.threads[j].as_mut().unwrap();t.due=platform::ticks().saturating_add(r[2].clamp(1,6000));t.state=State::Sleeping;result=0;},
+            3=>{let p=self.slots[i].as_mut().unwrap();if p.program==Program::Service{let beat=u64::from_le_bytes(p.space.data()[..8].try_into().unwrap());if beat==2||beat%20==0{serial::metric("H5K: RUNTIME2_SERVICE_HEARTBEAT_PID=",p.pid as u64);}}let t=p.threads[j].as_mut().unwrap();t.due=platform::ticks().saturating_add(r[2].clamp(1,6000));t.state=State::Sleeping;result=0;},
             4=>{if let Ok(to)=u32::try_from(r[2]){if let Some(k)=self.index(to){let dst=self.slots[k].as_mut().unwrap();if dst.mail.len()<8&&dst.threads.iter().flatten().any(|t|matches!(t.state,State::Ready|State::Sleeping|State::Suspended)){dst.mail.push((pid,r[3]));result=0;}}}},
             5=>{let p=self.slots[i].as_mut().unwrap();if !p.mail.is_empty(){let(from,value)=p.mail.remove(0);result=value;p.threads[j].as_mut().unwrap().frame.r[3]=from as u64;}},
             6=>result=pid as u64,
