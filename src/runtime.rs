@@ -468,12 +468,13 @@ impl Space{
     fn anonymous_bytes(&self)->usize{
         (self.arena.as_ref().map_or(0,|a|a.pages)+self.regions.iter().flatten().map(|a|a.pages).sum::<usize>())*PAGE
     }
-    fn region_limit(&self)->usize{if self.quickjs_stack.is_some()&&crate::heap::capacity()>=512*1024*1024{REGION_SLOTS}else{LEGACY_REGION_SLOTS}}
+    fn region_limit(&self)->usize{if self.quickjs_stack.is_some()&&crate::heap::capacity()>=192*1024*1024{REGION_SLOTS}else{LEGACY_REGION_SLOTS}}
     fn can_map(&self,n:usize)->bool{
         if !(1..=ARENA_MAX_PAGES).contains(&n){return false;}
         let bytes=(n+n.div_ceil(512))*PAGE;
         let high=self.quickjs_stack.is_some()&&crate::heap::capacity()>=512*1024*1024;
-        let cap=if high{QUICKJS_HIGH_CAP_BYTES}else{REGION_CAP_BYTES};
+        let medium=self.quickjs_stack.is_some()&&crate::heap::capacity()>=192*1024*1024;
+        let cap=if high{QUICKJS_HIGH_CAP_BYTES}else if medium{40*1024*1024}else{REGION_CAP_BYTES};
         self.anonymous_bytes().checked_add(bytes).is_some_and(|total|total<=cap&&total<=crate::heap::capacity()/4)
     }
     fn map_region(&mut self,n:u64)->u64{
@@ -536,7 +537,9 @@ impl Runtime{
     }
     // Dedicated browser realm: same trusted ELF and narrow worker broker.
     pub(crate) fn spawn_quickjs_session(&mut self,limit:usize)->Option<u32>{
-        if !matches!(limit,4194304|8388608|50331648)||limit==50331648&&crate::heap::capacity()<512*1024*1024{return None;}
+        const M:usize=1024*1024;
+        let cap=crate::heap::capacity();let max=if cap>=512*M{48*M}else if cap>=256*M{16*M}else if cap>=192*M{12*M}else if cap>=128*M{8*M}else{4*M};
+        if !matches!(limit,4194304|8388608|12582912|16777216|25165824|50331648)||limit>max{return None;}
         let pid=self.spawn_inner(Program::BrowserWorker,0,&[],true)?;
         let i=self.index(pid)?;let p=self.slots[i].as_mut()?;
         p.quickjs_live=true;p.threads[0].as_mut()?.frame.r[5]=limit as u64;

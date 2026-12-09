@@ -299,13 +299,21 @@ pub fn self_test()->bool{
 // Each document owns its native Runtime. Eviction, reload or closing a tab
 // drops all guest memory and pending IPC. The kernel never executes JS itself.
 const NATIVE_WIRE:usize=1024*1024;
-struct NativeSession{rt:crate::runtime::Runtime,pid:u32,id:u32,short:bool,errors:usize}
+// Admission uses measured rounded kernel allocator occupancy. This is a
+// conservative start budget, not a promise that fragmented RAM is contiguous.
+fn native_budget(cap:usize,free:usize)->Option<usize>{
+    const M:usize=1024*1024;
+    [(512,144,48),(512,80,24),(256,56,16),(192,40,12),(128,24,8),(32,12,4)].into_iter().find(|&(c,f,_)|cap>=c*M&&free>=f*M).map(|(_,_,b)|b*M)
+}
+struct NativeSession{rt:crate::runtime::Runtime,pid:u32,id:u32,short:bool,errors:usize,budget:usize}
 impl NativeSession{
     fn new()->Result<Self,&'static str>{
-        let budget=if crate::heap::capacity()>=512*1024*1024{48*1024*1024}else if crate::heap::capacity()>=128*1024*1024{8*1024*1024}else{4*1024*1024};
+        let capacity=crate::heap::capacity();let free=capacity.saturating_sub(crate::heap::used_bytes());
+        let budget=native_budget(capacity,free).ok_or("Native JavaScript memory pressure")?;
+        crate::serial::metric("H5K: WEB_CORE_NATIVE_JS_ADMISSION_FREE=",free as u64);
         let mut rt=crate::runtime::Runtime::new();
         let pid=rt.spawn_quickjs_session(budget).ok_or("Native QuickJS worker unavailable")?;
-        let mut s=Self{rt,pid,id:0,short:false,errors:0};
+        let mut s=Self{rt,pid,id:0,short:false,errors:0,budget};
         if !s.call(0,b"")?.is_empty(){return Err("Native QuickJS handshake");}
         crate::serial::metric("H5K: WEB_CORE_NATIVE_JS_HEAP_LIMIT=",budget as u64);
         crate::serial::metric("H5K: WEB_CORE_NATIVE_JS_STACK_LIMIT=",768*1024);
@@ -417,6 +425,10 @@ impl Session{
     pub fn drain_jobs(&mut self)->Result<(),&'static str>{match &mut self.backend{Backend::Wasm(s)=>s.drain_jobs(),Backend::Native(s)=>s.drain_jobs()}}
 }
 pub(crate) fn native_session_test()->bool{
+    const M:usize=1024*1024;
+    for (cap,free,expect) in [(32,12,4),(128,100,8),(192,100,12),(256,180,16),(512,100,24),(768,500,48),(768,30,8),(768,12,4),(768,11,0)]{
+        if native_budget(cap*M,free*M).unwrap_or(0)!=expect*M{return false;}
+    }
     let test=||->Result<(),&'static str>{
         let mut a=NativeSession::new()?;let mut b=NativeSession::new()?;
         a.exec(b"let count=1;Promise.resolve().then(()=>count+=41);")?;a.drain_jobs()?;
@@ -436,7 +448,15 @@ pub(crate) fn native_session_test()->bool{
         a.exec_module(b"https://example.test/main.js")?;
         let n=a.eval(b"String(moduleAnswer)",&mut out)?;if &out[..n]!=b"42"{return Err("Native relative module import");}
         if a.exec_module(b"https://example.test/missing.js")!=Err("JavaScript exception - unsupported API or syntax"){return Err("Native missing module isolation");}
-        if crate::heap::capacity()>=512*1024*1024{
+        if a.budget>=12*M&&a.budget<48*M{
+            // Actual medium-profile mappings: retained arrays exceed the old 8 MiB heap.
+            a.exec(b"globalThis.medium=[];for(let i=0;i<3;i++){let x=new Uint8Array(3*1024*1024);x[0]=i+1;x[x.length-1]=i+4;medium.push(x)}")?;
+            let n=a.eval(b"String(medium.reduce((s,x)=>s+x[0]+x[x.length-1],0))",&mut out)?;
+            if &out[..n]!=b"21"{return Err("Native medium heap data integrity");}
+            a.exec(b"medium=null")?;crate::serial::line("H5K: QUICKJS_MEDIUM_HEAP_9M_OK");
+        }
+        if crate::heap::capacity()>=512*M{
+            if a.budget<48*M{return Err("High-memory qualification requires full native budget");}
             // Touch five independent 5 MiB arrays, forcing real guest mappings
             // beyond the old 16 MiB limit, then verify persistence across RPC.
             a.exec(b"globalThis.h5mem=[];for(let i=0;i<5;i++){let x=new Uint8Array(5*1024*1024);x[0]=i+1;x[x.length-1]=i+11;h5mem.push(x)}")?;

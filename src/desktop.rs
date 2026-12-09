@@ -1502,7 +1502,9 @@ impl Ui{
         self.web_msg=if cancelled{"Graphics stopped - partial page retained"}else{status};
         if !cancelled{self.web_document_diagnostics();}
         serial::metric("H5K: BROWSER_IMAGES_LOADED=",self.page.loaded_images as u64);
-        serial::metric("H5K: BROWSER_NATIVE_TOTAL_ASSET_TICKS=",p::ticks().saturating_sub(start));self.draw();
+        serial::metric("H5K: BROWSER_NATIVE_TOTAL_ASSET_TICKS=",p::ticks().saturating_sub(start));
+        serial::metric("H5K: BROWSER_KERNEL_HEAP_USED_BYTES=",crate::heap::used_bytes()as u64);
+        serial::metric("H5K: BROWSER_KERNEL_HEAP_PEAK_BYTES=",crate::heap::peak_bytes()as u64);self.draw();
     }
     fn browser_image_tick(&mut self){
         if self.pending_images.is_none()||self.auth.stage!=0||self.power_menu||self.rmm.entering||self.app!=Some(App::Browser)||self.minimized||!self.web_ok||!self.web_text||self.browser_settings||self.drag.is_some()||self.resize.is_some()||self.motion.is_some()||self.mode_preview.is_some()||self.context.is_some()||self.menu||self.notifications||self.task_switch||self.shell_notice.is_some(){return;}
