@@ -244,15 +244,12 @@ def main():
                             time.sleep(.6)
                             runtime_key('z',b'RUNTIME2_REAPED=0x0000000000000001')
                             runtime_key('b',b'RUNTIME2_SERVICE_LAUNCHED')
+                            runtime_key('esc',b'GUI_HOME')
+                            runtime_key('1',b'GUI_SYSTEM_OPEN')
                             prior=len(log.read_bytes())
-                            call('human-monitor-command',{'command-line':'sendkey esc'})
-                            time.sleep(.1)
-                            call('human-monitor-command',{'command-line':'sendkey 1'})
                             deadline=time.monotonic()+10
                             while b'RUNTIME2_SERVICE_HEARTBEAT_PID=' not in log.read_bytes()[prior:] and time.monotonic()<deadline:time.sleep(.05)
-                            # A second heartbeat may already have been recorded during the
-                            # launch interaction; qualify the service separately at boot.
-                            if b'RUNTIME2_SERVICE_HEARTBEAT_PID=' not in log.read_bytes():raise RuntimeError('Service heartbeat absent')
+                            if b'RUNTIME2_SERVICE_HEARTBEAT_PID=' not in log.read_bytes()[prior:]:raise RuntimeError('Service stopped while Settings foreground')
                             runtime_key('ctrl-shift-esc',b'GUI_TASKMANAGER_OPEN')
                             runtime_key('k',b'NATIVE_TERMINATED')
                             call('human-monitor-command',{'command-line':'sendkey esc'})
