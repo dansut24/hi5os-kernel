@@ -1,4 +1,4 @@
-//! Hi5Runtime v1: actual CPL3 CPU contexts, PIT preemption and private page roots.
+//! Hi5Runtime 2: actual CPL3 CPU contexts, PIT preemption and private page roots.
 //! Bundled known programs only. Single BSP. No arbitrary executable loader.
 use alloc::{alloc::{alloc_zeroed,dealloc,Layout},vec::Vec};
 use core::{arch::{asm,global_asm,x86_64::__cpuid},ptr};
@@ -6,8 +6,9 @@ use crate::{platform,cpu,serial};
 pub const BASE:u64=0x1_0000_0000;
 pub const DATA:u64=BASE+4096;
 const NX:u64=1<<63;
-const PAGES:usize=8;const PAGE:usize=4096;
-pub const LIMIT:usize=8;pub const THREADS:usize=2;
+const PAGES:usize=10;const PAGE:usize=4096;
+pub const LIMIT:usize=32;pub const THREADS:usize=4;
+const PRIVATE_LIMIT:usize=8;const WORKER_THREADS:usize=2;
 const SLICE:u64=1; // PIT 100 Hz, 10 ms maximum nominal slice
 const TIMER:u64=1;const SYSCALL:u64=2;const FAULT:u64=3;
 const ERR:u64=u64::MAX;
@@ -262,6 +263,17 @@ h5_sleep_start:
     int 0x82
     ud2
 h5_sleep_end:
+.global h5_service_start
+.global h5_service_end
+h5_service_start:
+    mov rbx,0x100001000
+h5_service_loop:
+    inc qword ptr [rbx]
+    mov eax,3
+    mov ecx,5
+    int 0x82
+    jmp h5_service_loop
+h5_service_end:
 
 // Native arena qualification only. Runs at CPL3 under the existing scheduler.
 // Touch both sides of a 2 MiB page-table boundary, unmap, reallocate, verify zero.
@@ -319,15 +331,15 @@ h5_arena_fail:
     ud2
 h5_arena_end:
 "#);
-extern "efiapi"{fn h5_native_enter(root:u64);fn h5_native_syscall();fn h5_counter_start();fn h5_counter_end();fn h5_fault_start();fn h5_fault_end();fn h5_exit_start();fn h5_exit_end();fn h5_send_start();fn h5_send_end();fn h5_recv_start();fn h5_recv_end();fn h5_file_start();fn h5_file_end();fn h5_sleep_start();fn h5_sleep_end();fn h5_arena_start();fn h5_arena_end();}
+extern "efiapi"{fn h5_native_enter(root:u64);fn h5_native_syscall();fn h5_counter_start();fn h5_counter_end();fn h5_fault_start();fn h5_fault_end();fn h5_exit_start();fn h5_exit_end();fn h5_send_start();fn h5_send_end();fn h5_recv_start();fn h5_recv_end();fn h5_file_start();fn h5_file_end();fn h5_sleep_start();fn h5_sleep_end();fn h5_service_start();fn h5_service_end();fn h5_arena_start();fn h5_arena_end();}
 pub unsafe fn install_gate(){platform::gate(130,h5_native_syscall as usize,0xee);}
 fn supported()->bool{unsafe{__cpuid(0x80000000).eax>=0x80000001&&__cpuid(0x80000001).edx&(1<<20)!=0&&__cpuid(1).edx&(1<<24)!=0}}
 unsafe fn msr(n:u32)->u64{let a:u32;let d:u32;asm!("rdmsr",in("ecx")n,out("eax")a,out("edx")d,options(nostack));(d as u64)<<32|a as u64}
 unsafe fn set_msr(n:u32,v:u64){asm!("wrmsr",in("ecx")n,in("eax")v as u32,in("edx")(v>>32)as u32,options(nostack));}
-#[derive(Clone,Copy,Debug,PartialEq,Eq)]pub enum Program{Counter,Fault,Exit,Send,Receive,File,Sleep,NativeElf,BrowserWorker}
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]pub enum Program{Counter,Fault,Exit,Send,Receive,File,Sleep,Service,NativeElf,BrowserWorker}
 impl Program{
-    pub fn name(self)->&'static str{match self{Self::Counter=>"Counter",Self::Fault=>"Fault probe",Self::Exit=>"Exit probe",Self::Send=>"IPC sender",Self::Receive=>"IPC receiver",Self::File=>"Hi5FS reader",Self::Sleep=>"Sleep probe",Self::NativeElf=>"Native ELF ABI probe",Self::BrowserWorker=>"Browser worker ABI probe"}}
-    fn code(self)->&'static[u8]{let(a,b)=match self{Self::Counter=>(h5_counter_start as usize,h5_counter_end as usize),Self::Fault=>(h5_fault_start as usize,h5_fault_end as usize),Self::Exit=>(h5_exit_start as usize,h5_exit_end as usize),Self::Send=>(h5_send_start as usize,h5_send_end as usize),Self::Receive=>(h5_recv_start as usize,h5_recv_end as usize),Self::File=>(h5_file_start as usize,h5_file_end as usize),Self::Sleep=>(h5_sleep_start as usize,h5_sleep_end as usize),Self::NativeElf|Self::BrowserWorker=>return &[]};if b<=a||b-a>PAGE{return &[];}unsafe{core::slice::from_raw_parts(a as *const u8,b-a)}}
+    pub fn name(self)->&'static str{match self{Self::Counter=>"Counter",Self::Fault=>"Fault probe",Self::Exit=>"Exit probe",Self::Send=>"IPC sender",Self::Receive=>"IPC receiver",Self::File=>"Hi5FS reader",Self::Sleep=>"Sleep probe",Self::Service=>"Heartbeat service",Self::NativeElf=>"Native ELF ABI probe",Self::BrowserWorker=>"Browser worker ABI probe"}}
+    fn code(self)->&'static[u8]{let(a,b)=match self{Self::Counter=>(h5_counter_start as usize,h5_counter_end as usize),Self::Fault=>(h5_fault_start as usize,h5_fault_end as usize),Self::Exit=>(h5_exit_start as usize,h5_exit_end as usize),Self::Send=>(h5_send_start as usize,h5_send_end as usize),Self::Receive=>(h5_recv_start as usize,h5_recv_end as usize),Self::File=>(h5_file_start as usize,h5_file_end as usize),Self::Sleep=>(h5_sleep_start as usize,h5_sleep_end as usize),Self::Service=>(h5_service_start as usize,h5_service_end as usize),Self::NativeElf|Self::BrowserWorker=>return &[]};if b<=a||b-a>PAGE{return &[];}unsafe{core::slice::from_raw_parts(a as *const u8,b-a)}}
 }
 const WORKER_CODE:usize=4;const WORKER_DATA:usize=WORKER_CODE+crate::native_elf::WORKER_CODE_PAGES;const WORKER_STACK:usize=WORKER_DATA+crate::native_elf::WORKER_DATA_PAGES;const WORKER_CHILD_STACK:usize=WORKER_STACK+crate::native_elf::WORKER_STACK_PAGES;
 const WORKER_CHILD_STACK_PAGES:usize=16;
@@ -336,7 +348,7 @@ const WORKER_TLS_PHYS:usize=WORKER_CHILD_STACK+WORKER_CHILD_STACK_PAGES;
 // TLS pages are RW/NX with unmapped neighbors. Threads share the process
 // address space; these are thread-specific storage, not a security boundary.
 const WORKER_TLS_VPAGE:usize=500;
-const WORKER_PAGES:usize=WORKER_TLS_PHYS+THREADS;
+const WORKER_PAGES:usize=WORKER_TLS_PHYS+WORKER_THREADS;
 fn worker_tls_vpage(slot:usize)->usize{WORKER_TLS_VPAGE+2*slot}
 fn worker_tls_base(slot:usize)->u64{BASE+(worker_tls_vpage(slot)*PAGE)as u64}
 const ELF_PAGES:usize=68;const ELF_DATA:usize=20;const ELF_STACK:usize=36;const ELF_HEAP:usize=52;
@@ -395,7 +407,7 @@ impl Space{
         if p as usize>=0x1_0000_0000-pages*PAGE||!(0..pages).all(|i|cpu::writable_identity(s.addr(i))){return None;}
         unsafe{
             // PML4, PDPT, PD, PT, read-only code, writable NX data,
-            // private stack page for each of two threads. Missing guard pages.
+            // private stack page for each of four simple-program threads. Missing guard pages.
             s.table(0).write(s.addr(1)|7);
             crate::platform::native_low_map(s.table(1));
             s.table(1).add(4).write(s.addr(2)|7);
@@ -426,8 +438,7 @@ impl Space{
             }else{
                 s.table(3).write(s.addr(4)|5);
                 s.table(3).add(1).write(s.addr(5)|7|NX);
-                s.table(3).add(3).write(s.addr(6)|7|NX);
-                s.table(3).add(5).write(s.addr(7)|7|NX);
+                for slot in 0..THREADS{s.table(3).add(3+slot*2).write(s.addr(6+slot)|7|NX);}
                 ptr::copy_nonoverlapping(code.as_ptr(),s.p.add(4*PAGE),code.len());
             }
         }Some(s)
@@ -438,7 +449,7 @@ impl Space{
     fn data_mut(&mut self)->&mut[u8]{unsafe{core::slice::from_raw_parts_mut(self.p.add(self.data_page*PAGE),PAGE)}}
     fn map_heap(&mut self,n:u64)->u64{if self.pages!=ELF_PAGES||self.heap_pages!=0||!(1..=16).contains(&n){return ERR;}let n=n as usize;unsafe{ptr::write_bytes(self.p.add(ELF_HEAP*PAGE),0,n*PAGE);for k in 0..n{self.table(3).add(64+k).write(self.addr(ELF_HEAP+k)|7|NX);}}self.heap_pages=n;crate::native_elf::HEAP}
     fn worker_tls(&mut self,slot:usize,map:bool){
-        if self.pages!=WORKER_PAGES||slot>=THREADS{return;}
+        if self.pages!=WORKER_PAGES||slot>=WORKER_THREADS{return;}
         unsafe{
             let pte=self.table(3).add(worker_tls_vpage(slot));
             pte.write(0);
@@ -520,9 +531,25 @@ impl Drop for Space{fn drop(&mut self){unsafe{ptr::write_bytes(self.p,0,self.pag
 impl Thread{fn new(slot:usize,arg:u64)->Self{Self{frame:Frame::new(BASE,BASE+(4+slot as u64*2)*4096-16,arg),fx:Fx::fresh(),state:State::Ready,prior:State::Ready,due:0,ticks:0,slices:0,preemptions:0,code:0}}}
 struct Process{pid:u32,program:Program,quickjs_probe:bool,quickjs_live:bool,space:Space,threads:[Option<Thread>;THREADS],mail:Vec<(u32,u64)>,file:Vec<u8>,worker_request:Option<Vec<u8>>,worker_reply:Option<Vec<u8>>,worker_received:bool,allocator_owner:Option<usize>,allocator_poisoned:bool}
 #[derive(Clone,Copy)]pub struct Info{pub pid:u32,pub name:&'static str,pub threads:usize,pub state:State,pub ticks:u64,pub slices:u64,pub preemptions:u64,pub value:u64,pub code:u64,pub bytes:usize}
-pub struct Runtime{slots:Vec<Option<Process>>,next:u32,cursor:usize,pub switches:u64}
+pub struct Runtime{slots:Vec<Option<Process>>,next:u32,cursor:usize,thread_limit:usize,pub switches:u64,pub cpu_ticks:u64,pub faults:u64,pub exits:u64}
 impl Runtime{
-    pub fn new()->Self{Self{slots:(0..LIMIT).map(|_|None).collect(),next:100,cursor:0,switches:0}}
+    pub fn new()->Self{Self::with_limits(PRIVATE_LIMIT,WORKER_THREADS)}
+    pub fn desktop()->Self{Self::with_limits(LIMIT,THREADS)}
+    fn with_limits(limit:usize,thread_limit:usize)->Self{Self{slots:(0..limit).map(|_|None).collect(),next:100,cursor:0,thread_limit,switches:0,cpu_ticks:0,faults:0,exits:0}}
+    pub fn capacity(&self)->usize{self.slots.len()}
+    pub fn reap_completed(&mut self)->usize{
+        // Only desktop callers invoke this; never discard private worker replies.
+        let mut count=0;
+        for i in 0..self.slots.len(){
+            if self.slots[i].as_ref().is_some_and(|p|p.program!=Program::BrowserWorker&&p.threads.iter().flatten().all(|t|matches!(t.state,State::Exited|State::Faulted))){
+                let pid=self.slots[i].as_ref().unwrap().pid;if self.terminate(pid){count+=1;}
+            }
+        }count
+    }
+    pub fn run_turn(&mut self)->usize{
+        let start=platform::ticks();let mut n=0;
+        while n<64&&platform::ticks()==start{if !self.run_one(){break;}n+=1;}n
+    }
     pub fn spawn(&mut self,program:Program,arg:u64,file:&[u8])->Option<u32>{
         self.spawn_inner(program,arg,file,false)
     }
@@ -533,7 +560,7 @@ impl Runtime{
         let slot=self.slots.iter().position(|p|p.is_none())?;let pid=self.next;self.next=self.next.checked_add(1)?;
         let space=Space::new(program,quickjs_probe)?;let mut initial=Thread::new(0,arg);if program==Program::NativeElf{initial.frame.r[15]=crate::native_elf::parse(crate::native_elf::FIXTURE)?.entry;initial.frame.r[18]=crate::native_elf::STACK_TOP-8;}else if program==Program::BrowserWorker{initial.frame.r[15]=crate::native_elf::parse_worker(if quickjs_probe{crate::native_elf::QUICKJS_FIXTURE}else{crate::native_elf::WORKER_FIXTURE})?.entry;initial.frame.r[18]=if quickjs_probe{QUICKJS_STACK_TOP-8}else{crate::native_elf::WORKER_STACK_TOP-8};}let mut payload=Vec::new();payload.try_reserve_exact(file.len()).ok()?;payload.extend_from_slice(file);
         let mut mail=Vec::new();mail.try_reserve_exact(8).ok()?;
-        self.slots[slot]=Some(Process{pid,program,quickjs_probe,quickjs_live:false,space,threads:[Some(initial),None],mail,file:payload,worker_request:None,worker_reply:None,worker_received:false,allocator_owner:None,allocator_poisoned:false});Some(pid)
+        self.slots[slot]=Some(Process{pid,program,quickjs_probe,quickjs_live:false,space,threads:[Some(initial),None,None,None],mail,file:payload,worker_request:None,worker_reply:None,worker_received:false,allocator_owner:None,allocator_poisoned:false});Some(pid)
     }
     // Dedicated browser realm: same trusted ELF and narrow worker broker.
     pub(crate) fn spawn_quickjs_session(&mut self,limit:usize)->Option<u32>{
@@ -593,7 +620,7 @@ impl Runtime{
         if p.program!=Program::BrowserWorker||(p.quickjs_probe&&!p.quickjs_live){return None;}let reply=p.worker_reply.take()?;p.worker_received=false;Some(reply)
     }
     fn index(&self,pid:u32)->Option<usize>{self.slots.iter().position(|p|p.as_ref().is_some_and(|p|p.pid==pid))}
-    pub fn thread(&mut self,pid:u32)->bool{let Some(i)=self.index(pid)else{return false;};let p=self.slots[i].as_mut().unwrap();if p.program!=Program::Counter||p.threads[1].is_some()||!p.threads[0].is_some_and(|t|matches!(t.state,State::Ready|State::Sleeping)){return false;}p.threads[1]=Some(Thread::new(1,0));true}
+    pub fn thread(&mut self,pid:u32)->bool{let Some(i)=self.index(pid)else{return false;};let p=self.slots[i].as_mut().unwrap();if p.program!=Program::Counter||!p.threads[0].is_some_and(|t|matches!(t.state,State::Ready|State::Sleeping)){return false;}let Some(slot)=(1..self.thread_limit).find(|&n|p.threads[n].is_none())else{return false;};p.threads[slot]=Some(Thread::new(slot,0));true}
     pub fn suspend(&mut self,pid:u32)->bool{let Some(i)=self.index(pid)else{return false;};let mut ok=false;for t in self.slots[i].as_mut().unwrap().threads.iter_mut().flatten(){if matches!(t.state,State::Ready|State::Sleeping){t.prior=t.state;t.state=State::Suspended;ok=true;}}ok}
     pub fn resume(&mut self,pid:u32)->bool{let Some(i)=self.index(pid)else{return false;};let mut ok=false;for t in self.slots[i].as_mut().unwrap().threads.iter_mut().flatten(){if t.state==State::Suspended{t.state=t.prior;ok=true;}}ok}
     pub fn terminate(&mut self,pid:u32)->bool{let Some(i)=self.index(pid)else{return false;};self.slots[i]=None;for p in self.slots.iter_mut().flatten(){p.mail.retain(|(from,_)|*from!=pid);}true}
@@ -602,7 +629,7 @@ impl Runtime{
     pub fn run_one(&mut self)->bool{
         let now=platform::ticks();
         for p in self.slots.iter_mut().flatten(){for t in p.threads.iter_mut().flatten(){if t.state==State::Sleeping&&now>=t.due{t.state=State::Ready;}}}
-        let mut choice=None;for _ in 0..LIMIT*THREADS{let n=self.cursor;self.cursor=(n+1)%(LIMIT*THREADS);let(i,j)=(n/THREADS,n%THREADS);if self.slots[i].as_ref().and_then(|p|p.threads[j]).is_some_and(|t|t.state==State::Ready){choice=Some((i,j));break;}}
+        let mut choice=None;for _ in 0..self.slots.len()*THREADS{let n=self.cursor;self.cursor=(n+1)%(self.slots.len()*THREADS);let(i,j)=(n/THREADS,n%THREADS);if self.slots[i].as_ref().and_then(|p|p.threads[j]).is_some_and(|t|t.state==State::Ready){choice=Some((i,j));break;}}
         let Some((i,j))=choice else{return false;};
         let before=platform::ticks();let p=self.slots[i].as_mut().unwrap();let t=p.threads[j].as_mut().unwrap();
         // Restore all GPRs, RFLAGS, RIP/RSP and x87/SSE state. User page tables
@@ -617,8 +644,8 @@ impl Runtime{
             set_msr(0xc0000080,efer);
             ptr::read_volatile(ptr::addr_of!(H5_NATIVE_STATUS))
         };
-        t.ticks=t.ticks.saturating_add(platform::ticks().saturating_sub(before));t.slices+=1;self.switches+=1;
-        match status{TIMER=>{t.preemptions+=1;},SYSCALL=>self.syscall(i,j),FAULT=>{t.state=State::Faulted;t.code=ERR;serial::metric("H5K: NATIVE_FAULT_PID=",p.pid as u64);},_=>{t.state=State::Faulted;t.code=ERR;}}
+        let elapsed=platform::ticks().saturating_sub(before);t.ticks=t.ticks.saturating_add(elapsed);self.cpu_ticks=self.cpu_ticks.saturating_add(elapsed);t.slices+=1;self.switches+=1;
+        match status{TIMER=>{t.preemptions+=1;},SYSCALL=>self.syscall(i,j),FAULT=>{self.faults=self.faults.saturating_add(1);t.state=State::Faulted;t.code=ERR;serial::metric("H5K: NATIVE_FAULT_PID=",p.pid as u64);},_=>{t.state=State::Faulted;t.code=ERR;}}
         {
             let p=self.slots[i].as_mut().unwrap();
             if p.threads[j].is_some_and(|t|matches!(t.state,State::Exited|State::Faulted)){
@@ -653,7 +680,7 @@ impl Runtime{
             return;
         }
         let mut result=ERR;match r[0]{
-            1=>{let t=self.slots[i].as_mut().unwrap().threads[j].as_mut().unwrap();t.state=State::Exited;t.code=r[2];serial::metric("H5K: NATIVE_EXIT_PID=",pid as u64);serial::metric("H5K: NATIVE_EXIT_CODE=",r[2]);return;},
+            1=>{self.exits=self.exits.saturating_add(1);let t=self.slots[i].as_mut().unwrap().threads[j].as_mut().unwrap();t.state=State::Exited;t.code=r[2];serial::metric("H5K: NATIVE_EXIT_PID=",pid as u64);serial::metric("H5K: NATIVE_EXIT_CODE=",r[2]);return;},
             2=>result=0,
             3=>{let t=self.slots[i].as_mut().unwrap().threads[j].as_mut().unwrap();t.due=platform::ticks().saturating_add(r[2].clamp(1,6000));t.state=State::Sleeping;result=0;},
             4=>{if let Ok(to)=u32::try_from(r[2]){if let Some(k)=self.index(to){let dst=self.slots[k].as_mut().unwrap();if dst.mail.len()<8&&dst.threads.iter().flatten().any(|t|matches!(t.state,State::Ready|State::Sleeping|State::Suspended)){dst.mail.push((pid,r[3]));result=0;}}}},
@@ -737,6 +764,36 @@ pub fn logical_cpus()->u32{unsafe{let max=__cpuid(0).eax;if max>=0xb{let b=core:
 pub fn self_test()->bool{
     serial::metric("H5K: NATIVE_CPU_PRESENTED=",logical_cpus()as u64);serial::metric("H5K: NATIVE_CPU_ACTIVE=",1);
     let test=||->Option<()>{
+        // Exercise an expanded desktop runtime separately from the existing
+        // browser worker ABI/legacy fixture checks. Real CPL3 dispatches.
+        {
+            let mut d=Runtime::desktop();let a=d.spawn(Program::Counter,0,&[])?;
+            for _ in 1..THREADS{if !d.thread(a){return None;}}
+            if d.thread(a){return None;}
+            let svc=d.spawn(Program::Service,0,&[])?;
+            let fault=d.spawn(Program::Fault,0,&[])?;
+            let mut others=Vec::new();
+            while d.info().len()<d.capacity(){others.push(d.spawn(Program::Counter,0,&[])?);}
+            if d.spawn(Program::Counter,0,&[]).is_some(){return None;}
+            for _ in 0..(LIMIT*THREADS*2){d.run_one();if d.info().iter().all(|p|p.slices>0){break;}}
+            let infos=d.info();if infos.len()!=LIMIT||infos.iter().any(|p|p.slices==0)||d.faults!=1{return None;}
+            let p=d.slots[d.index(a)?].as_ref()?;
+            if p.threads.iter().flatten().any(|t|t.preemptions==0){return None;}
+            for n in 0..THREADS{unsafe{if p.space.table(3).add(2+n*2).read()!=0||p.space.table(3).add(3+n*2).read()!=p.space.addr(6+n)|7|NX{return None;}}}
+            if !d.suspend(a){return None;}
+            let before=d.info().into_iter().find(|p|p.pid==a)?.value;
+            for _ in 0..LIMIT{d.run_one();}
+            if d.info().into_iter().find(|p|p.pid==a)?.value!=before||!d.resume(a){return None;}
+            if d.reap_completed()!=1||d.index(fault).is_some(){return None;}
+            for id in others{if !d.terminate(id){return None;}}
+            if !d.terminate(a){return None;}
+            let before=d.info().into_iter().find(|p|p.pid==svc)?.value;
+            let deadline=platform::ticks().saturating_add(20);
+            while platform::ticks()<deadline{if d.run_turn()==0{platform::wait_tick();}if d.info().into_iter().find(|p|p.pid==svc)?.value>before{break;}}
+            if d.info().into_iter().find(|p|p.pid==svc)?.value<=before||d.cpu_ticks==0{return None;}
+            d.clear();if !d.info().is_empty()||d.run_turn()!=0{return None;}
+            serial::line("H5K: RUNTIME2_PROCESS_THREAD_SERVICE_OK");
+        }
         let mut r=Runtime::new();let a=r.spawn(Program::Counter,0,&[])?;let b=r.spawn(Program::Counter,0,&[])?;
         if !r.thread(a)||r.thread(a){return None;}
         for _ in 0..6{if !r.run_one(){return None;}}
@@ -787,7 +844,7 @@ pub fn self_test()->bool{
             for pd in 1..=region_pd(REGION_SLOTS-1)+4{if unsafe{s.table(2).add(pd).read()}!=0{return None;}}
             for page in WORKER_CHILD_VPAGE-1..=WORKER_CHILD_VPAGE+WORKER_CHILD_STACK_PAGES{if unsafe{s.table(3).add(page).read()}!=0{return None;}}
             if !(0..WORKER_CHILD_STACK_PAGES*PAGE).all(|n|unsafe{s.p.add(WORKER_CHILD_STACK*PAGE+n).read()}==0){return None;}
-            for slot in 0..THREADS{
+            for slot in 0..WORKER_THREADS{
                 for page in worker_tls_vpage(slot)-1..=worker_tls_vpage(slot)+1{if unsafe{s.table(3).add(page).read()}!=0{return None;}}
                 if !(0..PAGE).all(|n|unsafe{s.p.add((WORKER_TLS_PHYS+slot)*PAGE+n).read()}==0){return None;}
             }
