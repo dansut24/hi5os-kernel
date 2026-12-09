@@ -228,7 +228,7 @@ pub struct PendingJs{
     session:Option<crate::webjs::Session>,targets:alloc::vec::Vec<usize>,
     snippets:alloc::vec::Vec<(usize,usize,Link,bool)>,report:JsReport,
     total:usize,external:usize,module_keys:alloc::vec::Vec<alloc::vec::Vec<u8>>,
-    phase:u8,index:usize,stage_start:u64,work:u8,batches:u16,
+    phase:u8,index:usize,stage_start:u64,work:u8,checkpoint:crate::webjs::JobCheckpoint,
 }
 impl PendingJs{
     pub fn worker_slice(&self)->bool{self.phase==6||self.work!=0}
@@ -586,7 +586,7 @@ Object.defineProperty(document,'location',{get:()=>__h5location,set:__h5navigate
         if bootstrap.len()>crate::webjs::source_cap(){return Err("DOM bootstrap exceeds budget");}
         let phase=if session.is_native(){session.start_initial_eval(&bootstrap)?;6}else{session.exec(&bootstrap)?;session.exec(alloc::format!("__h5advance({})",crate::platform::ticks()).as_bytes())?;0};
         snippets.truncate(script_count);
-        Ok(Ok(PendingJs{session:Some(session),targets:targets[..target_count].to_vec(),snippets,report,total:0,external:0,module_keys:Vec::new(),phase,index:0,stage_start:crate::platform::ticks(),work:0,batches:0}))
+        Ok(Ok(PendingJs{session:Some(session),targets:targets[..target_count].to_vec(),snippets,report,total:0,external:0,module_keys:Vec::new(),phase,index:0,stage_start:crate::platform::ticks(),work:0,checkpoint:crate::webjs::JobCheckpoint::new(crate::platform::ticks(),false)}))
     }
     pub fn step_js(&mut self,p:&mut PendingJs,src:&[u8],base:&[u8],ram_mib:u64,mut fetch:impl FnMut(&Link)->Option<alloc::vec::Vec<u8>>)->Result<Option<(JsReport,LivePage)>,&'static str>{
         use alloc::vec::Vec;
@@ -616,12 +616,12 @@ Object.defineProperty(document,'location',{get:()=>__h5location,set:__h5navigate
                 match p.work{
                     1=>{match session.poll_initial_eval(){
                         Ok(false)=>return Ok(None),
-                        Ok(true)=>{p.report.executed+=1;p.batches=0;p.work=2;},
+                        Ok(true)=>{p.report.executed+=1;p.checkpoint=crate::webjs::JobCheckpoint::new(crate::platform::ticks(),false);p.work=2;},
                         Err("JavaScript exception - unsupported API or syntax")=>{p.report.errors+=1;p.work=0;},
                         Err(e)=>return Err(e),
                     }return Ok(None);}
-                    2=>{if p.batches>=64{return Err("JavaScript Promise chain limit reached");}session.start_job_batch()?;p.batches+=1;p.work=3;return Ok(None);}
-                    3=>{if let Some(more)=session.poll_job_batch()?{p.work=if more{2}else{0};if !more{crate::serial::metric("H5K: WEB_CORE_JS_DEFERRED_JOB_BATCHES=",p.batches as u64);}}return Ok(None);}
+                    2=>{session.start_job_batch(&mut p.checkpoint)?;p.work=3;return Ok(None);}
+                    3=>{if let Some(more)=session.poll_job_batch(&mut p.checkpoint)?{p.work=if more{2}else{0};}return Ok(None);}
                     _=>{}
                 }
                 while p.index<p.snippets.len(){
@@ -640,9 +640,19 @@ Object.defineProperty(document,'location',{get:()=>__h5location,set:__h5navigate
                 session.exec(b"document.readyState='interactive'")?;p.phase=2;p.index=0;p.stage_start=crate::platform::ticks();
             }
             2=>{
-                if p.work==1{
-                    match session.poll_initial_eval(){Ok(false)=>return Ok(None),Ok(true)=>{p.report.executed+=1;p.report.modules+=1;},Err("JavaScript exception - unsupported API or syntax")=>{p.report.errors+=1;p.report.module_errors+=1;},Err(e)=>return Err(e)}
-                    p.work=0;p.index+=1;return Ok(None);
+                match p.work{
+                    1=>{match session.poll_initial_eval(){
+                        Ok(false)=>return Ok(None),
+                        Ok(true)=>{p.checkpoint=crate::webjs::JobCheckpoint::new(crate::platform::ticks(),false);p.work=2;},
+                        Err("JavaScript exception - unsupported API or syntax")=>{p.report.errors+=1;p.report.module_errors+=1;p.work=0;p.index+=1;},
+                        Err(e)=>return Err(e)
+                    }return Ok(None);}
+                    2=>{session.start_job_batch(&mut p.checkpoint)?;p.work=3;return Ok(None);}
+                    3=>{if let Some(more)=session.poll_job_batch(&mut p.checkpoint)?{p.work=if more{2}else{4};}return Ok(None);}
+                    4=>{session.finish_initial_module()?;p.work=5;return Ok(None);}
+                    5=>{match session.poll_initial_eval(){Ok(false)=>return Ok(None),Ok(true)=>{p.report.executed+=1;p.report.modules+=1;},Err("JavaScript exception - unsupported API or syntax")=>{p.report.errors+=1;p.report.module_errors+=1;},Err(e)=>return Err(e)}
+                        p.work=0;p.index+=1;return Ok(None);}
+                    _=>{}
                 }
                 if let Some(key)=p.module_keys.get(p.index){
                     if session.is_native(){crate::serial::metric("H5K: WEB_CORE_JS_MODULE_ORDINAL=",p.index as u64);session.start_initial_module(key)?;p.work=1;return Ok(None);}
@@ -655,9 +665,9 @@ Object.defineProperty(document,'location',{get:()=>__h5location,set:__h5navigate
             }
             3|4=>{
                 if session.is_native(){match p.work{
-                    1=>{match session.poll_initial_eval(){Ok(false)=>return Ok(None),Ok(true)=>{p.work=2;p.batches=0;},Err("JavaScript exception - unsupported API or syntax")=>{p.report.errors+=1;p.work=0;p.phase+=1;},Err(e)=>return Err(e)}return Ok(None);},
-                    2=>{if p.batches>=64{return Err("JavaScript lifecycle Promise chain limit reached");}session.start_job_batch()?;p.batches+=1;p.work=3;return Ok(None);},
-                    3=>{if let Some(more)=session.poll_job_batch()?{if more{p.work=2;}else{p.work=0;p.phase+=1;}}return Ok(None);},_=>{}
+                    1=>{match session.poll_initial_eval(){Ok(false)=>return Ok(None),Ok(true)=>{p.work=2;p.checkpoint=crate::webjs::JobCheckpoint::new(crate::platform::ticks(),false);},Err("JavaScript exception - unsupported API or syntax")=>{p.report.errors+=1;p.work=0;p.phase+=1;},Err(e)=>return Err(e)}return Ok(None);},
+                    2=>{session.start_job_batch(&mut p.checkpoint)?;p.work=3;return Ok(None);},
+                    3=>{if let Some(more)=session.poll_job_batch(&mut p.checkpoint)?{if more{p.work=2;}else{p.work=0;p.phase+=1;}}return Ok(None);},_=>{}
                 }}
                 let code=if p.phase==3{b"document.readyState='interactive';__h5fire('DOMContentLoaded');".as_slice()}else{b"document.readyState='complete';__h5fire('load');".as_slice()};
                 if session.is_native(){session.start_initial_eval(code)?;p.work=1;return Ok(None);}
