@@ -3,6 +3,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 for tool in cargo mkfs.vfat mmd mcopy clang lld-link curl; do command -v "$tool" >/dev/null || { echo "Missing $tool" >&2; exit 1; }; done
 /usr/bin/python3 scripts/fontgen.py
+/usr/bin/python3 scripts/hybrid_browser_fonts.py
 /usr/bin/python3 scripts/shell_art.py
 mkdir -p target/hi5-fixture
 # Independently compiled native user-mode ABI fixture, not linked into kernel text.
@@ -35,6 +36,8 @@ lld-link /lib /def:fixtures/gdi32-gui.def /machine:x64 /out:target/hi5-fixture/g
 lld-link /entry:hi5_entry /subsystem:windows /nodefaultlib /dynamicbase /base:0x140000000 /timestamp:0 /out:target/hi5-fixture/h5gui.exe target/hi5-fixture/h5gui.obj target/hi5-fixture/h5dll.lib target/hi5-fixture/user32-gui.lib target/hi5-fixture/gdi32-gui.lib
 /usr/bin/python3 scripts/prepare_tls.py
 /usr/bin/python3 scripts/prepare_image.py
+clang++ --target=x86_64-pc-windows-msvc -std=c++17 -ffreestanding -fno-builtin -fno-exceptions -fno-rtti -fno-stack-protector -mno-stack-arg-probe -O2 -c native/browser/web_text.cpp -o target/hi5-image/web_text.obj
+lld-link /lib /machine:x64 /out:target/hi5-image/hi5webtext.lib target/hi5-image/web_text.obj
 /usr/bin/python3 scripts/prepare_wasmi.py
 /usr/bin/python3 scripts/prepare_js.py
 RUSTFLAGS="-Lnative=$PWD/target/hi5-tls -Lnative=$PWD/target/hi5-image" cargo build --release --locked --target x86_64-unknown-uefi
