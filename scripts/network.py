@@ -93,7 +93,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             body=(b"<html><body><h1>Queued images</h1>"+b"<p>Scrollable content before images</p>"*30+b"".join(f"<img src='/queued-photo{i}.png' alt='Photo'>".encode() for i in range(10))+b"<script>void 0;</script>"*8+b"</body></html>")
             self.send_response(200);self.send_header("Content-Type","text/html");self.send_header("Content-Length",str(len(body)));self.send_header("Connection","close");self.end_headers();self.wfile.write(body);self.close_connection=True;return
         if MODE=="browse" and self.path=="/heavy.html":
-            body=(b"<html><body><h1>Progressive heavy document</h1><img src='/photo.png'><img src='/photo.png'><img src='/photo.jpg'><p id='heavy'>Before</p>"+b"<script>void 0;</script>"*8+b"<script>document.getElementById('heavy').textContent='Ready';</script></body></html>")
+            body=(b"<html><body><h1>Progressive heavy document</h1><img src='/photo.png'><img src='/photo.png'><img src='/photo.jpg'><p id='heavy'>Before</p>"+b"<script>void 0;</script>"*8+b"<script>let h5jobs=0;function h5next(){if(++h5jobs<600)Promise.resolve().then(h5next);else document.getElementById('heavy').textContent='Ready';}Promise.resolve().then(h5next);</script></body></html>")
             self.send_response(200);self.send_header("Content-Type","text/html");self.send_header("Content-Length",str(len(body)));self.send_header("Connection","close");self.end_headers();self.wfile.write(body);self.close_connection=True;return
         if MODE=="browse" and self.path=="/index.html":
             body=b"<html><head><title>Hi5 test</title><link rel='stylesheet' href='/style.css?"+b"x"*1800+b"'></head><body><h1 style='color:#112233'>Hi5Browser qualification</h1><p id='demo' class='copy'>Before</p><img src='/photo.png' alt='PNG'><img src='/photo.jpg' alt='JPEG'><script>document.getElementById('demo').textContent = 'After';</script><a href='/get.exe'>Download EXE</a></body></html>"
@@ -231,6 +231,8 @@ def main():
                     tail=fresh(b"BROWSER_NATIVE_TOTAL_ASSET_TICKS=",lambda:key("ret"),90)
                     markers=[b"BROWSER_NATIVE_PAINT_CSS",b"BROWSER_NATIVE_EARLY_IMAGE_PAINT=",b"BROWSER_NATIVE_SCRIPT_AFTER_EARLY_IMAGES",b"WEB_CORE_JS_DOM_UPDATES=0x0000000000000001",b"BROWSER_NATIVE_TOTAL_ASSET_TICKS="]
                     assert all(m in tail for m in markers) and [tail.index(m) for m in markers]==sorted(tail.index(m) for m in markers),"Heavy page early paint order"
+                    assert b"BROWSER_JS_QUEUE_STARTED" in tail and b"BROWSER_JS_QUEUE_FINISHED" in tail,"Document JS queue did not complete"
+                    assert b"WEB_CORE_JS_DEFERRED_JOB_BATCHES=0x0000000000000013" in tail,"600-job native Promise chain did not span 19 batches"
                     actual=getattr(server,"browser_paths",[])[before:]
                     assert actual.count("/photo.png")==1 and actual.count("/photo.jpg")==1,"Duplicate image URL was downloaded again"
                     assert b"BROWSER_IMAGES_LOADED=0x0000000000000002" in tail and b"BROWSER_NATIVE_SCRIPT_FETCH_TICKS=" in tail,"Heavy page assets/timing incomplete"
