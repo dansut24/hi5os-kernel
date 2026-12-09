@@ -1,0 +1,65 @@
+name: HB2 combined native browser integration - manual VM image
+on:
+  push:
+    branches: ['lab/hi5browser-hybrid-native']
+    paths: ['.github/workflows/hybrid-browser-integration.yml','src/web_text.rs','src/webpage.rs','native/browser/web_text.cpp','native/image/hi5_image.c','scripts/hybrid_browser_fonts.py','scripts/build.sh','scripts/prepare_image.py','scripts/smoke.py']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native-image:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install native build and VM tools
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends qemu-system-x86 ovmf mtools dosfstools python3-pil fonts-dejavu-core clang lld p7zip-full python3-pefile python3-olefile python3-cryptography ca-certificates curl msitools
+      - name: Prepare pinned Rust target
+        run: rustup target add x86_64-unknown-uefi
+      - name: Build combined actual Hi5OS system image
+        run: bash scripts/build.sh
+      - name: Focused 512 MiB native boot and component qualification
+        run: python3 scripts/smoke.py --memory 512 --timeout 120
+      - name: Focused 2 GiB native boot and component qualification
+        run: python3 scripts/smoke.py --memory 2048 --timeout 120
+      - name: Record scope and package manual UTM image
+        run: |
+          printf 'HB2 combined native browser integration\nCommit: %s\nDevelopment image based on Build 334. Focused 512 MiB and 2 GiB QEMU boot gates passed. Actual UTM and public site manual tests not yet performed.\n' "$GITHUB_SHA" > dist/CI-QUALIFICATION.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Hi5OS-HB2-UTM-Manual
+          path: |
+            dist/hi5os-v0.3.4.img
+            dist/hi5os-setup-data.img
+            dist/CI-QUALIFICATION.txt
+            dist/FONT-NOTICE.txt
+            dist/BEARSSL-LICENSE.txt
+            dist/STB-LICENSE.txt
+            dist/hi5-js-notices/
+            dist/7zip-notices/
+          if-no-files-found: error
+          retention-days: 14
+      - name: Package VMware system upgrade
+        run: |
+          python3 scripts/vmware_package.py dist/hi5os-v0.3.4.img target/vmware-upgrade
+          cp scripts/Upgrade-Hi5OS.ps1 dist/CI-QUALIFICATION.txt dist/FONT-NOTICE.txt dist/BEARSSL-LICENSE.txt dist/STB-LICENSE.txt target/vmware-upgrade/
+          cp -r dist/hi5-js-notices dist/7zip-notices target/vmware-upgrade/
+          (cd dist && sha256sum BASE.EFI) > target/vmware-upgrade/Hi5Update-Trusted-Payload-SHA256.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Hi5OS-HB2-VMware-Manual
+          path: target/vmware-upgrade/
+          if-no-files-found: error
+          retention-days: 14
+      - name: Browser interaction regression
+        run: sudo -n unshare --net bash -c 'ip link set lo up; exec runuser -u "$1" -- python3 scripts/network.py browse' bash "$USER"
+      - name: Preserve focused evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: HB2-integration-evidence
+          path: dist/
+          if-no-files-found: warn
+          retention-days: 14
