@@ -1,0 +1,92 @@
+name: Hi5OS unified development
+on:
+  push:
+    branches: ['lab/hi5os-unified']
+  workflow_dispatch:
+concurrency:
+  group: hi5os-unified-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  unified-build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install build and VM tools
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends qemu-system-x86 ovmf mtools dosfstools python3-pil fonts-dejavu-core clang lld p7zip-full python3-pefile python3-olefile python3-cryptography ca-certificates curl msitools
+      - name: Prepare Rust target
+        run: rustup target add x86_64-unknown-uefi
+      - name: Windows compatibility bounded transfer regression (host only)
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          rustc +stable --edition=2021 -O --test scripts/large_transfer_test.rs -o "$RUNNER_TEMP/wc3-test"
+          export WC3_FIXTURE="$RUNNER_TEMP/wc3-fixture.bin"
+          python3 - <<'PY'
+          import os, hashlib
+          block = bytes(range(256)) * 4096
+          h = hashlib.sha256()
+          with open(os.environ["WC3_FIXTURE"], "wb") as f:
+              for i in range(192):
+                  f.write(block)
+                  h.update(block)
+              f.write(b"non-aligned tail")
+              h.update(b"non-aligned tail")
+          with open("dist/wc3-expected-sha256.txt","w") as f:
+              f.write(h.hexdigest()+"\n")
+          PY
+          export WC3_SHA256="$(cat dist/wc3-expected-sha256.txt)"
+          (ulimit -v 131072; "$RUNNER_TEMP/wc3-test" --nocapture --test-threads=1) | tee dist/wc3-host-tests.txt
+          rm -f "$WC3_FIXTURE"
+      - name: Compile single cumulative native Hi5OS image
+        run: bash scripts/build.sh
+      - name: Qualify 512 MiB guest
+        run: python3 scripts/smoke.py --memory 512 --timeout 120
+      - name: Qualify 2 GiB guest
+        run: python3 scripts/smoke.py --memory 2048 --timeout 120
+      - name: Qualify 4 GiB guest and high-memory JavaScript
+        run: python3 scripts/smoke.py --memory 4096 --timeout 120
+      - name: Native HTTPS regression
+        run: /usr/bin/python3 scripts/tls_qualify.py
+      - name: Browser interaction regression
+        run: sudo -n unshare --net bash -c 'ip link set lo up; exec runuser -u "$1" -- python3 scripts/network.py browse' bash "$USER"
+      - name: Record focused qualification and package manual images
+        run: |
+          printf 'Hi5OS unified development\nRun: %s\nCommit: %s\nCumulative Build 336 + HB2 + WC3a host regression. Focused QEMU 512/2048/4096 MiB one-vCPU, HTTPS and browser interaction passed. Actual UTM and public website acceptance pending. WC3a host only; no Chrome installation. Not full release qualification.\n' "$GITHUB_RUN_NUMBER" "$GITHUB_SHA" > dist/CI-QUALIFICATION.txt
+          python3 scripts/vmware_package.py dist/hi5os-v0.3.4.img target/vmware-upgrade
+          cp scripts/Upgrade-Hi5OS.ps1 dist/CI-QUALIFICATION.txt dist/FONT-NOTICE.txt dist/BEARSSL-LICENSE.txt dist/STB-LICENSE.txt target/vmware-upgrade/
+          cp -r dist/hi5-js-notices dist/7zip-notices target/vmware-upgrade/
+          (cd dist && sha256sum BASE.EFI) > target/vmware-upgrade/Hi5Update-Trusted-Payload-SHA256.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Hi5OS-Unified-UTM
+          path: |
+            dist/hi5os-v0.3.4.img
+            dist/hi5os-setup-data.img
+            dist/CI-QUALIFICATION.txt
+            dist/FONT-NOTICE.txt
+            dist/BEARSSL-LICENSE.txt
+            dist/STB-LICENSE.txt
+            dist/hi5-js-notices/
+            dist/7zip-notices/
+          if-no-files-found: error
+          retention-days: 14
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Hi5OS-Unified-VMware
+          path: target/vmware-upgrade/
+          if-no-files-found: error
+          retention-days: 14
+      - name: Preserve diagnostic evidence including failures
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Hi5OS-Unified-Evidence
+          path: dist/
+          if-no-files-found: warn
+          retention-days: 14
