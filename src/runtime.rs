@@ -203,12 +203,11 @@ h5_send_end:
 .global h5_recv_start
 .global h5_recv_end
 h5_recv_start:
-    mov eax,5
+    mov eax,25
+    mov ecx,10
     int 0x82
     cmp rax,-1
     jne h5_recv_got
-    mov eax,2
-    int 0x82
     jmp h5_recv_start
 h5_recv_got:
     mov rbx,0x100001000
@@ -527,15 +526,15 @@ impl Space{
 }
 impl Drop for Space{fn drop(&mut self){unsafe{ptr::write_bytes(self.p,0,self.pages*PAGE);dealloc(self.p,Layout::from_size_align_unchecked(self.pages*PAGE,PAGE));}}}
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]pub enum State{Ready,Sleeping,Suspended,Exited,Faulted}
-#[derive(Clone,Copy)]struct Thread{frame:Frame,fx:Fx,state:State,prior:State,due:u64,ticks:u64,slices:u64,preemptions:u64,code:u64}
-impl Thread{fn new(slot:usize,arg:u64)->Self{Self{frame:Frame::new(BASE,BASE+(4+slot as u64*2)*4096-16,arg),fx:Fx::fresh(),state:State::Ready,prior:State::Ready,due:0,ticks:0,slices:0,preemptions:0,code:0}}}
+#[derive(Clone,Copy)]struct Thread{frame:Frame,fx:Fx,state:State,prior:State,due:u64,mail_wait:bool,ticks:u64,slices:u64,preemptions:u64,code:u64}
+impl Thread{fn new(slot:usize,arg:u64)->Self{Self{frame:Frame::new(BASE,BASE+(4+slot as u64*2)*4096-16,arg),fx:Fx::fresh(),state:State::Ready,prior:State::Ready,due:0,mail_wait:false,ticks:0,slices:0,preemptions:0,code:0}}}
 struct Process{pid:u32,program:Program,quickjs_probe:bool,quickjs_live:bool,space:Space,threads:[Option<Thread>;THREADS],mail:Vec<(u32,u64)>,file:Vec<u8>,worker_request:Option<Vec<u8>>,worker_reply:Option<Vec<u8>>,worker_received:bool,allocator_owner:Option<usize>,allocator_poisoned:bool}
 #[derive(Clone,Copy)]pub struct Info{pub pid:u32,pub name:&'static str,pub threads:usize,pub state:State,pub ticks:u64,pub slices:u64,pub preemptions:u64,pub value:u64,pub code:u64,pub bytes:usize}
-pub struct Runtime{slots:Vec<Option<Process>>,next:u32,cursor:usize,thread_limit:usize,pub switches:u64,pub cpu_ticks:u64,pub faults:u64,pub exits:u64}
+pub struct Runtime{slots:Vec<Option<Process>>,next:u32,cursor:usize,thread_limit:usize,pub switches:u64,pub cpu_ticks:u64,pub faults:u64,pub exits:u64,pub ipc_wakes:u64}
 impl Runtime{
     pub fn new()->Self{Self::with_limits(PRIVATE_LIMIT,WORKER_THREADS)}
     pub fn desktop()->Self{Self::with_limits(LIMIT,THREADS)}
-    fn with_limits(limit:usize,thread_limit:usize)->Self{Self{slots:(0..limit).map(|_|None).collect(),next:100,cursor:0,thread_limit,switches:0,cpu_ticks:0,faults:0,exits:0}}
+    fn with_limits(limit:usize,thread_limit:usize)->Self{Self{slots:(0..limit).map(|_|None).collect(),next:100,cursor:0,thread_limit,switches:0,cpu_ticks:0,faults:0,exits:0,ipc_wakes:0}}
     pub fn capacity(&self)->usize{self.slots.len()}
     pub fn reap_completed(&mut self)->usize{
         // Only desktop callers invoke this; never discard private worker replies.
@@ -628,7 +627,19 @@ impl Runtime{
     pub fn info(&self)->Vec<Info>{self.slots.iter().flatten().map(|p|{let t=p.threads[0].unwrap();let state=if p.threads.iter().flatten().any(|t|t.state==State::Ready){State::Ready}else if p.threads.iter().flatten().any(|t|t.state==State::Sleeping){State::Sleeping}else if p.threads.iter().flatten().any(|t|t.state==State::Suspended){State::Suspended}else if p.threads.iter().flatten().any(|t|t.state==State::Faulted){State::Faulted}else{State::Exited};Info{pid:p.pid,name:p.program.name(),threads:p.threads.iter().flatten().count(),state,ticks:p.threads.iter().flatten().map(|t|t.ticks).sum(),slices:p.threads.iter().flatten().map(|t|t.slices).sum(),preemptions:p.threads.iter().flatten().map(|t|t.preemptions).sum(),value:u64::from_le_bytes(p.space.data()[..8].try_into().unwrap()),code:t.code,bytes:p.space.pages*PAGE+p.space.anonymous_bytes()+p.file.capacity()+p.worker_request.as_ref().map_or(0,|b|b.capacity())+p.worker_reply.as_ref().map_or(0,|b|b.capacity())}}).collect()}
     pub fn run_one(&mut self)->bool{
         let now=platform::ticks();
-        for p in self.slots.iter_mut().flatten(){for t in p.threads.iter_mut().flatten(){if t.state==State::Sleeping&&now>=t.due{t.state=State::Ready;}}}
+        for p in self.slots.iter_mut().flatten(){
+            for t in p.threads.iter_mut().flatten(){
+                if t.state!=State::Sleeping{continue;}
+                if t.mail_wait{
+                    // A timed receive wakes only on delivery or deadline, and
+                    // preserves mailbox order. Suspended threads stay suspended.
+                    if !p.mail.is_empty(){
+                        let (from,value)=p.mail.remove(0);t.frame.r[0]=value;t.frame.r[3]=from as u64;
+                        t.mail_wait=false;t.state=State::Ready;self.ipc_wakes=self.ipc_wakes.saturating_add(1);
+                    }else if now>=t.due{t.frame.r[0]=ERR;t.mail_wait=false;t.state=State::Ready;}
+                }else if now>=t.due{t.state=State::Ready;}
+            }
+        }
         let mut choice=None;for _ in 0..self.slots.len()*THREADS{let n=self.cursor;self.cursor=(n+1)%(self.slots.len()*THREADS);let(i,j)=(n/THREADS,n%THREADS);if self.slots[i].as_ref().and_then(|p|p.threads[j]).is_some_and(|t|t.state==State::Ready){choice=Some((i,j));break;}}
         let Some((i,j))=choice else{return false;};
         let before=platform::ticks();let p=self.slots[i].as_mut().unwrap();let t=p.threads[j].as_mut().unwrap();
@@ -755,6 +766,14 @@ impl Runtime{
                     result=crate::security::now().unwrap_or(ERR);
                 }
             },
+            25=>{ // bounded mailbox wait, initially granted only to the trusted receiver
+                let p=self.slots[i].as_mut().unwrap();
+                if p.program==Program::Receive&&j==0&&r[2]>=1&&r[2]<=6000{
+                    let t=p.threads[j].as_mut().unwrap();
+                    if !p.mail.is_empty(){let (from,value)=p.mail.remove(0);result=value;t.frame.r[3]=from as u64;}
+                    else{t.mail_wait=true;t.due=platform::ticks().saturating_add(r[2]);t.state=State::Sleeping;}
+                }
+            },
             _=>{}
         }
         self.slots[i].as_mut().unwrap().threads[j].as_mut().unwrap().frame.r[0]=result;
@@ -793,6 +812,22 @@ pub fn self_test()->bool{
             if d.info().into_iter().find(|p|p.pid==svc)?.value<=before||d.cpu_ticks==0{return None;}
             d.clear();if !d.info().is_empty()||d.run_turn()!=0{return None;}
             serial::line("H5K: RUNTIME2_PROCESS_THREAD_SERVICE_OK");
+            let rx=d.spawn(Program::Receive,0,&[])?;
+            if !d.run_one()||d.info().iter().find(|p|p.pid==rx)?.state!=State::Sleeping||d.run_turn()!=0{return None;}
+            // Suspended waiter must not consume messages until resumed.
+            if !d.suspend(rx){return None;}
+            let tx=d.spawn(Program::Send,rx as u64,&[])?;
+            for _ in 0..3{d.run_one();}
+            if d.info().iter().find(|p|p.pid==rx)?.state!=State::Suspended||d.ipc_wakes!=0||!d.resume(rx){return None;}
+            for _ in 0..4{d.run_one();}
+            if d.info().iter().find(|p|p.pid==rx)?.code!=0x4835||d.info().iter().find(|p|p.pid==tx)?.state!=State::Exited||d.ipc_wakes!=1||d.reap_completed()!=2{return None;}
+            // No sender: timeout, re-enter wait without a busy-spin.
+            let rx=d.spawn(Program::Receive,0,&[])?;if !d.run_one(){return None;}
+            let i=d.index(rx)?;let due=d.slots[i].as_ref()?.threads[0]?.due;
+            while platform::ticks()<due{platform::wait_tick();}
+            if !d.run_one()||d.slots[i].as_ref()?.threads[0]?.state!=State::Sleeping||d.slots[i].as_ref()?.threads[0]?.due<=due{return None;}
+            d.clear();
+            serial::line("H5K: RUNTIME2_MAILBOX_WAIT_OK");
         }
         let mut r=Runtime::new();let a=r.spawn(Program::Counter,0,&[])?;let b=r.spawn(Program::Counter,0,&[])?;
         if !r.thread(a)||r.thread(a){return None;}
