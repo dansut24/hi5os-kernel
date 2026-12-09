@@ -94,7 +94,7 @@ def main():
         variables = pathlib.Path(tmp)/'vars.fd'
         shutil.copyfile(var, variables)
         cmd = ['qemu-system-x86_64','-machine','q35,accel=tcg','-cpu',args.cpu,'-m',str(args.memory),'-smp',str(args.smp), '-drive',f'if=pflash,format=raw,readonly=on,file={code}', '-drive',f'if=pflash,format=raw,file={variables}', '-drive',f'if=none,id=os,format=raw,readonly=on,file={img}', '-device','qemu-xhci','-device','usb-storage,drive=os,bootindex=1','-vga','std','-nic','none','-monitor','none','-no-reboot','-serial',f'file:{log}']
-        if args.storage_image: cmd += ['-drive',f'if=none,id=data,format=raw,file={args.storage_image.resolve()}','-device','ide-hd,drive=data,bus=ide.0']
+        if args.storage_image: cmd += ['-drive',f'if=none,id=data,format=raw,file={args.storage_image.resolve()}','-device','ide-hd,bus=ide.1,drive=data,bootindex=2']
         if args.security_test: cmd += ['-rtc','base=2026-01-02T03:04:05,clock=vm']
         if args.interactive:
             return subprocess.call(cmd)
