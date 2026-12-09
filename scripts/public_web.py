@@ -64,6 +64,12 @@ def main():
                     idle()
                     b=log.read_bytes();phase=len(b);prior=b.count(b"BROWSER_PAGE_RENDERED")
                     key("ctrl-g")
+                    focus_end=time.monotonic()+5
+                    while time.monotonic()<focus_end:
+                        current=log.read_bytes()[phase:]
+                        if b"WEB_CORE_FORM_FOCUSED" in current or b"WEB_CORE_FORM_FOCUS_UNAVAILABLE" in current:break
+                        time.sleep(.1)
+                    assert b"WEB_CORE_FORM_FOCUSED" in log.read_bytes()[phase:],"Google current document did not accept search-field focus"
                     for ch in "bbc news":key("spc" if ch==" " else ch)
                     key("ret")
                     end=time.monotonic()+85

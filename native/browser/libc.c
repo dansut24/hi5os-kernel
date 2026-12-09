@@ -7,7 +7,8 @@
 #define PAGE 4096UL
 #define MAX_MAP (2048UL * PAGE)
 #define MIN_MAP (16UL * PAGE)
-#define REGIONS 3
+#define REGIONS 8
+#define LEGACY_REGIONS 3
 #define ALIGN 16UL
 #define ERR UINT64_MAX
 
@@ -161,7 +162,9 @@ _Static_assert(sizeof(Block)==ALIGN,"aligned allocation header");
 static Region regions[REGIONS];
 /* Private live QuickJS allocator tuning; boot and legacy probes keep 64 KiB. */
 static size_t region_minimum=MIN_MAP;
+static size_t region_limit=LEGACY_REGIONS;
 void hi5_libc_browser_region_minimum(size_t bytes){if(bytes==2*1024*1024UL||bytes==4*1024*1024UL||bytes==8*1024*1024UL)region_minimum=bytes;}
+void hi5_libc_browser_large_heap(void){region_limit=REGIONS;}
 
 static int allocator_lock(void){
     for(unsigned i=0;i<100;i++){
@@ -201,7 +204,7 @@ static void *malloc_locked(size_t n){
     for(size_t i=0;i<REGIONS;i++){
         void *p=take(&regions[i],n,aligned);if(p)return p;
     }
-    for(size_t i=0;i<REGIONS;i++)if(!regions[i].base){
+    for(size_t i=0;i<region_limit;i++)if(!regions[i].base){
         size_t bytes=(aligned+sizeof(Block)+PAGE-1)&~(PAGE-1);
         if(bytes<region_minimum)bytes=region_minimum;
         uint64_t addr=h5_call(17,bytes/PAGE);

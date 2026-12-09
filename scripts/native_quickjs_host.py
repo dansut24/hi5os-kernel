@@ -433,6 +433,7 @@ static int probe(void){
 
 /* Live document RPC: one request/reply at a time, no guest pointers. */
 extern void hi5_libc_browser_region_minimum(size_t);
+extern void hi5_libc_browser_large_heap(void);
 static uint64_t transfer(uint64_t op,uint64_t off,uint64_t len){
     register uint64_t a __asm__("rax")=op;
     register uint64_t c __asm__("rcx")=off;
@@ -520,18 +521,18 @@ static int register_module(const unsigned char *data,size_t count){
     modules.items[modules.count++]=(ModuleSource){k,s,len};modules.bytes+=len;return 1;
 }
 static int live_session(size_t budget){
-    if(budget!=4U*1024*1024&&budget!=8U*1024*1024&&budget!=16U*1024*1024)return 30;
+    if(budget!=4U*1024*1024&&budget!=8U*1024*1024&&budget!=48U*1024*1024)return 30;
     struct hi5_timespec wall;if(clock_gettime(0,&wall)!=0)return 31;
-    hi5_libc_browser_region_minimum(budget/2);
-    uint64_t addr=guest_call(12,budget>=16U*1024*1024?2048:769);
+    if(budget>=48U*1024*1024){hi5_libc_browser_region_minimum(8U*1024*1024);hi5_libc_browser_large_heap();}else hi5_libc_browser_region_minimum(budget/2);
+    uint64_t addr=guest_call(12,budget>=48U*1024*1024?2048:769);
     if(addr!=0x100200000ULL)return 32;
     unsigned char *p=(unsigned char*)(uintptr_t)addr,*staged=p+WIRE;
     JSRuntime *rt=JS_NewRuntime();if(!rt)return 33;
     JS_SetMemoryLimit(rt,budget);JS_SetMaxStackSize(rt,768*1024);
     uint64_t deadline=UINT64_MAX;JS_SetInterruptHandler(rt,interrupt,&deadline);
     JSContext *ctx=JS_NewContext(rt);if(!ctx){JS_FreeRuntime(rt);return 34;}
-    modules.cap=budget>=16U*1024*1024?4U*1024*1024:2U*1024*1024;
-    if(budget>=16U*1024*1024){modules.pool=p+WIRE+SOURCE+4096;modules.pool_cap=8U*1024*1024-WIRE-SOURCE-4096;}
+    modules.cap=budget>=48U*1024*1024?4U*1024*1024:2U*1024*1024;
+    if(budget>=48U*1024*1024){modules.pool=p+WIRE+SOURCE+4096;modules.pool_cap=8U*1024*1024-WIRE-SOURCE-4096;}
     JS_SetModuleLoaderFunc(rt,normalize_module,load_module,NULL);
     uint32_t last=0;size_t staged_len=0;int code=35;
     for(;;){

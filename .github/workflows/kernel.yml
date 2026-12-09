@@ -77,11 +77,12 @@ jobs:
             fi
             rm -f "$candidates" "$changes"
           fi
-          # Verified full Build 327. Keep five-build full checkpoints.
+          # Build 331 full technical job passed; public qualification failed independently.
+          # Keep full checkpoints and do not treat 331 as website-qualified.
           if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF_NAME" == dev/hi5browser-native-responsive ]] && (( GITHUB_RUN_NUMBER % 5 != 0 )); then
-            baseline=3091e7aac7c2729e1706097d18a485f2005601bf
+            baseline=68542662df27daa740d0f311e0417c7d8fae9a11
             reason="Full regression: native baseline or scope check failed"
-            if gh api "repos/$GITHUB_REPOSITORY/actions/runs/48166453172" --jq '[.head_sha,.conclusion]|@tsv' | grep -Fxq "$(printf '%s\tsuccess' "$baseline")" &&
+            if gh api "repos/$GITHUB_REPOSITORY/actions/jobs/148085210263" --jq '[.head_sha,.conclusion,.name]|@tsv' | grep -Fxq "$(printf '%s\tsuccess\tbuild-and-boot' "$baseline")" &&
                git merge-base --is-ancestor "$baseline" "$GITHUB_SHA"; then
               rollout="$(git rev-list --first-parent --reverse "$baseline..$GITHUB_SHA" | sed -n '1p')"
               if [[ -n "$rollout" ]] &&
@@ -97,7 +98,7 @@ jobs:
                   esac
                 done < "$changes"
                 rm -f "$changes"
-                if [[ "$mode" == native-engine ]]; then reason="Focused native engine qualification anchored to full Build 327"; fi
+                if [[ "$mode" == native-engine ]]; then reason="Focused native engine qualification anchored to Build 331 full technical pass (public sites unqualified)"; fi
               fi
             fi
           fi

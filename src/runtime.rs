@@ -348,13 +348,14 @@ const ARENA_MAX_PAGES:usize=2048;
 const WORKER_MESSAGE_CAP:usize=1024*1024;
 // Three independent anonymous mapping slots, each separated by an unmapped PDE.
 // PD 1..4 remains the legacy IPC arena; PD 5 is its guard.
-const REGION_SLOTS:usize=3;
+const LEGACY_REGION_SLOTS:usize=3;
+const REGION_SLOTS:usize=8;
 const REGION_FIRST_PD:usize=6;
 const REGION_PD_STRIDE:usize=5;
 const REGION_CAP_BYTES:usize=24*1024*1024;
-const QUICKJS_HIGH_CAP_BYTES:usize=36*1024*1024;
+const QUICKJS_HIGH_CAP_BYTES:usize=74*1024*1024;
 // Dedicated stack PDE, beyond all IPC/allocator regions and their guards.
-const QUICKJS_STACK_PD:usize=22;
+const QUICKJS_STACK_PD:usize=48;
 const QUICKJS_STACK_PAGES:usize=256;
 const QUICKJS_STACK_TOP:u64=BASE+(QUICKJS_STACK_PD as u64)*0x200000+(QUICKJS_STACK_PAGES*PAGE)as u64;
 fn region_pd(slot:usize)->usize{REGION_FIRST_PD+slot*REGION_PD_STRIDE}
@@ -406,6 +407,7 @@ impl Space{
                 // Guard page 448 is unmapped; 449..480 form a 128 KiB stack.
                 if quickjs_probe{
                     // Dedicated guarded 1 MiB RW/NX stack, not a guest mapping syscall.
+                    if region_pd(REGION_SLOTS-1)+4>=QUICKJS_STACK_PD-1{return None;}
                     let stack=Arena::new(QUICKJS_STACK_PAGES)?;
                     if stack.tables!=1||s.table(2).add(QUICKJS_STACK_PD-1).read()!=0||s.table(2).add(QUICKJS_STACK_PD+1).read()!=0{return None;}
                     s.table(2).add(QUICKJS_STACK_PD).write(stack.addr(0)|7);
@@ -466,6 +468,7 @@ impl Space{
     fn anonymous_bytes(&self)->usize{
         (self.arena.as_ref().map_or(0,|a|a.pages)+self.regions.iter().flatten().map(|a|a.pages).sum::<usize>())*PAGE
     }
+    fn region_limit(&self)->usize{if self.quickjs_stack.is_some()&&crate::heap::capacity()>=512*1024*1024{REGION_SLOTS}else{LEGACY_REGION_SLOTS}}
     fn can_map(&self,n:usize)->bool{
         if !(1..=ARENA_MAX_PAGES).contains(&n){return false;}
         let bytes=(n+n.div_ceil(512))*PAGE;
@@ -477,14 +480,14 @@ impl Space{
         if self.pages!=WORKER_PAGES{return ERR;}
         let Ok(n)=usize::try_from(n)else{return ERR;};
         if !self.can_map(n){return ERR;}
-        let Some(slot)=self.regions.iter().position(|a|a.is_none())else{return ERR;};
+        let Some(slot)=self.regions[..self.region_limit()].iter().position(|a|a.is_none())else{return ERR;};
         let Some(a)=Arena::new(n)else{return ERR;};
         unsafe{for k in 0..a.tables{self.table(2).add(region_pd(slot)+k).write(a.addr(k)|7);}}
         self.regions[slot]=Some(a);region_base(slot)
     }
     fn unmap_region(&mut self,addr:u64)->u64{
         if self.pages!=WORKER_PAGES{return ERR;}
-        let Some(slot)=(0..REGION_SLOTS).find(|&slot|region_base(slot)==addr)else{return ERR;};
+        let Some(slot)=(0..self.region_limit()).find(|&slot|region_base(slot)==addr)else{return ERR;};
         let Some(a)=self.regions[slot].take()else{return ERR;};
         // Kernel CR3 is active; clear mappings before scrubbing/freeing pages.
         unsafe{for k in 0..a.tables{self.table(2).add(region_pd(slot)+k).write(0);}}
@@ -533,7 +536,7 @@ impl Runtime{
     }
     // Dedicated browser realm: same trusted ELF and narrow worker broker.
     pub(crate) fn spawn_quickjs_session(&mut self,limit:usize)->Option<u32>{
-        if !matches!(limit,4194304|8388608|16777216){return None;}
+        if !matches!(limit,4194304|8388608|50331648)||limit==50331648&&crate::heap::capacity()<512*1024*1024{return None;}
         let pid=self.spawn_inner(Program::BrowserWorker,0,&[],true)?;
         let i=self.index(pid)?;let p=self.slots[i].as_mut()?;
         p.quickjs_live=true;p.threads[0].as_mut()?.frame.r[5]=limit as u64;

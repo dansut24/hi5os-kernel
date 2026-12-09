@@ -302,7 +302,7 @@ const NATIVE_WIRE:usize=1024*1024;
 struct NativeSession{rt:crate::runtime::Runtime,pid:u32,id:u32,short:bool,errors:usize}
 impl NativeSession{
     fn new()->Result<Self,&'static str>{
-        let budget=if crate::heap::capacity()>=512*1024*1024{16*1024*1024}else if crate::heap::capacity()>=128*1024*1024{8*1024*1024}else{4*1024*1024};
+        let budget=if crate::heap::capacity()>=512*1024*1024{48*1024*1024}else if crate::heap::capacity()>=128*1024*1024{8*1024*1024}else{4*1024*1024};
         let mut rt=crate::runtime::Runtime::new();
         let pid=rt.spawn_quickjs_session(budget).ok_or("Native QuickJS worker unavailable")?;
         let mut s=Self{rt,pid,id:0,short:false,errors:0};
@@ -436,6 +436,16 @@ pub(crate) fn native_session_test()->bool{
         a.exec_module(b"https://example.test/main.js")?;
         let n=a.eval(b"String(moduleAnswer)",&mut out)?;if &out[..n]!=b"42"{return Err("Native relative module import");}
         if a.exec_module(b"https://example.test/missing.js")!=Err("JavaScript exception - unsupported API or syntax"){return Err("Native missing module isolation");}
+        if crate::heap::capacity()>=512*1024*1024{
+            // Touch five independent 5 MiB arrays, forcing real guest mappings
+            // beyond the old 16 MiB limit, then verify persistence across RPC.
+            a.exec(b"globalThis.h5mem=[];for(let i=0;i<5;i++){let x=new Uint8Array(5*1024*1024);x[0]=i+1;x[x.length-1]=i+11;h5mem.push(x)}")?;
+            let n=a.eval(b"String(h5mem.reduce((s,x)=>s+x[0]+x[x.length-1],0))",&mut out)?;
+            if &out[..n]!=b"80"{return Err("Native expanded heap data integrity");}
+            a.exec(b"h5mem=null")?;
+            let n=a.eval(b"String(count)",&mut out)?;if &out[..n]!=b"43"{return Err("Native expanded heap recovery");}
+            crate::serial::line("H5K: QUICKJS_HIGH_HEAP_25M_OK");
+        }
         drop(a);
         let n=b.eval(b"String(++count)",&mut out)?;if &out[..n]!=b"8"{return Err("Native independent realm");}
         Ok(())
