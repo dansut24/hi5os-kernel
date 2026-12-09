@@ -16,12 +16,20 @@ static void *resize_image(void *p,size_t old,size_t n){void *q=alloc_image(n);if
 #define STBI_NO_LINEAR
 #define STBI_ONLY_PNG
 #define STBI_ONLY_JPEG
+#define STBI_ONLY_GIF
+#define STBI_ONLY_BMP
 #define STBI_MAX_DIMENSIONS 2048
 #define STBI_MALLOC(n) alloc_image(n)
 #define STBI_REALLOC_SIZED(p,o,n) resize_image(p,o,n)
 #define STBI_FREE(p) ((void)(p))
 #define STBI_ASSERT(x) ((void)0)
+/* BMP uses abs() for signed row height; this guest has no hosted stdlib.
+ * Saturate INT32_MIN so malformed heights fail the existing dimension cap
+ * rather than causing signed overflow. All valid BMP heights are unchanged. */
+static inline int hi5_image_abs(int n){return n==INT32_MIN?INT32_MAX:(n<0?-n:n);}
+#define abs(n) hi5_image_abs(n)
 #include "stb_image.h"
+#undef abs
 int hi5_image_decode(const unsigned char *data,size_t len,unsigned char *out,size_t cap,uint32_t *ow,uint32_t *oh){
     int w,h,n;used=0;*ow=*oh=0;
     if(!len||len>4*1024*1024||!stbi_info_from_memory(data,(int)len,&w,&h,&n)||w<=0||h<=0||w>2048||h>2048)return 0;
