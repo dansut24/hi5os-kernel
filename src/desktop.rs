@@ -1334,7 +1334,7 @@ impl Ui{
         let result=self.page.step_js(&mut pending.work,&self.web[..self.web_len],base,self.ram,|l|{
             if browser_poll(){return None;}let nic=nic.as_mut()?;let buffer=unsafe{&mut *ptr::addr_of_mut!(WEB_ASSET)};
             let t=p::ticks();let fetched=nic.get_script(base,&l.url[..l.len],buffer);fetch_ticks=fetch_ticks.saturating_add(p::ticks().saturating_sub(t));fetch_count+=1;
-            let n=fetched.ok()?;if n==0||n>crate::webjs::source_cap(){return None;}
+            let n=match fetched{Ok(n)=>n,Err(e)=>{serial::line("H5K: BROWSER_SCRIPT_REQUEST_FAILED");serial::line(e);return None;}};if n==0||n>crate::webjs::source_cap(){serial::line("H5K: BROWSER_SCRIPT_SOURCE_LIMIT");serial::metric("H5K: BROWSER_SCRIPT_REJECTED_BYTES=",n as u64);return None;}
             let mut out=alloc::vec::Vec::new();out.try_reserve_exact(n).ok()?;out.extend_from_slice(&buffer[..n]);Some(out)
         });
         let stopped=busy&&self.browser_busy_end();pending.fetch_ticks=pending.fetch_ticks.saturating_add(fetch_ticks);pending.fetch_count+=fetch_count;
@@ -1515,7 +1515,15 @@ impl Ui{
             let nic=self.nic.as_mut().unwrap();
             let buffer=unsafe{&mut *ptr::addr_of_mut!(WEB_ASSET)};
             let l=self.page.image_urls[i];
-            if let Ok((n,final_url,len,status))=nic.get_follow(&l.url[..l.len],buffer){if status==200&&(!self.source[..self.source_len].starts_with(b"https://")||final_url[..len].starts_with(b"https://")){self.page.load_image(i,&buffer[..n]);}}
+            let start=p::ticks();
+            match nic.get_page_image(&l.url[..l.len],buffer){
+                Ok((n,final_url,len,200)) if !self.source[..self.source_len].starts_with(b"https://")||final_url[..len].starts_with(b"https://")=>{
+                    if !self.page.load_image(i,&buffer[..n]){serial::line("H5K: BROWSER_IMAGE_DECODE_FAILED");}
+                },
+                Ok(_)=>serial::line("H5K: BROWSER_IMAGE_STATUS_OR_POLICY_REJECTED"),
+                Err(e)=>{serial::line("H5K: BROWSER_IMAGE_REQUEST_FAILED");serial::line(e);}
+            }
+            serial::metric("H5K: BROWSER_IMAGE_REQUEST_TICKS=",p::ticks().saturating_sub(start));
         }
         self.browser_busy_end()
     }
@@ -1537,7 +1545,7 @@ impl Ui{
         let t=p::ticks();let stopped=self.load_page_image(q.next);q.image_ticks=q.image_ticks.saturating_add(p::ticks().saturating_sub(t));q.next+=1;
         self.draw();serial::metric("H5K: BROWSER_NATIVE_PAINT_IMAGES=",self.page.loaded_images as u64);
         if stopped||q.next==q.end{serial::line(if stopped{"H5K: BROWSER_IMAGE_QUEUE_CANCELLED"}else{"H5K: BROWSER_IMAGE_QUEUE_COMPLETE"});self.finish_image_stage(q.start,q.image_ticks,q.status,stopped);}
-        else{q.next_tick=p::ticks().saturating_add(25);self.pending_images=Some(q);}
+        else{q.next_tick=p::ticks().saturating_add(5);self.pending_images=Some(q);}
     }
     fn load_graphics(&mut self){self.load_graphics_staged(false);}
     fn load_graphics_staged(&mut self,run_script:bool){
