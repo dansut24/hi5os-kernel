@@ -231,9 +231,9 @@ pub struct PendingJs{
     phase:u8,index:usize,stage_start:u64,work:u8,batches:u16,
 }
 impl PendingJs{
-    pub fn worker_slice(&self)->bool{self.phase==1&&self.work!=0}
+    pub fn worker_slice(&self)->bool{self.phase==6||self.work!=0}
     pub fn progress(&self)->(usize,usize){(self.index,if self.phase==2{self.module_keys.len()}else{self.snippets.len()})}
-    pub fn status(&self)->&'static str{match self.phase{0=>"Loading JavaScript modules - Esc to stop",1=>"Running page scripts - Esc to stop",2=>"Executing JavaScript modules - Esc to stop",_=>"Finalising JavaScript - Esc to stop"}}
+    pub fn status(&self)->&'static str{match self.phase{6=>"Preparing JavaScript DOM - Esc to stop",0=>"Loading JavaScript modules - Esc to stop",1=>"Running page scripts - Esc to stop",2=>"Executing JavaScript modules - Esc to stop",_=>"Finalising JavaScript - Esc to stop"}}
 }
 pub struct LivePage{session:crate::webjs::Session,targets:alloc::vec::Vec<usize>,added:[Option<usize>;8],next_timer:Option<u64>,api_pending:bool,navigation:Option<Link>}
 impl LivePage{pub fn timer_due(&self,now:u64)->bool{self.next_timer.is_some_and(|t|now>=t)}pub fn api_pending(&self)->bool{self.api_pending}pub fn take_navigation(&mut self)->Option<Link>{self.navigation.take()}}
@@ -584,16 +584,16 @@ Object.defineProperty(document,'location',{get:()=>__h5location,set:__h5navigate
         crate::serial::metric("H5K: WEB_CORE_JS_HIERARCHY_NODES=",tree_count as u64);
         crate::serial::metric("H5K: WEB_CORE_JS_BOUND_BLOCKS=",target_count as u64);
         if bootstrap.len()>crate::webjs::source_cap(){return Err("DOM bootstrap exceeds budget");}
-        session.exec(&bootstrap)?;
-        session.exec(alloc::format!("__h5advance({})",crate::platform::ticks()).as_bytes())?;
+        let phase=if session.is_native(){session.start_initial_eval(&bootstrap)?;6}else{session.exec(&bootstrap)?;session.exec(alloc::format!("__h5advance({})",crate::platform::ticks()).as_bytes())?;0};
         snippets.truncate(script_count);
-        Ok(Ok(PendingJs{session:Some(session),targets:targets[..target_count].to_vec(),snippets,report,total:0,external:0,module_keys:Vec::new(),phase:0,index:0,stage_start:crate::platform::ticks(),work:0,batches:0}))
+        Ok(Ok(PendingJs{session:Some(session),targets:targets[..target_count].to_vec(),snippets,report,total:0,external:0,module_keys:Vec::new(),phase,index:0,stage_start:crate::platform::ticks(),work:0,batches:0}))
     }
     pub fn step_js(&mut self,p:&mut PendingJs,src:&[u8],base:&[u8],ram_mib:u64,mut fetch:impl FnMut(&Link)->Option<alloc::vec::Vec<u8>>)->Result<Option<(JsReport,LivePage)>,&'static str>{
         use alloc::vec::Vec;
         if crate::desktop::browser_poll(){return Err("JavaScript cancelled");}
         let session=p.session.as_mut().ok_or("JavaScript pipeline already completed")?;
         match p.phase{
+            6=>{if session.poll_initial_eval()?{session.exec(alloc::format!("__h5advance({})",crate::platform::ticks()).as_bytes())?;p.phase=0;p.stage_start=crate::platform::ticks();}return Ok(None);}
             0=>{
                 while p.index<p.snippets.len(){
                     let ordinal=p.index;let (start,len,link,module)=p.snippets[ordinal];p.index+=1;
@@ -640,7 +640,12 @@ Object.defineProperty(document,'location',{get:()=>__h5location,set:__h5navigate
                 session.exec(b"document.readyState='interactive'")?;p.phase=2;p.index=0;p.stage_start=crate::platform::ticks();
             }
             2=>{
+                if p.work==1{
+                    match session.poll_initial_eval(){Ok(false)=>return Ok(None),Ok(true)=>{p.report.executed+=1;p.report.modules+=1;},Err("JavaScript exception - unsupported API or syntax")=>{p.report.errors+=1;p.report.module_errors+=1;},Err(e)=>return Err(e)}
+                    p.work=0;p.index+=1;return Ok(None);
+                }
                 if let Some(key)=p.module_keys.get(p.index){
+                    if session.is_native(){crate::serial::metric("H5K: WEB_CORE_JS_MODULE_ORDINAL=",p.index as u64);session.start_initial_module(key)?;p.work=1;return Ok(None);}
                     let start=crate::platform::ticks();let result=session.exec_module(key);
                     crate::serial::metric("H5K: WEB_CORE_JS_MODULE_ORDINAL=",p.index as u64);crate::serial::metric("H5K: WEB_CORE_JS_MODULE_TICKS=",crate::platform::ticks().saturating_sub(start));p.index+=1;
                     match result{Ok(())=>{p.report.executed+=1;p.report.modules+=1;},Err("JavaScript exception - unsupported API or syntax")=>{p.report.errors+=1;p.report.module_errors+=1;},Err(e)=>return Err(e)}
@@ -649,7 +654,13 @@ Object.defineProperty(document,'location',{get:()=>__h5location,set:__h5navigate
                 crate::serial::metric("H5K: WEB_CORE_JS_MODULE_TOTAL_TICKS=",crate::platform::ticks().saturating_sub(p.stage_start));p.phase=3;p.index=0;
             }
             3|4=>{
+                if session.is_native(){match p.work{
+                    1=>{match session.poll_initial_eval(){Ok(false)=>return Ok(None),Ok(true)=>{p.work=2;p.batches=0;},Err("JavaScript exception - unsupported API or syntax")=>{p.report.errors+=1;p.work=0;p.phase+=1;},Err(e)=>return Err(e)}return Ok(None);},
+                    2=>{if p.batches>=64{return Err("JavaScript lifecycle Promise chain limit reached");}session.start_job_batch()?;p.batches+=1;p.work=3;return Ok(None);},
+                    3=>{if let Some(more)=session.poll_job_batch()?{if more{p.work=2;}else{p.work=0;p.phase+=1;}}return Ok(None);},_=>{}
+                }}
                 let code=if p.phase==3{b"document.readyState='interactive';__h5fire('DOMContentLoaded');".as_slice()}else{b"document.readyState='complete';__h5fire('load');".as_slice()};
+                if session.is_native(){session.start_initial_eval(code)?;p.work=1;return Ok(None);}
                 match session.exec(code){Ok(())=>session.drain_jobs()?,Err("JavaScript exception - unsupported API or syntax")=>p.report.errors+=1,Err(e)=>return Err(e)}p.phase+=1;
             }
             5=>{
