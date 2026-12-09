@@ -10,6 +10,11 @@ const UNIT:usize=64;
 const COUNT:usize=CAP/UNIT;
 static BASE:AtomicUsize=AtomicUsize::new(0);
 static ACTIVE_CAP:AtomicUsize=AtomicUsize::new(0);
+static USED_UNITS:AtomicUsize=AtomicUsize::new(0);
+static PEAK_UNITS:AtomicUsize=AtomicUsize::new(0);
+// Rounded allocator occupancy, not total physical RAM usage.
+pub fn used_bytes()->usize{USED_UNITS.load(Ordering::Relaxed)*UNIT}
+pub fn peak_bytes()->usize{PEAK_UNITS.load(Ordering::Relaxed)*UNIT}
 pub fn init(a:&mut crate::memory::Allocator)->bool{
     if BASE.load(Ordering::Acquire)!=0{return false;}
     // Reserve at most half of usable conventional frames when possible.
@@ -37,18 +42,42 @@ impl Heap{
     fn base()->*mut u8{BASE.load(Ordering::Acquire) as *mut u8}
     fn capacity()->usize{ACTIVE_CAP.load(Ordering::Acquire)}
     fn units(layout:Layout)->Option<usize>{let n=layout.size().max(1).checked_add(UNIT-1)?/UNIT;if n>Self::capacity()/UNIT{None}else{Some(n)}}
-    fn used(b:&[u64],i:usize)->bool{b[i/64]&(1u64<<(i%64))!=0}
-    fn set(b:&mut[u64],i:usize,on:bool){let mask=1u64<<(i%64);if on{b[i/64]|=mask;}else{b[i/64]&=!mask;}}
+    // Word-wide operations preserve exact aligned first-fit semantics.
+    fn mask(start:usize,end:usize)->u64{(u64::MAX<<start)&(u64::MAX>>(64-end))}
+    fn first_matching(b:&[u64],start:usize,n:usize,used:bool)->Option<usize>{
+        let end=start+n;let mut at=start;
+        while at<end{let word=at/64;let stop=end.min((word+1)*64);
+            let bits=(if used{b[word]}else{!b[word]})&Self::mask(at%64,stop-word*64);
+            if bits!=0{return Some(word*64+bits.trailing_zeros()as usize);}
+            at=stop;
+        }None
+    }
+    fn set_range(b:&mut[u64],start:usize,n:usize,on:bool){
+        let end=start+n;let mut at=start;
+        while at<end{let word=at/64;let stop=end.min((word+1)*64);let mask=Self::mask(at%64,stop-word*64);
+            if on{b[word]|=mask;}else{b[word]&=!mask;}at=stop;
+        }
+    }
+    fn first_fit(b:&[u64],count:usize,n:usize,step:usize)->Option<usize>{
+        if n==0||n>count{return None;}
+        let mut i=0usize;
+        while i<=count-n{
+            if let Some(hit)=Self::first_matching(b,i,n,true){
+                let free=Self::first_matching(b,hit,count-hit,false)?;
+                i=(free+step-1)&!(step-1);
+            }else{return Some(i);}
+        }None
+    }
 }
 unsafe impl GlobalAlloc for Heap{
     unsafe fn alloc(&self,l:Layout)->*mut u8{
         let Some(n)=Self::units(l)else{return ptr::null_mut();};
         if l.align()>4096{return ptr::null_mut();}
-        let _g=self.lock();let b=&mut *self.bits.get();let base=Self::base();let step=(l.align()/UNIT).max(1);let mut i=0;let count=Self::capacity()/UNIT;if base.is_null()||n>count{return ptr::null_mut();}
-        while i<=count-n{
-            if let Some(off)=(0..n).find(|j|Self::used(b,i+*j)){i=(i+off+1+step-1)&!(step-1);continue;}
-            for j in i..i+n{Self::set(b,j,true);}return base.add(i*UNIT);
-        }ptr::null_mut()
+        let _g=self.lock();let b=&mut *self.bits.get();let base=Self::base();let step=(l.align()/UNIT).max(1);let count=Self::capacity()/UNIT;if base.is_null()||n>count{return ptr::null_mut();}
+        let Some(i)=Self::first_fit(b,count,n,step)else{return ptr::null_mut();};
+        Self::set_range(b,i,n,true);
+        let used=USED_UNITS.fetch_add(n,Ordering::Relaxed)+n;PEAK_UNITS.fetch_max(used,Ordering::Relaxed);
+        base.add(i*UNIT)
     }
     unsafe fn dealloc(&self,p:*mut u8,l:Layout){
         let Some(n)=Self::units(l)else{return;};
@@ -56,13 +85,22 @@ unsafe impl GlobalAlloc for Heap{
         let cap=Self::capacity();if off%UNIT!=0||off>=cap||n>cap/UNIT-off/UNIT{return;}
         let i=off/UNIT;let _g=self.lock();let b=&mut *self.bits.get();
         // As required by GlobalAlloc, callers must provide the original pointer/layout.
-        if (i..i+n).any(|j|!Self::used(b,j)){return;}
-        for j in i..i+n{Self::set(b,j,false);}
+        if Self::first_matching(b,i,n,false).is_some(){return;}
+        Self::set_range(b,i,n,false);USED_UNITS.fetch_sub(n,Ordering::Relaxed);
     }
 }
 pub fn self_test()->bool{
+    let mut seed=0x4835u64;let mut bits=[0u64;4];
+    for _ in 0..128{for word in &mut bits{seed=seed.wrapping_mul(6364136223846793005).wrapping_add(1);*word=seed;}
+        for n in [1,2,7,31,64,65,127,256]{for step in [1,2,4,16,64]{
+            let slow=(0..=256-n).step_by(step).find(|&i|(i..i+n).all(|j|bits[j/64]&(1u64<<(j%64))==0));
+            if Heap::first_fit(&bits,256,n,step)!=slow{return false;}
+        }}
+    }
+    let mut words=[0u64;3];Heap::set_range(&mut words,60,70,true);if Heap::first_matching(&words,60,70,false).is_some()||Heap::first_matching(&words,0,192,true)!=Some(60){return false;}
+    Heap::set_range(&mut words,60,70,false);if words!=[0;3]{return false;}
     unsafe{
-        let base=Heap::base()as u64;let cap=Heap::capacity();
+        let base=Heap::base()as u64;let cap=Heap::capacity();let initial=used_bytes();
         if preferred(0x4534)!=32*MIB||preferred(0x14534)!=128*MIB||preferred(0x34534)!=256*MIB||preferred(0x74534)!=768*MIB||preferred(0xc0000)!=1024*MIB||!TIERS.contains(&(cap/MIB)){return false;}
         if base==0||cap<32*1024*1024||cap>CAP||base.checked_add(cap as u64).map_or(true,|e|e>1u64<<32)||!(0..cap).step_by(4096).all(|i|crate::cpu::writable_identity(base+i as u64)){return false;}
         let small=Layout::from_size_align(73,64).unwrap();let aligned=Layout::from_size_align(4096,4096).unwrap();
@@ -76,6 +114,9 @@ pub fn self_test()->bool{
         ptr::write_volatile(p,0x12);ptr::write_volatile(p.add(cap-1),0x34);
         if ptr::read_volatile(p)!=0x12||ptr::read_volatile(p.add(cap-1))!=0x34{return false;}
         HEAP.dealloc(p,whole);let q=HEAP.alloc_zeroed(small);if q!=p||!(0..73).all(|i|ptr::read_volatile(q.add(i))==0){return false;}HEAP.dealloc(q,small);
-        true
+        if used_bytes()!=initial{return false;}
+        // Existing whole-heap self-test must not pollute subsequent usage peaks.
+        PEAK_UNITS.store(initial/UNIT,Ordering::Relaxed);
+        crate::serial::line("H5K: HEAP_WORD_SCAN_OK");true
     }
 }

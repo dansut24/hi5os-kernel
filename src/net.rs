@@ -36,7 +36,16 @@ fn valid_mac(mac:[u8;6])->bool{mac!=[0;6]&&mac!=[255;6]&&mac[0]&1==0}
 fn rar_mac(base:usize)->Option<[u8;6]>{let a=rd(base+0x5400).to_le_bytes();let b=rd(base+0x5404);let mac=[a[0],a[1],a[2],a[3],b as u8,(b>>8)as u8];(b&(1<<31)!=0&&valid_mac(mac)).then_some(mac)}
 // Only low, identity-mapped MMIO; accept a 64-bit BAR if its high word is zero.
 fn mmio_base(bar:u32,high:u32)->Option<usize>{let base=(bar&!15)as usize;if bar&1!=0||!matches!(bar&6,0|4)||(bar&6==4&&high!=0)||base<0x8000_0000||base>0xfffe_0000||base&0x1ffff!=0{return None;}Some(base)}
-pub struct Nic{base:usize,mac:[u8;6],rx:usize,tx:usize,seq:u32,port:u16,ip:[u8;4],mask:[u8;4],gateway:[u8;4],dns:[u8;4],until:u64}
+#[derive(Clone,Copy)]struct DnsEntry{host:[u8;253],len:usize,ip:[u8;4],expires:u64}
+const EMPTY_DNS:DnsEntry=DnsEntry{host:[0;253],len:0,ip:[0;4],expires:0};
+const DNS_CACHE_CAP:usize=16;
+fn dns_cached(entries:&[DnsEntry],host:&[u8],now:u64)->Option<[u8;4]>{entries.iter().find(|e|e.len>0&&e.expires>now&&e.host[..e.len].eq_ignore_ascii_case(host)).map(|e|e.ip)}
+fn dns_store(entries:&mut[DnsEntry],host:&[u8],ip:[u8;4],ttl:u32,now:u64){
+    if host.is_empty()||host.len()>253||ttl==0||entries.is_empty(){return;}
+    let i=entries.iter().position(|e|e.host[..e.len].eq_ignore_ascii_case(host)).or_else(||entries.iter().position(|e|e.len==0||e.expires<=now)).unwrap_or_else(||entries.iter().enumerate().min_by_key(|(_,e)|e.expires).unwrap().0);
+    let mut e=EMPTY_DNS;e.host[..host.len()].copy_from_slice(host);e.len=host.len();e.ip=ip;e.expires=now.saturating_add(u64::from(ttl.min(300))*100);entries[i]=e;
+}
+pub struct Nic{dns_cache:[DnsEntry;DNS_CACHE_CAP],base:usize,mac:[u8;6],rx:usize,tx:usize,seq:u32,port:u16,ip:[u8;4],mask:[u8;4],gateway:[u8;4],dns:[u8;4],until:u64}
 impl Nic{
     pub fn open()->Option<Self>{
         for d in 0..32u32{for f in 0..8u32{
@@ -77,7 +86,7 @@ impl Nic{
             wr(base+0x410,0x0060200a);
             wr(base+0x400,2|8|(0x10<<4)|(0x40<<12)); // TCTL
             wr(base+0x100,2|(1<<15)|(1<<26)); // RCTL: 2048 buffers, broadcast, strip CRC
-            serial::line("H5K: E1000_READY");serial::line(if rd(base+8)&2!=0{"H5K: E1000_LINK_UP"}else{"H5K: E1000_LINK_DOWN"});return Some(Self{base,mac,rx:0,tx:0,seq:0x48350000,port:49152,ip:ZERO,mask:ZERO,gateway:ZERO,dns:ZERO,until:0});
+            serial::line("H5K: E1000_READY");serial::line(if rd(base+8)&2!=0{"H5K: E1000_LINK_UP"}else{"H5K: E1000_LINK_DOWN"});return Some(Self{dns_cache:[EMPTY_DNS;DNS_CACHE_CAP],base,mac,rx:0,tx:0,seq:0x48350000,port:49152,ip:ZERO,mask:ZERO,gateway:ZERO,dns:ZERO,until:0});
         }}None
     }
     fn send(&mut self,b:&[u8])->bool{
@@ -153,7 +162,7 @@ impl Nic{
     }
     pub fn configure(&mut self)->Result<(),&'static str>{
         if self.ip!=ZERO&&before(self.until){return Ok(());}
-        self.ip=ZERO;self.mask=ZERO;self.gateway=ZERO;self.dns=ZERO;
+        self.ip=ZERO;self.mask=ZERO;self.gateway=ZERO;self.dns=ZERO;self.dns_cache=[EMPTY_DNS;DNS_CACHE_CAP];
         let xid=0x48354448^(p::ticks()as u32).rotate_left(9)^u32::from_be_bytes([self.mac[2],self.mac[3],self.mac[4],self.mac[5]]);
         let mut offer=None;for _ in 0..2{if !self.dhcp_send(xid,None){return Err("DHCP send failed");}if let Some(v)=self.dhcp_wait(xid,2,None){offer=Some(v);break;}}
         let o=offer.ok_or("DHCP offer timeout")?;serial::line("H5K: DHCP_OFFER_OK");
@@ -169,6 +178,7 @@ impl Nic{
     }
     fn resolve(&mut self,host:&[u8])->Result<[u8;4],&'static str>{
         let dns=self.dns;if !valid(dns){return Err("No DHCP DNS server");}
+        if let Some(ip)=dns_cached(&self.dns_cache,host,p::ticks()){serial::line("H5K: DNS_CACHE_HIT");return Ok(ip);}
         let hop=self.hop(dns).ok_or("No DNS route")?;let mac=self.arp(hop).ok_or("DNS ARP timeout")?;
         let id=(p::ticks()as u16).wrapping_add(self.port);let sp=53000+id%1000;
         let mut q=[0;272];put16(&mut q,0,id);put16(&mut q,2,0x100);put16(&mut q,4,1);let mut end=12;
@@ -176,7 +186,7 @@ impl Nic{
         end+=1;put16(&mut q,end,1);put16(&mut q,end+2,1);end+=4;
         let mut r=[0;B];for _ in 0..2{if !self.udp_send(mac,self.ip,dns,sp,53,&q[..end]){return Err("DNS send failed");}let until=p::ticks()+250;
             while before(until){let n=self.recv(&mut r);if n==0{p::wait_tick();continue;}self.answer_arp(&r[..n]);if r[..6]!=self.mac{continue;}
-                if let Some((s,d,53,dp,b))=udp(&r[..n]){if s==dns&&d==self.ip&&dp==sp{if let Some(ip)=dns_answer(b,&q[..end]){serial::metric("H5K: DNS_IPV4=",u32::from_be_bytes(ip)as u64);serial::line("H5K: DNS_A_OK");return Ok(ip);}}}
+                if let Some((s,d,53,dp,b))=udp(&r[..n]){if s==dns&&d==self.ip&&dp==sp{if let Some((ip,ttl))=dns_answer(b,&q[..end]){dns_store(&mut self.dns_cache,host,ip,ttl,p::ticks());serial::metric("H5K: DNS_IPV4=",u32::from_be_bytes(ip)as u64);serial::line("H5K: DNS_A_OK");return Ok(ip);}}}
             }
         }Err("DNS A lookup failed")
     }
@@ -367,16 +377,17 @@ fn name(b:&[u8],start:usize,out:&mut[u8;253])->Option<(usize,usize)>{
         if n>0{*out.get_mut(n)?=b'.';n+=1;}for ch in part{*out.get_mut(n)?=ch.to_ascii_lowercase();n+=1;}
     }
 }
-fn dns_answer(b:&[u8],q:&[u8])->Option<[u8;4]>{
+fn dns_answer(b:&[u8],q:&[u8])->Option<([u8;4],u32)>{
     if b.len()<12||q.len()<12||be16(b,0)!=be16(q,0)||be16(b,2)&0xfa0f!=0x8000||be16(b,4)!=1{return None;}
     let mut target=[0;253];let (mut tl,qe)=name(q,12,&mut target)?;let mut owner=[0;253];let (ol,p)=name(b,12,&mut owner)?;
     if target[..tl]!=owner[..ol]||b.get(p..p+4)!=q.get(qe..qe+4){return None;}let count=be16(b,6)as usize;if count>32{return None;}
+    let mut ttl=u32::MAX;
     for _ in 0..8{let mut at=p+4;let mut alias=None;
         for _ in 0..count{let (ol,e)=name(b,at,&mut owner)?;let h=b.get(e..e+10)?;let typ=be16(h,0);let class=be16(h,2);let len=be16(h,8)as usize;let off=e+10;let val=b.get(off..off.checked_add(len)?)?;at=off+len;
             if class!=1||target[..tl]!=owner[..ol]{continue;}
-            if typ==1&&len==4{let ip:[u8;4]=val.try_into().ok()?;if valid(ip){return Some(ip);}}
-            if typ==5{let mut a=[0;253];let (al,finish)=name(b,off,&mut a)?;if finish!=off+len{return None;}alias=Some((a,al));}
-        }let(a,al)=alias?;target=a;tl=al;
+            if typ==1&&len==4{let ip:[u8;4]=val.try_into().ok()?;if valid(ip){return Some((ip,ttl.min(be32(h,4))));}}
+            if typ==5{let mut a=[0;253];let (al,finish)=name(b,off,&mut a)?;if finish!=off+len{return None;}alias=Some((a,al,be32(h,4)));}
+        }let(a,al,t)=alias?;target=a;tl=al;ttl=ttl.min(t);
     }None
 }
 fn decimal(b:&[u8],max:usize)->Option<usize>{if b.is_empty(){return None;}let mut n=0usize;for x in b{if !x.is_ascii_digit(){return None;}n=n.checked_mul(10)?.checked_add((x-b'0')as usize)?;if n>max{return None;}}Some(n)}
@@ -387,7 +398,11 @@ pub fn self_test()->bool{
     if !crate::http::self_test(){return false;}
     let q=b"\x12\x34\x01\x00\x00\x01\x00\x00\x00\x00\x00\x00\x03lab\x04test\x00\x00\x01\x00\x01";
     let mut r=[0;64];r[..q.len()].copy_from_slice(q);r[2]=0x81;r[3]=0x80;r[7]=1;let o=q.len();let ans=[0xc0,12,0,1,0,1,0,0,0,60,0,4,192,0,2,77];r[o..o+ans.len()].copy_from_slice(&ans);
-    dns_answer(&r[..o+ans.len()],q)==Some([192,0,2,77])&&dns_answer(&r[..o+5],q).is_none()
+    let mut cache=[EMPTY_DNS;DNS_CACHE_CAP];dns_store(&mut cache,b"lab.test",[192,0,2,77],60,10);
+    let ok=dns_cached(&cache,b"LAB.TEST",11)==Some([192,0,2,77])&&dns_cached(&cache,b"lab.test",6010).is_none()&&dns_cached(&cache,b"other.test",11).is_none();
+    dns_store(&mut cache,b"zero.test",[192,0,2,77],0,10);
+    let ok=ok&&dns_cached(&cache,b"zero.test",11).is_none()&&dns_answer(&r[..o+ans.len()],q)==Some(([192,0,2,77],60))&&dns_answer(&r[..o+5],q).is_none();
+    if ok{serial::line("H5K: DNS_TTL_CACHE_OK");}ok
 }
 
 // Native TLS transport: BearSSL owns record and X.509 processing. No proxy, no verification bypass.

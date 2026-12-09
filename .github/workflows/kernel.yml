@@ -373,7 +373,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        site: [bbc, google, images]
+        site: [bbc, google, images, bbc-1024, bbc-2048]
     steps:
       - uses: actions/checkout@v4
       - name: Install disposable VM tools
@@ -390,6 +390,8 @@ jobs:
         run: |
           case "$SITE" in
             bbc) python3 scripts/public_web.py ;;
+            bbc-1024) python3 scripts/public_web.py --ram 1024 ;;
+            bbc-2048) python3 scripts/public_web.py --ram 2048 ;;
             google) python3 scripts/public_web.py --google ;;
             images) python3 scripts/public_web.py --images ;;
             *) exit 1 ;;
@@ -423,7 +425,7 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
       - name: Full-checkpoint public website gate
-        if: always() && needs.plan.outputs.mode == 'full'
+        if: always() && needs.plan.outputs.mode == 'full' && matrix.site != 'bbc-1024' && matrix.site != 'bbc-2048'
         env:
           SITE: ${{ matrix.site }}
           SITE_OUTCOME: ${{ steps.public_site.outcome }}

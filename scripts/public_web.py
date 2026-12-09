@@ -4,10 +4,14 @@ import pathlib,tempfile,shutil,subprocess,time,socket,json,sys
 from smoke import ROOT,firmware,validate
 def main():
     images="--images" in sys.argv;google="--google" in sys.argv;name="google-images" if images else "google" if google else "bbc";address="images cats" if images else "https://www.google.com/" if google else "https://www.bbc.co.uk/"
+    ram=4096
+    if '--ram' in sys.argv:
+        ram=int(sys.argv[sys.argv.index('--ram')+1]);assert ram in (512,1024,2048,4096)
+    print(f'Public diagnostic: {ram} MiB RAM, one vCPU, software CPU translation')
     code,var=firmware()
     with tempfile.TemporaryDirectory(prefix="hi5-bbc-") as td:
         t=pathlib.Path(td);vars=t/"vars.fd";shutil.copyfile(var,vars);qmp=t/"qmp.sock";log=ROOT/"dist"/f"{name}-public.log";log.unlink(missing_ok=True)
-        cmd=["qemu-system-x86_64","-machine","q35,accel=tcg","-cpu","max,+rdrand","-m","4096","-smp","1","-drive",f"if=pflash,format=raw,readonly=on,file={code}","-drive",f"if=pflash,format=raw,file={vars}","-drive",f"if=none,id=os,format=raw,readonly=on,file={ROOT/'dist/hi5os-v0.3.4.img'}","-device","qemu-xhci","-device","usb-storage,drive=os,bootindex=1","-netdev","user,id=n0","-device","e1000,netdev=n0,mac=52:54:00:12:34:56","-vga","std","-monitor","none","-no-reboot","-serial",f"file:{log}","-display","none","-qmp",f"unix:{qmp},server=on,wait=off"]
+        cmd=["qemu-system-x86_64","-machine","q35,accel=tcg","-cpu","max,+rdrand","-m",str(ram),"-smp","1","-drive",f"if=pflash,format=raw,readonly=on,file={code}","-drive",f"if=pflash,format=raw,file={vars}","-drive",f"if=none,id=os,format=raw,readonly=on,file={ROOT/'dist/hi5os-v0.3.4.img'}","-device","qemu-xhci","-device","usb-storage,drive=os,bootindex=1","-netdev","user,id=n0","-device","e1000,netdev=n0,mac=52:54:00:12:34:56","-vga","std","-monitor","none","-no-reboot","-serial",f"file:{log}","-display","none","-qmp",f"unix:{qmp},server=on,wait=off"]
         p=subprocess.Popen(cmd)
         try:
             end=time.monotonic()+60
