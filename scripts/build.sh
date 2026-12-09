@@ -50,7 +50,23 @@ cp target/hi5-fixture/runtime.exe dist/hi5-winruntime.exe
 cp target/hi5-fixture/console.exe dist/hi5-winconsole.exe
 cp target/x86_64-unknown-uefi/release/hi5kernel.efi dist/BASE.EFI
 # Reject images exceeding the existing update/bootloader payload format before starting any VM.
-if (( $(stat -c %s dist/BASE.EFI) > 32*1024*1024 )); then
+base_bytes="$(stat -c %s dist/BASE.EFI)"
+echo "BASE.EFI payload: $base_bytes bytes; maximum: $((32*1024*1024)) bytes"
+# Report both on-disk and virtual section sizes to identify future static-data growth.
+python3 - <<'PY'
+import pathlib, struct
+p=pathlib.Path("dist/BASE.EFI").read_bytes()
+off=struct.unpack_from("<I",p,0x3c)[0]
+assert p[off:off+4]==b"PE\0\0","Invalid EFI PE signature"
+count=struct.unpack_from("<H",p,off+6)[0]
+optional=struct.unpack_from("<H",p,off+20)[0]
+for i in range(count):
+    section=off+24+optional+40*i
+    name=p[section:section+8].rstrip(b"\0").decode("ascii",errors="replace")
+    virtual,_,raw,_=struct.unpack_from("<IIII",p,section+8)
+    print(f"EFI section {name}: file={raw} virtual={virtual}")
+PY
+if (( base_bytes > 32*1024*1024 )); then
   echo "BASE.EFI exceeds the 32 MiB bootloader payload limit" >&2
   exit 1
 fi

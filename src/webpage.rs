@@ -39,7 +39,11 @@ const GROUP_DEPTH:usize=3;
 const EMPTY:Block=Block{buf:[0;TEXT],len:0,kind:0,color:None,bg:None,id:[0;32],id_len:0,link:0,image:0,align:0,padding:0,margin:0,hidden:false,display:None,align_set:false,layout:0,columns:0,tracks:[0;4],gap:0,group:0,item:0,group_cols:0,group_tracks:[0;4],group_gap:0,outer:[NO_GROUP;GROUP_DEPTH-1],outer_len:0,flow:0,node:0,width_px:0,width_pct:0,max_px:0,max_pct:0,min_h:0,auto_margin:false,list_none:false,abs_pos:false,clip_hidden:false,button:false,declared:0,flex_column:false,inline_display:false,underline:None,font_px:0,font_bold:None};
 #[derive(Clone,Copy)]pub struct Page{viewport:usize,links:[(u32,u16);PAGE_LINK_CAP],link_count:usize,link_bytes:[u8;PAGE_URL_BYTES],link_used:usize,blocks:[Block;MAX],pub count:usize,pub styled:usize,pub css_rules:usize,pub images:usize,pub scripts:usize,pub stylesheets:[Link;CSS_LIMIT],pub stylesheet_count:usize,pub image_urls:[Link;IMAGE_LIMIT],pub image_count:usize,pub loaded_images:usize,pub dom_nodes:usize,pub requires_js:bool,pub empty_document:bool,pub truncated:bool,pub form:Form,pub form_focus:bool,title:[u8;96],title_len:usize}
 pub static mut PAGE:Page=Page::new();
-static mut TAB_PAGES:[Page;4]=[Page::new();4];
+// Cache storage has no initial Page value. Keep multi-MiB tab snapshots in
+// zero-fill/uninitialised PE storage rather than four prebuilt .data images.
+// Only slots explicitly written by cache_save/cache_move may be read.
+static mut TAB_PAGES:[core::mem::MaybeUninit<Page>;4]=[core::mem::MaybeUninit::uninit();4];
+static mut TAB_PAGE_VALID:[bool;4]=[false;4];
 static mut TAB_PHOTOS:[[Photo;BASE_IMAGES];4]=[[NO_PHOTO;BASE_IMAGES];4];
 fn trim(b:&[u8])->&[u8]{let mut a=0;let mut z=b.len();while a<z&&b[a].is_ascii_whitespace(){a+=1;}while z>a&&b[z-1].is_ascii_whitespace(){z-=1;}&b[a..z]}
 fn attr<'a>(mut a:&'a[u8],want:&[u8])->Option<&'a[u8]>{
@@ -223,10 +227,45 @@ impl LivePage{pub fn timer_due(&self,now:u64)->bool{self.next_timer.is_some_and(
 impl Page{
     pub const fn new()->Self{Self{viewport:1024,links:[(0,0);PAGE_LINK_CAP],link_count:0,link_bytes:[0;PAGE_URL_BYTES],link_used:0,blocks:[EMPTY;MAX],count:0,styled:0,css_rules:0,images:0,scripts:0,stylesheets:[EMPTY_LINK;CSS_LIMIT],stylesheet_count:0,image_urls:[EMPTY_LINK;IMAGE_LIMIT],image_count:0,loaded_images:0,dom_nodes:0,requires_js:false,empty_document:false,truncated:false,form:Form::new(),form_focus:false,title:[0;96],title_len:0}}
     pub fn clear(&mut self){self.link_count=0;self.link_used=0;self.count=0;self.styled=0;self.css_rules=0;self.images=0;self.scripts=0;self.title_len=0;self.stylesheet_count=0;self.image_count=0;self.loaded_images=0;self.dom_nodes=0;self.requires_js=false;self.empty_document=false;self.truncated=false;self.form=Form::new();self.form_focus=false;unsafe{for p in (&mut *core::ptr::addr_of_mut!(PHOTOS)).iter_mut(){p.w=0;p.h=0;}*core::ptr::addr_of_mut!(EXTRA_PHOTOS)=empty_extras();}}
-    pub fn cache_save(&self,slot:usize){if slot>=4{return;}unsafe{core::ptr::copy_nonoverlapping(self,core::ptr::addr_of_mut!(TAB_PAGES).cast::<Page>().add(slot),1);core::ptr::copy_nonoverlapping(core::ptr::addr_of!(PHOTOS),core::ptr::addr_of_mut!(TAB_PHOTOS).cast::<[Photo;BASE_IMAGES]>().add(slot),1);(*core::ptr::addr_of_mut!(TAB_EXTRA_PHOTOS))[slot]=(*core::ptr::addr_of!(EXTRA_PHOTOS)).clone();}}
-    pub fn cache_load(&mut self,slot:usize){if slot>=4{return;}unsafe{core::ptr::copy_nonoverlapping(core::ptr::addr_of!(TAB_PAGES).cast::<Page>().add(slot),self,1);core::ptr::copy_nonoverlapping(core::ptr::addr_of!(TAB_PHOTOS).cast::<[Photo;BASE_IMAGES]>().add(slot),core::ptr::addr_of_mut!(PHOTOS),1);*core::ptr::addr_of_mut!(EXTRA_PHOTOS)=(*core::ptr::addr_of!(TAB_EXTRA_PHOTOS))[slot].clone();}}
-    pub fn cache_move(from:usize,to:usize){if from>=4||to>=4||from==to{return;}unsafe{core::ptr::copy_nonoverlapping(core::ptr::addr_of!(TAB_PAGES).cast::<Page>().add(from),core::ptr::addr_of_mut!(TAB_PAGES).cast::<Page>().add(to),1);core::ptr::copy_nonoverlapping(core::ptr::addr_of!(TAB_PHOTOS).cast::<[Photo;BASE_IMAGES]>().add(from),core::ptr::addr_of_mut!(TAB_PHOTOS).cast::<[Photo;BASE_IMAGES]>().add(to),1);let slots=&mut *core::ptr::addr_of_mut!(TAB_EXTRA_PHOTOS);let moved=core::mem::replace(&mut slots[from],empty_extras());slots[to]=moved;}}
-    pub fn cache_discard(slot:usize){if slot<4{unsafe{(*core::ptr::addr_of_mut!(TAB_EXTRA_PHOTOS))[slot]=empty_extras();}}}
+    pub fn cache_save(&self,slot:usize){
+        if slot>=4{return;}
+        unsafe{
+            let valid=core::ptr::addr_of_mut!(TAB_PAGE_VALID).cast::<bool>().add(slot);
+            valid.write(false);
+            core::ptr::copy_nonoverlapping(self,core::ptr::addr_of_mut!(TAB_PAGES).cast::<Page>().add(slot),1);
+            core::ptr::copy_nonoverlapping(core::ptr::addr_of!(PHOTOS),core::ptr::addr_of_mut!(TAB_PHOTOS).cast::<[Photo;BASE_IMAGES]>().add(slot),1);
+            (*core::ptr::addr_of_mut!(TAB_EXTRA_PHOTOS))[slot]=(*core::ptr::addr_of!(EXTRA_PHOTOS)).clone();
+            valid.write(true);
+        }
+    }
+    pub fn cache_load(&mut self,slot:usize)->bool{
+        if slot>=4{return false;}
+        unsafe{
+            if !core::ptr::addr_of!(TAB_PAGE_VALID).cast::<bool>().add(slot).read(){return false;}
+            core::ptr::copy_nonoverlapping(core::ptr::addr_of!(TAB_PAGES).cast::<Page>().add(slot),self,1);
+            core::ptr::copy_nonoverlapping(core::ptr::addr_of!(TAB_PHOTOS).cast::<[Photo;BASE_IMAGES]>().add(slot),core::ptr::addr_of_mut!(PHOTOS),1);
+            *core::ptr::addr_of_mut!(EXTRA_PHOTOS)=(*core::ptr::addr_of!(TAB_EXTRA_PHOTOS))[slot].clone();
+        }true
+    }
+    pub fn cache_move(from:usize,to:usize){
+        if from>=4||to>=4||from==to{return;}
+        unsafe{
+            let flags=core::ptr::addr_of_mut!(TAB_PAGE_VALID).cast::<bool>();
+            if !flags.add(from).read(){Self::cache_discard(to);return;}
+            flags.add(to).write(false);
+            core::ptr::copy_nonoverlapping(core::ptr::addr_of!(TAB_PAGES).cast::<Page>().add(from),core::ptr::addr_of_mut!(TAB_PAGES).cast::<Page>().add(to),1);
+            core::ptr::copy_nonoverlapping(core::ptr::addr_of!(TAB_PHOTOS).cast::<[Photo;BASE_IMAGES]>().add(from),core::ptr::addr_of_mut!(TAB_PHOTOS).cast::<[Photo;BASE_IMAGES]>().add(to),1);
+            let slots=&mut *core::ptr::addr_of_mut!(TAB_EXTRA_PHOTOS);
+            slots[to]=core::mem::replace(&mut slots[from],empty_extras());
+            flags.add(from).write(false);flags.add(to).write(true);
+        }
+    }
+    pub fn cache_discard(slot:usize){
+        if slot<4{unsafe{
+            core::ptr::addr_of_mut!(TAB_PAGE_VALID).cast::<bool>().add(slot).write(false);
+            (*core::ptr::addr_of_mut!(TAB_EXTRA_PHOTOS))[slot]=empty_extras();
+        }}
+    }
     fn intern_link(&mut self,l:Link)->u16{
         if l.len==0{return 0;}
         if l.len>l.url.len(){return 0;}
@@ -1112,7 +1151,7 @@ pub fn self_test()->bool{
         let last=p.blocks[..p.count].iter().find(|b|b.image as usize==cap).copied();
         let pixel=|b:&Block|Page::photo(b).is_some_and(|v|v.w==2&&v.h==2&&v.bytes[..3]==[18,52,86]);
         let before=last.as_ref().is_some_and(pixel);
-        p.cache_save(3);p.clear();let cleared=last.as_ref().is_some_and(|b|Page::photo(b).is_none());Page::cache_move(3,2);p.cache_load(2);let restored=p.loaded_images==cap&&last.as_ref().is_some_and(pixel);p.clear();Page::cache_discard(2);Page::cache_discard(3);
+        p.cache_save(3);p.clear();let cleared=last.as_ref().is_some_and(|b|Page::photo(b).is_none());Page::cache_move(3,2);let restored=!p.cache_load(3)&&p.cache_load(2)&&p.loaded_images==cap&&last.as_ref().is_some_and(pixel);p.clear();Page::cache_discard(2);Page::cache_discard(3);
         let ok=decoded&&before&&cleared&&restored;if ok{crate::serial::metric("H5K: WEB_CORE_HIGH_IMAGE_TEST_COUNT=",cap as u64);}ok
     }else{true};
     let imports=stylesheet_imports(b"@charset \"UTF-8\"; @import 'a.css'; @import url('/b.css') screen; @import 'print.css' print; p{color:red}",b"https://example.test/css/site.css",800);
@@ -1124,7 +1163,17 @@ pub fn self_test()->bool{
     let mut anchors=alloc::vec::Vec::new();for _ in 0..2{anchors.extend_from_slice(b"<p><a href='/");anchors.extend(core::iter::repeat(b'a').take(1800));anchors.extend_from_slice(b"'>Long link</a></p>");}
     p.parse_at(&anchors,b"https://example.test/",&[]);
     let compact_ok=p.link_count==1&&p.link_used>1800&&p.link_used<1900&&p.count==2&&p.blocks[0].link==p.blocks[1].link&&p.resolve_link(p.blocks[0].link).is_some_and(|l|l.len>1800);
-    p.cache_save(3);p.clear();let cleared=p.resolve_link(1).is_none();p.cache_load(3);let restored=p.link_count==1&&p.hit(600,0,200,0,5).is_some_and(|l|l.len>1800);p.clear();Page::cache_discard(3);
+    Page::cache_discard(2);Page::cache_discard(3);
+    let invalid_ok=!p.cache_load(3)&&!p.cache_load(4)&&p.link_count==1;
+    p.cache_save(3);p.clear();let cleared=p.resolve_link(1).is_none();
+    let restored=p.cache_load(3)&&p.link_count==1&&p.hit(600,0,200,0,5).is_some_and(|l|l.len>1800);
+    Page::cache_move(3,2);
+    let moved=!p.cache_load(3)&&p.cache_load(2)&&p.link_count==1;
+    Page::cache_move(3,2); // invalid source must invalidate destination
+    let discarded=!p.cache_load(2)&&p.link_count==1;
+    p.clear();Page::cache_discard(2);Page::cache_discard(3);
+    let restored=restored&&invalid_ok&&moved&&discarded;
+    crate::serial::line(if restored{"H5K: BROWSER_CACHE_INITIALISATION_OK"}else{"H5K: BROWSER_CACHE_INITIALISATION_FAILED"});
     let long_ok=long_ok&&compact_ok&&cleared&&restored;
     crate::serial::line(if compact_ok&&cleared&&restored{"H5K: BROWSER_COMPACT_LINK_CACHE_OK"}else{"H5K: BROWSER_COMPACT_LINK_CACHE_FAILED"});
     p.parse(b"<p style='width:50%;margin-inline:auto'>Centred</p>");let margin_ok=p.blocks[0].auto_margin&&p.blocks[0].width_pct==50;
