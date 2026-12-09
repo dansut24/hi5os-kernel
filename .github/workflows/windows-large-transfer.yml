@@ -1,0 +1,46 @@
+name: WC3a bounded large-file streaming core
+on:
+  push:
+    branches: ['lab/windows-browser-compat']
+    paths: ['src/large_transfer.rs', 'scripts/large_transfer_test.rs', '.github/workflows/windows-large-transfer.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  host-stream-contract:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Compile isolated Rust transfer contract
+        run: rustc +stable --edition=2021 -O --test scripts/large_transfer_test.rs -o "$RUNNER_TEMP/wc3-test"
+      - name: Exercise real 192 MiB disk copy with bounded memory
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p evidence
+          export WC3_FIXTURE="$RUNNER_TEMP/wc3-fixture.bin"
+          python3 - <<'PY'
+          import os, hashlib
+          block = bytes(range(256)) * 4096
+          h = hashlib.sha256()
+          with open(os.environ["WC3_FIXTURE"], "wb") as f:
+              for i in range(192):
+                  f.write(block)
+                  h.update(block)
+              f.write(b"non-aligned tail")
+              h.update(b"non-aligned tail")
+          with open("evidence/expected-sha256.txt","w") as f:
+              f.write(h.hexdigest()+"\n")
+          PY
+          export WC3_SHA256="$(cat evidence/expected-sha256.txt)"
+          (ulimit -v 131072; "$RUNNER_TEMP/wc3-test" --nocapture --test-threads=1) | tee evidence/host-tests.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: wc3a-host-transfer-evidence
+          path: evidence/
+          if-no-files-found: warn
+          retention-days: 14
