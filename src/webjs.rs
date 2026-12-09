@@ -477,6 +477,21 @@ pub(crate) fn native_session_test()->bool{
         a.exec_module(b"https://example.test/main.js")?;
         let n=a.eval(b"String(moduleAnswer)",&mut out)?;if &out[..n]!=b"42"{return Err("Native relative module import");}
         if a.exec_module(b"https://example.test/missing.js")!=Err("JavaScript exception - unsupported API or syntax"){return Err("Native missing module isolation");}
+        // A real CPL3 evaluation with more than the former 256-job limit.
+        a.start_deferred(1,b"globalThis.h5jobs=0;function h5next(){if(++h5jobs<600)Promise.resolve().then(h5next)};Promise.resolve().then(h5next);")?;
+        let mut polls=0usize;
+        loop{polls+=1;if polls>100000{return Err("Deferred eval polling limit");}if let Some(reply)=a.poll_deferred()?{if !reply.is_empty(){return Err("Deferred eval reply");}break;}}
+        let mut batches=0usize;
+        loop{
+            a.start_deferred(11,b"")?;batches+=1;if batches>64{return Err("Deferred jobs polling limit");}
+            let reply=loop{if let Some(v)=a.poll_deferred()?{break v;}};
+            if reply.len()!=8||reply[..4]!=[0,0,0,0]{return Err("Deferred jobs response");}
+            if reply[4..]==[0,0,0,0]{break;}if reply[4..]!=[1,0,0,0]{return Err("Deferred jobs state");}
+        }
+        let n=a.eval(b"String(h5jobs)",&mut out)?;
+        if &out[..n]!=b"600"||batches<19||polls<2{return Err("Deferred job chain data integrity");}
+        crate::serial::metric("H5K: QUICKJS_DEFERRED_JOB_BATCHES=",batches as u64);
+        crate::serial::line("H5K: QUICKJS_DEFERRED_600_JOBS_OK");
         if a.budget>=12*M&&a.budget<48*M{
             // Actual medium-profile mappings: retained arrays exceed the old 8 MiB heap.
             a.exec(b"globalThis.medium=[];for(let i=0;i<3;i++){let x=new Uint8Array(3*1024*1024);x[0]=i+1;x[x.length-1]=i+4;medium.push(x)}")?;
