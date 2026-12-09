@@ -506,24 +506,33 @@ def main():
                     assert b"WEB_CORE_JS_NAVIGATION_BLOCKED" in log.read_bytes()[prior:],"Cross-origin script navigation not blocked"
                     key("ctrl-l")
                     for ch in f"http://10.0.2.2:{server.server_port}/long.html":key({":":"shift-semicolon","/":"slash",".":"dot"}.get(ch,ch))
-                    prior=log.read_bytes().count(b"BROWSER_PAGE_RENDERED");key("ret")
+                    prior=len(log.read_bytes());key("ret")
                     deadline=time.monotonic()+30
-                    while log.read_bytes().count(b"BROWSER_PAGE_RENDERED")<=prior and time.monotonic()<deadline:time.sleep(.05)
-                    assert log.read_bytes().count(b"BROWSER_PAGE_RENDERED")>prior,"Long-script fixture did not render"
-                    prior=len(log.read_bytes());call("human-monitor-command",{"command-line":"sendkey ctrl-j"})
-                    deadline=time.monotonic()+5
-                    while b"BROWSER_BUSY_BEGIN" not in log.read_bytes()[prior:] and time.monotonic()<deadline:time.sleep(.01)
-                    assert b"BROWSER_BUSY_BEGIN" in log.read_bytes()[prior:],"Long JS workload did not start"
+                    while b"BROWSER_PAGE_RENDERED" not in log.read_bytes()[prior:] and time.monotonic()<deadline:time.sleep(.05)
+                    assert b"BROWSER_PAGE_RENDERED" in log.read_bytes()[prior:],"Long-script fixture did not render"
+                    # The page can already have queued its initial evaluation.
+                    # Only explicitly start JS if automatic execution is absent.
+                    deadline=time.monotonic()+1
+                    while b"BROWSER_JS_QUEUE_STARTED" not in log.read_bytes()[prior:] and time.monotonic()<deadline:time.sleep(.01)
+                    if b"BROWSER_JS_QUEUE_STARTED" not in log.read_bytes()[prior:]:
+                        call("human-monitor-command",{"command-line":"sendkey ctrl-j"})
+                    deadline=time.monotonic()+10
+                    while b"BROWSER_JS_NATIVE_EVAL_QUEUED" not in log.read_bytes()[prior:] and time.monotonic()<deadline:time.sleep(.01)
+                    tail=log.read_bytes()[prior:]
+                    assert b"BROWSER_JS_NATIVE_EVAL_QUEUED" in tail and b"BROWSER_JS_QUEUE_FINISHED" not in tail,"Long native JS evaluation not pending"
+                    pointer_prior=len(log.read_bytes())
                     call("human-monitor-command",{"command-line":"mouse_move 24 10"})
                     deadline=time.monotonic()+4
-                    while b"BROWSER_BUSY_POINTER_MOVED" not in log.read_bytes()[prior:] and time.monotonic()<deadline:time.sleep(.01)
-                    tail=log.read_bytes()[prior:]
-                    assert b"BROWSER_BUSY_POINTER_MOVED" in tail and b"BROWSER_BUSY_END" not in tail,"Pointer did not move during JavaScript"
+                    while b"BROWSER_JS_QUEUE_POINTER_MOVED" not in log.read_bytes()[pointer_prior:] and time.monotonic()<deadline:time.sleep(.01)
+                    tail=log.read_bytes()[pointer_prior:]
+                    assert b"BROWSER_JS_QUEUE_POINTER_MOVED" in tail and b"BROWSER_JS_QUEUE_FINISHED" not in tail,"Pointer did not move during pending native JavaScript"
+                    escape_prior=len(log.read_bytes())
                     call("human-monitor-command",{"command-line":"sendkey esc"})
                     deadline=time.monotonic()+15
-                    while b"BROWSER_BUSY_END" not in log.read_bytes()[prior:] and time.monotonic()<deadline:time.sleep(.05)
-                    tail=log.read_bytes()[prior:]
-                    assert b"BROWSER_CANCEL_REQUESTED" in tail and b"BROWSER_BUSY_END" in tail,"Escape did not cancel JavaScript"
+                    while b"BROWSER_JS_QUEUE_CANCELLED" not in log.read_bytes()[escape_prior:] and time.monotonic()<deadline:time.sleep(.05)
+                    tail=log.read_bytes()[escape_prior:]
+                    assert b"BROWSER_JS_QUEUE_ESCAPE" in tail and b"BROWSER_JS_QUEUE_CANCELLED" in tail and b"BROWSER_JS_QUEUE_FINISHED" not in log.read_bytes()[prior:],"Escape did not cancel pending JavaScript"
+                    print("PASS: fresh pointer movement and Escape cancelled native JavaScript queue",flush=True)
                     call("screendump",{"filename":str(ROOT/"dist"/"browser-cancel-512m.ppm")})
                     key("ctrl-w");wait(b"BROWSER_TAB_COUNT=0x0000000000000001",30)
                     # Mount/initialise the fresh test volume explicitly; never format a user's disk automatically.
