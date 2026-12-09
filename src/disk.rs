@@ -35,8 +35,12 @@ impl Port{
         wr(a+0x18,rd(a+0x18)|(1<<4));wr(a+0x18,rd(a+0x18)|1);true
     }
     fn transfer(self,cmd:u8,lba:u32,buf:&mut [u8],write:bool)->bool{
+        self.transfer_bounded(cmd,lba,buf,write,crate::update_format::SECTORS)
+    }
+    // Only the positively identified expansion volume may supply larger bounds.
+    fn transfer_bounded(self,cmd:u8,lba:u32,buf:&mut [u8],write:bool,limit:u64)->bool{
         let a=self.base;
-        if (buf.is_empty()||buf.len()>65536||buf.len()%512!=0||lba as u64+buf.len()as u64/512>crate::update_format::SECTORS)||!wait(a+0x20,0x88,0)||rd(a+0x38)!=0{serial::metric("H5K: AHCI_NOT_READY_TFD=",rd(a+0x20)as u64);return false;}
+        if (buf.is_empty()||buf.len()>65536||buf.len()%512!=0||lba as u64+buf.len()as u64/512>limit)||!wait(a+0x20,0x88,0)||rd(a+0x38)!=0{serial::metric("H5K: AHCI_NOT_READY_TFD=",rd(a+0x20)as u64);return false;}
         let flush=cmd==0xea;
         unsafe{
             let cl=ptr::addr_of_mut!(CL.0).cast::<u8>();let ct=ptr::addr_of_mut!(CT.0).cast::<u8>();let db=ptr::addr_of_mut!(DB.0).cast::<u8>();
@@ -47,14 +51,22 @@ impl Port{
             ptr::write_unaligned(cl.add(2).cast::<u16>(),if flush{0}else{1});
             ptr::write_unaligned(cl.add(8).cast::<u32>(),ct as u32);
             ct.write(0x27);ct.add(1).write(0x80);ct.add(2).write(cmd);
-            ct.add(4).write(lba as u8);ct.add(5).write((lba>>8)as u8);ct.add(6).write((lba>>16)as u8);ct.add(7).write(0x40);ct.add(8).write((lba>>24)as u8);
-            if !flush{ct.add(12).write((buf.len()/512) as u8);ptr::write_unaligned(ct.add(128).cast::<u32>(),db as u32);ptr::write_unaligned(ct.add(140).cast::<u32>(),(buf.len()-1) as u32);}
+            ct.add(4).write(lba as u8);ct.add(5).write((lba>>8)as u8);ct.add(6).write((lba>>16)as u8);ct.add(7).write(if cmd==0xec{0}else{0x40});ct.add(8).write((lba>>24)as u8);
+            if !flush{ct.add(12).write(if cmd==0xec{0}else{(buf.len()/512) as u8});ptr::write_unaligned(ct.add(128).cast::<u32>(),db as u32);ptr::write_unaligned(ct.add(140).cast::<u32>(),(buf.len()-1) as u32);}
             core::sync::atomic::fence(core::sync::atomic::Ordering::SeqCst);
             wr(a+0x10,u32::MAX);wr(a+0x38,1);
             if !wait(a+0x38,1,0)||rd(a+0x10)&(1<<30)!=0||rd(a+0x20)&1!=0{serial::metric("H5K: AHCI_CMD_ERROR_IS=",rd(a+0x10)as u64);serial::metric("H5K: AHCI_CMD_ERROR_TFD=",rd(a+0x20)as u64);serial::metric("H5K: AHCI_CMD_ERROR_CI=",rd(a+0x38)as u64);return false;}
             core::sync::atomic::fence(core::sync::atomic::Ordering::SeqCst);
             if !write&&!flush{ptr::copy_nonoverlapping(db,buf.as_mut_ptr(),buf.len());}
         }true
+    }
+    fn capacity(self)->Option<u32>{
+        let mut b=[0;512];if !self.transfer_bounded(0xec,0,&mut b,false,1){return None;}
+        let word=|i:usize|u16::from_le_bytes([b[i*2],b[i*2+1]]);
+        if word(83)&0xc400!=0x4400{return None;} // valid ATA command-set words, LBA48
+        let size=word(106);if size&0xc000==0x4000&&size&(1<<12)!=0{return None;}
+        let n=u64::from_le_bytes(b[200..208].try_into().ok()?);
+        u32::try_from(n).ok().filter(|v|*v>0)
     }
     fn read(self,lba:u32,b:&mut [u8;512])->bool{lba<=32767&&self.transfer(0x25,lba,b,false)}
     fn write(self,lba:u32,b:&mut [u8;512])->bool{lba<=32767&&self.transfer(0x35,lba,b,true)}
@@ -307,14 +319,45 @@ impl Store{
 }
 
 // Hi5FS can address ONLY the proven unused gap 6466..8191. All legacy banks stay unchanged.
-pub struct Hi5Disk{p:Port}
+pub struct Hi5Disk{p:Port,end:u32,physical:u32,sectors:u32}
+impl Hi5Disk{
+    fn address(&self,lba:u32,len:usize)->Option<u32>{
+        if len==0||len>65536||len%512!=0||lba<crate::hi5fs::FIRST||lba as u64+len as u64/512>self.end as u64{return None;}
+        let actual=self.physical.checked_add(lba-crate::hi5fs::FIRST)?;
+        if actual as u64+len as u64/512>self.sectors as u64{return None;}Some(actual)
+    }
+}
 impl crate::hi5fs::Device for Hi5Disk{
-    fn read(&mut self,lba:u32,b:&mut[u8;512])->bool{(crate::hi5fs::FIRST..crate::hi5fs::END).contains(&lba)&&self.p.read(lba,b)}
-    fn write(&mut self,lba:u32,b:&[u8;512])->bool{if !(crate::hi5fs::FIRST..crate::hi5fs::END).contains(&lba){return false;}let mut q=*b;self.p.write(lba,&mut q)}
+    fn end(&self)->u32{self.end}
+    fn read(&mut self,lba:u32,b:&mut[u8;512])->bool{self.read_blocks(lba,b)}
+    fn write(&mut self,lba:u32,b:&[u8;512])->bool{self.write_blocks(lba,b)}
+    fn read_blocks(&mut self,lba:u32,b:&mut[u8])->bool{
+        let Some(actual)=self.address(lba,b.len())else{return false;};self.p.transfer_bounded(0x25,actual,b,false,self.sectors as u64)
+    }
+    fn write_blocks(&mut self,lba:u32,b:&[u8])->bool{
+        let Some(actual)=self.address(lba,b.len())else{return false;};
+        // Existing DMA routine copies to its own bounce buffer; retain Rust
+        // aliasing guarantees by passing an owned mutable copy.
+        let mut q=b.to_vec();self.p.transfer_bounded(0x35,actual,&mut q,true,self.sectors as u64)
+    }
     fn flush(&mut self)->bool{self.p.flush()}
 }
 impl Store{
-    pub fn hi5disk(&self)->Option<Hi5Disk>{let p=self.port?;let mut b=[0;512];if !p.read(0,&mut b)||!header_ok(&b){return None;}Some(Hi5Disk{p})}
+    pub fn hi5disk(&self)->Option<Hi5Disk>{
+        let p=self.port?;let mut b=[0;512];if !p.read(0,&mut b)||!header_ok(&b){return None;}
+        // Legacy volumes are unchanged. An expanded disk is accepted only
+        // with exact capacity, explicit marker, CRC and legacy identity.
+        let sectors=p.capacity()?;
+        if sectors<crate::hi5fs::END{return None;}
+        if sectors>crate::hi5fs::EXPANSION_LBA{
+            if !p.transfer_bounded(0x25,crate::hi5fs::EXPANSION_LBA,&mut b,false,sectors as u64){return None;}
+            if b.iter().any(|v|*v!=0){
+                let end=crate::hi5fs::expansion_end(&b,sectors)?;
+                return Some(Hi5Disk{p,end,physical:crate::hi5fs::EXPANSION_LBA+1,sectors});
+            }
+        }
+        Some(Hi5Disk{p,end:crate::hi5fs::END,physical:crate::hi5fs::FIRST,sectors})
+    }
     pub fn legacy_note(&self,file:usize)->Option<alloc::vec::Vec<u8>>{if file>=FILE_COUNT{return None;}let p=self.port?;let mut a=[0;512];let mut b=[0;512];if !p.read(1+file as u32*2,&mut a)||!p.read(2+file as u32*2,&mut b){return None;}let r=[(&a,decode(&a)),(&b,decode(&b))].into_iter().filter_map(|(b,v)|v.map(|v|(b,v))).max_by_key(|v|v.1.0)?;if !r.1.1{return None;}Some(r.0[20..20+r.1.2].to_vec())}
 }
 
