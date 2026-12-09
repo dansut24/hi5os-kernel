@@ -632,7 +632,7 @@ Object.defineProperty(document,'location',{get:()=>__h5location,set:__h5navigate
                     }else{src.get(start..start.saturating_add(len)).ok_or("Stale script document")?};
                     if source.len()>crate::webjs::source_cap()||source.len()>crate::webjs::document_source_cap().saturating_sub(p.total)||core::str::from_utf8(source).is_err(){p.report.skipped+=1;return Ok(None);}p.total+=source.len();
                     crate::serial::metric("H5K: WEB_CORE_JS_SCRIPT_ORDINAL=",(p.report.executed+p.report.errors)as u64);crate::serial::metric("H5K: WEB_CORE_JS_SCRIPT_BYTES=",source.len()as u64);if !session.is_native(){crate::serial::metric("H5K: WEB_CORE_JS_FUEL_USED=",session.fuel_used());}
-                    if session.is_native(){session.start_initial_eval(source)?;p.work=1;return Ok(None);}
+                    if session.is_native(){session.start_initial_eval(source)?;p.work=1;crate::serial::line("H5K: BROWSER_JS_NATIVE_EVAL_QUEUED");return Ok(None);}
                     match session.exec(source){Ok(())=>{p.report.executed+=1;session.drain_jobs()?;},Err("JavaScript exception - unsupported API or syntax")=>p.report.errors+=1,Err(e)=>return Err(e)}
                     return Ok(None);
                 }
