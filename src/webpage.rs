@@ -442,8 +442,8 @@ impl Page{
                 if classic&&attr(a,b"nomodule").is_some(){report.skipped+=1;}
                 else if let Some(href)=attr(a,b"src"){
                     // Integrity-bearing resources require an SRI verifier; credentials are never sent.
-                    if attr(a,b"integrity").is_some()||attr(a,b"crossorigin").is_some_and(|v|v.eq_ignore_ascii_case(b"use-credentials")){report.skipped+=1;}
-                    else if let Some(l)=url(base,href).filter(|l|coreweb::script_allowed(base,&l.url[..l.len])){snippets[script_count]=(0,0,l,module);script_count+=1;}else{report.skipped+=1;}
+                    if attr(a,b"integrity").is_some()||attr(a,b"crossorigin").is_some_and(|v|v.eq_ignore_ascii_case(b"use-credentials")){report.skipped+=1;crate::serial::line("H5K: WEB_CORE_JS_SCRIPT_INTEGRITY_OR_CREDENTIAL_POLICY");}
+                    else if let Some(l)=url(base,href).filter(|l|coreweb::script_allowed(base,&l.url[..l.len])){snippets[script_count]=(0,0,l,module);script_count+=1;}else{report.skipped+=1;crate::serial::line("H5K: WEB_CORE_JS_SCRIPT_URL_POLICY");}
                 }else if end>0{if end>crate::webjs::source_cap(){report.skipped+=1;}else{snippets[script_count]=(pos,end,EMPTY_LINK,module);script_count+=1;}}
             }
             pos+=end;
@@ -484,6 +484,7 @@ const __h5compile=s=>{
  for(let i=tests.length-2;i>=0;i--){n=n.parentElement;if(direct[i+1]){if(!n||!tests[i](n))return false;}else{let guard=0;while(n&&!tests[i](n)&&guard++<64)n=n.parentElement;if(!n||guard>64)return false;}}return true;};
 };
 const __h5removed=new WeakSet();
+const __h5detached=n=>{for(let i=0;n&&i<64;i++,n=n.parentElement){if(__h5removed.has(n))return true;}return false};
 const __h5connected=n=>{for(let i=0;n&&i<64;i++,n=n.parentElement){if(__h5removed.has(n))return false;if(n===document.documentElement||n===document.body||n===document.head)return true;}return false};
 const __h5detach=n=>{const old=n.parentElement;if(old){const i=old.children.indexOf(n);if(i>=0)old.children.splice(i,1);}n.parentElement=null;n.parentNode=null;__h5removed.add(n);return n};
 const __h5insert=(parent,n,before)=>{
@@ -520,9 +521,9 @@ const __h5decorate=n=>{
 const __h5attach=(index,parent,n)=>{n=__h5decorate(n);const p=__h5tree[parent]||null;if(p){n.parentNode=p;n.parentElement=p;p.children.push(n)}__h5tree[index]=n;
  if(n.tagName==='HTML')document.documentElement=n;else if(n.tagName==='BODY')document.body=n;else if(n.tagName==='HEAD')document.head=n;return n;};
 const __h5selectors=new Map();
-const __h5all=s=>{if(typeof s!=='string'||s.length>4096)return [];let matches=__h5selectors.get(s);if(!matches){matches=s.split(',').map(__h5compile);if(__h5selectors.size>=64)__h5selectors.delete(__h5selectors.keys().next().value);__h5selectors.set(s,matches)}const result=[];const seen=new Set();for(const list of [__h5tree,__h5bound,__h5dynamic,__h5added])for(const n of list){if(!n||n.nodeType!==1||seen.has(n)||__h5removed.has(n)||(__h5dynamic.includes(n)&&!__h5connected(n)))continue;seen.add(n);for(const f of matches){if(f(n)){result.push(n);break;}}}return result;};
+const __h5all=s=>{if(typeof s!=='string'||s.length>4096)return [];let matches=__h5selectors.get(s);if(!matches){matches=s.split(',').map(__h5compile);if(__h5selectors.size>=64)__h5selectors.delete(__h5selectors.keys().next().value);__h5selectors.set(s,matches)}const result=[];const seen=new Set();for(const list of [__h5tree,__h5bound,__h5dynamic,__h5added])for(const n of list){if(!n||n.nodeType!==1||seen.has(n)||__h5detached(n)||(__h5dynamic.includes(n)&&!__h5connected(n)))continue;seen.add(n);for(const f of matches){if(f(n)){result.push(n);break;}}}return result;};
 const __h5snapshot=()=>{const a=[];for(const n of __h5bound)a.push(String(n?.textContent??'').slice(0,192));for(let i=0;i<8;i++)a.push(String(__h5added[i]&&__h5connected(__h5added[i])?__h5added[i].textContent:'').slice(0,192));return a.map(v=>v.replace(/\u001f/g,' ')).join('\u001f');};
-const __h5byId=id=>{id=String(id);if(!id)return null;const old=__h5nodes[id];if(old&&old.id===id&&!__h5removed.has(old))return old;return __h5all('*').find(n=>n.id===id)||null;};
+const __h5byId=id=>{id=String(id);if(!id)return null;const old=__h5nodes[id];if(old&&old.id===id&&!__h5detached(old))return old;return __h5all('*').find(n=>n.id===id)||null;};
 const __h5on=(target,t,f)=>{if((t==='DOMContentLoaded'||t==='load')&&typeof f==='function'&&__h5events.length<32&&!__h5events.some(e=>e.target===target&&e.t===t&&e.f===f))__h5events.push({target,t,f})};
 const __h5off=(target,t,f)=>{const i=__h5events.findIndex(e=>e.target===target&&e.t===t&&e.f===f);if(i>=0)__h5events.splice(i,1)};
 const __h5fire=(t)=>{for(const e of __h5events.slice()){if(e.t!==t)continue;try{e.f.call(e.target,{type:t,target:document,currentTarget:e.target})}catch(err){__h5eventErrors++;}}};
@@ -622,6 +623,8 @@ Object.defineProperty(document,'location',{get:()=>__h5location,set:__h5navigate
                 }
             }
         }
+        // Fragment documents can lack an explicit body in the source tree.
+        bootstrap.extend_from_slice(br#"if(!document.body||document.body.nodeType!==1)document.body=__h5decorate(__h5make('','','body'));"#);
         // Attached body nodes use the shared element mutation implementation.
         crate::serial::metric("H5K: WEB_CORE_JS_SOURCE_ATTRIBUTE_BUDGET=",attribute_bytes as u64);
         crate::serial::metric("H5K: WEB_CORE_JS_HIERARCHY_NODES=",tree_count as u64);
