@@ -34,7 +34,7 @@ pub trait Device{
         if b.is_empty()||b.len()>CHUNK||b.len()%512!=0||lba<FIRST||lba as u64+b.len()as u64/512>self.end()as u64{return false;}
         for (i,q) in b.chunks_exact_mut(512).enumerate(){if !self.read(lba+i as u32,q.try_into().unwrap()){return false;}}true
     }
-    fn write_blocks(&mut self,lba:u32,b:&mut[u8])->bool{
+    fn write_blocks(&mut self,lba:u32,b:&[u8])->bool{
         if b.is_empty()||b.len()>CHUNK||b.len()%512!=0||lba<FIRST||lba as u64+b.len()as u64/512>self.end()as u64{return false;}
         for (i,q) in b.chunks_exact(512).enumerate(){if !self.write(lba+i as u32,q.try_into().unwrap()){return false;}}true
     }
@@ -164,7 +164,7 @@ impl Fs{
         while pos<length{
             let n=(length-pos).min(CHUNK);let padded=(n+511)/512*512;
             fill(d,pos as u64,&mut buf[..n])?;sum=crc_step(sum,&buf[..n]);buf[n..padded].fill(0);
-            if !d.write_blocks(DATA+start+(pos/512)as u32,&mut buf[..padded]){self.readonly=true;return Err("Data write failed");}pos+=n;
+            if !d.write_blocks(DATA+start+(pos/512)as u32,&buf[..padded]){self.readonly=true;return Err("Data write failed");}pos+=n;
         }
         if expected.is_some_and(|v|v!=!sum){return Err("Source checksum failed");}
         if !d.flush(){self.readonly=true;return Err("Data flush failed");}
