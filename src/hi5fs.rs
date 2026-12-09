@@ -7,7 +7,17 @@ const META:u32=16;
 const BANK:u32=META+1;
 const DATA:u32=FIRST+2*BANK;
 pub const BLOCKS:usize=(END-DATA)as usize;
-pub const MAX_FILE:usize=256*1024;
+pub const MAX_FILE:usize=256*1024; // legacy application/volume limit
+pub const LARGE_MAX:usize=2*1024*1024*1024;
+pub const BUFFERED_MAX:usize=4*1024*1024;
+pub const CHUNK:usize=64*1024;
+pub const EXPANSION_LBA:u32=32768;
+pub const EXPANSION_MAGIC:&[u8;8]=b"H5EXP002";
+pub const MAX_SECTORS:u32=8*1024*1024; // 4 GiB physical volume
+pub fn expansion_end(h:&[u8;512],sectors:u32)->Option<u32>{
+    if &h[..8]!=EXPANSION_MAGIC||get(h,8)!=2||get(h,12)!=sectors||sectors<=EXPANSION_LBA+BANK*2+1||sectors>MAX_SECTORS||h[16..508].iter().any(|v|*v!=0)||get(h,508)!=crc(&h[..508]){return None;}
+    FIRST.checked_add(sectors-EXPANSION_LBA-1)
+}
 const COUNT:usize=64;
 const RECORD:usize=128;
 const MAGIC:&[u8;8]=b"H5FS0001";
@@ -15,8 +25,27 @@ pub const ROOT:u32=1;
 pub const HOME:u32=5;
 pub const DOCUMENTS:u32=7;
 type R<T>=Result<T,&'static str>;
-pub trait Device{fn read(&mut self,lba:u32,b:&mut[u8;512])->bool;fn write(&mut self,lba:u32,b:&[u8;512])->bool;fn flush(&mut self)->bool;}
-fn crc(b:&[u8])->u32{let mut v=0xffffffffu32;for x in b{v^=*x as u32;for _ in 0..8{v=(v>>1)^if v&1!=0{0xedb88320}else{0};}}!v}
+pub trait Device{
+    fn read(&mut self,lba:u32,b:&mut[u8;512])->bool;
+    fn write(&mut self,lba:u32,b:&[u8;512])->bool;
+    fn flush(&mut self)->bool;
+    fn end(&self)->u32{END}
+    fn read_blocks(&mut self,lba:u32,b:&mut[u8])->bool{
+        if b.is_empty()||b.len()>CHUNK||b.len()%512!=0||lba<FIRST||lba as u64+b.len()as u64/512>self.end()as u64{return false;}
+        for (i,q) in b.chunks_exact_mut(512).enumerate(){if !self.read(lba+i as u32,q.try_into().unwrap()){return false;}}true
+    }
+    fn write_blocks(&mut self,lba:u32,b:&mut[u8])->bool{
+        if b.is_empty()||b.len()>CHUNK||b.len()%512!=0||lba<FIRST||lba as u64+b.len()as u64/512>self.end()as u64{return false;}
+        for (i,q) in b.chunks_exact(512).enumerate(){if !self.write(lba+i as u32,q.try_into().unwrap()){return false;}}true
+    }
+}
+const fn crc_table()->[u32;256]{let mut t=[0;256];let mut i=0;while i<256{let mut v=i as u32;let mut j=0;while j<8{v=(v>>1)^if v&1!=0{0xedb88320}else{0};j+=1;}t[i]=v;i+=1;}t}
+const CRC_TABLE:[u32;256]=crc_table();
+fn crc_step(mut v:u32,b:&[u8])->u32{for &x in b{v=(v>>8)^CRC_TABLE[((v as u8)^x)as usize];}v}
+fn crc(b:&[u8])->u32{!crc_step(0xffffffff,b)}
+fn limit(end:u32)->usize{if end==END{MAX_FILE}else{LARGE_MAX}}
+fn extent_limit(end:u32)->usize{end.saturating_sub(DATA)as usize}
+fn geometry(end:u32)->bool{end==END||(end>END&&end<=FIRST+MAX_SECTORS-EXPANSION_LBA-1)}
 fn get(b:&[u8],i:usize)->u32{u32::from_le_bytes(b[i..i+4].try_into().unwrap())}
 fn put(b:&mut[u8],i:usize,v:u32){b[i..i+4].copy_from_slice(&v.to_le_bytes());}
 fn get64(b:&[u8],i:usize)->u64{u64::from_le_bytes(b[i..i+8].try_into().unwrap())}
@@ -29,55 +58,75 @@ impl Entry{
     pub fn name(&self)->&str{core::str::from_utf8(&self.name[..self.n as usize]).unwrap_or("")}
     fn blocks(&self)->usize{(self.len as usize+511)/512}
     fn encode(&self,b:&mut[u8]){put(b,0,self.id);put(b,4,self.parent);b[8]=if self.dir{1}else{2};b[9]=self.owner;b[10]=self.n;put(b,12,self.len);put(b,16,self.start);put(b,20,self.sum);put64(b,24,self.created);put64(b,32,self.modified);b[40..104].copy_from_slice(&self.name);}
-    fn decode(b:&[u8])->R<Self>{let id=get(b,0);let parent=get(b,4);let kind=b[8];let owner=b[9];let n=b[10];if id==0||!matches!(kind,1|2)||owner>1||n>64||b[11]!=0||b[104..].iter().any(|v|*v!=0){return Err("Invalid entry");}let name:[u8;64]=b[40..104].try_into().unwrap();let s=core::str::from_utf8(&name[..n as usize]).map_err(|_|"Invalid name")?;if name[n as usize..].iter().any(|v|*v!=0)||if id==ROOT{n!=0}else{!name_ok(s)}{return Err("Invalid name");}let e=Self{id,parent,dir:kind==1,owner,len:get(b,12),start:get(b,16),sum:get(b,20),created:get64(b,24),modified:get64(b,32),name,n};if e.len as usize>MAX_FILE||(e.dir&&e.len!=0)||(e.len==0&&(e.start!=0||e.sum!=crc(&[])))||e.blocks()>BLOCKS||(e.blocks()>0&&(e.start as usize>=BLOCKS||e.start as usize+e.blocks()>BLOCKS)){return Err("Invalid extent");}Ok(e)}
+    fn decode(b:&[u8],end:u32)->R<Self>{let id=get(b,0);let parent=get(b,4);let kind=b[8];let owner=b[9];let n=b[10];if id==0||!matches!(kind,1|2)||owner>1||n>64||b[11]!=0||b[104..].iter().any(|v|*v!=0){return Err("Invalid entry");}let name:[u8;64]=b[40..104].try_into().unwrap();let s=core::str::from_utf8(&name[..n as usize]).map_err(|_|"Invalid name")?;if name[n as usize..].iter().any(|v|*v!=0)||if id==ROOT{n!=0}else{!name_ok(s)}{return Err("Invalid name");}let e=Self{id,parent,dir:kind==1,owner,len:get(b,12),start:get(b,16),sum:get(b,20),created:get64(b,24),modified:get64(b,32),name,n};if e.len as usize>limit(end)||(e.dir&&e.len!=0)||(e.len==0&&(e.start!=0||e.sum!=crc(&[])))||e.blocks()>extent_limit(end)||(e.blocks()>0&&(e.start as usize>=extent_limit(end)||e.start as usize+e.blocks()>extent_limit(end))){return Err("Invalid extent");}Ok(e)}
 }
 #[derive(Clone,Debug,PartialEq,Eq)]struct Catalog{gen:u32,next:u32,entries:Vec<Entry>}
 impl Catalog{
     fn find(&self,id:u32)->Option<&Entry>{self.entries.iter().find(|e|e.id==id)}
     fn child(&self,p:u32,n:&str)->Option<&Entry>{self.entries.iter().find(|e|e.parent==p&&e.name().eq_ignore_ascii_case(n))}
-    fn validate(&self)->R<()>{
+    fn validate(&self,end:u32)->R<()>{
         if self.gen==0||self.next<14||self.entries.len()>COUNT{return Err("Bad catalogue");}
         let r=self.find(ROOT).ok_or("Root missing")?;if r.parent!=0||!r.dir||r.owner!=0||r.n!=0{return Err("Bad root");}
         let home=self.find(HOME).ok_or("Home missing")?;if !home.dir||home.owner!=0||home.parent!=4{return Err("Bad home");}
         for (id,parent,name) in [(2,1,"System"),(3,1,"Applications"),(4,1,"Users"),(6,5,"Desktop"),(7,5,"Documents"),(8,5,"Downloads"),(9,5,"Pictures"),(10,5,"Music"),(11,5,"Videos"),(12,1,"ProgramData"),(13,1,"Recovery"),(14,1,"Temp")]{
             let e=self.find(id).ok_or("System directory missing")?;if e.parent!=parent||!e.dir||e.owner!=0||e.name()!=name{return Err("System directory invalid");}
         }
-        let mut used=[false;BLOCKS];
+        let mut used:Vec<(u32,u32)>=Vec::new();
         for (i,e)in self.entries.iter().enumerate(){
             if e.id>=self.next||(e.id>14&&e.owner!=1)||self.entries[..i].iter().any(|v|v.id==e.id||(v.parent==e.parent&&v.name().eq_ignore_ascii_case(e.name()))){return Err("Duplicate entry");}
             if e.id!=ROOT{if !self.find(e.parent).is_some_and(|v|v.dir){return Err("Missing parent");}let mut p=e.parent;let mut writable=false;for _ in 0..COUNT{if p==HOME||matches!(p,6..=11){writable=true;}if p==ROOT{break;}p=self.find(p).ok_or("Missing ancestor")?.parent;}if p!=ROOT||e.owner==1&&!writable{return Err("Directory loop or protected parent");}}
-            for j in e.start as usize..e.start as usize+e.blocks(){if used[j]{return Err("Overlapping extents");}used[j]=true;}
-        }Ok(())
+            if e.len as usize>limit(end)||e.start as usize+e.blocks()>extent_limit(end){return Err("Invalid extent");}if e.blocks()>0{used.push((e.start,e.start+e.blocks()as u32));}
+        }used.sort_unstable();if used.windows(2).any(|v|v[0].1>v[1].0){return Err("Overlapping extents");}Ok(())
     }
     fn bytes(&self)->Vec<u8>{let mut b=vec![0;META as usize*512];for(i,e)in self.entries.iter().enumerate(){e.encode(&mut b[i*RECORD..(i+1)*RECORD]);}b}
-    fn from_bytes(gen:u32,next:u32,count:usize,b:&[u8])->R<Self>{if count>COUNT||b.len()!=COUNT*RECORD||b[count*RECORD..].iter().any(|x|*x!=0){return Err("Bad catalogue length");}let mut entries=Vec::new();for i in 0..count{entries.push(Entry::decode(&b[i*RECORD..(i+1)*RECORD])?);}let c=Self{gen,next,entries};c.validate()?;Ok(c)}
+    fn from_bytes(gen:u32,next:u32,count:usize,b:&[u8],end:u32)->R<Self>{if count>COUNT||b.len()!=COUNT*RECORD||b[count*RECORD..].iter().any(|x|*x!=0){return Err("Bad catalogue length");}let mut entries=Vec::new();for i in 0..count{entries.push(Entry::decode(&b[i*RECORD..(i+1)*RECORD],end)?);}let c=Self{gen,next,entries};c.validate(end)?;Ok(c)}
     fn writable_parent(&self,id:u32)->bool{self.find(id).is_some_and(|e|e.dir&&(e.owner==1||id==HOME||matches!(id,6..=11)))}
 }
-fn read_data(d:&mut impl Device,e:&Entry)->R<Vec<u8>>{if e.dir{return Err("Directory is not a file");}let mut v=vec![0;e.len as usize];for(i,part)in v.chunks_mut(512).enumerate(){let mut b=[0;512];if !d.read(DATA+e.start+i as u32,&mut b){return Err("File read failed");}part.copy_from_slice(&b[..part.len()]);}if crc(&v)!=e.sum{return Err("File checksum failed");}Ok(v)}
-fn bank(d:&mut impl Device,base:u32)->R<Option<Catalog>>{let mut h=[0;512];if !d.read(base,&mut h){return Err("Metadata read failed");}if &h[..8]!=MAGIC||get(&h,508)!=crc(&h[..508])||get(&h,8)!=1||get(&h,28)!=DATA||get(&h,32)!=END{return Ok(None);}
+fn read_range(d:&mut impl Device,e:&Entry,offset:u64,out:&mut[u8])->R<()>{
+    if e.dir||offset>e.len as u64||out.len()as u64>e.len as u64-offset{return Err("File range outside extent");}
+    let mut done=0usize;
+    while done<out.len(){
+        let pos=offset+done as u64;let lba=DATA+e.start+(pos/512)as u32;let skip=(pos%512)as usize;
+        let remaining=out.len()-done;
+        if skip==0&&remaining>=512{let n=(remaining/512*512).min(CHUNK);if !d.read_blocks(lba,&mut out[done..done+n]){return Err("File read failed");}done+=n;}
+        else{let mut b=[0;512];if !d.read(lba,&mut b){return Err("File read failed");}let n=remaining.min(512-skip);out[done..done+n].copy_from_slice(&b[skip..skip+n]);done+=n;}
+    }Ok(())
+}
+fn verify_data(d:&mut impl Device,e:&Entry)->R<()>{
+    if e.dir{return Err("Directory is not a file");}
+    let mut buf=vec![0;CHUNK.min(e.len as usize)];let mut pos=0u64;let mut sum=0xffffffff;
+    while pos<e.len as u64{let n=buf.len().min((e.len as u64-pos)as usize);read_range(d,e,pos,&mut buf[..n])?;sum=crc_step(sum,&buf[..n]);pos+=n as u64;}
+    if !sum!=e.sum{return Err("File checksum failed");}Ok(())
+}
+fn read_data(d:&mut impl Device,e:&Entry)->R<Vec<u8>>{
+    if e.dir{return Err("Directory is not a file");}
+    if e.len as usize>BUFFERED_MAX{return Err("Large file - use streaming access or copy");}
+    let mut v=vec![0;e.len as usize];read_range(d,e,0,&mut v)?;if crc(&v)!=e.sum{return Err("File checksum failed");}Ok(v)
+}
+fn bank(d:&mut impl Device,base:u32)->R<Option<Catalog>>{let end=d.end();let mut h=[0;512];if !d.read(base,&mut h){return Err("Metadata read failed");}if &h[..8]!=MAGIC||get(&h,508)!=crc(&h[..508])||get(&h,8)!=if end==END{1}else{2}||get(&h,28)!=DATA||get(&h,32)!=end{return Ok(None);}
     let mut b=vec![0;META as usize*512];for(i,c)in b.chunks_mut(512).enumerate(){let mut q=[0;512];if !d.read(base+1+i as u32,&mut q){return Err("Metadata read failed");}c.copy_from_slice(&q);}
-    if crc(&b)!=get(&h,24){return Ok(None);}let Ok(c)=Catalog::from_bytes(get(&h,12),get(&h,16),get(&h,20)as usize,&b)else{return Ok(None);};
-    for e in c.entries.iter().filter(|e|!e.dir){if read_data(d,e).is_err(){return Ok(None);}}Ok(Some(c))
+    if crc(&b)!=get(&h,24){return Ok(None);}let Ok(c)=Catalog::from_bytes(get(&h,12),get(&h,16),get(&h,20)as usize,&b,end)else{return Ok(None);};
+    if end==END{for e in c.entries.iter().filter(|e|!e.dir){if verify_data(d,e).is_err(){return Ok(None);}}}Ok(Some(c))
 }
 fn write_bank(d:&mut impl Device,base:u32,c:&Catalog)->R<()>{
-    c.validate()?;let b=c.bytes();for(i,part)in b.chunks_exact(512).enumerate(){let q:&[u8;512]=part.try_into().unwrap();if !d.write(base+1+i as u32,q){return Err("Metadata write failed");}}
-    if !d.flush(){return Err("Metadata flush failed");}let mut h=[0;512];h[..8].copy_from_slice(MAGIC);put(&mut h,8,1);put(&mut h,12,c.gen);put(&mut h,16,c.next);put(&mut h,20,c.entries.len()as u32);put(&mut h,24,crc(&b));put(&mut h,28,DATA);put(&mut h,32,END);let sum=crc(&h[..508]);put(&mut h,508,sum);
+    let end=d.end();c.validate(end)?;let b=c.bytes();for(i,part)in b.chunks_exact(512).enumerate(){let q:&[u8;512]=part.try_into().unwrap();if !d.write(base+1+i as u32,q){return Err("Metadata write failed");}}
+    if !d.flush(){return Err("Metadata flush failed");}let mut h=[0;512];h[..8].copy_from_slice(MAGIC);put(&mut h,8,if end==END{1}else{2});put(&mut h,12,c.gen);put(&mut h,16,c.next);put(&mut h,20,c.entries.len()as u32);put(&mut h,24,crc(&b));put(&mut h,28,DATA);put(&mut h,32,end);let sum=crc(&h[..508]);put(&mut h,508,sum);
     if !d.write(base,&h)||!d.flush(){return Err("Commit failed");}
     if bank(d,base)?.as_ref()!=Some(c){return Err("Commit readback failed");}Ok(())
 }
-pub struct Fs{cat:Catalog,old:Option<Catalog>,base:u32,pub recovered:bool,pub readonly:bool}
+pub struct Fs{end:u32,cat:Catalog,old:Option<Catalog>,base:u32,pub recovered:bool,pub readonly:bool}
 impl Fs{
     pub fn mount(d:&mut impl Device)->R<Option<Self>>{
-        let a=bank(d,FIRST)?;let b=bank(d,FIRST+BANK)?;
-        let (cat,old,base)=match(a,b){(Some(a),Some(b))=>{if a.gen==b.gen&&a!=b{return Err("Conflicting catalogue generations");}if a.gen>=b.gen{(a,Some(b),FIRST)}else{(b,Some(a),FIRST+BANK)}},(Some(a),None)=>(a,None,FIRST),(None,Some(b))=>(b,None,FIRST+BANK),(None,None)=>{let mut h=[0;512];for lba in FIRST..END{if !d.read(lba,&mut h){return Err("Volume scan failed");}if h.iter().any(|x|*x!=0){return Err("Unrecognised or damaged Hi5FS - no writes");}}return Ok(None);}};
+        let end=d.end();if !geometry(end){return Err("Invalid volume geometry");}let a=bank(d,FIRST)?;let b=bank(d,FIRST+BANK)?;
+        let (cat,old,base)=match(a,b){(Some(a),Some(b))=>{if a.gen==b.gen&&a!=b{return Err("Conflicting catalogue generations");}if a.gen>=b.gen{(a,Some(b),FIRST)}else{(b,Some(a),FIRST+BANK)}},(Some(a),None)=>(a,None,FIRST),(None,Some(b))=>(b,None,FIRST+BANK),(None,None)=>{let mut h=[0;512];for lba in FIRST..if end==END{END}else{DATA}{if !d.read(lba,&mut h){return Err("Volume scan failed");}if h.iter().any(|x|*x!=0){return Err("Unrecognised or damaged Hi5FS - no writes");}}return Ok(None);}};
         let mut h=[0;512];let other=if base==FIRST{FIRST+BANK}else{FIRST};let recovered=old.is_none()&&d.read(other,&mut h)&&h.iter().any(|b|*b!=0);
-        Ok(Some(Self{cat,old,base,recovered,readonly:false}))
+        Ok(Some(Self{end,cat,old,base,recovered,readonly:false}))
     }
     pub fn format(d:&mut impl Device,username:&str,now:u64)->R<Self>{
-        if Self::mount(d)?.is_some(){return Err("Volume already exists");}
+        let end=d.end();if Self::mount(d)?.is_some(){return Err("Volume already exists");}
         let home=if name_ok(username){username}else{"Local"};let mut entries=Vec::new();
         for(id,p,n)in [(1,0,""),(2,1,"System"),(3,1,"Applications"),(4,1,"Users"),(5,4,home),(6,5,"Desktop"),(7,5,"Documents"),(8,5,"Downloads"),(9,5,"Pictures"),(10,5,"Music"),(11,5,"Videos"),(12,1,"ProgramData"),(13,1,"Recovery"),(14,1,"Temp")]{entries.push(Entry::new(id,p,true,0,n,now));}
-        let cat=Catalog{gen:1,next:15,entries};write_bank(d,FIRST,&cat)?;Ok(Self{cat,old:None,base:FIRST,recovered:false,readonly:false})
+        let cat=Catalog{gen:1,next:15,entries};write_bank(d,FIRST,&cat)?;Ok(Self{end,cat,old:None,base:FIRST,recovered:false,readonly:false})
     }
     pub fn entries(&self)->&[Entry]{&self.cat.entries}
     pub fn entry(&self,id:u32)->Option<&Entry>{self.cat.find(id)}
@@ -87,19 +136,56 @@ impl Fs{
     pub fn path(&self,id:u32)->String{let mut names=Vec::new();let mut p=id;for _ in 0..COUNT{if p==ROOT{break;}let Some(e)=self.entry(p)else{return String::from("?");};names.push(e.name());p=e.parent;}let mut s=String::new();for n in names.iter().rev(){s.push('/');s.push_str(n);}if s.is_empty(){s.push('/');}s}
     pub fn generation(&self)->u32{self.cat.gen}
     pub fn used_blocks(&self)->usize{self.cat.entries.iter().map(|e|e.blocks()).sum()}
-    fn alloc(&self,n:usize)->R<u32>{if n==0{return Ok(0);}let mut used=[false;BLOCKS];for c in core::iter::once(&self.cat).chain(self.old.iter()){for e in &c.entries{for i in e.start as usize..e.start as usize+e.blocks(){used[i]=true;}}}let mut run=0;for(i,v)in used.iter().enumerate(){if *v{run=0;}else{run+=1;if run==n{return Ok((i+1-n)as u32);}}}Err("No contiguous space (previous generation retained)")}
-    fn commit(&mut self,d:&mut impl Device,mut c:Catalog)->R<()>{if self.readonly{return Err("Volume read-only; reopen");}c.gen=self.cat.gen.checked_add(1).ok_or("Generation exhausted")?;c.validate()?;let base=if self.base==FIRST{FIRST+BANK}else{FIRST};if let Err(e)=write_bank(d,base,&c){self.readonly=true;return Err(e);}self.old=Some(core::mem::replace(&mut self.cat,c));self.base=base;self.recovered=false;Ok(())}
-    pub fn read(&self,d:&mut impl Device,id:u32)->R<Vec<u8>>{read_data(d,self.entry(id).ok_or("File missing")?)}
+    pub fn version(&self)->u32{if self.end==END{1}else{2}}
+    pub fn capacity_bytes(&self)->u64{extent_limit(self.end)as u64*512}
+    pub fn max_file(&self)->usize{limit(self.end)}
+    fn disk_ok(&self,d:&impl Device)->R<()>{if d.end()!=self.end{Err("Volume geometry changed; remount")}else{Ok(())}}
+    fn alloc(&self,n:usize)->R<u32>{
+        if n==0{return Ok(0);}let mut used:Vec<(u32,u32)>=Vec::new();
+        for c in core::iter::once(&self.cat).chain(self.old.iter()){for e in &c.entries{if e.blocks()>0{used.push((e.start,e.start+e.blocks()as u32));}}}
+        used.sort_unstable();let mut cursor=0u32;
+        for (a,b) in used{if a>=cursor&&a as usize-cursor as usize>=n{return Ok(cursor);}cursor=cursor.max(b);}
+        if extent_limit(self.end).saturating_sub(cursor as usize)>=n{Ok(cursor)}else{Err("No contiguous space (previous generation retained)")}
+    }
+    fn commit(&mut self,d:&mut impl Device,mut c:Catalog)->R<()>{self.disk_ok(d)?;if self.readonly{return Err("Volume read-only; reopen");}c.gen=self.cat.gen.checked_add(1).ok_or("Generation exhausted")?;c.validate(self.end)?;let base=if self.base==FIRST{FIRST+BANK}else{FIRST};if let Err(e)=write_bank(d,base,&c){self.readonly=true;return Err(e);}self.old=Some(core::mem::replace(&mut self.cat,c));self.base=base;self.recovered=false;Ok(())}
+    pub fn read(&self,d:&mut impl Device,id:u32)->R<Vec<u8>>{self.disk_ok(d)?;read_data(d,self.entry(id).ok_or("File missing")?)}
+    // Raw range access: no whole-file CRC claim; use check for integrity.
+    pub fn read_at(&self,d:&mut impl Device,id:u32,offset:u64,out:&mut[u8])->R<()>{self.disk_ok(d)?;read_range(d,self.entry(id).ok_or("File missing")?,offset,out)}
     pub fn mkdir(&mut self,d:&mut impl Device,parent:u32,name:&str,now:u64)->R<u32>{self.add(d,parent,name,true,&[],now)}
     pub fn create(&mut self,d:&mut impl Device,parent:u32,name:&str,data:&[u8],now:u64)->R<u32>{self.add(d,parent,name,false,data,now)}
     fn add(&mut self,d:&mut impl Device,parent:u32,name:&str,dir:bool,data:&[u8],now:u64)->R<u32>{if !self.cat.writable_parent(parent){return Err("Protected directory");}if !name_ok(name)||self.child(parent,name).is_some(){return Err("Invalid or duplicate name");}if self.cat.entries.len()>=COUNT{return Err("Catalogue full (64 entries)");}let mut c=self.cat.clone();let id=c.next;c.next=c.next.checked_add(1).ok_or("ID exhausted")?;let mut e=Entry::new(id,parent,dir,1,name,now);if !dir{self.payload(d,&mut e,data)?;}c.entries.push(e);self.commit(d,c)?;Ok(id)}
-    fn payload(&mut self,d:&mut impl Device,e:&mut Entry,data:&[u8])->R<()>{if self.readonly{return Err("Volume read-only; reopen");}if data.len()>MAX_FILE{return Err("File exceeds 256 KiB");}let start=self.alloc((data.len()+511)/512)?;for(i,p)in data.chunks(512).enumerate(){let mut b=[0;512];b[..p.len()].copy_from_slice(p);if !d.write(DATA+start+i as u32,&b){self.readonly=true;return Err("Data write failed");}}
-        if !d.flush(){self.readonly=true;return Err("Data flush failed");}e.start=start;e.len=data.len()as u32;e.sum=crc(data);if read_data(d,e).as_deref()!=Ok(data){self.readonly=true;return Err("Data readback failed");}Ok(())}
+    fn payload(&mut self,d:&mut impl Device,e:&mut Entry,data:&[u8])->R<()>{
+        self.stage(d,e,data.len(),None,|_,pos,out|{out.copy_from_slice(&data[pos as usize..pos as usize+out.len()]);Ok(())})
+    }
+    fn stage<D:Device>(&mut self,d:&mut D,e:&mut Entry,length:usize,expected:Option<u32>,mut fill:impl FnMut(&mut D,u64,&mut[u8])->R<()>)->R<()>{
+        self.disk_ok(d)?;if self.readonly{return Err("Volume read-only; reopen");}
+        if length>self.max_file(){return Err("File exceeds volume limit");}
+        let start=self.alloc((length+511)/512)?;let mut buf=vec![0;CHUNK];let mut pos=0usize;let mut sum=0xffffffff;
+        while pos<length{
+            let n=(length-pos).min(CHUNK);let padded=(n+511)/512*512;
+            fill(d,pos as u64,&mut buf[..n])?;sum=crc_step(sum,&buf[..n]);buf[n..padded].fill(0);
+            if !d.write_blocks(DATA+start+(pos/512)as u32,&mut buf[..padded]){self.readonly=true;return Err("Data write failed");}pos+=n;
+        }
+        if expected.is_some_and(|v|v!=!sum){return Err("Source checksum failed");}
+        if !d.flush(){self.readonly=true;return Err("Data flush failed");}
+        e.start=start;e.len=length as u32;e.sum=!sum;
+        if verify_data(d,e).is_err(){self.readonly=true;return Err("Data readback failed");}Ok(())
+    }
+    fn create_from<D:Device>(&mut self,d:&mut D,parent:u32,name:&str,length:usize,now:u64,expected:Option<u32>,fill:impl FnMut(&mut D,u64,&mut[u8])->R<()>)->R<u32>{
+        if !self.cat.writable_parent(parent)||!name_ok(name)||self.child(parent,name).is_some(){return Err("Protected directory or invalid name");}
+        if self.cat.entries.len()>=COUNT{return Err("Catalogue full (64 entries)");}
+        let mut c=self.cat.clone();let id=c.next;c.next=c.next.checked_add(1).ok_or("ID exhausted")?;
+        let mut e=Entry::new(id,parent,false,1,name,now);self.stage(d,&mut e,length,expected,fill)?;
+        c.entries.push(e);self.commit(d,c)?;Ok(id)
+    }
+    pub fn create_stream(&mut self,d:&mut impl Device,parent:u32,name:&str,length:usize,now:u64,mut fill:impl FnMut(u64,&mut[u8])->R<()>)->R<u32>{
+        self.create_from(d,parent,name,length,now,None,|_,pos,b|fill(pos,b))
+    }
     pub fn write(&mut self,d:&mut impl Device,id:u32,data:&[u8],now:u64)->R<()>{let mut c=self.cat.clone();let e=c.entries.iter_mut().find(|e|e.id==id).ok_or("File missing")?;if e.dir||e.owner!=1{return Err("Protected or not a file");}self.payload(d,e,data)?;e.modified=now;self.commit(d,c)}
-    pub fn copy(&mut self,d:&mut impl Device,id:u32,parent:u32,name:&str,now:u64)->R<u32>{let b=self.read(d,id)?;self.create(d,parent,name,&b,now)}
+    pub fn copy(&mut self,d:&mut impl Device,id:u32,parent:u32,name:&str,now:u64)->R<u32>{let source=*self.entry(id).ok_or("File missing")?;if source.dir{return Err("Directory copy unsupported");}self.create_from(d,parent,name,source.len as usize,now,Some(source.sum),|disk,pos,b|read_range(disk,&source,pos,b))}
     pub fn relocate(&mut self,d:&mut impl Device,id:u32,parent:u32,name:&str,now:u64)->R<()>{if !self.cat.writable_parent(parent)||!name_ok(name)||self.child(parent,name).is_some_and(|v|v!=id){return Err("Protected parent or duplicate name");}let mut c=self.cat.clone();let e=c.entries.iter_mut().find(|e|e.id==id).ok_or("Entry missing")?;if e.owner!=1{return Err("Protected entry");}let mut n=[0;64];n[..name.len()].copy_from_slice(name.as_bytes());e.parent=parent;e.name=n;e.n=name.len()as u8;e.modified=now;self.commit(d,c)}
     pub fn remove(&mut self,d:&mut impl Device,id:u32)->R<()>{if !self.entry(id).is_some_and(|e|e.owner==1){return Err("Protected or missing entry");}if self.cat.entries.iter().any(|e|e.parent==id){return Err("Directory not empty");}let mut c=self.cat.clone();c.entries.retain(|e|e.id!=id);self.commit(d,c)}
-    pub fn check(&self,d:&mut impl Device)->R<()>{self.cat.validate()?;for e in self.entries().iter().filter(|e|!e.dir){self.read(d,e.id)?;}Ok(())}
+    pub fn check(&self,d:&mut impl Device)->R<()>{self.disk_ok(d)?;self.cat.validate(self.end)?;for e in self.entries().iter().filter(|e|!e.dir){verify_data(d,e)?;}Ok(())}
 }
 pub struct MemoryDisk{data:Vec<u8>,pub writes:usize,pub fail_after:Option<usize>}
 impl MemoryDisk{pub fn new()->Self{Self{data:vec![0;(END-FIRST)as usize*512],writes:0,fail_after:None}}pub fn corrupt(&mut self,lba:u32){self.data[(lba-FIRST)as usize*512]^=1;}}
