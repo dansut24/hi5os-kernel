@@ -1,0 +1,43 @@
+name: HB1 hybrid native browser typography qualification
+on:
+  push:
+    branches: ['lab/hi5browser-hybrid-native']
+    paths: ['native/browser/hybrid_text_probe.cpp', 'scripts/hybrid_text_probe_test.rs', '.github/workflows/hybrid-browser-text.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  host-text-reference:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install host reference dependencies
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends clang pkg-config libharfbuzz-dev libfreetype-dev fonts-dejavu-core binutils
+      - name: Compile C++ bridge and independent Rust FFI test
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p evidence
+          pkg-config --modversion harfbuzz freetype2 | tee evidence/library-versions.txt
+          clang++ -std=c++17 -O2 -fno-exceptions -fno-rtti $(pkg-config --cflags harfbuzz freetype2) -c native/browser/hybrid_text_probe.cpp -o "$RUNNER_TEMP/bridge.o"
+          ar rcs "$RUNNER_TEMP/libh5textprobe.a" "$RUNNER_TEMP/bridge.o"
+          rustc +stable --edition=2021 -O --test scripts/hybrid_text_probe_test.rs -L "native=$RUNNER_TEMP" -l static=h5textprobe -l dylib=harfbuzz -l dylib=freetype -o "$RUNNER_TEMP/hb1-test"
+          nm -u "$RUNNER_TEMP/bridge.o" | tee evidence/bridge-imports.txt
+          ldd "$RUNNER_TEMP/hb1-test" | tee evidence/host-library-dependencies.txt
+      - name: Run real shaping and rasterisation with memory ceiling
+        shell: bash
+        run: |
+          set -euo pipefail
+          export H5_FONT=/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf
+          sha256sum "$H5_FONT" | tee evidence/fixture-font-sha256.txt
+          (ulimit -v 131072; /usr/bin/time -v "$RUNNER_TEMP/hb1-test" --nocapture --test-threads=1) 2>&1 | tee evidence/qualification.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: hybrid-browser-text-reference
+          path: evidence/
+          if-no-files-found: warn
+          retention-days: 14
