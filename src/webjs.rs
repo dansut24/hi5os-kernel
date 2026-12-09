@@ -305,7 +305,7 @@ fn native_budget(cap:usize,free:usize)->Option<usize>{
     const M:usize=1024*1024;
     [(512,144,48),(512,80,24),(256,56,16),(192,40,12),(128,24,8),(32,12,4)].into_iter().find(|&(c,f,_)|cap>=c*M&&free>=f*M).map(|(_,_,b)|b*M)
 }
-struct NativeSession{rt:crate::runtime::Runtime,pid:u32,id:u32,short:bool,errors:usize,budget:usize}
+struct NativeSession{rt:crate::runtime::Runtime,pid:u32,id:u32,short:bool,errors:usize,budget:usize,deferred:Option<u64>}
 impl NativeSession{
     fn new()->Result<Self,&'static str>{
         let capacity=crate::heap::capacity();let free=capacity.saturating_sub(crate::heap::used_bytes());
@@ -313,26 +313,23 @@ impl NativeSession{
         crate::serial::metric("H5K: WEB_CORE_NATIVE_JS_ADMISSION_FREE=",free as u64);
         let mut rt=crate::runtime::Runtime::new();
         let pid=rt.spawn_quickjs_session(budget).ok_or("Native QuickJS worker unavailable")?;
-        let mut s=Self{rt,pid,id:0,short:false,errors:0,budget};
+        let mut s=Self{rt,pid,id:0,short:false,errors:0,budget,deferred:None};
         if !s.call(0,b"")?.is_empty(){return Err("Native QuickJS handshake");}
         crate::serial::metric("H5K: WEB_CORE_NATIVE_JS_HEAP_LIMIT=",budget as u64);
         crate::serial::metric("H5K: WEB_CORE_NATIVE_JS_STACK_LIMIT=",768*1024);
         Ok(s)
     }
-    fn exchange(&mut self,op:u8,src:&[u8])->Result<Vec<u8>,&'static str>{
+    fn send_request(&mut self,op:u8,src:&[u8],ms:u32)->Result<u64,&'static str>{
         if src.len()>NATIVE_WIRE-20{return Err("Native JS packet too large");}
         self.id=self.id.checked_add(1).ok_or("Native JS request ID exhausted")?;
-        let ms=if self.short{1000u32}else{15000};
         let mut req=Vec::new();req.try_reserve_exact(20+src.len()).map_err(|_|"Native JS request allocation")?;
         req.extend_from_slice(b"H5Q1");req.extend_from_slice(&[1,op,0,0]);
         req.extend_from_slice(&self.id.to_le_bytes());req.extend_from_slice(&(src.len()as u32).to_le_bytes());
         req.extend_from_slice(&ms.to_le_bytes());req.extend_from_slice(src);
         if !self.rt.worker_send(self.pid,&req){return Err("Native JS request rejected");}
-        let deadline=crate::platform::ticks().saturating_add(ms as u64/10+200);
-        loop{
-            if crate::desktop::browser_poll(){return Err("JavaScript cancelled");}
-            if crate::platform::ticks()>=deadline{return Err("JavaScript time slice exceeded");}
-            if let Some(reply)=self.rt.worker_take(self.pid){
+        Ok(crate::platform::ticks().saturating_add(ms as u64/10+200))
+    }
+    fn validate_reply(&self,reply:Vec<u8>)->Result<Vec<u8>,&'static str>{
                 if reply.len()<16||&reply[..4]!=b"H5QR"||reply[4]!=1||reply[6]!=0||reply[7]!=0||
                     u32::from_le_bytes(reply[8..12].try_into().unwrap())!=self.id||
                     u32::from_le_bytes(reply[12..16].try_into().unwrap())as usize!=reply.len()-16{return Err("Invalid native JavaScript reply");}
@@ -350,11 +347,39 @@ impl NativeSession{
                     5=>Err("Promise job budget exhausted"),
                     _=>Err("Native JavaScript protocol failure"),
                 };
+    }
+    fn poll_request(&mut self,deadline:u64)->Result<Option<Vec<u8>>,&'static str>{
+        if crate::desktop::browser_poll(){return Err("JavaScript cancelled");}
+        if let Some(reply)=self.rt.worker_take(self.pid){return self.validate_reply(reply).map(Some);}
+        if crate::platform::ticks()>=deadline{return Err("JavaScript time slice exceeded");}
+        if !self.rt.run_one()&&!self.rt.info().iter().any(|p|p.pid==self.pid&&matches!(p.state,crate::runtime::State::Ready|crate::runtime::State::Sleeping)){return Err("Native JavaScript worker stopped");}
+        Ok(None)
+    }
+    fn exchange(&mut self,op:u8,src:&[u8])->Result<Vec<u8>,&'static str>{
+        if self.deferred.is_some(){return Err("Native JS request already active");}
+        let deadline=self.send_request(op,src,if self.short{1000}else{15000})?;
+        loop{if let Some(reply)=self.poll_request(deadline)?{return Ok(reply);} }
+    }
+    // Real guest CPU preemption: one runtime dispatch per poll, retaining the
+    // worker's registers and address space until the evaluation replies.
+    fn start_deferred(&mut self,op:u8,src:&[u8])->Result<(),&'static str>{
+        if self.deferred.is_some(){return Err("Native JS request already active");}
+        let mut actual=op;let mut payload=src;
+        if op==1{
+            if src.len()>source_cap()||core::str::from_utf8(src).is_err(){return Err("JS size or UTF-8 limit");}
+            if src.len()>NATIVE_WIRE-20{
+                for chunk in src.chunks(NATIVE_WIRE-20){if !self.call(4,chunk)?.is_empty(){return Err("Native JS staging reply");}}
+                actual=6;payload=b"";
             }
-            if !self.rt.run_one(){
-                if !self.rt.info().iter().any(|p|p.pid==self.pid&&matches!(p.state,crate::runtime::State::Ready|crate::runtime::State::Sleeping)){return Err("Native JavaScript worker stopped");}
-                crate::platform::wait_tick();
-            }
+        }
+        self.deferred=Some(self.send_request(actual,payload,if op==1{30000}else{15000})?);Ok(())
+    }
+    fn poll_deferred(&mut self)->Result<Option<Vec<u8>>,&'static str>{
+        let deadline=self.deferred.ok_or("Native JS request not active")?;
+        match self.poll_request(deadline){
+            Ok(None)=>Ok(None),
+            Ok(Some(mut reply))=>{self.deferred=None;reply.drain(..16);Ok(Some(reply))},
+            Err(e)=>{self.deferred=None;if e!="JavaScript exception - unsupported API or syntax"{self.rt.clear();}Err(e)}
         }
     }
     fn call(&mut self,op:u8,src:&[u8])->Result<Vec<u8>,&'static str>{
@@ -415,6 +440,10 @@ impl Session{
         crate::serial::line("H5K: WEB_CORE_WASM_QUICKJS_ACTIVE");Self::new(ram_mib)
     }
     pub fn is_native(&self)->bool{matches!(&self.backend,Backend::Native(_))}
+    pub fn start_initial_eval(&mut self,src:&[u8])->Result<(),&'static str>{match &mut self.backend{Backend::Native(s)=>s.start_deferred(1,src),_=>Err("Deferred evaluation requires native worker")}}
+    pub fn poll_initial_eval(&mut self)->Result<bool,&'static str>{match &mut self.backend{Backend::Native(s)=>match s.poll_deferred()?{None=>Ok(false),Some(v) if v.is_empty()=>Ok(true),_=>Err("Invalid deferred eval reply")},_=>Err("Deferred evaluation requires native worker")}}
+    pub fn start_job_batch(&mut self)->Result<(),&'static str>{match &mut self.backend{Backend::Native(s)=>s.start_deferred(11,b""),_=>Err("Deferred jobs require native worker")}}
+    pub fn poll_job_batch(&mut self)->Result<Option<bool>,&'static str>{match &mut self.backend{Backend::Native(s)=>match s.poll_deferred()?{None=>Ok(None),Some(v)=>{if v.len()!=8{return Err("Invalid deferred job reply");}let n=u32::from_le_bytes(v[..4].try_into().unwrap());let pending=u32::from_le_bytes(v[4..].try_into().unwrap());if n>32||pending>1{return Err("Invalid deferred job count");}s.errors=s.errors.saturating_add(n as usize);Ok(Some(pending!=0))}},_=>Err("Deferred jobs require native worker")}}
     pub fn short_calls(&mut self,on:bool){match &mut self.backend{Backend::Wasm(s)=>s.short_calls(on),Backend::Native(s)=>s.short=on}}
     pub fn fuel_used(&self)->u64{match &self.backend{Backend::Wasm(s)=>s.fuel_used(),Backend::Native(_)=>0}}
     pub fn job_errors(&self)->usize{match &self.backend{Backend::Wasm(s)=>s.job_errors(),Backend::Native(s)=>s.errors}}
