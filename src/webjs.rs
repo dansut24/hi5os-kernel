@@ -432,7 +432,11 @@ impl NativeSession{
     }
     fn exec_module(&mut self,name:&[u8])->Result<(),&'static str>{
         if name.is_empty()||name.len()>crate::http::URL_CAP+32{return Err("Invalid native module name");}
-        if !self.call(10,name)?.is_empty(){return Err("Invalid native module reply");}Ok(())
+        self.start_deferred(12,name)?;
+        loop{if let Some(v)=self.poll_deferred()?{if !v.is_empty(){return Err("Invalid native module start reply");}break;}}
+        self.drain_jobs()?;
+        self.start_deferred(13,b"")?;
+        loop{if let Some(v)=self.poll_deferred()?{return if v.is_empty(){Ok(())}else{Err("Invalid native module reply")};}}
     }
     fn start_jobs(&mut self,cp:&mut JobCheckpoint)->Result<(),&'static str>{
         let limit=cp.begin(crate::platform::ticks())?;self.start_deferred(11,&limit.to_le_bytes())
@@ -531,6 +535,11 @@ pub(crate) fn native_session_test()->bool{
         if cp.begin(0)?!=32||!cp.accept(1,32,true)?||cp.begin(1)?!=64||!cp.accept(2,64,true)?||cp.begin(2)?!=128||!cp.accept(3,128,true)?||cp.begin(3)?!=256||!cp.accept(20,256,true)?||cp.begin(20)?!=128{return Err("Adaptive batch policy");}
         if cp.accept(21,0,true).is_ok()||cp.check(12000).is_ok(){return Err("Dynamic watchdog policy");}
         crate::serial::line("H5K: QUICKJS_DYNAMIC_WATCHDOG_OK");
+        if !a.add_module(b"https://example.test/dynamic.js",b"globalThis.dynamicModuleJobs=0;await new Promise(resolve=>{function next(){if(++dynamicModuleJobs<10000)Promise.resolve().then(next);else resolve()}Promise.resolve().then(next)});".to_vec()){return Err("Dynamic module registration");}
+        a.exec_module(b"https://example.test/dynamic.js")?;
+        let n=a.eval(b"String(dynamicModuleJobs)",&mut out)?;
+        if &out[..n]!=b"10000"{return Err("Dynamic module jobs data integrity");}
+        crate::serial::line("H5K: QUICKJS_DYNAMIC_MODULE_10000_OK");
         if a.budget>=12*M&&a.budget<48*M{
             // Actual medium-profile mappings: retained arrays exceed the old 8 MiB heap.
             a.exec(b"globalThis.medium=[];for(let i=0;i<3;i++){let x=new Uint8Array(3*1024*1024);x[0]=i+1;x[x.length-1]=i+4;medium.push(x)}")?;
@@ -549,7 +558,18 @@ pub(crate) fn native_session_test()->bool{
             let n=a.eval(b"String(count)",&mut out)?;if &out[..n]!=b"43"{return Err("Native expanded heap recovery");}
             crate::serial::line("H5K: QUICKJS_HIGH_HEAP_25M_OK");
         }
+        // A genuinely self-replenishing microtask queue must be interrupted
+        // even though its completed-job count continues to increase.
+        a.exec(b"globalThis.h5forever=function(){Promise.resolve().then(h5forever)};Promise.resolve().then(h5forever);")?;
+        let mut infinite=JobCheckpoint::new(crate::platform::ticks(),true);
+        let stopped=loop{
+            if let Err(e)=a.start_jobs(&mut infinite){break e;}
+            let result=loop{match a.poll_jobs(&mut infinite){Ok(None)=>{},v=>break v}};
+            match result{Err(e)=>break e,Ok(Some(true))=>{},_=>return Err("Infinite chain incorrectly completed")}
+        };
+        if stopped!="JavaScript Promise checkpoint time budget exceeded"||infinite.jobs==0{return Err("Infinite chain watchdog qualification");}
         drop(a);
+        crate::serial::line("H5K: QUICKJS_DYNAMIC_INFINITE_STOP_OK");
         let n=b.eval(b"String(++count)",&mut out)?;if &out[..n]!=b"8"{return Err("Native independent realm");}
         Ok(())
     };
