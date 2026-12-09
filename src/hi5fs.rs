@@ -1,4 +1,4 @@
-//! Hi5FS v1: bounded copy-on-write native volume inside the unused data-disk gap.
+//! Hi5FS v1 legacy region and v2 opt-in capacity-aware expansion; copy-on-write metadata.
 //! No legacy sector is ever written. One authenticated local workspace, not OS-level ACL isolation.
 use alloc::{vec,vec::Vec,string::String};
 pub const FIRST:u32=6466;
@@ -103,7 +103,7 @@ fn read_data(d:&mut impl Device,e:&Entry)->R<Vec<u8>>{
     if e.len as usize>BUFFERED_MAX{return Err("Large file - use streaming access or copy");}
     let mut v=vec![0;e.len as usize];read_range(d,e,0,&mut v)?;if crc(&v)!=e.sum{return Err("File checksum failed");}Ok(v)
 }
-fn bank(d:&mut impl Device,base:u32)->R<Option<Catalog>>{let end=d.end();let mut h=[0;512];if !d.read(base,&mut h){return Err("Metadata read failed");}if &h[..8]!=MAGIC||get(&h,508)!=crc(&h[..508])||get(&h,8)!=if end==END{1}else{2}||get(&h,28)!=DATA||get(&h,32)!=end{return Ok(None);}
+fn bank(d:&mut impl Device,base:u32)->R<Option<Catalog>>{let end=d.end();let mut h=[0;512];if !d.read(base,&mut h){return Err("Metadata read failed");}if &h[..8]!=MAGIC||get(&h,508)!=crc(&h[..508])||get(&h,8)!=(if end==END{1}else{2})||get(&h,28)!=DATA||get(&h,32)!=end{return Ok(None);}
     let mut b=vec![0;META as usize*512];for(i,c)in b.chunks_mut(512).enumerate(){let mut q=[0;512];if !d.read(base+1+i as u32,&mut q){return Err("Metadata read failed");}c.copy_from_slice(&q);}
     if crc(&b)!=get(&h,24){return Ok(None);}let Ok(c)=Catalog::from_bytes(get(&h,12),get(&h,16),get(&h,20)as usize,&b,end)else{return Ok(None);};
     if end==END{for e in c.entries.iter().filter(|e|!e.dir){if verify_data(d,e).is_err(){return Ok(None);}}}Ok(Some(c))
@@ -118,7 +118,7 @@ pub struct Fs{end:u32,cat:Catalog,old:Option<Catalog>,base:u32,pub recovered:boo
 impl Fs{
     pub fn mount(d:&mut impl Device)->R<Option<Self>>{
         let end=d.end();if !geometry(end){return Err("Invalid volume geometry");}let a=bank(d,FIRST)?;let b=bank(d,FIRST+BANK)?;
-        let (cat,old,base)=match(a,b){(Some(a),Some(b))=>{if a.gen==b.gen&&a!=b{return Err("Conflicting catalogue generations");}if a.gen>=b.gen{(a,Some(b),FIRST)}else{(b,Some(a),FIRST+BANK)}},(Some(a),None)=>(a,None,FIRST),(None,Some(b))=>(b,None,FIRST+BANK),(None,None)=>{let mut h=[0;512];for lba in FIRST..if end==END{END}else{DATA}{if !d.read(lba,&mut h){return Err("Volume scan failed");}if h.iter().any(|x|*x!=0){return Err("Unrecognised or damaged Hi5FS - no writes");}}return Ok(None);}};
+        let (cat,old,base)=match(a,b){(Some(a),Some(b))=>{if a.gen==b.gen&&a!=b{return Err("Conflicting catalogue generations");}if a.gen>=b.gen{(a,Some(b),FIRST)}else{(b,Some(a),FIRST+BANK)}},(Some(a),None)=>(a,None,FIRST),(None,Some(b))=>(b,None,FIRST+BANK),(None,None)=>{let mut h=[0;512];for lba in FIRST..(if end==END{END}else{DATA}){if !d.read(lba,&mut h){return Err("Volume scan failed");}if h.iter().any(|x|*x!=0){return Err("Unrecognised or damaged Hi5FS - no writes");}}return Ok(None);}};
         let mut h=[0;512];let other=if base==FIRST{FIRST+BANK}else{FIRST};let recovered=old.is_none()&&d.read(other,&mut h)&&h.iter().any(|b|*b!=0);
         Ok(Some(Self{end,cat,old,base,recovered,readonly:false}))
     }
