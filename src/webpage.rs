@@ -664,21 +664,18 @@ Object.defineProperty(document,'location',{get:()=>__h5location,set:__h5navigate
         true
     }
     fn cols(b:&Block,width:usize)->usize{if matches!(b.kind,3|4){return TEXT;}(width.saturating_sub((b.padding as usize+b.margin as usize)*2)/if b.kind==1{14}else{9}).clamp(8,TEXT)}
-    fn font_style(b:&Block)->u8{if b.font_bold.unwrap_or(b.kind==1){crate::office::BOLD}else{0}}
-    fn font_zoom(b:&Block)->usize{(b.font_px as usize*100/16).clamp(50,200)}
-    fn text_width(b:&Block,t:&[u8])->usize{if b.font_px==0&&b.font_bold.is_none(){Canvas::measure_text(t,b.kind==1)}else{let z=if b.font_px==0{100}else{Self::font_zoom(b)};t.iter().map(|&c|Canvas::office_advance(c,Self::font_style(b),z)).sum()}}
-    fn height(b:&Block)->usize{(if matches!(b.kind,3|4){38}else if b.font_px>0{(32*Self::font_zoom(b)/100).max(12)}else if b.kind==1{30}else{22})+2*(b.padding as usize+b.margin as usize)}
+    fn font_size(b:&Block)->u32{if b.font_px>0{(b.font_px as u32).clamp(8,48)}else if b.kind==1{24}else{16}}
+    fn font_bold(b:&Block)->bool{b.font_bold.unwrap_or(b.kind==1)}
+    fn text_width(b:&Block,t:&[u8])->usize{crate::web_text::measure(t,Self::font_size(b),Self::font_bold(b))}
+    fn height(b:&Block)->usize{(if matches!(b.kind,3|4){38}else if b.font_px>0{(2*Self::font_size(b) as usize).max(12)}else if b.kind==1{30}else{22})+2*(b.padding as usize+b.margin as usize)}
     fn box_width(b:&Block,w:usize)->usize{let mut n=w;if b.width_px>0{n=n.min(b.width_px as usize);}else if b.width_pct>0{n=n.min(w*b.width_pct as usize/100);}if b.max_px>0{n=n.min(b.max_px as usize);}else if b.max_pct>0{n=n.min(w*b.max_pct as usize/100);}n.max(1)}
     fn photo(b:&Block)->Option<PhotoView<'static>>{let i=(b.image as usize).checked_sub(1)?;if i<BASE_IMAGES{let p=unsafe{&(*core::ptr::addr_of!(PHOTOS))[i]};(p.w>0&&p.h>0).then_some(PhotoView{w:p.w,h:p.h,bytes:&p.bytes})}else{let p=unsafe{(&*core::ptr::addr_of!(EXTRA_PHOTOS)).get(i-BASE_IMAGES)?.as_deref()?};Some(PhotoView{w:p.w,h:p.h,bytes:&p.bytes})}}
     fn image_size(b:&Block,p:&PhotoView<'_>,width:usize)->(usize,usize){let max=width.saturating_sub(8).max(1);let desired=if b.width_px!=0||b.width_pct!=0{max.min(600)}else{p.w.min(max)};let w=desired.min(480*p.w/p.h).max(1);(w,(w*p.h/p.w).max(1))}
     fn cell_height(b:&Block,width:usize)->usize{Self::photo(b).map_or(Self::height(b),|p|Self::image_size(b,&p,width).1+8)}
     fn line_end(b:&Block,width:usize,off:usize)->usize{
         if Self::photo(b).is_some()||matches!(b.kind,3|4){return b.len;}
-        let avail=width.saturating_sub(2*(b.padding as usize+b.margin as usize+3));let mut end=off;let mut measured=0usize;
-        // Both atlas width functions are additive. Avoid rescanning the entire
-        // candidate line for every character on every repaint and hit test.
-        while end<b.len{measured=measured.saturating_add(Self::text_width(b,&b.buf[end..end+1]));if end>off&&measured>avail{break;}end+=1;}
-        if end<b.len{b.buf[off..end].iter().rposition(|v|*v==b' ').filter(|n|*n>0).map_or(end,|n|off+n+1)}else{end}
+        let avail=width.saturating_sub(2*(b.padding as usize+b.margin as usize+3));
+        off+crate::web_text::fit(&b.buf[off..b.len],Self::font_size(b),Self::font_bold(b),avail)
     }
     fn group_at(b:&Block,level:usize)->LayoutGroup{
         if level<(b.outer_len as usize){return b.outer[level];}
@@ -763,9 +760,9 @@ Object.defineProperty(document,'location',{get:()=>__h5location,set:__h5navigate
         if let Some(p)=Self::photo(b){let(w,h)=Self::image_size(b,&p,width);let ox=if b.align==1{x+(width-w)/2}else if b.align==2{x+width-w}else{x+3.min(width.saturating_sub(w))};for j in 0..h.min(floor-y){for k in 0..w{let at=((j*p.h/h)*p.w+k*p.w/w)*3;c.pixel(ox+k,y+j,[p.bytes[at],p.bytes[at+1],p.bytes[at+2]]);}}return;}
         if let Some(bg)=b.bg{c.rect(x,y,width,visible,bg);}else if b.kind==2{c.rect(x,y,width,visible,sub);}else if b.button{c.rect(x,y,width.min(180),visible,[227,231,237]);}
         if y+height>floor{return;}
-        if let Ok(t)=core::str::from_utf8(trim(&b.buf[start..end])){let big=b.kind==1;let mut color=b.color.unwrap_or(if b.link!=0{[31,97,185]}else{ink});let bg=b.bg.unwrap_or(if b.kind==2{sub}else{[255,255,255]});let lum=|c:Color| (299*c[0]as i32+587*c[1]as i32+114*c[2]as i32)/1000;if (lum(color)-lum(bg)).abs()<45{color=if lum(bg)>128{[30,34,40]}else{[240,243,247]};}let inset=b.padding as usize+b.margin as usize+3;let tw=Self::text_width(b,t.as_bytes());let tx=if b.align==1{x+width.saturating_sub(tw)/2}else if b.align==2{right.saturating_sub(tw+inset).max(x)}else{x+inset};
+        if let Ok(t)=core::str::from_utf8(trim(&b.buf[start..end])){let mut color=b.color.unwrap_or(if b.link!=0{[31,97,185]}else{ink});let bg=b.bg.unwrap_or(if b.kind==2{sub}else{[255,255,255]});let lum=|c:Color| (299*c[0]as i32+587*c[1]as i32+114*c[2]as i32)/1000;if (lum(color)-lum(bg)).abs()<45{color=if lum(bg)>128{[30,34,40]}else{[240,243,247]};}let inset=b.padding as usize+b.margin as usize+3;let tw=Self::text_width(b,t.as_bytes());let tx=if b.align==1{x+width.saturating_sub(tw)/2}else if b.align==2{right.saturating_sub(tw+inset).max(x)}else{x+inset};
             if matches!(b.kind,3|4){let cw=if b.kind==3{width.min(420)}else{width.min(180)};let ox=if b.align==1{x+(width-cw)/2}else{x};if cw<14{return;}c.round(ox+2,y+2,cw-4,height-4,5,if b.kind==3&&self.form_focus{[207,224,247]}else{[227,231,237]});let val=if b.kind==3&&self.form.len>0{core::str::from_utf8(&self.form.value[..self.form.len]).unwrap_or("")}else{t};c.text_limit(ox+10,y+10,val,[30,34,40],false,ox+cw-5);}
-            else{if b.font_px>0||b.font_bold.is_some(){let z=if b.font_px==0{100}else{Self::font_zoom(b)};c.office_text_zoom(tx,y+inset,t,Self::font_style(b),color,right,(y+height).min(floor),z);}else{c.text_limit(tx,y+inset,t,color,big,right);}if b.underline.unwrap_or(b.link!=0)&&tx<right{c.rect(tx,y+height-3,tw.min(right-tx),1,color);}}
+            else{crate::web_text::draw(c,tx,y+inset,t.as_bytes(),Self::font_size(b),Self::font_bold(b),color,right,(y+height).min(floor));if b.underline.unwrap_or(b.link!=0)&&tx<right{c.rect(tx,y+height-3,tw.min(right-tx),1,color);}}
         }
     }
     fn draw_row(&self,c:&Canvas,r:&LayoutRow,x:usize,y:usize,floor:usize,ink:Color,sub:Color,level:usize){
@@ -1131,7 +1128,12 @@ fn hi5script_page_fixture(p:&mut Page)->bool{
     test(p).unwrap_or(false)
 }
 pub fn self_test()->bool{
+    if !crate::web_text::self_test(){return false;}
+    crate::serial::line("H5K: HYBRID_BROWSER_CPP_TEXT_OK");
     let p=unsafe{&mut *core::ptr::addr_of_mut!(PAGE)};
+    p.parse_at(b"<img src='/a.gif' alt='GIF'><img src='/b.bmp' alt='BMP'>",b"https://example.test/",&[]);
+    let more_images=p.image_count==2&&p.load_image(0,include_bytes!("../target/hi5-image/fixture.gif"))&&p.load_image(1,include_bytes!("../target/hi5-image/fixture.bmp"))&&p.blocks[..p.count].iter().filter_map(Page::photo).filter(|v|v.w==16&&v.h==12&&v.bytes[..3]==[201,47,93]).count()==2;
+    p.clear();if !more_images{return false;}crate::serial::line("H5K: HYBRID_BROWSER_GIF_BMP_OK");
     let s=b"<html><head><title>Hi5 test</title></head><body><h1 style='color:#112233'>Headline</h1><p id='demo'>Before</p><img alt='photo'><script>document.getElementById('demo').textContent = 'After';</script></body></html>";
     p.parse(s);let ok=p.count==3&&p.title()=="Hi5 test"&&p.styled==1&&p.images==1&&p.scripts==1&&p.blocks[0].kind==1&&p.literal_update(s)==1&&&p.blocks[1].buf[..p.blocks[1].len]==b"After"&&p.literal_update(b"<script>document.getElementById('demo').textContent = 'no';alert(1)</script>")==0;
     p.parse_at(b"<h1 class='headline'>A</h1><p><a href='/news'>News</a></p>",b"https://example.test/",b".headline { color: #123456; }");let css_ok=p.styled==1&&p.blocks[0].color==Some([18,52,86])&&p.blocks[1].link!=0&&p.hit(400,0,200,0,31).is_some_and(|l|&l.url[..l.len]==b"https://example.test/news");p.parse_at(b"<center><div style='color:#123456'><span>Nested</span></div><form action='/search'><input name='q'><input type='submit' value='Go'></form></center>",b"https://example.test/",&[]);let form_ok=p.dom_nodes>=7&&p.blocks[0].align==1&&p.blocks[0].color==Some([18,52,86])&&p.form.ready&&p.blocks[..p.count].iter().any(|v|v.kind==3)&&p.blocks[..p.count].iter().any(|v|v.kind==4);p.parse_at(b"<head><title>Search</title></head><body><style>div{display:none}.result{display:block}.result a.link{color:#123456} @media print {a{display:none}}</style><div class='result'><a class='link' href='/article?a=1&amp;b=2' aria-hidden='true'>Real result</a></div><div>Hidden</div></body>",b"https://example.test/",&[]);let result_ok=p.count==1&&p.blocks[0].color==Some([18,52,86])&&&p.blocks[0].buf[..p.blocks[0].len]==b"Real result"&&p.hit(400,0,200,0,10).is_some_and(|l|&l.url[..l.len]==b"https://example.test/article?a=1&b=2");
