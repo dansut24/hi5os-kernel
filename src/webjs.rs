@@ -367,9 +367,20 @@ impl NativeSession{
     }
     fn poll_request(&mut self,deadline:u64)->Result<Option<Vec<u8>>,&'static str>{
         if crate::desktop::browser_poll(){return Err("JavaScript cancelled");}
-        if let Some(reply)=self.rt.worker_take(self.pid){return self.validate_reply(reply).map(Some);}
-        if crate::platform::ticks()>=deadline{return Err("JavaScript time slice exceeded");}
-        if !self.rt.run_one()&&!self.rt.info().iter().any(|p|p.pid==self.pid&&matches!(p.state,crate::runtime::State::Ready|crate::runtime::State::Sleeping)){return Err("Native JavaScript worker stopped");}
+        // A runtime dispatch also returns on every guest syscall, not just PIT
+        // preemption. Do not impose a desktop idle tick on every cheap syscall.
+        // Bound this burst to one timer tick or 64 dispatches; the next desktop
+        // turn can handle input, then resume the same isolated worker.
+        let start=crate::platform::ticks();
+        for _ in 0..64{
+            if let Some(reply)=self.rt.worker_take(self.pid){return self.validate_reply(reply).map(Some);}
+            if crate::platform::ticks()>=deadline{return Err("JavaScript time slice exceeded");}
+            if !self.rt.run_one(){
+                if !self.rt.info().iter().any(|p|p.pid==self.pid&&matches!(p.state,crate::runtime::State::Ready|crate::runtime::State::Sleeping)){return Err("Native JavaScript worker stopped");}
+                break;
+            }
+            if crate::platform::ticks()!=start{break;}
+        }
         Ok(None)
     }
     fn exchange(&mut self,op:u8,src:&[u8])->Result<Vec<u8>,&'static str>{
