@@ -319,7 +319,7 @@ impl Page{
         self.css_rules=nr;
         // Source-order key makes the in-place O(n log n) sort stable in cascade semantics.
         rules[..nr].sort_unstable_by_key(|r|(r.important,r.spec,r.order));
-        let mut p=0;let mut b=EMPTY;let mut skip=0u8;let mut active=0u16;
+        let mut p=0;let mut b=EMPTY;let mut skip=0u8;let mut active=0u16;let mut head_node=None;
         let dom=unsafe{&mut *core::ptr::addr_of_mut!(coreweb::DOM)};dom.clear();let mut parents=[0usize;coreweb::DEPTH];// Allocate the fixed-depth cascade scratch in the heap, not on the shared kernel stack.
         let mut computed=alloc::vec::Vec::new();if computed.try_reserve_exact(coreweb::DEPTH).is_err(){self.truncated=true;return;}computed.resize(coreweb::DEPTH,EMPTY);let mut variable_scopes:CssVec<CssVars>=CssVec::new();variable_scopes.resize_with(coreweb::DEPTH,CssVars::new);let mut tags=[(0usize,0usize);coreweb::DEPTH];let mut depth=1usize;let mut overflow=0usize;let mut in_form=false;let mut submit=false;let mut placeholders=0usize;
         while p<src.len()&&self.count<MAX{crate::desktop::browser_poll();
@@ -329,6 +329,9 @@ impl Page{
             let closing=raw.first()==Some(&b'/');let t=if closing{trim(&raw[1..])}else{raw};let n=t.iter().position(|v|v.is_ascii_whitespace()||*v==b'/').unwrap_or(t.len());let tag=&t[..n];let a=&t[n..];
             let group=if tag.eq_ignore_ascii_case(b"script"){1}else if tag.eq_ignore_ascii_case(b"style"){2}else if tag.eq_ignore_ascii_case(b"head"){3}else if tag.eq_ignore_ascii_case(b"title"){4}else{0};
             if matches!(group,1|2)&&!closing{if group==1{self.scripts+=1;}let stop=if group==1{b"</script".as_slice()}else{b"</style".as_slice()};if let Some(e)=src[p..].windows(stop.len()).position(|v|v.eq_ignore_ascii_case(stop)){let pos=p+e;if let Some(end)=tag_end(&src[pos..]){p=pos+end+1;continue;}}break;}
+            // Head metadata belongs to the document tree but not the paint flow.
+            if skip==0&&group==3&&!closing{head_node=dom.append(parents[depth-1],start,p-start,false);skip=3;continue;}
+            if skip==3&&!closing&&[b"meta".as_slice(),b"link",b"base",b"title"].iter().any(|t|tag.eq_ignore_ascii_case(t)){if let Some(parent)=head_node{let _=dom.append(parent,start,p-start,false);}}
             if skip==3&&group==4&&!closing{skip=4;continue;}if skip==4&&group==4&&closing{skip=3;continue;}if skip!=0{if group==skip&&closing{skip=0;}continue;}if group!=0&&!closing{if group==1{self.scripts+=1;}skip=group;continue;}
             if tag.is_empty()||tag[0]==b'!'{continue;}if !closing&&tag.eq_ignore_ascii_case(b"svg")&&!raw.ends_with(b"/"){if let Some(e)=src[p..].windows(5).position(|v|v.eq_ignore_ascii_case(b"</svg")){let at=p+e;if let Some(end)=tag_end(&src[at..]){p=at+end+1;continue;}}}
             let void=coreweb::void_tag(tag)||raw.ends_with(b"/");
