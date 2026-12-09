@@ -75,22 +75,26 @@ def main():
     parser.add_argument('--smp', type=int, choices=[1,2,4], default=1)
     parser.add_argument('--timeout', type=int, default=60)
     parser.add_argument('--interactive', action='store_true')
+    parser.add_argument('--storage-image', type=pathlib.Path)
+    parser.add_argument('--storage-phase', choices=['create','reopen','recover'])
     parser.add_argument('--display-test', action='store_true')
     parser.add_argument('--preferred-gop', action='store_true')
     parser.add_argument('--cpu', default='qemu64')
     parser.add_argument('--security-test', choices=['available','unavailable'])
     args = parser.parse_args()
+    if bool(args.storage_image)!=bool(args.storage_phase): parser.error('storage image and phase required together')
     if args.memory < 128 or args.timeout < 1:
         parser.error('memory must be >=128 MiB and timeout positive')
     code, var = firmware()
     img = ROOT/'dist/hi5os-v0.3.4.img'
     if not img.is_file(): raise SystemExit('Run scripts/build.sh first')
-    log = ROOT / 'dist' / f'boot-{args.memory}m.log'
+    log = ROOT / 'dist' / (f'hi5fs2-{args.storage_phase}.log' if args.storage_phase else f'boot-{args.memory}m.log')
     log.unlink(missing_ok=True)
     with tempfile.TemporaryDirectory(prefix='hi5os-vm-') as tmp:
         variables = pathlib.Path(tmp)/'vars.fd'
         shutil.copyfile(var, variables)
         cmd = ['qemu-system-x86_64','-machine','q35,accel=tcg','-cpu',args.cpu,'-m',str(args.memory),'-smp',str(args.smp), '-drive',f'if=pflash,format=raw,readonly=on,file={code}', '-drive',f'if=pflash,format=raw,file={variables}', '-drive',f'if=none,id=os,format=raw,readonly=on,file={img}', '-device','qemu-xhci','-device','usb-storage,drive=os,bootindex=1','-vga','std','-nic','none','-monitor','none','-no-reboot','-serial',f'file:{log}']
+        if args.storage_image: cmd += ['-drive',f'if=none,id=data,format=raw,file={args.storage_image.resolve()}','-device','ide-hd,drive=data,bus=ide.0']
         if args.security_test: cmd += ['-rtc','base=2026-01-02T03:04:05,clock=vm']
         if args.interactive:
             return subprocess.call(cmd)
@@ -127,6 +131,43 @@ def main():
                         call('qmp_capabilities')
                         shot=ROOT/'dist'/f'desktop-{args.memory}m.ppm'
                         call('screendump',{'filename':str(shot)})
+                        if args.storage_phase:
+                            def fresh_key(key,marker,timeout=15):
+                                prior=len(log.read_bytes())
+                                call('human-monitor-command',{'command-line':'sendkey '+key})
+                                deadline=time.monotonic()+timeout
+                                while time.monotonic()<deadline:
+                                    if marker in log.read_bytes()[prior:]:return
+                                    if proc.poll() is not None:raise RuntimeError('Guest exited during storage test')
+                                    time.sleep(.1)
+                                raise RuntimeError(f'Missing storage marker {marker!r}: {log.read_bytes()[prior:][-3000:]!r}')
+                            def command(cmd,marker,timeout=120):
+                                for ch in cmd:
+                                    key={' ':'spc',';':'semicolon','.':'dot','/':'slash','-':'minus'}.get(ch,ch)
+                                    call('human-monitor-command',{'command-line':'sendkey '+key});time.sleep(.16)
+                                fresh_key('ret',marker,timeout)
+                            fresh_key('2',b'GUI_FILES_OPEN')
+                            fresh_key('ctrl-h',b'HI5FS_EXPLORER')
+                            if args.storage_phase=='create':
+                                command('init',b'HI5FS_MOUNTED')
+                                command('volume',b'HI5FS_VOLUME_VERSION=0x0000000000000002')
+                                command('mkpattern documents/sample.bin; 33554449',b'HI5FS_TRANSACTION_OK')
+                                command('copy documents/sample.bin; documents/copy.bin',b'HI5FS_TRANSACTION_OK')
+                                command('check',b'HI5FS_CHECK_OK')
+                            elif args.storage_phase=='reopen':
+                                command('volume',b'HI5FS_VOLUME_VERSION=0x0000000000000002')
+                                command('check',b'HI5FS_CHECK_OK')
+                                command('rename documents/copy.bin; moved.bin',b'HI5FS_TRANSACTION_OK')
+                                command('check',b'HI5FS_CHECK_OK')
+                            else:
+                                assert b'HI5FS_RECOVERED' in log.read_bytes(),'Expected fallback to prior valid metadata generation'
+                                command('check',b'HI5FS_CHECK_OK')
+                            call('screendump',{'filename':str(ROOT/'dist'/f'hi5fs2-{args.storage_phase}.ppm')})
+                            call('quit')
+                            proc.wait(timeout=10)
+                            if proc.returncode!=0:raise RuntimeError('Storage guest exit failed')
+                            print(f'PASS: actual AHCI Hi5FS2 {args.storage_phase}',flush=True)
+                            return
                         if args.preferred_gop:
                             assert tuple(map(int,shot.read_bytes().split(None,4)[1:3]))==(gw,gh)
                             print(f'Preferred GOP framebuffer readback: {gw}x{gh}',flush=True)
