@@ -233,9 +233,13 @@ impl Nic{
     }
 
     pub fn get_follow(&mut self,url:&[u8],response:&mut[u8;MAX_RESPONSE])->Result<(usize,[u8;crate::http::URL_CAP],usize,u16),&'static str>{self.get_document(url,response).map(|(n,u,l,s,_)|(n,u,l,s))}
-    pub fn get_document(&mut self,url:&[u8],response:&mut[u8;MAX_RESPONSE])->Result<(usize,[u8;crate::http::URL_CAP],usize,u16,crate::http::Metadata),&'static str>{
+    pub fn get_document(&mut self,url:&[u8],response:&mut[u8;MAX_RESPONSE])->Result<(usize,[u8;crate::http::URL_CAP],usize,u16,crate::http::Metadata),&'static str>{self.get_document_budget(url,response,None)}
+    pub fn get_page_image(&mut self,url:&[u8],response:&mut[u8;MAX_RESPONSE])->Result<(usize,[u8;crate::http::URL_CAP],usize,u16),&'static str>{
+        self.get_document_budget(url,response,Some(p::ticks().saturating_add(3000))).map(|(n,u,l,s,_)|(n,u,l,s))
+    }
+    fn get_document_budget(&mut self,url:&[u8],response:&mut[u8;MAX_RESPONSE],asset_deadline:Option<u64>)->Result<(usize,[u8;crate::http::URL_CAP],usize,u16,crate::http::Metadata),&'static str>{
         if url.len()>crate::http::URL_CAP{return Err("URL too long");}let mut current=[0;crate::http::URL_CAP];current[..url.len()].copy_from_slice(url);let mut n=url.len();
-        for _ in 0..5{match self.get_once(&current[..n],response,None,false)?{Ok((size,status,meta))=>return Ok((size,current,n,status,meta)),Err((next,len))=>{if current[..n].starts_with(b"https://")&&!next[..len].starts_with(b"https://"){return Err("HTTPS downgrade blocked");}if next[..len]==current[..n]{return Err("HTTP redirect loop");}current=next;n=len;serial::line("H5K: HTTP_REDIRECT_FOLLOWED");}}}Err("HTTP redirect limit")
+        for _ in 0..5{match self.get_once(&current[..n],response,None,false,asset_deadline)?{Ok((size,status,meta))=>return Ok((size,current,n,status,meta)),Err((next,len))=>{if current[..n].starts_with(b"https://")&&!next[..len].starts_with(b"https://"){return Err("HTTPS downgrade blocked");}if next[..len]==current[..n]{return Err("HTTP redirect loop");}current=next;n=len;serial::line("H5K: HTTP_REDIRECT_FOLLOWED");}}}Err("HTTP redirect limit")
     }
     // Declared script resources only: cross-origin requires HTTPS, public IPv4,
     // verified TLS, explicit CORS response, JS MIME and same-resource-origin redirects.
@@ -245,7 +249,7 @@ impl Nic{
         let mut current=[0u8;crate::http::URL_CAP];let mut len=url.len();current[..len].copy_from_slice(url);
         let cross=!crate::hi5webcore::same_origin(base,url);
         let origin=if cross{Some(crate::hi5webcore::origin(base).ok_or("Document origin")?)}else{None};
-        for _ in 0..3{match self.get_once(&current[..len],response,Some(origin),false)?{
+        for _ in 0..3{match self.get_once(&current[..len],response,Some(origin),false,None)?{
             Ok((n,200,_))=>return Ok(n),Ok(_)=>return Err("Script HTTP status"),
             Err((next,n))=>{if !crate::hi5webcore::same_origin(url,&next[..n])||next[..n]==current[..len]{return Err("Script redirect blocked");}current=next;len=n;}
         }}Err("Script redirect limit")
@@ -254,20 +258,20 @@ impl Nic{
     pub fn get_web_api(&mut self,base:&[u8],url:&[u8],response:&mut[u8;MAX_RESPONSE])->Result<(usize,u16),&'static str>{
         if url.len()>crate::http::URL_CAP||!crate::hi5webcore::same_origin(base,url){return Err("API origin policy");}
         let mut current=[0u8;crate::http::URL_CAP];let mut len=url.len();current[..len].copy_from_slice(url);
-        for _ in 0..3{match self.get_once(&current[..len],response,None,true)?{
+        for _ in 0..3{match self.get_once(&current[..len],response,None,true,None)?{
             Ok((n,status,_))=>return Ok((n,status)),
             Err((next,n))=>{if !crate::hi5webcore::same_origin(base,&next[..n])||next[..n]==current[..len]{return Err("API redirect blocked");}current=next;len=n;}
         }}Err("API redirect limit")
     }
     pub fn get(&mut self,url:&[u8],response:&mut[u8;MAX_RESPONSE])->Result<usize,&'static str>{self.get_follow(url,response).and_then(|v|if v.3==200{Ok(v.0)}else{Err("HTTP response not successful")})}
-    fn get_once(&mut self,url:&[u8],response:&mut[u8;MAX_RESPONSE],script:Option<Option<&[u8]>>,api:bool)->Result<Result<(usize,u16,crate::http::Metadata),([u8;crate::http::URL_CAP],usize)>,&'static str>{
-        if crate::desktop::browser_poll(){return Err("Navigation cancelled");}let secure=url.starts_with(b"https://");let (host,port,path)=parse_url(url).ok_or("Use http:// or https://host/path")?;let scheme=if secure{8}else{7};
+    fn get_once(&mut self,url:&[u8],response:&mut[u8;MAX_RESPONSE],script:Option<Option<&[u8]>>,api:bool,asset_deadline:Option<u64>)->Result<Result<(usize,u16,crate::http::Metadata),([u8;crate::http::URL_CAP],usize)>,&'static str>{
+        if asset_deadline.is_some_and(|end|p::ticks()>=end){return Err("Image request time budget exceeded");}if crate::desktop::browser_poll(){return Err("Navigation cancelled");}let secure=url.starts_with(b"https://");let (host,port,path)=parse_url(url).ok_or("Use http:// or https://host/path")?;let scheme=if secure{8}else{7};
         let mut req=[0u8;4096];let mut k=0;let cors=script.flatten();
         for part in [b"GET ".as_slice(),path,b" HTTP/1.1\r\nHost: ".as_slice(),&url[scheme..url.iter().enumerate().skip(scheme).find(|(_,b)|**b==b'/').map(|(i,_)|i).unwrap_or(url.len())],b"\r\nUser-Agent: Hi5Browser/0.3.5\r\nAccept: text/html,application/xhtml+xml,application/octet-stream,*/*\r\nAccept-Encoding: identity\r\nConnection: close\r\n".as_slice()]{if k+part.len()+2>req.len(){return Err("URL too long");}req[k..k+part.len()].copy_from_slice(part);k+=part.len();}
         if let Some(origin)=cors{for part in [b"Origin: ".as_slice(),origin,b"\r\n"]{if k+part.len()+2>req.len(){return Err("Origin too long");}req[k..k+part.len()].copy_from_slice(part);k+=part.len();}}req[k..k+2].copy_from_slice(b"\r\n");k+=2;
         let budget=if api{1000}else if script.is_some(){3000}else{24000};
-        let mut stream=if secure{if numeric(host).is_some(){return Err("HTTPS requires a DNS hostname");}let mut seed=[0;48];if !crate::security::random(&mut seed){return Err("HTTPS requires hardware entropy");}let epoch=crate::security::now().ok_or("HTTPS requires a valid UTC clock")?;let mut name=[0u8;254];name[..host.len()].copy_from_slice(host);let tcp=self.connect_policy(host,port,cors.is_some())?;let mut tls=TlsSocket{tcp,stash:[0;B],pos:0,len:0,deadline:p::ticks()+budget};let code=unsafe{hi5_tls_request((&mut tls as *mut TlsSocket).cast(),name.as_ptr(),epoch,seed.as_ptr(),req.as_ptr(),k)};crate::account::wipe(&mut seed);if code!=0{serial::metric("H5K: TLS_ERROR=",code as u64);return Err("TLS handshake or certificate verification failed");}serial::line("H5K: TLS_VERIFIED");WebStream::Secure(tls)}else{let mut tcp=self.connect(host,port)?;for part in req[..k].chunks(1000){if crate::desktop::browser_poll(){return Err("Navigation cancelled");}tcp.write_request(part)?;}WebStream::Plain(tcp)};
-        let overall=p::ticks()+budget;let mut headers_checked=false;let mut used=0;let mut next_log=65536;let mut status=0u16;
+        let mut stream=if secure{if numeric(host).is_some(){return Err("HTTPS requires a DNS hostname");}let mut seed=[0;48];if !crate::security::random(&mut seed){return Err("HTTPS requires hardware entropy");}let epoch=crate::security::now().ok_or("HTTPS requires a valid UTC clock")?;let mut name=[0u8;254];name[..host.len()].copy_from_slice(host);let tcp=self.connect_policy(host,port,cors.is_some())?;let mut tls=TlsSocket{tcp,stash:[0;B],pos:0,len:0,deadline:asset_deadline.unwrap_or_else(||p::ticks()+budget)};let code=unsafe{hi5_tls_request((&mut tls as *mut TlsSocket).cast(),name.as_ptr(),epoch,seed.as_ptr(),req.as_ptr(),k)};crate::account::wipe(&mut seed);if code!=0{serial::metric("H5K: TLS_ERROR=",code as u64);return Err("TLS handshake or certificate verification failed");}serial::line("H5K: TLS_VERIFIED");WebStream::Secure(tls)}else{let mut tcp=self.connect(host,port)?;for part in req[..k].chunks(1000){if crate::desktop::browser_poll(){return Err("Navigation cancelled");}tcp.write_request(part)?;}WebStream::Plain(tcp)};
+        let overall=asset_deadline.unwrap_or_else(||p::ticks()+budget);let mut headers_checked=false;let mut used=0;let mut next_log=65536;let mut status=0u16;
         let mut buf=[0u8;B];
         loop{
             if crate::desktop::browser_poll(){return Err("Navigation cancelled");}let (n,fin)=stream.read(&mut buf,overall)?;
