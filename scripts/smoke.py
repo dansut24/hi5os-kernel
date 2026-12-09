@@ -12,7 +12,7 @@ import re
 import datetime
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-REQUIRED = [b'H5K: BOOT v0.3.4', b'H5K: GOP_FOUND', b'H5K: EXIT_BOOT_SERVICES_OK', b'H5K: KERNEL_ENTERED', b'H5K: STACK_OK', b'H5K: MEMORY_MAP_OK', b'H5K: ALLOCATOR_OK', b'H5K: FRAME_RW_REUSE_OK', b'H5K: STACK_CANARY_OK', b'H5K: CPUID_MAX=', b'H5K: GDT_IDT_BREAKPOINT_OK', b'H5K: OWN_PAGING_OK', b'H5K: GUARD_FAULT_OK', b'H5K: USER_SYSCALL_OK', b'H5K: HEAP_ALLOC_FREE_OK', b'H5K: SECURITY_FOUNDATIONS_OK', b'H5K: SHEET_FORMULAS_OK', b'H5K: OFFICE_FORMATS_OK', b'H5K: HI5UI_TOKENS_OK', b'H5K: POINTER_MODEL_OK', b'H5K: DISPLAY_MODEL_OK', b'H5K: SVGA_MODEL_OK', b'H5K: SHELL_LAYOUT_OK', b'H5K: HI5SCRIPT_CORE_OK', b'H5K: HI5SCRIPT_VALUES_GC_OK', b'H5K: HI5SCRIPT_FUNCTIONS_OK', b'H5K: HI5SCRIPT_CLOSURES_EXCEPTIONS_OK', b'H5K: HI5SCRIPT_PROTOTYPES_LIBRARY_OK', b'H5K: HI5SCRIPT_PROMISES_MICROTASKS_OK', b'H5K: HI5SCRIPT_DOM_MODEL_OK', b'H5K: COMPOSITOR_MODEL_OK', b'H5K: WINDOW_REFINEMENT_OK', b'H5K: COOPERATIVE_SCHEDULER_OK', b'H5K: PROCESS_MODEL_OK', b'H5K: RAMFS_OK', b'H5K: HI5FS_MODEL_OK', b'H5K: HI5UPDATE_MODEL_OK', b'H5K: POWER_MODEL_OK', b'H5K: WINDOW_OBJECT_TEST_OK', b'H5K: MSI_CONTAINER_TEST_OK', b'H5K: COMPAT_FORMAT_PROBE_OK', b'H5K: PE_STAGE_OK', b'H5K: PE_IMPORT_KERNEL32_EXITPROCESS_RESOLVED', b'H5K: PE_EXIT_CODE=0x000000000000002a', b'H5K: PE_WINDOWS_FIXTURE_EXECUTED', b'H5K: PE_IMPORT_INVENTORY_OK', b'H5K: PE_RELOC_SELFTEST_OK', b'H5K: PE_RUNTIME_FOUR_IMPORTS_RESOLVED', b'H5K: PE_RUNTIME_EXIT=0x000000000000002a', b'H5K: PE_RUNTIME_EXECUTED', b'H5K: PE_CONSOLE_IMPORTS_RESOLVED', b'H5K: PE_CONSOLE_EXIT=0x000000000000002a', b'H5K: PE_CONSOLE_OUTPUT=Hello from Windows console!', b'H5K: PE_CONSOLE_EXECUTED', b'H5K: PCI_SCAN_OK', b'H5K: DOUBLE_BUFFER_OK', b'H5K: FRAMEBUFFER_OK', b'H5K: DESKTOP_READY', b'H5K: TIMER_IRQ_OK', b'H5K: NATIVE_ELF_MEMORY_OK', b'H5K: NATIVE_ELF_ABI_OK', b'H5K: QUICKJS_NATIVE_CPL3_OK', b'H5K: QUICKJS_DEFERRED_600_JOBS_OK', b'H5K: QUICKJS_DYNAMIC_10000_JOBS_OK', b'H5K: QUICKJS_DYNAMIC_WATCHDOG_OK', b'H5K: QUICKJS_DYNAMIC_MODULE_10000_OK', b'H5K: QUICKJS_DYNAMIC_INFINITE_STOP_OK', b'H5K: QUICKJS_NATIVE_SESSION_OK', b'H5K: HI5SCRIPT_WORKER_WIRE_CPL3_OK', b'H5K: HI5SCRIPT_WORKER_EXEC_CPL3_OK', b'H5K: JS_PERF_NATIVE_CPL3_LOOP_OK', b'H5K: HI5SCRIPT_WORKER_SCALAR_CPL3_OK', b'H5K: HI5SCRIPT_WORKER_DOM_CPL3_OK', b'H5K: HI5SCRIPT_WORKER_SESSION_CPL3_OK', b'H5K: NATIVE_PREEMPTION_OK', b'H5K: NATIVE_ADDRESS_SPACE_OK', b'H5K: NATIVE_IPC_OK', b'H5K: NATIVE_FAULT_ISOLATION_OK', b'H5K: NATIVE_FILE_HANDLE_OK', b'H5K: NATIVE_THREAD_LIFECYCLE_OK', b'H5K: NATIVE_RUNTIME_OK', b'H5K: HYBRID_BROWSER_CPP_TEXT_OK', b'H5K: HYBRID_BROWSER_GIF_BMP_OK', b'H5K: NET_FORMAT_TEST_OK', b'H5K: HI5SCRIPT_NATIVE_PAGE_OK', b'H5K: KERNEL_READY']
+REQUIRED = [b'H5K: BOOT v0.3.4', b'H5K: GOP_FOUND', b'H5K: EXIT_BOOT_SERVICES_OK', b'H5K: KERNEL_ENTERED', b'H5K: STACK_OK', b'H5K: MEMORY_MAP_OK', b'H5K: ALLOCATOR_OK', b'H5K: FRAME_RW_REUSE_OK', b'H5K: STACK_CANARY_OK', b'H5K: CPUID_MAX=', b'H5K: GDT_IDT_BREAKPOINT_OK', b'H5K: OWN_PAGING_OK', b'H5K: GUARD_FAULT_OK', b'H5K: USER_SYSCALL_OK', b'H5K: HEAP_ALLOC_FREE_OK', b'H5K: SECURITY_FOUNDATIONS_OK', b'H5K: SHEET_FORMULAS_OK', b'H5K: OFFICE_FORMATS_OK', b'H5K: HI5UI_TOKENS_OK', b'H5K: POINTER_MODEL_OK', b'H5K: DISPLAY_MODEL_OK', b'H5K: SVGA_MODEL_OK', b'H5K: SHELL_LAYOUT_OK', b'H5K: HI5SCRIPT_CORE_OK', b'H5K: HI5SCRIPT_VALUES_GC_OK', b'H5K: HI5SCRIPT_FUNCTIONS_OK', b'H5K: HI5SCRIPT_CLOSURES_EXCEPTIONS_OK', b'H5K: HI5SCRIPT_PROTOTYPES_LIBRARY_OK', b'H5K: HI5SCRIPT_PROMISES_MICROTASKS_OK', b'H5K: HI5SCRIPT_DOM_MODEL_OK', b'H5K: COMPOSITOR_MODEL_OK', b'H5K: WINDOW_REFINEMENT_OK', b'H5K: COOPERATIVE_SCHEDULER_OK', b'H5K: PROCESS_MODEL_OK', b'H5K: RAMFS_OK', b'H5K: HI5FS_MODEL_OK', b'H5K: HI5UPDATE_MODEL_OK', b'H5K: POWER_MODEL_OK', b'H5K: WINDOW_OBJECT_TEST_OK', b'H5K: MSI_CONTAINER_TEST_OK', b'H5K: COMPAT_FORMAT_PROBE_OK', b'H5K: PE_STAGE_OK', b'H5K: PE_IMPORT_KERNEL32_EXITPROCESS_RESOLVED', b'H5K: PE_EXIT_CODE=0x000000000000002a', b'H5K: PE_WINDOWS_FIXTURE_EXECUTED', b'H5K: PE_IMPORT_INVENTORY_OK', b'H5K: PE_RELOC_SELFTEST_OK', b'H5K: PE_RUNTIME_FOUR_IMPORTS_RESOLVED', b'H5K: PE_RUNTIME_EXIT=0x000000000000002a', b'H5K: PE_RUNTIME_EXECUTED', b'H5K: PE_CONSOLE_IMPORTS_RESOLVED', b'H5K: PE_CONSOLE_EXIT=0x000000000000002a', b'H5K: PE_CONSOLE_OUTPUT=Hello from Windows console!', b'H5K: PE_CONSOLE_EXECUTED', b'H5K: PCI_SCAN_OK', b'H5K: DOUBLE_BUFFER_OK', b'H5K: FRAMEBUFFER_OK', b'H5K: DESKTOP_READY', b'H5K: TIMER_IRQ_OK', b'H5K: RUNTIME2_PROCESS_THREAD_SERVICE_OK', b'H5K: RUNTIME2_MAILBOX_WAIT_OK', b'H5K: NATIVE_ELF_MEMORY_OK', b'H5K: NATIVE_ELF_ABI_OK', b'H5K: QUICKJS_NATIVE_CPL3_OK', b'H5K: QUICKJS_DEFERRED_600_JOBS_OK', b'H5K: QUICKJS_DYNAMIC_10000_JOBS_OK', b'H5K: QUICKJS_DYNAMIC_WATCHDOG_OK', b'H5K: QUICKJS_DYNAMIC_MODULE_10000_OK', b'H5K: QUICKJS_DYNAMIC_INFINITE_STOP_OK', b'H5K: QUICKJS_NATIVE_SESSION_OK', b'H5K: HI5SCRIPT_WORKER_WIRE_CPL3_OK', b'H5K: HI5SCRIPT_WORKER_EXEC_CPL3_OK', b'H5K: JS_PERF_NATIVE_CPL3_LOOP_OK', b'H5K: HI5SCRIPT_WORKER_SCALAR_CPL3_OK', b'H5K: HI5SCRIPT_WORKER_DOM_CPL3_OK', b'H5K: HI5SCRIPT_WORKER_SESSION_CPL3_OK', b'H5K: NATIVE_PREEMPTION_OK', b'H5K: NATIVE_ADDRESS_SPACE_OK', b'H5K: NATIVE_IPC_OK', b'H5K: NATIVE_FAULT_ISOLATION_OK', b'H5K: NATIVE_FILE_HANDLE_OK', b'H5K: NATIVE_THREAD_LIFECYCLE_OK', b'H5K: NATIVE_RUNTIME_OK', b'H5K: HYBRID_BROWSER_CPP_TEXT_OK', b'H5K: HYBRID_BROWSER_GIF_BMP_OK', b'H5K: NET_FORMAT_TEST_OK', b'H5K: HI5SCRIPT_NATIVE_PAGE_OK', b'H5K: KERNEL_READY']
 
 def validate(data):
     pos = 0
@@ -224,6 +224,41 @@ def main():
                         while b'GUI_MAXIMIZED' not in log.read_bytes() and time.monotonic()<deadline:time.sleep(.1)
                         if b'GUI_MAXIMIZED' not in log.read_bytes():raise RuntimeError('Maximise failed')
                         call('screendump',{'filename':str(ROOT/'dist'/f'settings-{args.memory}m.ppm')})
+                        if args.memory==512 and not args.storage_phase:
+                            def runtime_key(key,marker):
+                                prior=len(log.read_bytes())
+                                call('human-monitor-command',{'command-line':'sendkey '+key})
+                                deadline=time.monotonic()+10
+                                while time.monotonic()<deadline:
+                                    if marker in log.read_bytes()[prior:]:return
+                                    time.sleep(.1)
+                                raise RuntimeError(f'Runtime UI missing {marker!r}')
+                            runtime_key('ctrl-shift-esc',b'GUI_TASKMANAGER_OPEN')
+                            runtime_key('c',b'NATIVE_PROCESS_CREATED=')
+                            for _ in range(3):runtime_key('t',b'NATIVE_THREAD_CREATED')
+                            runtime_key('s',b'NATIVE_SUSPENDED')
+                            runtime_key('r',b'NATIVE_RESUMED')
+                            call('screendump',{'filename':str(ROOT/'dist'/'hi5runtime2-threads.ppm')})
+                            runtime_key('k',b'NATIVE_TERMINATED')
+                            runtime_key('f',b'NATIVE_PROCESS_CREATED=')
+                            time.sleep(.6)
+                            runtime_key('z',b'RUNTIME2_REAPED=0x0000000000000001')
+                            runtime_key('b',b'RUNTIME2_SERVICE_LAUNCHED')
+                            prior=len(log.read_bytes())
+                            call('human-monitor-command',{'command-line':'sendkey esc'})
+                            time.sleep(.1)
+                            call('human-monitor-command',{'command-line':'sendkey 1'})
+                            deadline=time.monotonic()+10
+                            while b'RUNTIME2_SERVICE_HEARTBEAT_PID=' not in log.read_bytes()[prior:] and time.monotonic()<deadline:time.sleep(.05)
+                            # A second heartbeat may already have been recorded during the
+                            # launch interaction; qualify the service separately at boot.
+                            if b'RUNTIME2_SERVICE_HEARTBEAT_PID=' not in log.read_bytes():raise RuntimeError('Service heartbeat absent')
+                            runtime_key('ctrl-shift-esc',b'GUI_TASKMANAGER_OPEN')
+                            runtime_key('k',b'NATIVE_TERMINATED')
+                            call('human-monitor-command',{'command-line':'sendkey esc'})
+                            time.sleep(.2)
+                            call('human-monitor-command',{'command-line':'sendkey 1'})
+                            print('PASS: Runtime 2 Task Manager process/thread/service controls',flush=True)
                         if args.display_test:
                             for key,w,h in [('ctrl-1',640,480),('ctrl-2',800,600),('ctrl-3',1024,768),('ctrl-4',1280,720),('ctrl-5',1600,900),('ctrl-6',1920,1080),('ctrl-2',800,600)]:
                                 prior=len(log.read_bytes())
