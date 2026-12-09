@@ -51,6 +51,8 @@ def validate_heap(evidence, memory):
 def validate_high_memory_js(evidence, heap):
     if heap < 512*1024*1024:
         return
+    if b'H5K: QUICKJS_DYNAMIC_100000_JOBS_OK' not in evidence:
+        raise ValueError('100,000-job native Promise chain not qualified')
     expected=128 if heap>=768*1024*1024 else 64
     if f'H5K: WEB_CORE_HIGH_IMAGE_TEST_COUNT=0x{expected:016x}'.encode() not in evidence:
         raise ValueError('High memory image decode/cache test missing')
