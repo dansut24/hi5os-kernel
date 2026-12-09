@@ -38,7 +38,25 @@ fn fuel_refill(window:u64,granted:u64,used:u64,ceiling:u64)->u64{window.saturati
 const CALL_TICKS:u64=1500;
 // A checkpoint can complete more short jobs but is still bounded by one
 // deadline, an unchanged per-job fuel window and the lifetime ceiling.
-const PROMISE_JOBS_PER_CHECKPOINT:usize=256;
+// No total job-count limit. A checkpoint retains strict FIFO order, adapts
+// its batch size to measured round-trip cost, and has a finite elapsed-time
+// watchdog even when an infinite chain keeps producing completed jobs.
+pub struct JobCheckpoint{start:u64,batch_start:u64,budget:u64,limit:u32,jobs:u64,batches:u64}
+impl JobCheckpoint{
+    pub fn new(now:u64,short:bool)->Self{Self{start:now,batch_start:now,budget:if short{100}else{12000},limit:32,jobs:0,batches:0}}
+    fn check(&self,now:u64)->Result<(),&'static str>{if now.saturating_sub(self.start)>=self.budget{Err("JavaScript Promise checkpoint time budget exceeded")}else{Ok(())}}
+    fn begin(&mut self,now:u64)->Result<u32,&'static str>{self.check(now)?;self.batch_start=now;Ok(self.limit)}
+    fn accept(&mut self,now:u64,completed:u32,more:bool)->Result<bool,&'static str>{
+        self.check(now)?;
+        if completed>self.limit||(more&&completed==0){return Err("JavaScript Promise checkpoint made no progress");}
+        self.jobs=self.jobs.saturating_add(completed as u64);self.batches=self.batches.saturating_add(1);
+        let elapsed=now.saturating_sub(self.batch_start);
+        if elapsed>8||completed<self.limit&&more{self.limit=(self.limit/2).max(32);}
+        else if elapsed<=4&&completed==self.limit&&more{self.limit=(self.limit*2).min(256);}
+        if !more{crate::serial::metric("H5K: WEB_CORE_JS_DEFERRED_JOB_BATCHES=",self.batches);crate::serial::metric("H5K: WEB_CORE_JS_DEFERRED_JOBS=",self.jobs);crate::serial::metric("H5K: WEB_CORE_JS_DEFERRED_CHECKPOINT_TICKS=",now.saturating_sub(self.start));}
+        Ok(more)
+    }
+}
 fn clock_ns(id:i32)->Option<u64>{
     let ticks=crate::platform::ticks();
     match id{
@@ -162,7 +180,7 @@ impl WasmSession{
         let execute=self.instance.get_typed_func::<(),i32>(&self.store,"qjs_execute_pending_job").map_err(|_|"promise job export")?;
         let mut completed=0usize;let mut max_job_fuel=0u64;let mut max_job_ticks=0u64;
         let checkpoint_start=crate::platform::ticks();
-        for ordinal in 0..PROMISE_JOBS_PER_CHECKPOINT{
+        loop{let ordinal=completed;
             self.check_call()?;
             if pending.call(&mut self.store,()).map_err(|e|trap_message(&e))?==0{
                 if completed>0{crate::serial::metric("H5K: WEB_CORE_JS_PROMISE_JOBS=",completed as u64);crate::serial::metric("H5K: WEB_CORE_JS_PROMISE_MAX_JOB_FUEL=",max_job_fuel);crate::serial::metric("H5K: WEB_CORE_JS_PROMISE_MAX_JOB_TICKS=",max_job_ticks);crate::serial::metric("H5K: WEB_CORE_JS_PROMISE_CHECKPOINT_TICKS=",crate::platform::ticks().saturating_sub(checkpoint_start));}
@@ -183,8 +201,7 @@ impl WasmSession{
             max_job_fuel=max_job_fuel.max(self.fuel_used().saturating_sub(before));max_job_ticks=max_job_ticks.max(crate::platform::ticks().saturating_sub(job_start));completed+=1;
             if result<0{self.check_call()?;let e=self.instance.get_typed_func::<(),i32>(&self.store,"qjs_get_exception").map_err(|_|"exception retrieval export")?.call(&mut self.store,()).map_err(|e|trap_message(&e))?;if e<=0{return Err("Promise exception allocation failed");}self.release(e)?;self.store.data_mut().job_errors+=1;}
         }
-        crate::serial::metric("H5K: WEB_CORE_JS_PROMISE_JOBS=",completed as u64);crate::serial::metric("H5K: WEB_CORE_JS_PROMISE_MAX_JOB_FUEL=",max_job_fuel);crate::serial::metric("H5K: WEB_CORE_JS_PROMISE_MAX_JOB_TICKS=",max_job_ticks);crate::serial::metric("H5K: WEB_CORE_JS_PROMISE_CHECKPOINT_TICKS=",crate::platform::ticks().saturating_sub(checkpoint_start));
-        self.check_call()?;if pending.call(&mut self.store,()).map_err(|e|trap_message(&e))?!=0{Err("Promise job budget exhausted")}else{Ok(())}
+
     }
     pub fn exec_module(&mut self,name:&[u8])->Result<(),&'static str>{
         if name.len()>crate::http::URL_CAP+32||!name.iter().all(|b|(33..127).contains(b)&&!matches!(*b,b'"'|b'\\'|b'\'')){return Err("Invalid module name");}
@@ -372,7 +389,7 @@ impl NativeSession{
                 actual=6;payload=b"";
             }
         }
-        self.deferred=Some(self.send_request(actual,payload,if matches!(op,1|10){30000}else{15000})?);Ok(())
+        self.deferred=Some(self.send_request(actual,payload,if matches!(op,1|10|12){30000}else if self.short{1000}else{15000})?);Ok(())
     }
     fn poll_deferred(&mut self)->Result<Option<Vec<u8>>,&'static str>{
         let deadline=self.deferred.ok_or("Native JS request not active")?;
@@ -417,12 +434,23 @@ impl NativeSession{
         if name.is_empty()||name.len()>crate::http::URL_CAP+32{return Err("Invalid native module name");}
         if !self.call(10,name)?.is_empty(){return Err("Invalid native module reply");}Ok(())
     }
-    fn drain_jobs(&mut self)->Result<(),&'static str>{
-        let reply=self.call(3,b"")?;
-        let n=u32::from_le_bytes(reply.as_slice().try_into().map_err(|_|"Invalid native job reply")?);
-        if n>256{return Err("Invalid native job count");}
-        self.errors=self.errors.saturating_add(n as usize);Ok(())
+    fn start_jobs(&mut self,cp:&mut JobCheckpoint)->Result<(),&'static str>{
+        let limit=cp.begin(crate::platform::ticks())?;self.start_deferred(11,&limit.to_le_bytes())
     }
+    fn poll_jobs(&mut self,cp:&mut JobCheckpoint)->Result<Option<bool>,&'static str>{
+        if let Err(e)=cp.check(crate::platform::ticks()){self.rt.clear();self.deferred=None;return Err(e);}
+        let Some(v)=self.poll_deferred()?else{return Ok(None);};
+        if v.len()!=12{return Err("Invalid adaptive job reply");}
+        let errors=u32::from_le_bytes(v[..4].try_into().unwrap());let jobs=u32::from_le_bytes(v[4..8].try_into().unwrap());let pending=u32::from_le_bytes(v[8..].try_into().unwrap());
+        if errors>jobs||pending>1{return Err("Invalid adaptive job count");}
+        self.errors=self.errors.saturating_add(errors as usize);
+        cp.accept(crate::platform::ticks(),jobs,pending!=0).map(Some)
+    }
+    fn drain_jobs(&mut self)->Result<(),&'static str>{
+        let mut cp=JobCheckpoint::new(crate::platform::ticks(),self.short);
+        loop{self.start_jobs(&mut cp)?;loop{if let Some(more)=self.poll_jobs(&mut cp)?{if !more{return Ok(());}break;}}}
+    }
+
 }
 enum Backend{Wasm(WasmSession),Native(NativeSession)}
 pub struct Session{backend:Backend}
@@ -444,10 +472,11 @@ impl Session{
     pub fn poll_initial_eval(&mut self)->Result<bool,&'static str>{match &mut self.backend{Backend::Native(s)=>match s.poll_deferred()?{None=>Ok(false),Some(v) if v.is_empty()=>Ok(true),_=>Err("Invalid deferred eval reply")},_=>Err("Deferred evaluation requires native worker")}}
     pub fn start_initial_module(&mut self,name:&[u8])->Result<(),&'static str>{
         if name.is_empty()||name.len()>crate::http::URL_CAP+32{return Err("Invalid native module name");}
-        match &mut self.backend{Backend::Native(s)=>s.start_deferred(10,name),_=>Err("Deferred module requires native worker")}
+        match &mut self.backend{Backend::Native(s)=>s.start_deferred(12,name),_=>Err("Deferred module requires native worker")}
     }
-    pub fn start_job_batch(&mut self)->Result<(),&'static str>{match &mut self.backend{Backend::Native(s)=>s.start_deferred(11,b""),_=>Err("Deferred jobs require native worker")}}
-    pub fn poll_job_batch(&mut self)->Result<Option<bool>,&'static str>{match &mut self.backend{Backend::Native(s)=>match s.poll_deferred()?{None=>Ok(None),Some(v)=>{if v.len()!=8{return Err("Invalid deferred job reply");}let n=u32::from_le_bytes(v[..4].try_into().unwrap());let pending=u32::from_le_bytes(v[4..].try_into().unwrap());if n>32||pending>1{return Err("Invalid deferred job count");}s.errors=s.errors.saturating_add(n as usize);Ok(Some(pending!=0))}},_=>Err("Deferred jobs require native worker")}}
+    pub fn finish_initial_module(&mut self)->Result<(),&'static str>{match &mut self.backend{Backend::Native(s)=>s.start_deferred(13,b""),_=>Err("Deferred module requires native worker")}}
+    pub fn start_job_batch(&mut self,cp:&mut JobCheckpoint)->Result<(),&'static str>{match &mut self.backend{Backend::Native(s)=>s.start_jobs(cp),_=>Err("Deferred jobs require native worker")}}
+    pub fn poll_job_batch(&mut self,cp:&mut JobCheckpoint)->Result<Option<bool>,&'static str>{match &mut self.backend{Backend::Native(s)=>s.poll_jobs(cp),_=>Err("Deferred jobs require native worker")}}
     pub fn short_calls(&mut self,on:bool){match &mut self.backend{Backend::Wasm(s)=>s.short_calls(on),Backend::Native(s)=>s.short=on}}
     pub fn fuel_used(&self)->u64{match &self.backend{Backend::Wasm(s)=>s.fuel_used(),Backend::Native(_)=>0}}
     pub fn job_errors(&self)->usize{match &self.backend{Backend::Wasm(s)=>s.job_errors(),Backend::Native(s)=>s.errors}}
@@ -481,21 +510,27 @@ pub(crate) fn native_session_test()->bool{
         a.exec_module(b"https://example.test/main.js")?;
         let n=a.eval(b"String(moduleAnswer)",&mut out)?;if &out[..n]!=b"42"{return Err("Native relative module import");}
         if a.exec_module(b"https://example.test/missing.js")!=Err("JavaScript exception - unsupported API or syntax"){return Err("Native missing module isolation");}
-        // A real CPL3 evaluation with more than the former 256-job limit.
-        a.start_deferred(1,b"globalThis.h5jobs=0;function h5next(){if(++h5jobs<600)Promise.resolve().then(h5next)};Promise.resolve().then(h5next);")?;
-        let mut polls=0usize;
-        loop{polls+=1;if polls>100000{return Err("Deferred eval polling limit");}if let Some(reply)=a.poll_deferred()?{if !reply.is_empty(){return Err("Deferred eval reply");}break;}}
-        let mut batches=0usize;
-        loop{
-            a.start_deferred(11,b"")?;batches+=1;if batches>64{return Err("Deferred jobs polling limit");}
-            let reply=loop{if let Some(v)=a.poll_deferred()?{break v;}};
-            if reply.len()!=8||reply[..4]!=[0,0,0,0]{return Err("Deferred jobs response");}
-            if reply[4..]==[0,0,0,0]{break;}if reply[4..]!=[1,0,0,0]{return Err("Deferred jobs state");}
+        // Exercise the same dynamic policy as initial page execution, with
+        // no fixed number of batches. Keep the original 600-job regression.
+        for target in [600u32,10000,if crate::heap::capacity()>=512*M{100000}else{2048}]{
+            let code=alloc::format!("globalThis.h5jobs=0;globalThis.h5next=function(){{if(++h5jobs<{})Promise.resolve().then(h5next)}};Promise.resolve().then(h5next);",target);
+            a.start_deferred(1,code.as_bytes())?;
+            loop{if let Some(reply)=a.poll_deferred()?{if !reply.is_empty(){return Err("Deferred eval reply");}break;}}
+            let mut cp=JobCheckpoint::new(crate::platform::ticks(),false);
+            loop{a.start_jobs(&mut cp)?;let more=loop{if let Some(more)=a.poll_jobs(&mut cp)?{break more;}};if !more{break;}}
+            let n=a.eval(b"String(h5jobs)",&mut out)?;
+            if &out[..n]!=alloc::format!("{}",target).as_bytes()||cp.jobs<target as u64{return Err("Dynamic job chain data integrity");}
+            crate::serial::metric("H5K: QUICKJS_DYNAMIC_COMPLETED=",target as u64);
         }
-        let n=a.eval(b"String(h5jobs)",&mut out)?;
-        if &out[..n]!=b"600"||batches<19||polls<2{return Err("Deferred job chain data integrity");}
-        crate::serial::metric("H5K: QUICKJS_DEFERRED_JOB_BATCHES=",batches as u64);
         crate::serial::line("H5K: QUICKJS_DEFERRED_600_JOBS_OK");
+        crate::serial::line("H5K: QUICKJS_DYNAMIC_10000_JOBS_OK");
+        if crate::heap::capacity()>=512*M{crate::serial::line("H5K: QUICKJS_DYNAMIC_100000_JOBS_OK");}
+        // Deterministic policy checks: useful progress expands batches, slow
+        // batches contract, zero-progress and elapsed-time exhaustion fail.
+        let mut cp=JobCheckpoint::new(0,false);
+        if cp.begin(0)?!=32||!cp.accept(1,32,true)?||cp.begin(1)?!=64||!cp.accept(2,64,true)?||cp.begin(2)?!=128||!cp.accept(3,128,true)?||cp.begin(3)?!=256||!cp.accept(20,256,true)?||cp.begin(20)?!=128{return Err("Adaptive batch policy");}
+        if cp.accept(21,0,true).is_ok()||cp.check(12000).is_ok(){return Err("Dynamic watchdog policy");}
+        crate::serial::line("H5K: QUICKJS_DYNAMIC_WATCHDOG_OK");
         if a.budget>=12*M&&a.budget<48*M{
             // Actual medium-profile mappings: retained arrays exceed the old 8 MiB heap.
             a.exec(b"globalThis.medium=[];for(let i=0;i<3;i++){let x=new Uint8Array(3*1024*1024);x[0]=i+1;x[x.length-1]=i+4;medium.push(x)}")?;
