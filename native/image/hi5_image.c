@@ -16,6 +16,8 @@ static void *resize_image(void *p,size_t old,size_t n){void *q=alloc_image(n);if
 #define STBI_NO_LINEAR
 #define STBI_ONLY_PNG
 #define STBI_ONLY_JPEG
+#define STBI_ONLY_GIF
+#define STBI_ONLY_BMP
 #define STBI_MAX_DIMENSIONS 2048
 #define STBI_MALLOC(n) alloc_image(n)
 #define STBI_REALLOC_SIZED(p,o,n) resize_image(p,o,n)
