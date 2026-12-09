@@ -1309,14 +1309,16 @@ impl Ui{
         if self.is_hi5script_demo(){return;}
         if !self.web_text||self.page.scripts==0||!self.web_ok{return;}self.reserve_script_slot();
         self.web_msg="Running JavaScript - Esc to stop";self.draw();self.browser_busy_begin();
+        let start=crate::platform::ticks();let mut fetch_ticks=0u64;let mut fetch_count=0u64;
         let base=&self.source[..self.source_len];let nic=&mut self.nic;
         let result=self.page.run_js(&self.web[..self.web_len],base,self.ram,|l|{
             if browser_poll(){return None;}let nic=nic.as_mut()?;let buffer=unsafe{&mut *ptr::addr_of_mut!(WEB_ASSET)};
-            let n=nic.get_script(base,&l.url[..l.len],buffer).ok()?;
+            let t=crate::platform::ticks();let fetched=nic.get_script(base,&l.url[..l.len],buffer);fetch_ticks=fetch_ticks.saturating_add(crate::platform::ticks().saturating_sub(t));fetch_count+=1;
+            let n=fetched.ok()?;
             if n==0||n>crate::webjs::source_cap(){return None;}
             let mut out=alloc::vec::Vec::new();out.try_reserve_exact(n).ok()?;out.extend_from_slice(&buffer[..n]);Some(out)
         });
-        let cancelled=self.browser_busy_end();if cancelled{self.web_msg="JavaScript stopped - static page retained";self.draw();return;}
+        let cancelled=self.browser_busy_end();serial::metric("H5K: BROWSER_NATIVE_SCRIPT_TICKS=",crate::platform::ticks().saturating_sub(start));serial::metric("H5K: BROWSER_NATIVE_SCRIPT_FETCH_TICKS=",fetch_ticks);serial::metric("H5K: BROWSER_NATIVE_SCRIPT_FETCH_COUNT=",fetch_count);if cancelled{self.web_msg="JavaScript stopped - static page retained";self.draw();return;}
         match result{Ok((r,live))=>{self.live_js[self.tab_index]=live;if self.live_js[self.tab_index].is_some(){self.touch_script(self.tab_index);}serial::metric("H5K: WEB_CORE_JS_LIVE_TABS=",self.live_js.iter().filter(|v|v.is_some()).count()as u64);
             self.web_msg=if self.page.requires_js{"JavaScript pass - website browser APIs still incomplete"}else if r.errors>0||r.skipped>0{"JavaScript partial - unsupported or over-budget scripts skipped"}else if r.executed==0{"No supported JavaScript executed"}else{"JavaScript active - limited click and DOM bindings"};
             serial::metric("H5K: WEB_CORE_JS_EXECUTED=",r.executed as u64);serial::metric("H5K: WEB_CORE_JS_DOM_UPDATES=",r.changes as u64);serial::metric("H5K: WEB_CORE_JS_EXTERNAL=",r.external as u64);serial::metric("H5K: WEB_CORE_JS_SKIPPED=",r.skipped as u64);serial::metric("H5K: WEB_CORE_JS_ERRORS=",r.errors as u64);serial::metric("H5K: WEB_CORE_JS_MODULES=",r.modules as u64);serial::metric("H5K: WEB_CORE_JS_MODULE_ERRORS=",r.module_errors as u64);
@@ -1481,6 +1483,16 @@ impl Ui{
         if bytes.len()<css.len().saturating_sub(*used){css[*used..*used+bytes.len()].copy_from_slice(&bytes);*used+=bytes.len();css[*used]=b'\n';*used+=1;*sheets+=1;serial::line("H5K: BROWSER_STYLESHEET_ACCEPTED");}
         else{serial::line("H5K: BROWSER_STYLESHEET_ENCODING_OR_LIMIT");}
     }
+    fn load_page_image(&mut self,i:usize)->bool{
+        self.browser_busy_begin();
+        {
+            let nic=self.nic.as_mut().unwrap();
+            let buffer=unsafe{&mut *ptr::addr_of_mut!(WEB_ASSET)};
+            let l=self.page.image_urls[i];
+            if let Ok((n,final_url,len,status))=nic.get_follow(&l.url[..l.len],buffer){if status==200&&(!self.source[..self.source_len].starts_with(b"https://")||final_url[..len].starts_with(b"https://")){self.page.load_image(i,&buffer[..n]);}}
+        }
+        self.browser_busy_end()
+    }
     fn load_graphics(&mut self){self.load_graphics_staged(false);}
     fn load_graphics_staged(&mut self,run_script:bool){
         if self.is_hi5script_demo()||!self.web_ok||!self.web_text||self.web_status!=200||self.nic.is_none(){return;}
@@ -1503,8 +1515,23 @@ impl Ui{
         self.draw();
         if cancelled{return;}
         serial::line("H5K: BROWSER_NATIVE_PAINT_CSS");serial::metric("H5K: BROWSER_NATIVE_CSS_TICKS=",crate::platform::ticks().saturating_sub(start));
+        // For a script-heavy document show a bounded initial image batch
+        // before JS downloads/execution. Preserve the legacy script-first path
+        // for small pages, and never repeat an already attempted resource.
+        let early=if run_script&&self.page.scripts>=8{self.page.image_count.min(3)}else{0};
+        let mut image_ticks=0u64;
+        if early>0{
+            self.web_msg="Loading initial images - Esc to stop";self.draw();
+            let t=crate::platform::ticks();
+            for i in 0..early{
+                if self.load_page_image(i){self.web_msg="Graphics stopped - partial page retained";self.draw();return;}
+                self.draw();serial::metric("H5K: BROWSER_NATIVE_EARLY_IMAGE_PAINT=",self.page.loaded_images as u64);
+            }
+            image_ticks=crate::platform::ticks().saturating_sub(t);
+            serial::metric("H5K: BROWSER_NATIVE_EARLY_IMAGE_TICKS=",image_ticks);
+        }
         if run_script&&self.page.scripts>0{
-            serial::line("H5K: BROWSER_NATIVE_SCRIPT_BEFORE_IMAGES");
+            serial::line(if early==0{"H5K: BROWSER_NATIVE_SCRIPT_BEFORE_IMAGES"}else{"H5K: BROWSER_NATIVE_SCRIPT_AFTER_EARLY_IMAGES"});
             self.dynamic_preview();
             if self.web_msg=="JavaScript stopped - static page retained"{return;}
         }
@@ -1514,19 +1541,15 @@ impl Ui{
             self.web_msg="Loading images progressively - Esc to stop";self.draw();
             serial::line("H5K: BROWSER_NATIVE_IMAGES_BEGIN");
             // Existing synchronous transport: repaint in groups, preserve TLS and cancellation.
-            for i in 0..self.page.image_count{
-                self.browser_busy_begin();
-                {
-                    let nic=self.nic.as_mut().unwrap();
-                    let buffer=unsafe{&mut *ptr::addr_of_mut!(WEB_ASSET)};
-                    let l=self.page.image_urls[i];
-                    if let Ok((n,final_url,len,status))=nic.get_follow(&l.url[..l.len],buffer){if status==200&&(!self.source[..self.source_len].starts_with(b"https://")||final_url[..len].starts_with(b"https://")){self.page.load_image(i,&buffer[..n]);}}
-                }
-                cancelled=self.browser_busy_end();
+            let t=crate::platform::ticks();
+            for i in early..self.page.image_count{
+                cancelled=self.load_page_image(i);
                 if cancelled||i==0||(i+1)%4==0||i+1==self.page.image_count{self.draw();serial::metric("H5K: BROWSER_NATIVE_PAINT_IMAGES=",self.page.loaded_images as u64);}
                 if cancelled{break;}
             }
+            image_ticks=image_ticks.saturating_add(crate::platform::ticks().saturating_sub(t));
         }
+        serial::metric("H5K: BROWSER_NATIVE_IMAGE_TICKS=",image_ticks);
         self.web_msg=if cancelled{"Graphics stopped - partial page retained"}else if run_script&&self.page.scripts>0{script_status}else{"Graphics pass complete - limited CSS and images"};
         if !cancelled{self.web_document_diagnostics();}
         serial::metric("H5K: BROWSER_IMAGES_LOADED=",self.page.loaded_images as u64);serial::metric("H5K: BROWSER_NATIVE_TOTAL_ASSET_TICKS=",crate::platform::ticks().saturating_sub(start));self.draw();

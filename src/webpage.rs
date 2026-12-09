@@ -373,7 +373,12 @@ impl Page{
             if tag.eq_ignore_ascii_case(b"textarea"){if let Some(e)=src[p..].windows(10).position(|v|v.eq_ignore_ascii_case(b"</textarea")){let at=p+e;if let Some(end)=tag_end(&src[at..]){p=at+end+1;}}b=computed[depth-1];active=b.link;continue;}
             if tag.eq_ignore_ascii_case(b"button")&&in_form&&self.form.ready&&!submit&&!next.hidden&&attr(a,b"type").map_or(true,|v|v.eq_ignore_ascii_case(b"submit")){next.kind=4;submit=true;}
             if tag.eq_ignore_ascii_case(b"img"){
-                let mut pic=next;pic.kind=2;if pic.width_px==0&&pic.width_pct==0{pic.width_px=attr(a,b"width").and_then(dim).unwrap_or(0); }if !pic.hidden{self.images+=1;if self.image_count<image_cap(){if let Some(l)=attr(a,b"src").and_then(|v|url(base,v)).or_else(||attr(a,b"data-src").and_then(|v|url(base,v))).or_else(||attr(a,b"srcset").and_then(|v|v.split(|c|*c==b',').next()).and_then(|v|trim(v).split(|c|c.is_ascii_whitespace()).next()).and_then(|v|url(base,v))){self.image_urls[self.image_count]=l;self.image_count+=1;pic.image=self.image_count as u8;}}self.text(&mut pic,b"[Image] ");if let Some(v)=attr(a,b"alt"){self.text(&mut pic,v);}self.push(&mut pic);}
+                let mut pic=next;pic.kind=2;if pic.width_px==0&&pic.width_pct==0{pic.width_px=attr(a,b"width").and_then(dim).unwrap_or(0); }if !pic.hidden{self.images+=1;if let Some(l)=attr(a,b"src").and_then(|v|url(base,v)).or_else(||attr(a,b"data-src").and_then(|v|url(base,v))).or_else(||attr(a,b"srcset").and_then(|v|v.split(|c|*c==b',').next()).and_then(|v|trim(v).split(|c|c.is_ascii_whitespace()).next()).and_then(|v|url(base,v))){
+                    // Share exact URL resources within this document. Each element
+                    // still owns its layout/alt/link; only network and decoded pixels are shared.
+                    if let Some(i)=self.image_urls[..self.image_count].iter().position(|v|v.url[..v.len]==l.url[..l.len]){pic.image=(i+1)as u8;}
+                    else if self.image_count<image_cap(){self.image_urls[self.image_count]=l;self.image_count+=1;pic.image=self.image_count as u8;}
+                }self.text(&mut pic,b"[Image] ");if let Some(v)=attr(a,b"alt"){self.text(&mut pic,v);}self.push(&mut pic);}
             }
             if !void{
                 tags[depth]=(tag.as_ptr() as usize-src.as_ptr() as usize,tag.len());parents[depth]=node;computed[depth]=next;variable_scopes[depth]=vars;depth+=1;b=next;active=b.link;
@@ -560,7 +565,7 @@ Object.defineProperty(document,'location',{get:()=>__h5location,set:__h5navigate
         if bootstrap.len()>crate::webjs::source_cap(){return Err("DOM bootstrap exceeds budget");}
         session.exec(&bootstrap)?;
         session.exec(alloc::format!("__h5advance({})",crate::platform::ticks()).as_bytes())?;
-        let mut total=0usize;let mut external=0usize;let mut module_keys:Vec<Vec<u8>>=Vec::new();
+        let mut total=0usize;let mut external=0usize;let mut module_keys:Vec<Vec<u8>>=Vec::new();let preload_start=crate::platform::ticks();
         // Preload only the modules explicitly named by this document. No recursive network fetches or dynamic network import.
         for (ordinal,&(start,len,link,module)) in snippets[..script_count].iter().enumerate(){if crate::desktop::browser_poll(){return Err("JavaScript cancelled");}
             if !module{continue;}
@@ -573,6 +578,8 @@ Object.defineProperty(document,'location',{get:()=>__h5location,set:__h5navigate
             if source.len()>crate::webjs::source_cap()||source.len()>crate::webjs::document_source_cap().saturating_sub(total){report.skipped+=1;continue;}total+=source.len();
             if session.add_module(&key,source){module_keys.push(key);}else{report.skipped+=1;}
         }
+        crate::serial::metric("H5K: WEB_CORE_JS_PRELOAD_TICKS=",crate::platform::ticks().saturating_sub(preload_start));
+        let classic_start=crate::platform::ticks();
         for &(start,len,link,module) in &snippets[..script_count]{if crate::desktop::browser_poll(){return Err("JavaScript cancelled");}
             if module{continue;}let downloaded;
             let source=if link.len>0{
@@ -584,8 +591,17 @@ Object.defineProperty(document,'location',{get:()=>__h5location,set:__h5navigate
             crate::serial::metric("H5K: WEB_CORE_JS_SCRIPT_ORDINAL=", (report.executed+report.errors) as u64);crate::serial::metric("H5K: WEB_CORE_JS_SCRIPT_BYTES=",source.len() as u64);if !session.is_native(){crate::serial::metric("H5K: WEB_CORE_JS_FUEL_USED=",session.fuel_used());}
             match session.exec(source){Ok(())=>{report.executed+=1;session.drain_jobs()?;},Err("JavaScript exception - unsupported API or syntax")=>report.errors+=1,Err(e)=>return Err(e)}
         }
+        crate::serial::metric("H5K: WEB_CORE_JS_CLASSIC_TICKS=",crate::platform::ticks().saturating_sub(classic_start));
         session.exec(b"document.readyState='interactive'")?;
-        for key in &module_keys{match session.exec_module(key){Ok(())=>{report.executed+=1;report.modules+=1;},Err("JavaScript exception - unsupported API or syntax")=>{report.errors+=1;report.module_errors+=1;},Err(e)=>return Err(e)}}
+        let module_start=crate::platform::ticks();
+        for (ordinal,key) in module_keys.iter().enumerate(){
+            let start=crate::platform::ticks();
+            let result=session.exec_module(key);
+            crate::serial::metric("H5K: WEB_CORE_JS_MODULE_ORDINAL=",ordinal as u64);
+            crate::serial::metric("H5K: WEB_CORE_JS_MODULE_TICKS=",crate::platform::ticks().saturating_sub(start));
+            match result{Ok(())=>{report.executed+=1;report.modules+=1;},Err("JavaScript exception - unsupported API or syntax")=>{report.errors+=1;report.module_errors+=1;},Err(e)=>return Err(e)}
+        }
+        crate::serial::metric("H5K: WEB_CORE_JS_MODULE_TOTAL_TICKS=",crate::platform::ticks().saturating_sub(module_start));
         // The DOMContentLoaded checkpoint must finish before the load event.
         for lifecycle in [b"document.readyState='interactive';__h5fire('DOMContentLoaded');".as_slice(),b"document.readyState='complete';__h5fire('load');".as_slice()]{
             match session.exec(lifecycle){Ok(())=>session.drain_jobs()?,Err("JavaScript exception - unsupported API or syntax")=>report.errors+=1,Err(e)=>return Err(e)}
@@ -658,8 +674,10 @@ Object.defineProperty(document,'location',{get:()=>__h5location,set:__h5navigate
     fn cell_height(b:&Block,width:usize)->usize{Self::photo(b).map_or(Self::height(b),|p|Self::image_size(b,&p,width).1+8)}
     fn line_end(b:&Block,width:usize,off:usize)->usize{
         if Self::photo(b).is_some()||matches!(b.kind,3|4){return b.len;}
-        let avail=width.saturating_sub(2*(b.padding as usize+b.margin as usize+3));let mut end=off;
-        while end<b.len{if end>off&&Self::text_width(b,&b.buf[off..=end])>avail{break;}end+=1;}
+        let avail=width.saturating_sub(2*(b.padding as usize+b.margin as usize+3));let mut end=off;let mut measured=0usize;
+        // Both atlas width functions are additive. Avoid rescanning the entire
+        // candidate line for every character on every repaint and hit test.
+        while end<b.len{measured=measured.saturating_add(Self::text_width(b,&b.buf[end..end+1]));if end>off&&measured>avail{break;}end+=1;}
         if end<b.len{b.buf[off..end].iter().rposition(|v|*v==b' ').filter(|n|*n>0).map_or(end,|n|off+n+1)}else{end}
     }
     fn group_at(b:&Block,level:usize)->LayoutGroup{
