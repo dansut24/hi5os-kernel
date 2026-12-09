@@ -1,7 +1,7 @@
 name: Hi5OS unified development
 on:
   push:
-    branches: ['lab/hi5os-unified']
+    branches: ['lab/hi5os-core']
   workflow_dispatch:
 concurrency:
   group: hi5os-unified-${{ github.ref }}
@@ -43,6 +43,10 @@ jobs:
           export WC3_SHA256="$(cat dist/wc3-expected-sha256.txt)"
           (ulimit -v 131072; "$RUNNER_TEMP/wc3-test" --nocapture --test-threads=1) | tee dist/wc3-host-tests.txt
           rm -f "$WC3_FIXTURE"
+      - name: Hi5FS legacy and expansion transaction regression (host)
+        run: |
+          rustc +stable --edition=2021 -O --test scripts/hi5fs2_host_test.rs -o "$RUNNER_TEMP/hi5fs2-test"
+          "$RUNNER_TEMP/hi5fs2-test" --nocapture
       - name: Compile single cumulative native Hi5OS image
         run: bash scripts/build.sh
       - name: Qualify 512 MiB guest
@@ -51,13 +55,31 @@ jobs:
         run: python3 scripts/smoke.py --memory 2048 --timeout 120
       - name: Qualify 4 GiB guest and high-memory JavaScript
         run: python3 scripts/smoke.py --memory 4096 --timeout 120
+      - name: Native Hi5FS2 AHCI storage, cold boot and recovery
+        shell: bash
+        run: |
+          set -euo pipefail
+          disk="$RUNNER_TEMP/storage-test.img"
+          python3 scripts/data_image.py "$disk" --large
+          before=$(head -c 16777216 "$disk" | sha256sum)
+          python3 scripts/smoke.py --memory 512 --timeout 120 --storage-image "$disk" --storage-phase create
+          python3 scripts/hi5fs2_verify.py "$disk" create
+          python3 scripts/smoke.py --memory 512 --timeout 120 --storage-image "$disk" --storage-phase reopen
+          python3 scripts/hi5fs2_verify.py "$disk" reopen
+          python3 scripts/hi5fs2_verify.py "$disk" corrupt
+          python3 scripts/smoke.py --memory 512 --timeout 120 --storage-image "$disk" --storage-phase recover
+          python3 scripts/hi5fs2_verify.py "$disk" recover
+          after=$(head -c 16777216 "$disk" | sha256sum)
+          test "$before" = "$after"
+          echo "PASS: original 16 MiB region byte-exact"
+          rm "$disk"
       - name: Native HTTPS regression
         run: /usr/bin/python3 scripts/tls_qualify.py
       - name: Browser interaction regression
         run: sudo -n unshare --net bash -c 'ip link set lo up; exec runuser -u "$1" -- python3 scripts/network.py browse' bash "$USER"
       - name: Record focused qualification and package manual images
         run: |
-          printf 'Hi5OS unified development\nRun: %s\nCommit: %s\nCumulative Build 336 + HB2 + WC3a host regression. Focused QEMU 512/2048/4096 MiB one-vCPU, HTTPS and browser interaction passed. Actual UTM and public website acceptance pending. WC3a host only; no Chrome installation. Not full release qualification.\n' "$GITHUB_RUN_NUMBER" "$GITHUB_SHA" > dist/CI-QUALIFICATION.txt
+          printf 'Hi5OS unified development\nRun: %s\nCommit: %s\nBuild 5 from qualified Unified Build 3; Hi5FS2 host tests, native AHCI 512 MiB create/copy/cold boot/metadata recovery and legacy region byte-exact, standard 512/2048/4096 MiB boot, HTTPS and browser regression passed. Actual UTM/VMware storage manual qualification pending. No migration of existing data volumes. Not full release qualification.\n' "$GITHUB_RUN_NUMBER" "$GITHUB_SHA" > dist/CI-QUALIFICATION.txt
           python3 scripts/vmware_package.py dist/hi5os-v0.3.4.img target/vmware-upgrade
           cp scripts/Upgrade-Hi5OS.ps1 dist/CI-QUALIFICATION.txt dist/FONT-NOTICE.txt dist/BEARSSL-LICENSE.txt dist/STB-LICENSE.txt target/vmware-upgrade/
           cp -r dist/hi5-js-notices dist/7zip-notices target/vmware-upgrade/
@@ -80,6 +102,15 @@ jobs:
         with:
           name: Hi5OS-Unified-VMware
           path: target/vmware-upgrade/
+          if-no-files-found: error
+          retention-days: 14
+      - name: Generate optional fresh 4 GiB Hi5FS2 test disk
+        run: python3 scripts/data_image.py "$RUNNER_TEMP/hi5os-storage-4g.img" --large --setup
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Hi5OS-Optional-Fresh-4GiB-Storage
+          path: ${{ runner.temp }}/hi5os-storage-4g.img
+          compression-level: 6
           if-no-files-found: error
           retention-days: 14
       - name: Preserve diagnostic evidence including failures
