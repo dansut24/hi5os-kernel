@@ -228,11 +228,11 @@ pub struct PendingJs{
     session:Option<crate::webjs::Session>,targets:alloc::vec::Vec<usize>,
     snippets:alloc::vec::Vec<(usize,usize,Link,bool)>,report:JsReport,
     total:usize,external:usize,module_keys:alloc::vec::Vec<alloc::vec::Vec<u8>>,
-    phase:u8,index:usize,stage_start:u64,
+    phase:u8,index:usize,stage_start:u64,work:u8,batches:u16,
 }
 impl PendingJs{
     pub fn progress(&self)->(usize,usize){(self.index,if self.phase==2{self.module_keys.len()}else{self.snippets.len()})}
-    pub fn status(&self)->&'static str{match self.phase{0=>"Loading JavaScript modules",1=>"Running page scripts",2=>"Executing JavaScript modules",_=>"Finalising JavaScript"}}
+    pub fn status(&self)->&'static str{match self.phase{0=>"Loading JavaScript modules - Esc to stop",1=>"Running page scripts - Esc to stop",2=>"Executing JavaScript modules - Esc to stop",_=>"Finalising JavaScript - Esc to stop"}}
 }
 pub struct LivePage{session:crate::webjs::Session,targets:alloc::vec::Vec<usize>,added:[Option<usize>;8],next_timer:Option<u64>,api_pending:bool,navigation:Option<Link>}
 impl LivePage{pub fn timer_due(&self,now:u64)->bool{self.next_timer.is_some_and(|t|now>=t)}pub fn api_pending(&self)->bool{self.api_pending}pub fn take_navigation(&mut self)->Option<Link>{self.navigation.take()}}
@@ -586,7 +586,7 @@ Object.defineProperty(document,'location',{get:()=>__h5location,set:__h5navigate
         session.exec(&bootstrap)?;
         session.exec(alloc::format!("__h5advance({})",crate::platform::ticks()).as_bytes())?;
         snippets.truncate(script_count);
-        Ok(Ok(PendingJs{session:Some(session),targets:targets[..target_count].to_vec(),snippets,report,total:0,external:0,module_keys:Vec::new(),phase:0,index:0,stage_start:crate::platform::ticks()}))
+        Ok(Ok(PendingJs{session:Some(session),targets:targets[..target_count].to_vec(),snippets,report,total:0,external:0,module_keys:Vec::new(),phase:0,index:0,stage_start:crate::platform::ticks(),work:0,batches:0}))
     }
     pub fn step_js(&mut self,p:&mut PendingJs,src:&[u8],base:&[u8],ram_mib:u64,mut fetch:impl FnMut(&Link)->Option<alloc::vec::Vec<u8>>)->Result<Option<(JsReport,LivePage)>,&'static str>{
         use alloc::vec::Vec;
@@ -610,6 +610,19 @@ Object.defineProperty(document,'location',{get:()=>__h5location,set:__h5navigate
                 crate::serial::metric("H5K: WEB_CORE_JS_PRELOAD_TICKS=",crate::platform::ticks().saturating_sub(p.stage_start));p.phase=1;p.index=0;p.stage_start=crate::platform::ticks();
             }
             1=>{
+                // Native classic eval and its Promise checkpoint yield the CPU
+                // between actual guest runtime dispatches, not just between scripts.
+                match p.work{
+                    1=>{match session.poll_initial_eval(){
+                        Ok(false)=>return Ok(None),
+                        Ok(true)=>{p.report.executed+=1;p.batches=0;p.work=2;},
+                        Err("JavaScript exception - unsupported API or syntax")=>{p.report.errors+=1;p.work=0;},
+                        Err(e)=>return Err(e),
+                    }return Ok(None);}
+                    2=>{if p.batches>=64{return Err("JavaScript Promise chain limit reached");}session.start_job_batch()?;p.batches+=1;p.work=3;return Ok(None);}
+                    3=>{if let Some(more)=session.poll_job_batch()?{p.work=if more{2}else{0};if !more{crate::serial::metric("H5K: WEB_CORE_JS_DEFERRED_JOB_BATCHES=",p.batches as u64);}}return Ok(None);}
+                    _=>{}
+                }
                 while p.index<p.snippets.len(){
                     let (start,len,link,module)=p.snippets[p.index];p.index+=1;if module{continue;}
                     let downloaded;let source=if link.len>0{
@@ -618,6 +631,7 @@ Object.defineProperty(document,'location',{get:()=>__h5location,set:__h5navigate
                     }else{src.get(start..start.saturating_add(len)).ok_or("Stale script document")?};
                     if source.len()>crate::webjs::source_cap()||source.len()>crate::webjs::document_source_cap().saturating_sub(p.total)||core::str::from_utf8(source).is_err(){p.report.skipped+=1;return Ok(None);}p.total+=source.len();
                     crate::serial::metric("H5K: WEB_CORE_JS_SCRIPT_ORDINAL=",(p.report.executed+p.report.errors)as u64);crate::serial::metric("H5K: WEB_CORE_JS_SCRIPT_BYTES=",source.len()as u64);if !session.is_native(){crate::serial::metric("H5K: WEB_CORE_JS_FUEL_USED=",session.fuel_used());}
+                    if session.is_native(){session.start_initial_eval(source)?;p.work=1;return Ok(None);}
                     match session.exec(source){Ok(())=>{p.report.executed+=1;session.drain_jobs()?;},Err("JavaScript exception - unsupported API or syntax")=>p.report.errors+=1,Err(e)=>return Err(e)}
                     return Ok(None);
                 }
