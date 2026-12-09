@@ -1759,7 +1759,7 @@ impl Ui{
         if self.app==Some(App::Slides)&&!self.minimized&&!self.menu&&key==0x3f{self.pages_key(key,false);return;}
         if key==0x01&&self.office_menu.is_some(){self.office_menu=None;self.draw();return;}
         if key==0x01&&self.app==Some(App::Word)&&self.word_find&&!self.minimized&&!self.menu{self.word_key(key);return;}
-        if key==0x01&&self.app==Some(App::Browser)&&(self.pending_images.is_some()||self.pending_js.is_some())&&!self.browser_settings&&!self.menu{self.stop_pending_images();self.draw();return;}
+        if key==0x01&&self.app==Some(App::Browser)&&(self.pending_images.is_some()||self.pending_js.is_some())&&!self.browser_settings&&!self.menu{if self.pending_js.is_some(){serial::line("H5K: BROWSER_JS_QUEUE_ESCAPE");}self.stop_pending_images();self.draw();return;}
         if key==0x01{if self.app==Some(App::Browser)&&self.browser_settings{self.browser_settings_toggle();}else if self.menu{self.menu=false;self.search_focus=false;self.search_len=0;self.draw();}else{self.close();}return;}
         if !self.menu&&!self.minimized{if let Some(App::Native(i))=self.app{self.native_key(i as usize,key);return;}}
         if key==0x41&&(self.app==Some(App::Files)||self.app==Some(App::Notepad)){self.switch_file((self.file+1)%FILE_COUNT);return;}
@@ -1942,7 +1942,7 @@ impl Ui{
         self.drag_target=None;self.drag=None;serial::line("H5K: GUI_WINDOW_MOVED");if self.my<=5{self.snap(0);}else if self.mx<=5&&snap_rect(self.c.fb.width,self.bar_y(),1).is_some(){self.snap(1);}else if self.mx+6>=self.c.fb.width&&snap_rect(self.c.fb.width,self.bar_y(),2).is_some(){self.snap(2);}else{self.restore=self.win;self.draw();}
     }
     fn pointer_event(&mut self,e:crate::pointer::Event){
-        self.cursor_hide();self.mouse=true;let (x,y)=e.position(self.mx,self.my,self.c.fb.width,self.c.fb.height);self.mx=x;self.my=y;let (pressed,was)=(e.pressed,e.was);
+        self.cursor_hide();self.mouse=true;let (x,y)=e.position(self.mx,self.my,self.c.fb.width,self.c.fb.height);if self.app==Some(App::Browser)&&self.pending_js.as_ref().is_some_and(|p|p.work.worker_slice())&&(x!=self.mx||y!=self.my){serial::line("H5K: BROWSER_JS_QUEUE_POINTER_MOVED");}self.mx=x;self.my=y;let (pressed,was)=(e.pressed,e.was);
         if (e.right&&!e.right_was)||(pressed&&!was){self.cancel_motion();self.cursor_hide();}
         if e.right&&!e.right_was{self.right_click();if !self.saved_valid{self.cursor_show();}return;}
         if self.resize.is_some(){if !pressed&&was{self.finish_resize(true);return;}if pressed{self.resize_preview();}if !self.saved_valid{self.cursor_show();}return;}
