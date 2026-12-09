@@ -1,0 +1,45 @@
+name: Hi5OS Native Windows browser compatibility probe
+on:
+  push:
+    branches: ['lab/windows-browser-compat']
+    paths: ['scripts/windows_browser_probe.py', '.github/workflows/windows-browser-probe.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  chrome-msi-native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install disposable VM and package inventory tools
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends qemu-system-x86 ovmf msitools curl ca-certificates
+      - name: Obtain exact qualified native Build 334 image
+        uses: actions/download-artifact@v4
+        with:
+          name: hi5os-v0.3.4-UTM
+          run-id: 48360971062
+          github-token: ${{ github.token }}
+          path: dist
+      - name: Download genuine Chrome x64 Windows MSI and inventory
+        run: |
+          mkdir -p evidence
+          curl --fail --show-error --silent --location --proto '=https' --proto-redir '=https' --max-filesize 524288000 --max-time 240 --retry 2 -o "$RUNNER_TEMP/chrome.msi" https://dl.google.com/dl/chrome/install/googlechromestandaloneenterprise64.msi
+          sha256sum "$RUNNER_TEMP/chrome.msi" | tee evidence/chrome-sha256.txt
+          stat -c 'Package size bytes: %s' "$RUNNER_TEMP/chrome.msi" | tee evidence/chrome-size.txt
+          msiinfo suminfo "$RUNNER_TEMP/chrome.msi" | tee evidence/chrome-summary.txt
+          msiinfo tables "$RUNNER_TEMP/chrome.msi" | tee evidence/chrome-tables.txt
+          msiinfo export "$RUNNER_TEMP/chrome.msi" Property > evidence/chrome-properties.txt
+      - name: Exercise real native VM package intake and installer command boundary
+        run: python3 scripts/windows_browser_probe.py "$RUNNER_TEMP/chrome.msi"
+      - name: Preserve independent evidence (no vendor installer redistribution)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-chrome-msi-compatibility-evidence
+          path: evidence/
+          if-no-files-found: warn
+          retention-days: 14
