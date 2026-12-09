@@ -534,7 +534,7 @@ static int live_session(size_t budget){
     modules.cap=budget>=16U*1024*1024?4U*1024*1024:2U*1024*1024;
     if(budget>=16U*1024*1024){modules.pool=p+WIRE+SOURCE+4096;modules.pool_cap=8U*1024*1024-WIRE-SOURCE-4096;}
     JS_SetModuleLoaderFunc(rt,normalize_module,load_module,NULL);
-    uint32_t last=0;size_t staged_len=0;int code=35;
+    uint32_t last=0;size_t staged_len=0;int code=35;JSValue module_pending=JS_UNDEFINED;int module_active=0;
     for(;;){
         uint64_t n=guest_call(14,0);
         if(n==UINT64_MAX){guest_call(3,1);continue;}
@@ -551,6 +551,24 @@ static int live_session(size_t budget){
             const unsigned char *data=op==9?staged:p+20;size_t count=op==9?staged_len:len;
             if((op==9&&len)||(op==8&&staged_len)||!register_module(data,count)){status=1;written=literal_error(p+16,"Module registry rejected: source, name or capacity limit");}
             staged_len=0;
+        }else if(op==12){
+            if(!len||len>MODULE_NAME||staged_len||module_active)status=3;
+            else{
+                char name[MODULE_NAME+1];memcpy(name,p+20,len);name[len]=0;
+                if(!module_find(name)){status=1;written=literal_error(p+16,"Module not preloaded");}
+                else{
+                    module_pending=JS_LoadModule(ctx,"hi5web",name,JS_UNDEFINED);
+                    if(JS_IsException(module_pending)){written=exception_text(ctx,p+16);status=1;module_pending=JS_UNDEFINED;}
+                    else module_active=1;
+                }
+            }
+        }else if(op==13){
+            if(len||staged_len||!module_active||JS_IsJobPending(rt))status=3;
+            else{
+                int state=JS_PromiseState(ctx,module_pending);
+                if(state!=JS_PROMISE_FULFILLED){status=1;if(state==JS_PROMISE_REJECTED){JSValue reason=JS_PromiseResult(ctx,module_pending);written=value_text(ctx,reason,p+16);JS_FreeValue(ctx,reason);}else written=literal_error(p+16,"Module awaits unsupported asynchronous dependency");}
+                JS_FreeValue(ctx,module_pending);module_pending=JS_UNDEFINED;module_active=0;
+            }
         }else if(op==10){
             if(!len||len>MODULE_NAME||staged_len)status=3;
             else{
@@ -589,10 +607,13 @@ static int live_session(size_t budget){
             }
             staged_len=0;
         }else if(op==3||op==11){
-            if(len||staged_len)status=3;
+            uint32_t limit=op==11&&len==4?get32(p+20):256U;
+            if(staged_len||(op==3&&len)||(op==11&&(len!=4||limit<32||limit>256)))status=3;
             else{
                 uint32_t errors=0;unsigned jobs=0;JSContext *job_ctx=NULL;
-                while(JS_IsJobPending(rt)&&jobs<(op==11?32U:256U)&&hi5_monotonic_ns()<deadline){
+                uint64_t soft=hi5_monotonic_ns()+40000000ULL;
+                while(JS_IsJobPending(rt)&&jobs<limit&&hi5_monotonic_ns()<deadline){
+                    if(op==11&&jobs&&hi5_monotonic_ns()>=soft)break;
                     jobs++;
                     if(JS_ExecutePendingJob(rt,&job_ctx)<0){
                         if(!job_ctx){status=3;break;}
@@ -600,7 +621,7 @@ static int live_session(size_t budget){
                     }
                 }
                 if(!status&&op==3&&JS_IsJobPending(rt))status=5;
-                if(!status){put32(p+16,errors);written=4;if(op==11){put32(p+20,JS_IsJobPending(rt)?1:0);written=8;}}
+                if(!status){put32(p+16,errors);written=4;if(op==11){put32(p+20,jobs);put32(p+24,JS_IsJobPending(rt)?1:0);written=12;}}
             }
         }else status=3;
         if(hi5_monotonic_ns()>=deadline)status=2;
@@ -610,7 +631,7 @@ static int live_session(size_t budget){
         if(transfer(16,0,16+written)!=16+written)break;
         if(status>=2)break;
     }
-    JS_FreeContext(ctx);JS_FreeRuntime(rt);if(!modules.pool)for(size_t i=0;i<modules.count;i++){free(modules.items[i].name);free(modules.items[i].source);}guest_call(13,addr);return code;
+    if(module_active)JS_FreeValue(ctx,module_pending);JS_FreeContext(ctx);JS_FreeRuntime(rt);if(!modules.pool)for(size_t i=0;i<modules.count;i++){free(modules.items[i].name);free(modules.items[i].source);}guest_call(13,addr);return code;
 }
 __attribute__((section(".text.entry"),noreturn,used,force_align_arg_pointer))
 void hi5_entry(uint64_t mode){
