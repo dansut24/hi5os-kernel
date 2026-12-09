@@ -612,8 +612,14 @@ static int live_session(size_t budget){
             else{
                 uint32_t errors=0;unsigned jobs=0;JSContext *job_ctx=NULL;
                 uint64_t soft=hi5_monotonic_ns()+40000000ULL;
-                while(JS_IsJobPending(rt)&&jobs<limit&&hi5_monotonic_ns()<deadline){
-                    if(op==11&&jobs&&hi5_monotonic_ns()>=soft)break;
+                while(JS_IsJobPending(rt)&&jobs<limit){
+                    // The guest clock is a syscall. Check every 8 completed
+                    // jobs instead of twice per job; QuickJS's interrupt hook
+                    // still enforces the hard deadline within executing JS.
+                    if((jobs&7U)==0){
+                        uint64_t now=hi5_monotonic_ns();
+                        if(now>=deadline||(op==11&&jobs&&now>=soft))break;
+                    }
                     jobs++;
                     if(JS_ExecutePendingJob(rt,&job_ctx)<0){
                         if(!job_ctx){status=3;break;}
