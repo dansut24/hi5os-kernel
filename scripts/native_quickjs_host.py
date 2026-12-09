@@ -541,7 +541,7 @@ static int live_session(size_t budget){
         if(n<20||n>WIRE||transfer(15,0,n)!=n)break;
         uint32_t id=get32(p+8),len=get32(p+12),ms=get32(p+16);
         unsigned op=p[5],status=0;size_t written=0;
-        if(memcmp(p,"H5Q1",4)||p[4]!=1||p[6]||p[7]||!id||id<=last||n!=20ULL+len||ms<10||ms>15000)break;
+        if(memcmp(p,"H5Q1",4)||p[4]!=1||p[6]||p[7]||!id||id<=last||n!=20ULL+len||ms<10||ms>30000)break;
         last=id;deadline=hi5_monotonic_ns()+(uint64_t)ms*1000000ULL;
         if(op==0){if(len||staged_len)status=3;}
         else if(op==4){
@@ -588,19 +588,19 @@ static int live_session(size_t budget){
                 JS_FreeValue(ctx,v);
             }
             staged_len=0;
-        }else if(op==3){
+        }else if(op==3||op==11){
             if(len||staged_len)status=3;
             else{
                 uint32_t errors=0;unsigned jobs=0;JSContext *job_ctx=NULL;
-                while(JS_IsJobPending(rt)&&jobs<256&&hi5_monotonic_ns()<deadline){
+                while(JS_IsJobPending(rt)&&jobs<(op==11?32U:256U)&&hi5_monotonic_ns()<deadline){
                     jobs++;
                     if(JS_ExecutePendingJob(rt,&job_ctx)<0){
                         if(!job_ctx){status=3;break;}
                         JSValue e=JS_GetException(job_ctx);JS_FreeValue(job_ctx,e);errors++;
                     }
                 }
-                if(!status&&JS_IsJobPending(rt))status=5;
-                if(!status){put32(p+16,errors);written=4;}
+                if(!status&&op==3&&JS_IsJobPending(rt))status=5;
+                if(!status){put32(p+16,errors);written=4;if(op==11){put32(p+20,JS_IsJobPending(rt)?1:0);written=8;}}
             }
         }else status=3;
         if(hi5_monotonic_ns()>=deadline)status=2;
