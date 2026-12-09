@@ -452,7 +452,7 @@ impl Page{
         let mut session=crate::webjs::Session::for_page(ram_mib,snippets[..script_count].iter().any(|s|s.3))?;
         let mut bootstrap=Vec::with_capacity(8192);
         bootstrap.extend_from_slice(br#"globalThis.window=globalThis;globalThis.self=globalThis;
-const __h5nodes=Object.create(null),__h5bound=[],__h5added=[],__h5events=[],__h5tree=[];
+const __h5nodes=Object.create(null),__h5bound=[],__h5added=[],__h5events=[],__h5tree=[],__h5dynamic=[];
 let __h5eventErrors=0;
 const __h5origin=Date.now();let __h5lastNow=0;
 // Guest UTC is anchored to boot time and the 100 Hz PIT; expose reduced precision.
@@ -465,8 +465,17 @@ const __h5compound=s=>{s=s.trim();if(!s||s.length>4096)return n=>false;let attrs
 // Bounded structural selectors over the actual parsed source hierarchy.
 const __h5compile=s=>{
  s=s.trim();if(!s||s.length>4096)return n=>false;
- if(s.includes('[')||!/[>\s]/.test(s))return __h5compound(s);
- const parts=s.replace(/>/g,' > ').split(/\s+/).filter(Boolean),tests=[],direct=[];
+ // Tokenize combinators only outside attribute brackets and quotes.
+ const parts=[];let token='',brackets=0,quote='';
+ for(const c of s){
+   if(quote){token+=c;if(c===quote)quote='';continue;}
+   if(brackets&&(c==='"'||c==="'")){quote=c;token+=c;continue;}
+   if(c==='['){brackets++;token+=c;continue;}if(c===']'){brackets--;if(brackets<0)return n=>false;token+=c;continue;}
+   if(!brackets&&(c==='>'||/\s/.test(c))){if(token){parts.push(token);token='';}if(c==='>')parts.push(c);}
+   else token+=c;
+ }
+ if(quote||brackets)return n=>false;if(token)parts.push(token);
+ const tests=[],direct=[];
  let child=false;
  for(const part of parts){if(part==='>'){if(!tests.length||child)return n=>false;child=true;continue;}
  if(tests.length>=8)return n=>false;tests.push(__h5compound(part));direct.push(child);child=false;}
@@ -474,9 +483,33 @@ const __h5compile=s=>{
  return node=>{if(!tests[tests.length-1](node))return false;let n=node;
  for(let i=tests.length-2;i>=0;i--){n=n.parentElement;if(direct[i+1]){if(!n||!tests[i](n))return false;}else{let guard=0;while(n&&!tests[i](n)&&guard++<64)n=n.parentElement;if(!n||guard>64)return false;}}return true;};
 };
+const __h5removed=new WeakSet();
+const __h5connected=n=>{for(let i=0;n&&i<64;i++,n=n.parentElement){if(__h5removed.has(n))return false;if(n===document.documentElement||n===document.body||n===document.head)return true;}return false};
+const __h5detach=n=>{const old=n.parentElement;if(old){const i=old.children.indexOf(n);if(i>=0)old.children.splice(i,1);}n.parentElement=null;n.parentNode=null;__h5removed.add(n);return n};
+const __h5insert=(parent,n,before)=>{
+ if(!n||n.nodeType!==1||!Array.isArray(n.children))throw new TypeError('Only element insertion supported');
+ if(n===parent||n.contains(parent))throw new DOMException('Cyclic insertion','HierarchyRequestError');
+ if(before!==null&&!parent.children.includes(before))throw new DOMException('Reference is not a child','NotFoundError');
+ if(n===before)return n;
+ if(!__h5tree.includes(n)&&!__h5bound.includes(n)&&!__h5dynamic.includes(n)){if(__h5dynamic.length>=256)throw new DOMException('DOM mutation budget','QuotaExceededError');__h5dynamic.push(n);}
+ __h5detach(n);const i=before===null?parent.children.length:parent.children.indexOf(before);parent.children.splice(i,0,n);n.parentElement=parent;n.parentNode=parent;__h5removed.delete(n);
+ if(parent===document.body&&!__h5tree.includes(n)&&!__h5bound.includes(n)&&__h5added.length<8&&!__h5added.includes(n))__h5added.push(n);
+ return n;
+};
 const __h5decorate=n=>{
  if(Object.prototype.hasOwnProperty.call(n,'children'))return n;
  n.parentElement=null;n.parentNode=null;n.children=[];
+ Object.defineProperties(n,{nodeName:{get(){return this.tagName}},localName:{get(){return this.tagName.toLowerCase()}},ownerDocument:{get(){return document}},isConnected:{get(){return __h5connected(this)}}});
+ for(const name of ['name','type','value','href','src','title','role','lang','dir','placeholder','action','method','rel','tabIndex']){const attr=name.toLowerCase();Object.defineProperty(n,name,{get(){const v=this.getAttribute(attr);return name==='tabIndex'?(v===null?-1:Number(v)):v??''},set(v){this.setAttribute(attr,String(v))},configurable:true});}
+ for(const name of ['hidden','disabled','checked','selected','multiple','required'])Object.defineProperty(n,name,{get(){return this.hasAttribute(name)},set(v){this.toggleAttribute(name,Boolean(v))},configurable:true});
+ n.hasChildNodes=function(){return this.children.length>0};
+ n.appendChild=function(v){return __h5insert(this,v,null)};
+ n.insertBefore=function(v,b){return __h5insert(this,v,b??null)};
+ n.removeChild=function(v){if(!this.children.includes(v))throw new DOMException('Not a child','NotFoundError');return __h5detach(v)};
+ n.replaceChild=function(v,old){if(v===old){if(!this.children.includes(old))throw new DOMException('Not a child','NotFoundError');return old;}this.insertBefore(v,old);return this.removeChild(old)};
+ n.remove=function(){if(this.parentElement)__h5detach(this)};
+ n.getElementsByTagName=function(tag){tag=String(tag);return this.querySelectorAll('*').filter(v=>tag==='*'||v.tagName===tag.toUpperCase())};
+ n.getElementsByClassName=function(s){const classes=__h5tokens(s);return classes.length?this.querySelectorAll('*').filter(v=>classes.every(c=>__h5tokens(v.className).includes(c))):[]};
  Object.defineProperties(n,{firstElementChild:{get(){return this.children[0]||null}},lastElementChild:{get(){return this.children[this.children.length-1]||null}},childElementCount:{get(){return this.children.length}},childNodes:{get(){return this.children.slice()}},firstChild:{get(){return this.children[0]||null}},lastChild:{get(){return this.children[this.children.length-1]||null}},nextElementSibling:{get(){const p=this.parentElement;if(!p)return null;return p.children[p.children.indexOf(this)+1]||null}},previousElementSibling:{get(){const p=this.parentElement;if(!p)return null;return p.children[p.children.indexOf(this)-1]||null}}});
  n.contains=function(v){for(let i=0;v&&i<64;i++,v=v.parentElement)if(v===this)return true;return false;};
  n.closest=function(s){const tests=String(s).split(',').map(__h5compile);for(let v=this,i=0;v&&i<64;v=v.parentElement,i++)if(tests.some(f=>f(v)))return v;return null;};
@@ -485,22 +518,22 @@ const __h5decorate=n=>{
  return n;
 };
 const __h5attach=(index,parent,n)=>{n=__h5decorate(n);const p=__h5tree[parent]||null;if(p){n.parentNode=p;n.parentElement=p;p.children.push(n)}__h5tree[index]=n;
- if(n.tagName==='HTML')document.documentElement=n;else if(n.tagName==='BODY')document.body=n;return n;};
+ if(n.tagName==='HTML')document.documentElement=n;else if(n.tagName==='BODY')document.body=n;else if(n.tagName==='HEAD')document.head=n;return n;};
 const __h5selectors=new Map();
-const __h5all=s=>{if(typeof s!=='string'||s.length>4096)return [];let matches=__h5selectors.get(s);if(!matches){matches=s.split(',').map(__h5compile);if(__h5selectors.size>=64)__h5selectors.delete(__h5selectors.keys().next().value);__h5selectors.set(s,matches)}const result=[];const seen=new Set();for(const list of [__h5tree,__h5bound,__h5added])for(const n of list){if(!n||n.nodeType!==1||seen.has(n))continue;seen.add(n);for(const f of matches){if(f(n)){result.push(n);break;}}}return result;};
-const __h5snapshot=()=>{const a=[];for(const n of __h5bound)a.push(String(n?.textContent??'').slice(0,192));for(let i=0;i<8;i++)a.push(String(__h5added[i]?.textContent??'').slice(0,192));return a.map(v=>v.replace(/\u001f/g,' ')).join('\u001f');};
-const __h5byId=id=>{id=String(id);if(!id)return null;const old=__h5nodes[id];if(old&&old.id===id)return old;return __h5tree.concat(__h5bound,__h5added).find(n=>n&&n.id===id)||null;};
+const __h5all=s=>{if(typeof s!=='string'||s.length>4096)return [];let matches=__h5selectors.get(s);if(!matches){matches=s.split(',').map(__h5compile);if(__h5selectors.size>=64)__h5selectors.delete(__h5selectors.keys().next().value);__h5selectors.set(s,matches)}const result=[];const seen=new Set();for(const list of [__h5tree,__h5bound,__h5dynamic,__h5added])for(const n of list){if(!n||n.nodeType!==1||seen.has(n)||__h5removed.has(n)||(__h5dynamic.includes(n)&&!__h5connected(n)))continue;seen.add(n);for(const f of matches){if(f(n)){result.push(n);break;}}}return result;};
+const __h5snapshot=()=>{const a=[];for(const n of __h5bound)a.push(String(n?.textContent??'').slice(0,192));for(let i=0;i<8;i++)a.push(String(__h5added[i]&&__h5connected(__h5added[i])?__h5added[i].textContent:'').slice(0,192));return a.map(v=>v.replace(/\u001f/g,' ')).join('\u001f');};
+const __h5byId=id=>{id=String(id);if(!id)return null;const old=__h5nodes[id];if(old&&old.id===id&&!__h5removed.has(old))return old;return __h5all('*').find(n=>n.id===id)||null;};
 const __h5on=(target,t,f)=>{if((t==='DOMContentLoaded'||t==='load')&&typeof f==='function'&&__h5events.length<32&&!__h5events.some(e=>e.target===target&&e.t===t&&e.f===f))__h5events.push({target,t,f})};
 const __h5off=(target,t,f)=>{const i=__h5events.findIndex(e=>e.target===target&&e.t===t&&e.f===f);if(i>=0)__h5events.splice(i,1)};
 const __h5fire=(t)=>{for(const e of __h5events.slice()){if(e.t!==t)continue;try{e.f.call(e.target,{type:t,target:document,currentTarget:e.target})}catch(err){__h5eventErrors++;}}};
-globalThis.document={readyState:'loading',getElementById:__h5byId,querySelector:s=>__h5all(s)[0]||null,querySelectorAll:__h5all,getElementsByClassName:s=>{const classes=__h5tokens(s);return classes.length?__h5all('*').filter(n=>{const tokens=__h5tokens(n.className);return classes.every(c=>tokens.includes(c))}):[]},getElementsByTagName:s=>__h5all('*').filter(n=>s==='*'||n.tagName===String(s).toUpperCase()),createElement:t=>__h5decorate(__h5make('','',String(t))),createTextNode:t=>({nodeType:3,textContent:String(t)}),body:{appendChild(n){if(n&&__h5added.length<8&&!__h5added.includes(n))__h5added.push(n);return n}},addEventListener(t,f){__h5on(this,t,f)},removeEventListener(t,f){__h5off(this,t,f)}};
+globalThis.document={nodeType:9,nodeName:'#document',head:null,readyState:'loading',getElementById:__h5byId,querySelector:s=>__h5all(s)[0]||null,querySelectorAll:__h5all,getElementsByClassName:s=>{const classes=__h5tokens(s);return classes.length?__h5all('*').filter(n=>{const tokens=__h5tokens(n.className);return classes.every(c=>tokens.includes(c))}):[]},getElementsByTagName:s=>__h5all('*').filter(n=>s==='*'||n.tagName===String(s).toUpperCase()),createElement:t=>__h5decorate(__h5make('','',String(t))),createTextNode:t=>({nodeType:3,textContent:String(t)}),body:{appendChild(n){if(n&&__h5added.length<8&&!__h5added.includes(n))__h5added.push(n);return n}},addEventListener(t,f){__h5on(this,t,f)},removeEventListener(t,f){__h5off(this,t,f)}};
 globalThis.addEventListener=(t,f)=>__h5on(window,t,f);globalThis.removeEventListener=(t,f)=>__h5off(window,t,f);globalThis.console={log(){},warn(){},error(){}};
 // Bounded by the native Promise checkpoint; no independent execution thread.
 globalThis.queueMicrotask=f=>{if(typeof f!=='function')throw new TypeError('Microtask callback required');Promise.resolve().then(f);};
 "#);
         // Timer deadlines use the kernel's 100 Hz monotonic tick counter.
         // At most 16 queued callbacks; interval ticks coalesce, no catch-up bursts.
-        bootstrap.extend_from_slice(b"let __h5now=0,__h5timerId=0,__h5timerErrors=0;const __h5timers=new Map();const __h5advance=t=>{__h5now=Math.max(__h5now,t)};const __h5schedule=(repeat,f,ms,args)=>{if(typeof f!=='function'||__h5timers.size>=16||__h5timerId>=2147483647)return 0;const d=Math.max(10,Math.min(6000,Math.ceil((Number(ms)||0)/10)));const id=++__h5timerId;__h5timers.set(id,{f,args,d,at:__h5now+d,repeat});return id};globalThis.setTimeout=(f,ms,...args)=>__h5schedule(false,f,ms,args);globalThis.setInterval=(f,ms,...args)=>__h5schedule(true,f,ms,args);globalThis.clearTimeout=globalThis.clearInterval=id=>{__h5timers.delete(Number(id))};const __h5next=()=>{let at=-1;for(const t of __h5timers.values())if(at<0||t.at<at)at=t.at;return String(at)};const __h5runTimers=now=>{__h5advance(now);let ran=0;for(const [id,t] of Array.from(__h5timers)){if(ran>=4)break;if(!__h5timers.has(id)||t.at>__h5now)continue;if(t.repeat)t.at=__h5now+t.d;else __h5timers.delete(id);ran++;try{t.f.apply(window,t.args)}catch(e){__h5timerErrors=Math.min(2147483647,__h5timerErrors+1)}}return String(ran)};");
+        bootstrap.extend_from_slice(b"let __h5now=0,__h5timerId=0,__h5timerErrors=0;const __h5timers=new Map();const __h5advance=t=>{__h5now=Math.max(__h5now,t)};const __h5schedule=(repeat,f,ms,args)=>{if(typeof f!=='function'||__h5timers.size>=16||__h5timerId>=2147483647)return 0;const d=Math.max(1,Math.min(6000,Math.ceil((Number(ms)||0)/10)));const id=++__h5timerId;__h5timers.set(id,{f,args,d,at:__h5now+d,repeat});return id};globalThis.setTimeout=(f,ms,...args)=>__h5schedule(false,f,ms,args);globalThis.setInterval=(f,ms,...args)=>__h5schedule(true,f,ms,args);globalThis.clearTimeout=globalThis.clearInterval=id=>{__h5timers.delete(Number(id))};const __h5next=()=>{let at=-1;for(const t of __h5timers.values())if(at<0||t.at<at)at=t.at;return String(at)};const __h5runTimers=now=>{__h5advance(now);let ran=0;for(const [id,t] of Array.from(__h5timers)){if(ran>=4)break;if(!__h5timers.has(id)||t.at>__h5now)continue;if(t.repeat)t.at=__h5now+t.d;else __h5timers.delete(id);ran++;try{t.f.apply(window,t.args)}catch(e){__h5timerErrors=Math.min(2147483647,__h5timerErrors+1)}}return String(ran)};");
         // Read-only viewport properties and bounded width media queries.
         bootstrap.extend_from_slice(alloc::format!("globalThis.innerWidth={};", self.viewport).as_bytes());
         bootstrap.extend_from_slice(br#"globalThis.matchMedia=q=>{q=String(q);const m=/^\s*\(\s*(min-width|max-width|width)\s*:\s*(\d+)px\s*\)\s*$/.exec(q);let matches=false;if(m){const n=Number(m[2]);matches=m[1]==='min-width'?innerWidth>=n:m[1]==='max-width'?innerWidth<=n:innerWidth===n;}return {media:q,matches,addListener(){},removeListener(){},addEventListener(){},removeEventListener(){}}};"#);
@@ -567,7 +600,7 @@ Object.defineProperty(document,'location',{get:()=>__h5location,set:__h5navigate
         // Reuse projected node identities; unprojected source nodes are read-only geometry.
         let dom=unsafe{&*core::ptr::addr_of!(coreweb::DOM)};
         let tree_cap=if crate::heap::capacity()>=512*1024*1024{2048}else{512};
-        let mut tree_count=0usize;
+        let mut tree_count=0usize;let mut attribute_bytes=0usize;let attr_cap=if crate::heap::capacity()>=512*1024*1024{96*1024}else{32*1024};
         for index in 1..dom.len.min(tree_cap+1){
             let node=dom.nodes[index];if node.text{continue;}
             let Some(raw)=src.get(node.start..node.start.saturating_add(node.len))else{continue;};
@@ -579,8 +612,18 @@ Object.defineProperty(document,'location',{get:()=>__h5location,set:__h5navigate
                 bootstrap.extend_from_slice(b"__h5make(");js_quote(&mut bootstrap,attr(&raw[k..],b"id").unwrap_or(&[]));bootstrap.extend_from_slice(b",'' ,");js_quote(&mut bootstrap,&raw[..k]);bootstrap.push(b',');js_quote(&mut bootstrap,attr(&raw[k..],b"class").unwrap_or(&[]));bootstrap.push(b')');
             }
             bootstrap.extend_from_slice(b");");tree_count+=1;
+            // Preserve common source attributes on EVERY attached element,
+            // not only the small subset that projects to visible text blocks.
+            for key in [b"name".as_slice(),b"type",b"role",b"href",b"src",b"title",b"aria-label",b"value",b"placeholder",b"action",b"method",b"rel",b"lang",b"dir",b"tabindex",b"hidden",b"disabled",b"checked",b"selected",b"multiple",b"required",b"content",b"http-equiv"]{
+                if let Some(value)=attr(&raw[k..],key).filter(|v|v.len()<=crate::http::URL_CAP){
+                    let cost=96+key.len()*6+value.len()*6;
+                    if attribute_bytes+cost>attr_cap{continue;}
+                    attribute_bytes+=cost;bootstrap.extend_from_slice(alloc::format!("__h5tree[{}].setAttribute(",index).as_bytes());js_quote(&mut bootstrap,key);bootstrap.push(b',');js_quote(&mut bootstrap,value);bootstrap.extend_from_slice(b");");
+                }
+            }
         }
-        bootstrap.extend_from_slice(br#"if(document.body&&document.body.nodeType===1){document.body.appendChild=function(n){if(n&&__h5added.length<8&&!__h5added.includes(n)){__h5added.push(n);if(n.nodeType===1){__h5decorate(n);n.parentElement=this;n.parentNode=this;this.children.push(n)}}return n}};"#);
+        // Attached body nodes use the shared element mutation implementation.
+        crate::serial::metric("H5K: WEB_CORE_JS_SOURCE_ATTRIBUTE_BUDGET=",attribute_bytes as u64);
         crate::serial::metric("H5K: WEB_CORE_JS_HIERARCHY_NODES=",tree_count as u64);
         crate::serial::metric("H5K: WEB_CORE_JS_BOUND_BLOCKS=",target_count as u64);
         if bootstrap.len()>crate::webjs::source_cap(){return Err("DOM bootstrap exceeds budget");}
