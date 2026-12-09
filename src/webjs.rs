@@ -372,7 +372,7 @@ impl NativeSession{
                 actual=6;payload=b"";
             }
         }
-        self.deferred=Some(self.send_request(actual,payload,if op==1{30000}else{15000})?);Ok(())
+        self.deferred=Some(self.send_request(actual,payload,if matches!(op,1|10){30000}else{15000})?);Ok(())
     }
     fn poll_deferred(&mut self)->Result<Option<Vec<u8>>,&'static str>{
         let deadline=self.deferred.ok_or("Native JS request not active")?;
@@ -442,6 +442,10 @@ impl Session{
     pub fn is_native(&self)->bool{matches!(&self.backend,Backend::Native(_))}
     pub fn start_initial_eval(&mut self,src:&[u8])->Result<(),&'static str>{match &mut self.backend{Backend::Native(s)=>s.start_deferred(1,src),_=>Err("Deferred evaluation requires native worker")}}
     pub fn poll_initial_eval(&mut self)->Result<bool,&'static str>{match &mut self.backend{Backend::Native(s)=>match s.poll_deferred()?{None=>Ok(false),Some(v) if v.is_empty()=>Ok(true),_=>Err("Invalid deferred eval reply")},_=>Err("Deferred evaluation requires native worker")}}
+    pub fn start_initial_module(&mut self,name:&[u8])->Result<(),&'static str>{
+        if name.is_empty()||name.len()>crate::http::URL_CAP+32{return Err("Invalid native module name");}
+        match &mut self.backend{Backend::Native(s)=>s.start_deferred(10,name),_=>Err("Deferred module requires native worker")}
+    }
     pub fn start_job_batch(&mut self)->Result<(),&'static str>{match &mut self.backend{Backend::Native(s)=>s.start_deferred(11,b""),_=>Err("Deferred jobs require native worker")}}
     pub fn poll_job_batch(&mut self)->Result<Option<bool>,&'static str>{match &mut self.backend{Backend::Native(s)=>match s.poll_deferred()?{None=>Ok(None),Some(v)=>{if v.len()!=8{return Err("Invalid deferred job reply");}let n=u32::from_le_bytes(v[..4].try_into().unwrap());let pending=u32::from_le_bytes(v[4..].try_into().unwrap());if n>32||pending>1{return Err("Invalid deferred job count");}s.errors=s.errors.saturating_add(n as usize);Ok(Some(pending!=0))}},_=>Err("Deferred jobs require native worker")}}
     pub fn short_calls(&mut self,on:bool){match &mut self.backend{Backend::Wasm(s)=>s.short_calls(on),Backend::Native(s)=>s.short=on}}
