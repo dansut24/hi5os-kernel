@@ -27,3 +27,7 @@ fixture.save(OUT/"fixture.jpg",quality=95,subsampling=0)
 large=Image.new("RGB",(640,480),(201,47,93))
 large.save(OUT/"fixture-large.png")
 large.save(OUT/"fixture-large.jpg",quality=95,subsampling=0)
+
+# Browser regression assets; independent host encoder, exact solid RGB colour.
+fixture.save(OUT/"fixture.bmp")
+fixture.save(OUT/"fixture.gif")
