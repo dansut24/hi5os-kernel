@@ -1,0 +1,67 @@
+name: Windows compatibility lab - Chrome package requirements
+on:
+  push:
+    branches: ['lab/windows-browser-compat']
+    paths: ['.github/workflows/windows-chrome-requirements.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  inventory:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Install read-only MSI inventory tools
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends msitools curl ca-certificates
+      - name: Download genuine vendor package and record structure
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p evidence
+          pkg="$RUNNER_TEMP/chrome.msi"
+          curl --fail --show-error --silent --location --proto '=https' --proto-redir '=https' --max-filesize 524288000 --max-time 240 --retry 2 -o "$pkg" https://dl.google.com/dl/chrome/install/googlechromestandaloneenterprise64.msi
+          sha256sum "$pkg" | tee evidence/chrome-sha256.txt
+          python3 - "$pkg" <<'PY' | tee evidence/cfb-structure.json
+          import json, pathlib, struct, sys
+          p = pathlib.Path(sys.argv[1])
+          with p.open("rb") as f:
+              h = f.read(512)
+          assert len(h) == 512 and h[:8] == bytes.fromhex("d0cf11e0a1b11ae1")
+          u16 = lambda off: struct.unpack_from("<H", h, off)[0]
+          u32 = lambda off: struct.unpack_from("<I", h, off)[0]
+          major, shift = u16(26), u16(30)
+          assert (major, shift) in ((3, 9), (4, 12)) and u16(28) == 0xfffe
+          sector = 1 << shift
+          size = p.stat().st_size
+          assert size >= sector * 2 and size % sector == 0
+          fat, difat = u32(44), u32(72)
+          sectors = size // sector - 1
+          blockers = []
+          if size > 4 * 1024**2: blockers.append("native HTTP body limit")
+          if size > 1024**2: blockers.append("native legacy saved-download limit")
+          if fat > 109: blockers.append("native FAT sector count limit")
+          if difat != 0 or u32(68) != 0xfffffffe: blockers.append("native extended DIFAT unsupported")
+          if sectors > 65536: blockers.append("native CFB sector count limit")
+          print(json.dumps(dict(package_bytes=size, cfb_major=major, sector_bytes=sector,
+             sectors=sectors, fat_sectors=fat, difat_sectors=difat,
+             first_difat_sector=u32(68), blockers=blockers,
+             scope="host header analysis only; no guest install"), indent=2))
+          PY
+          msiinfo suminfo "$pkg" > evidence/summary.txt
+          msiinfo tables "$pkg" | tee evidence/tables.txt
+          for table in Property InstallExecuteSequence InstallUISequence AdminExecuteSequence CustomAction File Component Registry Shortcut Media ServiceInstall ServiceControl LaunchCondition; do
+            if grep -Fxq "$table" evidence/tables.txt; then
+              msiinfo export "$pkg" "$table" > "$RUNNER_TEMP/$table.idt"
+              # Preserve only table name and row count; no vendor binary or full table redistribution.
+              printf '%s\t%s\n' "$table" "$(awk 'NR>3 {n++} END {print n+0}' "$RUNNER_TEMP/$table.idt")" >> evidence/table-row-counts.tsv
+            fi
+          done
+          cat evidence/table-row-counts.tsv
+      - name: Preserve structural evidence only
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: chrome-msi-requirements
+          path: evidence/
+          if-no-files-found: error
+          retention-days: 14
