@@ -190,6 +190,24 @@ impl Fs{
         self.create_from(d,parent,name,length,now,None,|_,pos,b|fill(pos,b))
     }
     pub fn write(&mut self,d:&mut impl Device,id:u32,data:&[u8],now:u64)->R<()>{let mut c=self.cat.clone();let e=c.entries.iter_mut().find(|e|e.id==id).ok_or("File missing")?;if e.dir||e.owner!=1{return Err("Protected or not a file");}self.payload(d,e,data)?;e.modified=now;self.commit(d,c)}
+    // Replace a range/length by staging a fresh extent, preserving unaffected bytes.
+    // The old generation remains intact until a verified new catalogue commits.
+    pub fn rewrite_range<D:Device>(&mut self,d:&mut D,id:u32,length:usize,offset:usize,data:&[u8],now:u64)->R<()>{
+        let old=*self.entry(id).ok_or("File missing")?;
+        if old.dir||old.owner!=1||offset.checked_add(data.len()).is_none_or(|v|v>length){return Err("Invalid rewrite range");}
+        if length>self.max_file(){return Err("File exceeds volume limit");}
+        self.verify_file(d,id)?;
+        let mut c=self.cat.clone();let e=c.entries.iter_mut().find(|e|e.id==id).ok_or("File missing")?;
+        self.stage(d,e,length,None,|disk,pos,out|{
+            let pos=pos as usize;let end=pos+out.len();out.fill(0);
+            let preserved=end.min(old.len as usize).saturating_sub(pos);
+            if preserved!=0{read_range(disk,&old,pos as u64,&mut out[..preserved])?;}
+            let lo=pos.max(offset);let hi=end.min(offset+data.len());
+            if lo<hi{out[lo-pos..hi-pos].copy_from_slice(&data[lo-offset..hi-offset]);}
+            Ok(())
+        })?;
+        e.modified=now;self.commit(d,c)
+    }
     pub fn copy(&mut self,d:&mut impl Device,id:u32,parent:u32,name:&str,now:u64)->R<u32>{let source=*self.entry(id).ok_or("File missing")?;if source.dir{return Err("Directory copy unsupported");}self.create_from(d,parent,name,source.len as usize,now,Some(source.sum),|disk,pos,b|read_range(disk,&source,pos,b))}
     pub fn relocate(&mut self,d:&mut impl Device,id:u32,parent:u32,name:&str,now:u64)->R<()>{if !self.cat.writable_parent(parent)||!name_ok(name)||self.child(parent,name).is_some_and(|v|v!=id){return Err("Protected parent or duplicate name");}let mut c=self.cat.clone();let e=c.entries.iter_mut().find(|e|e.id==id).ok_or("Entry missing")?;if e.owner!=1{return Err("Protected entry");}let mut n=[0;64];n[..name.len()].copy_from_slice(name.as_bytes());e.parent=parent;e.name=n;e.n=name.len()as u8;e.modified=now;self.commit(d,c)}
     pub fn remove(&mut self,d:&mut impl Device,id:u32)->R<()>{if !self.entry(id).is_some_and(|e|e.owner==1){return Err("Protected or missing entry");}if self.cat.entries.iter().any(|e|e.parent==id){return Err("Directory not empty");}let mut c=self.cat.clone();c.entries.retain(|e|e.id!=id);self.commit(d,c)}
