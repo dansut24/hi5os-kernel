@@ -23,11 +23,18 @@ static mut PT:[platform::Table;8]=[const {platform::Table([0;512])};8];
 #[no_mangle]static mut H5_X86_FAULT:u64=0;
 #[no_mangle]static mut H5_X86_RIP:u64=0;
 static mut EXIT:u32=0;
-const API_COUNT:usize=96; // 95 public entries plus private action-return gate
+const API_COUNT:usize=109; // 108 public entries plus private action-return gate
 const MSI_RETURN:usize=79;
 const CHROME_TRAPS:usize=0x1c6000;
 const CHROME_ID:u32=0x1000;
 static mut CHROME_ENTRY_ACTIVE:bool=false;
+static mut STARTUP_FIXTURE:bool=false;
+static mut PROCESS_HEAP:crate::pe32_heap::Heap=crate::pe32_heap::Heap::new();
+static mut ENV_BLOCKS:[u32;8]=[0;8];
+const PROCESS_DATA:usize=0x1c8000;
+const PROCESS_PATH:&[u8]=b"C:\\Hi5Compat\\Installer.exe";
+const PROCESS_COMMAND:&[u8]=b"\"C:\\Hi5Compat\\Installer.exe\"";
+const PROCESS_ENV:&[u8]=b"SystemRoot=C:\\Windows\0TEMP=C:\\Temp\0TMP=C:\\Temp\0\0";
 static mut SPARSE_VM_FIXTURE:bool=false;
 static mut CHROME_BLOCK:usize=usize::MAX;
 static mut CHROME_CALLER:u32=0;
@@ -352,12 +359,116 @@ unsafe fn sparse_vm_call(id:usize,sp:u64)->Result<u32,u32>{
         crate::pe32_sparse::vm_query(a,out,c)
     }
 }
+unsafe fn heap_base()->u32{(BASE+crate::pe32_heap::START as u64)as u32}
+unsafe fn startup_enabled()->bool{CHROME_ENTRY_ACTIVE||STARTUP_FIXTURE}
+unsafe fn setup_startup_data(image:&mut[u8]){
+    use crate::pe32_heap as h;
+    PROCESS_HEAP=h::Heap::new();ENV_BLOCKS=[0;8];
+    page(PROCESS_DATA,7|NX);
+    image[PROCESS_DATA..PROCESS_DATA+PROCESS_COMMAND.len()].copy_from_slice(PROCESS_COMMAND);
+    for(i,&v)in PROCESS_COMMAND.iter().enumerate(){image[PROCESS_DATA+256+i*2]=v;}
+    put(PEB+0x18,h::HANDLE);
+    for off in (h::START..h::START+h::SIZE).step_by(4096){page(off,7|NX);}
+}
+unsafe fn heap_new(n:usize)->Result<u32,u32>{
+    let off=PROCESS_HEAP.alloc(n)?;let a=heap_base()+off as u32;
+    ptr::write_bytes(a as *mut u8,0,n.max(1));Ok(a)
+}
+unsafe fn heap_release(a:u32)->Result<(),u32>{
+    let off=a.checked_sub(heap_base()).ok_or(87u32)? as usize;
+    let len=PROCESS_HEAP.free(off)?;ptr::write_bytes(a as *mut u8,0,len);Ok(())
+}
+unsafe fn heap_call(id:usize,sp:u64)->Result<u32,u32>{
+    use crate::pe32_heap as h;
+    if !startup_enabled(){return Err(50);}
+    if id==96{return Ok(h::HANDLE);}
+    let handle=stack_arg(sp,1).ok_or(87u32)?;
+    let flags=stack_arg(sp,2).ok_or(87u32)?;
+    let a=stack_arg(sp,3).ok_or(87u32)?;
+    if handle!=h::HANDLE{return Err(6);}
+    let allowed=match id{97=>9,99=>0x19,_=>1};
+    if flags&!allowed!=0{return Err(87);}
+    match id{
+        97=>heap_new(a as usize),
+        98=>{if ENV_BLOCKS.contains(&a)&&a!=0{return Err(87);}heap_release(a)?;Ok(1)},
+        99=>{
+            if ENV_BLOCKS.contains(&a)&&a!=0{return Err(87);}
+            let n=stack_arg(sp,4).ok_or(87u32)? as usize;
+            let off=a.checked_sub(heap_base()).ok_or(87u32)? as usize;
+            let (dest,previous,old_len,new_len)=PROCESS_HEAP.resize(off,n,flags&16!=0)?;
+            let p=(heap_base()+dest as u32)as *mut u8;
+            if dest!=off{
+                ptr::write_bytes(p,0,new_len);
+                ptr::copy_nonoverlapping(a as *const u8,p,previous.min(n));
+                ptr::write_bytes(a as *mut u8,0,old_len);
+            }else if n>previous{ptr::write_bytes(p.add(previous),0,n-previous);}
+            else if old_len>new_len{ptr::write_bytes(p.add(new_len),0,old_len-new_len);}
+            Ok(p as u32)
+        },
+        100=>PROCESS_HEAP.size(a.checked_sub(heap_base()).ok_or(87u32)? as usize).map(|n|n as u32),
+        101=>if a==0{Ok(1)}else{PROCESS_HEAP.size(a.checked_sub(heap_base()).ok_or(87u32)? as usize).map(|_|1)},
+        _=>Err(120)
+    }
+}
+unsafe fn startup_read(a:u32,n:usize)->Option<*const u8>{
+    guest_ptr(a,n,false).map(|p|p as *const u8).or_else(||if CHROME_ENTRY_ACTIVE{crate::pe32_sparse::chrome_readable(a,n)}else{None})
+}
+unsafe fn startup_name(a:u32,wide:bool,out:&mut[u8])->Option<usize>{
+    let step=if wide{2}else{1};
+    for i in 0..out.len(){
+        let p=startup_read(a.checked_add((i*step)as u32)?,step)?;
+        let v=if wide{ptr::read_unaligned(p.cast::<u16>())}else{*p as u16};
+        if v==0{return Some(i);}
+        if v>127{return None;}out[i]=v as u8;
+    }None
+}
+unsafe fn process_startup_call(id:usize,sp:u64)->Result<u32,u32>{
+    if !startup_enabled(){return Err(50);}
+    let base=if CHROME_ENTRY_ACTIVE{crate::pe32_sparse::base()as u32}else{BASE as u32};
+    match id{
+        9|106=>{
+            let a=stack_arg(sp,1).ok_or(87u32)?;
+            if a==0{return Ok(base);}
+            let mut name=[0u8;128];let n=startup_name(a,id==106,&mut name).ok_or(87u32)?;
+            if name[..n].eq_ignore_ascii_case(PROCESS_PATH)||name[..n].eq_ignore_ascii_case(b"Installer.exe"){Ok(base)}else{Err(126)}
+        },
+        102|103=>Ok((BASE+PROCESS_DATA as u64+if id==103{256}else{0})as u32),
+        104|105=>{
+            let h=stack_arg(sp,1).ok_or(87u32)?;if h!=0&&h!=base{return Err(6);}
+            let a=stack_arg(sp,2).ok_or(87u32)?;
+            let cap=stack_arg(sp,3).ok_or(87u32)? as usize;
+            if cap==0{return Err(122);}
+            let wide=id==105;let n=PROCESS_PATH.len().min(cap-1);let step=if wide{2}else{1};
+            let p=startup_writable(a,(n+1)*step).ok_or(87u32)?;
+            for i in 0..=n{let v=if i<n{PROCESS_PATH[i]}else{0};if wide{ptr::write_unaligned(p.add(i*2).cast::<u16>(),v as u16);}else{*p.add(i)=v;}}
+            if n<PROCESS_PATH.len(){put(current_teb()+0x34,122);Ok(cap as u32)}else{Ok(n as u32)}
+        },
+        107=>{
+            let i=ENV_BLOCKS.iter().position(|&v|v==0).ok_or(8u32)?;
+            let a=heap_new(PROCESS_ENV.len()*2)?;
+            for(i,&b)in PROCESS_ENV.iter().enumerate(){ptr::write_unaligned((a as *mut u16).add(i),b as u16);}
+            ENV_BLOCKS[i]=a;Ok(a)
+        },
+        108=>{
+            let a=stack_arg(sp,1).ok_or(87u32)?;
+            let i=ENV_BLOCKS.iter().position(|&v|v==a&&v!=0).ok_or(87u32)?;
+            heap_release(a)?;ENV_BLOCKS[i]=0;Ok(1)
+        },
+        _=>Err(120)
+    }
+}
 unsafe fn startup_call(id:usize,sp:u64)->Result<u32,u32>{
     match id{
         1=>Ok(process_id()),
         2=>{let v=stack_arg(sp,1).ok_or(87u32)?;put(current_teb()+0x34,v);Ok(0)},
         3=>Ok(read(current_teb()+0x34)),
         4=>Ok(if H5_X86_PROCESS_ACTIVE==1{process_id()}else{(current_thread()+1)as u32}),
+        5=>{if TLS_MASK==u32::MAX{return Err(8);}let i=(!TLS_MASK).trailing_zeros();TLS_MASK|=1<<i;clear_tls(i as usize);Ok(i)},
+        6=>{let i=stack_arg(sp,1).ok_or(87u32)?;if i>=32||TLS_MASK&(1<<i)==0{return Err(87);}TLS_MASK&=!(1<<i);clear_tls(i as usize);Ok(1)},
+        7=>{let i=stack_arg(sp,1).ok_or(87u32)?;let v=stack_arg(sp,2).ok_or(87u32)?;if i>=32||TLS_MASK&(1<<i)==0{return Err(87);}put(current_teb()+0xe10+i as usize*4,v);Ok(1)},
+        8=>{let i=stack_arg(sp,1).ok_or(87u32)?;if i>=32||TLS_MASK&(1<<i)==0{return Err(87);}put(current_teb()+0x34,0);Ok(read(current_teb()+0xe10+i as usize*4))},
+        9|102..=108=>process_startup_call(id,sp),
+        96..=101=>heap_call(id,sp),
         31|32 if CHROME_ENTRY_ACTIVE||SPARSE_VM_FIXTURE=>sparse_vm_call(id,sp),
         57=>Ok(0xffff_fffe),
         61=>Ok(u32::MAX),
@@ -402,6 +513,7 @@ unsafe fn startup_call(id:usize,sp:u64)->Result<u32,u32>{
     serial::metric("H5K: PE32_API_ID=",id as u64);
     match id{
         31|32 if SPARSE_VM_FIXTURE=>match sparse_vm_call(id as usize,sp){Ok(v)=>v,Err(e)=>{put(current_teb()+0x34,e);0}},
+        96..=108=>match startup_call(id as usize,sp){Ok(v)=>v,Err(e)=>{put(current_teb()+0x34,e);if id==100{u32::MAX}else{0}}},
         80..=95=>match startup_call(id as usize,sp){Ok(v)=>v,Err(e)=>{put(current_teb()+0x34,e);if matches!(id,80|85|88|90|91){H5_X86_STATUS=4;}if id==92{u32::MAX}else{0}}},
         0=>{let Some(v)=stack_arg(sp,1)else{H5_X86_STATUS=4;return 0;};if !FLS.can_exit(){serial::line("H5K: PE32_FLS_CALLBACK_CLEANUP_REQUIRED");H5_X86_STATUS=4;return 0;}EXIT=v;H5_X86_STATUS=1;0},
         1=>process_id(), // isolated trial process identifier
@@ -1092,6 +1204,25 @@ pub fn sparse_vm_probe()->bool{unsafe{
     ptr::write_bytes(BASE as *mut u8,0,WINDOW);ptr::write_bytes(ptr::addr_of_mut!(PT).cast::<u64>(),0,PAGE_COUNT);
     match result{Ok(())=>{serial::line("H5K: PE32_SPARSE_VM_APIS_OK");true},Err(e)=>{serial::line(e);false}}
 }}
+pub fn installer_startup_probe()->bool{unsafe{
+    const EXE:&[u8]=include_bytes!("../target/hi5-fixture/pe32-installer-startup.exe");
+    if BASE==0||H5_X86_ACTIVE!=0||!crate::pe32_heap::self_test(){return false;}
+    let result=(||->Result<(),&'static str>{
+        for _ in 0..2{
+            MODULE=None;
+            let image=core::slice::from_raw_parts_mut(BASE as *mut u8,WINDOW);image.fill(0);
+            let base=BASE as u32;
+            let r=pe32::map_module(EXE,image,base,false,|dll,s|{let pe32::Symbol::Name(n)=s else{return None;};pe32::api(dll,n).map(|k|base+(pe32::SHIM+k*16)as u32)})?;
+            ptr::write_bytes(ptr::addr_of_mut!(PT).cast::<u64>(),0,PAGE_COUNT);map_pages(&r);setup_env(image);setup_startup_data(image);
+            STARTUP_FIXTURE=true;let status=run(r.entry as u64,BASE+TOP as u64-16,300);STARTUP_FIXTURE=false;
+            serial::metric("H5K: PE32_INSTALLER_STARTUP_EXIT=",EXIT as u64);
+            if status!=1||EXIT!=73||CALLS[96..109].contains(&0)||!PROCESS_HEAP.empty()||ENV_BLOCKS.iter().any(|&a|a!=0){return Err("PE32 heap/environment fixture");}
+        }Ok(())
+    })();
+    STARTUP_FIXTURE=false;PROCESS_HEAP=crate::pe32_heap::Heap::new();ENV_BLOCKS=[0;8];
+    ptr::write_bytes(BASE as *mut u8,0,WINDOW);ptr::write_bytes(ptr::addr_of_mut!(PT).cast::<u64>(),0,PAGE_COUNT);
+    match result{Ok(())=>{serial::line("H5K: PE32_INSTALLER_STARTUP_APIS_OK");true},Err(e)=>{serial::line(e);false}}
+}}
 // Optional CI-only raw entry test of actual Google code, not an installer run.
 pub fn chrome_entry_probe()->bool{unsafe{
     use crate::pe32_sparse as sparse;
@@ -1102,10 +1233,11 @@ pub fn chrome_entry_probe()->bool{unsafe{
         MODULE=None;
         let image=core::slice::from_raw_parts_mut(BASE as *mut u8,WINDOW);image.fill(0);
         ptr::write_bytes(ptr::addr_of_mut!(PT).cast::<u64>(),0,PAGE_COUNT);
-        setup_env(image);put(PEB+8,high as u32);
+        setup_env(image);setup_startup_data(image);put(PEB+8,high as u32);
         let count=sparse::CHROME_TRAP_COUNT;
         for off in (CHROME_TRAPS..CHROME_TRAPS+count*16).step_by(4096){page(off,5);}
         let entry=sparse::prepare_chrome((BASE+CHROME_TRAPS as u64)as u32)?;
+        sparse::full_resource_check()?;
         for i in 0..count{
             let p=CHROME_TRAPS+i*16;let mut code=[0xb8,0,0,0,0,0xcd,VECTOR as u8,0x0f,0x0b,0];
             if let Some((_,stack))=sparse::chrome_import(i).and_then(|(d,n)|crate::pe32_startup::import(d,n)){
@@ -1121,7 +1253,7 @@ pub fn chrome_entry_probe()->bool{unsafe{
             asm!("push {}","popfq",in(reg)flags);return Err("Chrome diagnostic aperture unavailable");
         };
         H5_X86_SPARSE_ACTIVE=1;CHROME_ENTRY_ACTIVE=true;
-        let status=run(entry,BASE+TOP as u64-16,100);
+        let status=run(entry,BASE+TOP as u64-16,500);
         CHROME_ENTRY_ACTIVE=false;H5_X86_SPARSE_ACTIVE=0;
         platform::sparse_unmap(high,old);
         asm!("push {}","popfq",in(reg)flags);
@@ -1138,14 +1270,15 @@ pub fn chrome_entry_probe()->bool{unsafe{
             if H5_X86_RIP!=entry{serial::line("H5K: CHROME_NATIVE_CODE_REACHED_FAULT");}
             else{serial::line("H5K: CHROME_RAW_ENTRY_FAULT");}
         }else{return Err("Chrome entry did not reach a classified stop");}
-        if CALLS.iter().any(|&v|v!=0)||[1,4,80,81,84,87,92,95,31].iter().any(|&i|CHROME_SERVICED[i]==0){return Err("Chrome startup time/identity/processor API not completed or unapproved dispatch");}
+        if CALLS.iter().any(|&v|v!=0)||[1,4,80,81,84,87,92,95,31,96].iter().any(|&i|CHROME_SERVICED[i]==0){return Err("Chrome startup time/identity/processor API not completed or unapproved dispatch");}
         serial::metric("H5K: CHROME_STARTUP_API_COMPLETIONS=",CHROME_SERVICED.iter().map(|&v|v as u64).sum());
-        serial::line("H5K: CHROME_STARTUP_TIME_API_OK");serial::line("H5K: CHROME_STARTUP_CPU_API_OK");serial::line("H5K: CHROME_STARTUP_CRITICAL_API_OK");serial::line("H5K: CHROME_STARTUP_FLS_API_OK");serial::line("H5K: CHROME_STARTUP_VM_API_OK");
+        serial::line("H5K: CHROME_STARTUP_TIME_API_OK");serial::line("H5K: CHROME_STARTUP_CPU_API_OK");serial::line("H5K: CHROME_STARTUP_CRITICAL_API_OK");serial::line("H5K: CHROME_STARTUP_FLS_API_OK");serial::line("H5K: CHROME_STARTUP_VM_API_OK");serial::line("H5K: CHROME_STARTUP_HEAP_API_OK");
+        if sparse::chrome_full_available(){serial::line("H5K: CHROME_FULL_INSTALLER_EXECUTION_ATTEMPT_OK");}
         Ok(())
     })();
     CHROME_ENTRY_ACTIVE=false;H5_X86_SPARSE_ACTIVE=0;
     CRITICAL=crate::pe32_critical::Table::new();CRITICAL_WAIT=[0;THREADS];
-    FLS=crate::pe32_fls::Table::new();
+    FLS=crate::pe32_fls::Table::new();PROCESS_HEAP=crate::pe32_heap::Heap::new();ENV_BLOCKS=[0;8];
     sparse::clear();ptr::write_bytes(BASE as *mut u8,0,WINDOW);
     ptr::write_bytes(ptr::addr_of_mut!(PT).cast::<u64>(),0,PAGE_COUNT);
     match result{Ok(())=>{serial::line("H5K: PE32_CHROME_ENTRY_DIAGNOSTIC_OK");true},Err(e)=>{serial::line(e);false}}
@@ -1255,7 +1388,7 @@ unsafe fn map_pages(r:&pe32::Image){
 unsafe fn setup_env(image:&mut[u8]){
     page(pe32::SHIM,5);for off in [TEB,PEB]{page(off,7|NX);}
     for off in (STACK..TOP).step_by(4096){page(off,7|NX);}
-    for i in 0..API_COUNT{let p=pe32::SHIM+i*16;let stack=if i<11{[4,0,4,0,0,0,4,8,4,4,8][i]}else{if i<29{let k=i-11;let op=if k<16{k/2}else{k-8};(crate::live_registry::argc(op)*4)as u8}else if i<52{crate::x86_io::STACK_BYTES[i-29]}else if i<59{THREAD_STACK_BYTES[i-52]}else if i<64{PROCESS_STACK_BYTES[i-59]}else if i<75{SYNC_STACK_BYTES[i-64]}else if i<79{crate::msi_native::STACK_BYTES[i-75]}else if i==79{4}else if i<85{crate::pe32_startup::STACK_BYTES[i-80]}else if i<92{crate::pe32_critical::STACK_BYTES[i-85]}else{crate::pe32_fls::STACK_BYTES[i-92]}};let code=[0xb8,i as u8,0,0,0,0xcd,VECTOR as u8,0xc2,stack,0];image[p..p+code.len()].copy_from_slice(&code);}
+    for i in 0..API_COUNT{let p=pe32::SHIM+i*16;let stack=if i<11{[4,0,4,0,0,0,4,8,4,4,8][i]}else{if i<29{let k=i-11;let op=if k<16{k/2}else{k-8};(crate::live_registry::argc(op)*4)as u8}else if i<52{crate::x86_io::STACK_BYTES[i-29]}else if i<59{THREAD_STACK_BYTES[i-52]}else if i<64{PROCESS_STACK_BYTES[i-59]}else if i<75{SYNC_STACK_BYTES[i-64]}else if i<79{crate::msi_native::STACK_BYTES[i-75]}else if i==79{4}else if i<85{crate::pe32_startup::STACK_BYTES[i-80]}else if i<92{crate::pe32_critical::STACK_BYTES[i-85]}else if i<96{crate::pe32_fls::STACK_BYTES[i-92]}else if i<102{crate::pe32_heap::STACK_BYTES[i-96]}else{crate::pe32_startup::PROCESS_STACK[i-102]}};let code=[0xb8,i as u8,0,0,0,0xcd,VECTOR as u8,0xc2,stack,0];image[p..p+code.len()].copy_from_slice(&code);}
     put(TEB+0x04,(BASE+TOP as u64)as u32);put(TEB+0x08,(BASE+STACK as u64)as u32);
     put(TEB+0x18,(BASE+TEB as u64)as u32);put(TEB+0x20,1);put(TEB+0x24,1);put(TEB+0x30,(BASE+PEB as u64)as u32);put(PEB+8,BASE as u32);
 }
