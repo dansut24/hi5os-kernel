@@ -375,9 +375,10 @@ pub unsafe fn full_resource_check()->R<()>{
     let mut a=[0u8;PAGE];let mut b=[0u8;PAGE];
     // Check actual reconstructed first and final resource page against the
     // verified original file source. No vendor code is executed here.
-    for off in [0,r.raw-PAGE as u32]{
+    for off in [0,(r.raw-1)&!4095]{
         s.image.page(r.rva+off,&mut a,file_read)?;
-        file_read((r.file+off)as u64,&mut b)?;
+        b.fill(0);let n=(r.raw-off).min(PAGE as u32)as usize;
+        file_read((r.file+off)as u64,&mut b[..n])?;
         if a!=b{return Err("Full installer resource page mismatch");}
     }
     crate::serial::metric("H5K: CHROME_FULL_RESOURCE_BYTES=",r.raw as u64);
