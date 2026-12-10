@@ -23,7 +23,7 @@ static mut PT:[platform::Table;8]=[const {platform::Table([0;512])};8];
 #[no_mangle]static mut H5_X86_FAULT:u64=0;
 #[no_mangle]static mut H5_X86_RIP:u64=0;
 static mut EXIT:u32=0;
-const API_COUNT:usize=84; // 83 public entries plus private action-return gate
+const API_COUNT:usize=85; // 84 public entries plus private action-return gate
 const MSI_RETURN:usize=79;
 const CHROME_TRAPS:usize=0x1c6000;
 const CHROME_ID:u32=0x1000;
@@ -258,6 +258,20 @@ unsafe fn read(off:usize)->u32{ptr::read_unaligned((BASE+off as u64)as *const u3
 unsafe fn stack_arg(sp:u64,n:usize)->Option<u32>{let off=sp.checked_sub(BASE)? as usize;let p=off.checked_add(n*4)?;let(lo,hi)=thread_stack(current_thread());if off<lo||p.checked_add(4)?>hi{return None;}Some(read(p))}
 // Shared implementation: all output is limited to validated guest writable pages.
 // Chrome's sparse high-image data is not yet supported as an API output buffer.
+unsafe fn processor_feature(id:u32)->bool{
+    use core::arch::x86_64::__cpuid_count;
+    let max=__cpuid(0).eax;let basic=__cpuid(1);
+    let ext=if __cpuid(0x80000000).eax>=0x80000001{__cpuid(0x80000001).edx}else{0};
+    let (ebx,ecx)=if max>=7{let v=__cpuid_count(7,0);(v.ebx,v.ecx)}else{(0,0)};
+    let cr0:u64;let cr4:u64;
+    asm!("mov {},cr0",out(reg)cr0,options(nomem,nostack,preserves_flags));
+    asm!("mov {},cr4",out(reg)cr4,options(nomem,nostack,preserves_flags));
+    // FXSAVE records the processor MXCSR_MASK in the current saved guest state.
+    let mask=ptr::read_unaligned(ptr::addr_of!(H5_X86_GUEST_FX.0).cast::<u8>().add(28).cast::<u32>());
+    let f=crate::pe32_startup::Features{edx:basic.edx,ecx:basic.ecx,ext_edx:ext,leaf7_ebx:ebx,leaf7_ecx:ecx,
+        cr0,cr4,efer:msr(0xc0000080),mxcsr_mask:if mask==0{0xffbf}else{mask}};
+    f.present(id)
+}
 unsafe fn startup_call(id:usize,sp:u64)->Result<u32,u32>{
     match id{
         1=>Ok(process_id()),
@@ -278,6 +292,7 @@ unsafe fn startup_call(id:usize,sp:u64)->Result<u32,u32>{
             Ok(if id==80{0}else{1})
         },
         83=>Ok(crate::pe32_startup::tick_count(platform::ticks())),
+        84=>{let feature=stack_arg(sp,1).ok_or(87u32)?;let result=processor_feature(feature);if CHROME_ENTRY_ACTIVE{serial::metric("H5K: CHROME_PROCESSOR_FEATURE_ID=",feature as u64);serial::metric("H5K: CHROME_PROCESSOR_FEATURE_RESULT=",result as u64);}Ok(result as u32)},
         _=>Err(120)
     }
 }
@@ -303,7 +318,7 @@ unsafe fn startup_call(id:usize,sp:u64)->Result<u32,u32>{
     CALLS[id as usize]+=1;
     serial::metric("H5K: PE32_API_ID=",id as u64);
     match id{
-        80..=83=>match startup_call(id as usize,sp){Ok(v)=>v,Err(e)=>{put(current_teb()+0x34,e);if id==80{H5_X86_STATUS=4;}0}},
+        80..=84=>match startup_call(id as usize,sp){Ok(v)=>v,Err(e)=>{put(current_teb()+0x34,e);if id==80{H5_X86_STATUS=4;}0}},
         0=>{let Some(v)=stack_arg(sp,1)else{H5_X86_STATUS=4;return 0;};EXIT=v;H5_X86_STATUS=1;0},
         1=>process_id(), // isolated trial process identifier
         2=>{let Some(v)=stack_arg(sp,1)else{H5_X86_STATUS=4;return 0;};put(current_teb()+0x34,v);0},
@@ -870,7 +885,7 @@ pub fn sparse_probe()->bool{unsafe{
 }}
 pub fn startup_probe()->bool{unsafe{
     const EXE:&[u8]=include_bytes!("../target/hi5-fixture/pe32-startup.exe");
-    if !crate::pe32_startup::self_test()||BASE==0||H5_X86_ACTIVE!=0{return false;}
+    if !crate::pe32_startup::self_test()||!crate::pe32_startup::feature_test()||BASE==0||H5_X86_ACTIVE!=0{return false;}
     if crate::security::clock_status()==0{serial::line("H5K: PE32_STARTUP_CLOCK_UNAVAILABLE");return true;}
     let result=(||->Result<(),&'static str>{
         MODULE=None;
@@ -880,11 +895,11 @@ pub fn startup_probe()->bool{unsafe{
         ptr::write_bytes(ptr::addr_of_mut!(PT).cast::<u64>(),0,PAGE_COUNT);map_pages(&r);setup_env(image);
         let status=run(r.entry as u64,BASE+TOP as u64-16,100);
         serial::metric("H5K: PE32_STARTUP_EXIT=",EXIT as u64);
-        if status!=1||EXIT!=73||CALLS[80..84].contains(&0){return Err("PE32 clock ABI fixture failed");}
+        if status!=1||EXIT!=73||CALLS[80..85].contains(&0){return Err("PE32 clock ABI fixture failed");}
         Ok(())
     })();
     ptr::write_bytes(BASE as *mut u8,0,WINDOW);ptr::write_bytes(ptr::addr_of_mut!(PT).cast::<u64>(),0,PAGE_COUNT);
-    match result{Ok(())=>{serial::line("H5K: PE32_STARTUP_CLOCK_APIS_OK");true},Err(e)=>{serial::line(e);false}}
+    match result{Ok(())=>{serial::line("H5K: PE32_STARTUP_CLOCK_APIS_OK");serial::line("H5K: PE32_PROCESSOR_FEATURE_API_OK");true},Err(e)=>{serial::line(e);false}}
 }}
 // Optional CI-only raw entry test of actual Google code, not an installer run.
 pub fn chrome_entry_probe()->bool{unsafe{
@@ -932,9 +947,9 @@ pub fn chrome_entry_probe()->bool{unsafe{
             if H5_X86_RIP!=entry{serial::line("H5K: CHROME_NATIVE_CODE_REACHED_FAULT");}
             else{serial::line("H5K: CHROME_RAW_ENTRY_FAULT");}
         }else{return Err("Chrome entry did not reach a classified stop");}
-        if CALLS.iter().any(|&v|v!=0)||CHROME_SERVICED[80]==0{return Err("Chrome startup time API not completed or unapproved dispatch");}
+        if CALLS.iter().any(|&v|v!=0)||[1,4,80,81,84].iter().any(|&i|CHROME_SERVICED[i]==0){return Err("Chrome startup time/identity/processor API not completed or unapproved dispatch");}
         serial::metric("H5K: CHROME_STARTUP_API_COMPLETIONS=",CHROME_SERVICED.iter().map(|&v|v as u64).sum());
-        serial::line("H5K: CHROME_STARTUP_TIME_API_OK");
+        serial::line("H5K: CHROME_STARTUP_TIME_API_OK");serial::line("H5K: CHROME_STARTUP_CPU_API_OK");
         Ok(())
     })();
     CHROME_ENTRY_ACTIVE=false;H5_X86_SPARSE_ACTIVE=0;
