@@ -73,13 +73,36 @@ jobs:
           test "$before" = "$after"
           echo "PASS: original 16 MiB region byte-exact"
           rm "$disk"
+      - name: Hi5Security2 actual account setup, lock and cold-boot authentication
+        shell: bash
+        run: |
+          set -euo pipefail
+          disk="$RUNNER_TEMP/security-test.img"
+          python3 scripts/data_image.py "$disk" --setup
+          python3 scripts/smoke.py --memory 512 --timeout 120 --cpu max --storage-image "$disk" --account-phase create
+          python3 - "$disk" <<'PY'
+          import sys, hashlib, struct, zlib
+          with open(sys.argv[1], "rb") as f:
+              f.seek(12*512)
+              first, second = f.read(512), f.read(512)
+          assert first == second and first[:8] == b"H5ACC001"
+          assert struct.unpack_from("<I", first, 8)[0] == 600000
+          assert zlib.crc32(first[:508]) == struct.unpack_from("<I", first, 508)[0]
+          assert first[80:96] != bytes(16)
+          password = b"testpass12345"
+          assert password not in first
+          assert hashlib.pbkdf2_hmac("sha256", password, first[80:96], 600000) == first[96:128]
+          print("PASS: independently verified salted password verifier and both account records")
+          PY
+          python3 scripts/smoke.py --memory 512 --timeout 120 --cpu max --storage-image "$disk" --account-phase reopen
+          rm "$disk"
       - name: Native HTTPS regression
         run: /usr/bin/python3 scripts/tls_qualify.py
       - name: Browser interaction regression
         run: sudo -n unshare --net bash -c 'ip link set lo up; exec runuser -u "$1" -- python3 scripts/network.py browse' bash "$USER"
       - name: Record focused qualification and package manual images
         run: |
-          printf 'Hi5OS unified development\nRun: %s\nCommit: %s\nBuild 6 from qualified Unified Build 5; native 32-process/four-thread/service and blocking IPC tests, 512 MiB Task Manager controls, Hi5FS2 host tests, native AHCI 512 MiB create/copy/cold boot/metadata recovery and legacy region byte-exact, standard 512/2048/4096 MiB boot, HTTPS and browser regression passed. BSP-only execution; no arbitrary ELF/DLL loader. Actual UTM/VMware storage manual qualification pending. No migration of existing data volumes. Not full release qualification.\n' "$GITHUB_RUN_NUMBER" "$GITHUB_SHA" > dist/CI-QUALIFICATION.txt
+          printf 'Hi5OS unified development\nRun: %s\nCommit: %s\nBuild 9 from qualified Unified Build 7; session security policy and live account setup, backoff, lock, admin gate, cold-boot authentication and independent PBKDF2 record verification; desktop, runtime, Hi5FS2, 512/2048/4096 MiB boot, HTTPS and browser regression gates passed. Single local account only; audit RAM-only; disk encryption and multi-user isolation not implemented. Manual UTM/VMware qualification pending. Not full release qualification.\n' "$GITHUB_RUN_NUMBER" "$GITHUB_SHA" > dist/CI-QUALIFICATION.txt
           python3 scripts/vmware_package.py dist/hi5os-v0.3.4.img target/vmware-upgrade
           cp scripts/Upgrade-Hi5OS.ps1 dist/CI-QUALIFICATION.txt dist/FONT-NOTICE.txt dist/BEARSSL-LICENSE.txt dist/STB-LICENSE.txt target/vmware-upgrade/
           cp -r dist/hi5-js-notices dist/7zip-notices target/vmware-upgrade/
