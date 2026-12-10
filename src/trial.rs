@@ -1407,9 +1407,15 @@ unsafe fn map_image_pages(file:&[u8],offset:usize,size:usize,raw:u64,table:*mut 
         for i in va/4096..(va+span).div_ceil(4096){let j=offset/4096+i;table.add(j).write(raw+j as u64*4096|flags);}
     }true
 }
-pub fn run_gui_fixture()->bool{unsafe{
-    const EXE:&[u8]=include_bytes!("../target/hi5-fixture/h5gui.exe");
-    const DLL:&[u8]=include_bytes!("../target/hi5-fixture/h5dll.dll");
+const GUI_FIXTURE_EXE:&[u8]=include_bytes!("../target/hi5-fixture/h5gui.exe");
+const GUI_FIXTURE_DLL:&[u8]=include_bytes!("../target/hi5-fixture/h5dll.dll");
+pub fn run_gui_fixture()->bool{run_gui_fixture_bytes(GUI_FIXTURE_EXE,GUI_FIXTURE_DLL)}
+pub fn run_approved_gui_files(exe:&[u8],dll:&[u8])->bool{
+    if exe!=GUI_FIXTURE_EXE||dll!=GUI_FIXTURE_DLL{return false;}
+    run_gui_fixture_bytes(exe,dll)
+}
+#[allow(non_snake_case)]
+fn run_gui_fixture_bytes(EXE:&[u8],DLL:&[u8])->bool{unsafe{
     const OFF:usize=1024*1024;
     GUI_RECT=None;GUI_DC=0;GUI_ACTIVE=false;GUI=crate::winwindow::Desktop::new();
     if !supported()||!crate::pegraph::no_special_dirs(EXE)||!crate::pegraph::no_special_dirs(DLL){serial::line("H5K: GUI_FIXTURE_LAYOUT");return false;}
@@ -1900,6 +1906,10 @@ unsafe fn text_cmp(x:u64,y:u64,wide:bool)->Option<i32>{
         let a=if wide{ptr::read_unaligned(a.cast::<u16>())as i32}else{*a as i32};let b=if wide{ptr::read_unaligned(b.cast::<u16>())as i32}else{*b as i32};
         if a!=b||a==0{return Some(a-b);}
     }None
+}
+pub fn known_system_module(d:&str)->bool{MODULES.iter().any(|m|m.eq_ignore_ascii_case(d))}
+pub fn known_system_api(d:&str,s:imports::Symbol<'_>)->bool{
+    match s{imports::Symbol::Name(n)=>kind(d,n)!=0,imports::Symbol::Ordinal(_)=>false}
 }
 fn kind(d:&str,n:&str)->u8{
     if d.eq_ignore_ascii_case("kernel32.dll"){match n{"ExitProcess"=>1,"GetCurrentProcessId"|"GetCurrentThreadId"=>2,"SetLastError"=>3,"GetLastError"=>4,"GetCommandLineW"=>5,"GetStdHandle"=>6,"WriteFile"=>7,"GetTickCount"=>15,"GetCurrentProcess"=>16,"GetModuleHandleA"|"GetModuleHandleW"=>17,"CreateFileW"=>25,"ReadFile"=>26,"CloseHandle"=>27,"GetFileSize"=>28,"SetFilePointer"=>29,"SetEndOfFile"=>30,"CreateDirectoryW"=>31,"RemoveDirectoryW"=>32,"DeleteFileW"=>33,"GetFileAttributesW"=>34,"GetCurrentDirectoryW"=>35,"GetLargePageMinimum"=>39,"GetOEMCP"=>40,"GetConsoleMode"=>41,"SetConsoleMode"=>42,"LoadLibraryW"=>43,"QueryPerformanceFrequency"=>44,"QueryPerformanceCounter"=>45,"GetProcessAffinityMask"=>46,"SetProcessAffinityMask"=>47,"GetSystemInfo"|"GetNativeSystemInfo"=>48,"GetProcAddress"=>49,"FreeLibrary"=>50,"GetTickCount64"=>51,"GetModuleFileNameW"=>52,"GetSystemTimeAsFileTime"|"GetSystemTimePreciseAsFileTime"=>53,"GetActiveProcessorCount"=>54,"IsWow64Process"=>55,"VirtualAlloc"=>58,"VirtualFree"=>59,"IsProcessorFeaturePresent"=>60,"InitializeCriticalSection"=>61,"EnterCriticalSection"=>62,"LeaveCriticalSection"=>63,"DeleteCriticalSection"=>64,"InitializeCriticalSectionAndSpinCount"=>65,"TryEnterCriticalSection"=>66,"InitializeCriticalSectionEx"=>67,"GetConsoleScreenBufferInfo"=>68,"SetConsoleCtrlHandler"=>69,"GetFileType"=>71,"GetVersion"=>73,"GetVersionExA"|"GetVersionExW"=>74,"SetFileApisToOEM"=>76,"SetFileApisToANSI"=>77,"AreFileApisANSI"=>78,"GetACP"=>79,"MultiByteToWideChar"=>80,"WideCharToMultiByte"=>81,"GetLogicalDriveStringsW"=>83,"GetTempPathW"=>84,"LocalFree"=>85,"GetConsoleOutputCP"=>86,"SetDefaultDllDirectories"=>90,"FindFirstFileW"=>96,"FindNextFileW"=>97,"FindClose"=>98,"GetFileInformationByHandle"=>99,"SetFileAttributesW"=>100,"MoveFileW"=>101,"SetFileTime"=>102,"FileTimeToLocalFileTime"|"LocalFileTimeToFileTime"=>103,"CompareFileTime"=>104,"GetDiskFreeSpaceExW"=>105,"GetDiskFreeSpaceW"=>106,"GlobalMemoryStatusEx"=>107,"FlushFileBuffers"=>114,"SetFilePointerEx"=>115,"GetFileSizeEx"=>116,"GetFileAttributesExW"=>117,"FormatMessageW"=>118,"FileTimeToDosDateTime"=>119,"DosDateTimeToFileTime"=>120,"FileTimeToSystemTime"=>121,"SystemTimeToFileTime"=>122,"lstrlenW"=>133,"GetStartupInfoA"=>134,"GetSystemDefaultLangID"|"GetUserDefaultLangID"=>135,"GetProcessHeap"=>136,"HeapAlloc"=>137,"HeapFree"=>138,"LoadLibraryA"=>139,"LoadLibraryExW"=>140,"GetWindowsDirectoryW"=>143,"GetDriveTypeW"=>144,"LocalAlloc"|"GlobalAlloc"=>145,"GlobalFree"=>146,"CreateEventW"|"CreateEventA"=>149,"SetEvent"=>150,"ResetEvent"=>151,"WaitForSingleObject"=>152,"GetLogicalDrives"=>217,_=>0}}
