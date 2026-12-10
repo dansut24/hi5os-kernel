@@ -255,12 +255,48 @@ def main():
                                 evidence=log.read_bytes()[probe_start:]
                                 assert b'COMPAT103_KEYSTATE=' in evidence, 'GetKeyState path not exercised'
                                 assert b'TRIAL_UNSUPPORTED|USER32.dll|GetKeyState' not in evidence, 'GetKeyState remains unsupported'
+                                assert b'COMPAT104_WATCH_OPEN' in evidence, 'Directory watch did not open'
+                                assert b'TRIAL_UNSUPPORTED|KERNEL32.dll|FindFirstChangeNotificationW' not in evidence
                                 if stopped:
                                     assert b'ORIGINAL_GUI_LIVE_END=' in evidence and b'COMPAT103_LIVE_ERROR=' in evidence and b'COMPAT103_LIVE_RIP=' in evidence
                                     print('GUI navigation stopped; diagnostic captured (navigation not qualified)',flush=True)
                                 else:
                                     action('ctrl-esc',b'GUI_HOME')
                                     print('GUI navigation event survived; verify folder contents manually',flush=True)
+                                action('f2',b'GUI_FILES_OPEN')
+                                command('check',b'HI5FS_CHECK_OK')
+                                # Direct native handles must exceed the old 256 KiB RAM-file limit.
+                                command('mkpattern documents/hi5share/large.bin; 524305',b'HI5FS_TRANSACTION_OK')
+                                action('f12',b'GUI_STORE_OPEN')
+                                tail=action('j',b'STORE_GUI_LAUNCHED',timeout=120)
+                                assert b'COMPAT104_NATIVE_FILES=0x0000000000000002' in tail
+                                assert b'COMPAT104_NATIVE_SIZE=0x0000000000080011' in tail
+                                assert b'COMPAT104_NATIVE_READ_BYTES=0x0000000000000040' in tail
+                                assert b'COMPAT104_NATIVE_HANDLE_OK' in tail
+                                probe_start=len(log.read_bytes())
+                                stopped=False
+                                for key,marker in [('home',b'GUI_LIST_SELECTED'),('down',b'GUI_LIST_SELECTED'),('ret',b'GUI_LIST_ROWS')]:
+                                    prior=len(log.read_bytes())
+                                    call('human-monitor-command',{'command-line':'sendkey '+key})
+                                    deadline=time.monotonic()+30
+                                    while time.monotonic()<deadline:
+                                        tail=log.read_bytes()[prior:]
+                                        if b'COMPAT103_EXIT_REPORT_VISIBLE' in tail or marker in tail:break
+                                        if proc.poll() is not None:raise RuntimeError('Compatibility guest exited during native GUI probe')
+                                        time.sleep(.05)
+                                    else:raise RuntimeError(f'No native GUI evidence after {key}: {tail[-3000:]!r}')
+                                    time.sleep(.5)
+                                    stopped=b'COMPAT103_EXIT_REPORT_VISIBLE' in log.read_bytes()[probe_start:]
+                                    if stopped:break
+                                evidence=log.read_bytes()[probe_start:]
+                                assert b'COMPAT104_WATCH_OPEN' in evidence
+                                if stopped:
+                                    assert b'ORIGINAL_GUI_LIVE_END=' in evidence and b'COMPAT103_LIVE_ERROR=' in evidence and b'COMPAT103_LIVE_RIP=' in evidence
+                                    print('Native GUI navigation stopped; diagnostic captured (navigation not qualified)',flush=True)
+                                else:
+                                    print('Native GUI navigation survived; listing evidence:', flush=True)
+                                    print('\n'.join(line.decode(errors='replace') for line in evidence.splitlines() if b'GUI_LIST_ROW|' in line),flush=True)
+                                    action('ctrl-esc',b'GUI_HOME')
                                 action('f2',b'GUI_FILES_OPEN')
                                 command('check',b'HI5FS_CHECK_OK')
                             call('screendump',{'filename':str(ROOT/'dist'/f'hi5compat10-{args.compat_phase}.ppm')})
