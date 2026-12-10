@@ -493,6 +493,9 @@ impl Ui{
         let Some(fs)=&self.hi5fs else{return;};let Some(e)=fs.entry(id).copied()else{return;};
         self.fs_confirm=None;self.fs_preview.clear();
         if e.dir{self.fs_cwd=id;self.fs_selected=None;self.fs_scroll=0;self.fs_msg="Directory opened";serial::line("H5K: HI5FS_DIRECTORY_OPEN");return;}
+        if e.name().to_ascii_lowercase().ends_with(".msi"){
+            self.fs_preview=b"MSI package: experimental Hi5Compat installer\nFor the exact qualified Chrome MSI only:\nwininit chrome\nmsiplan chrome; documents/chrome.msi\nmsiprepare chrome; documents/chrome.msi\nchromeinstall\nThis is an isolated installation attempt, not a completed MSI transaction.".to_vec();self.fs_msg="MSI selected - inspect and explicitly launch";return;
+        }
         if crate::hi5archive::supported(e.name()){self.archive_open(Some(id),e.parent,true);return;}
         let Some(mut disk)=self.store.hi5disk()else{self.fs_msg="Data disk unavailable";return;};
         if e.len as usize>crate::hi5fs::BUFFERED_MAX{let mut preview=[0u8;1024];match fs.read_at(&mut disk,id,0,&mut preview){Ok(())=>{self.fs_preview=preview.iter().map(|&b|if b==10||(32..127).contains(&b){b}else{b'.'}).collect();self.fs_msg="Large file preview (unverified range); use check for checksum";},Err(e)=>self.fs_msg=e}return;}
@@ -646,6 +649,71 @@ impl Ui{
             serial::line("H5K: PE32_PLAN_OK");self.fs_preview=preview.into_bytes();Ok("PE32 plan inspected; execution not authorised")
         })();
         self.fs_msg=match result{Ok(v)=>v,Err(e)=>{serial::write("H5K: PE32_PLAN_REJECTED|");serial::line(e);e}};
+    }
+    fn chrome_install_action(&mut self,arg:&str){
+        if self.auth.stage!=0||!self.admin_action(){return;}
+        self.fs_preview.clear();self.fs_scroll=0;
+        let result=(||->Result<&'static str,&'static str>{
+            if !arg.is_empty(){return Err("Stage the MSI with msiprepare chrome; path, then type chromeinstall");}
+            if crate::security::entropy_status()==0{return Err("Installer requires CPU entropy (RDRAND/RDSEED)");}
+            if crate::heap::capacity()<512*1024*1024{return Err("Installer attempt needs a larger VM (2 GiB or more)");}
+            let user=self.auth.account.as_ref().map_or("Local",|a|a.username());
+            let mut disk=self.store.hi5disk().ok_or("Data disk unavailable")?;
+            let fs=self.hi5fs.as_mut().ok_or("Mount Hi5FS first")?;
+            if !fs.entry(crate::hi5fs::HOME).is_some_and(|e|e.name()==user){return Err("Volume belongs to another workspace");}
+            let top=fs.child(crate::hi5fs::HOME,"WinCompat").ok_or("Run wininit chrome first")?;
+            let app=fs.child(top,"chrome").ok_or("Run wininit chrome first")?;
+            if !fs.entry(app).is_some_and(|e|e.dir&&e.owner==1){return Err("Invalid Chrome workspace");}
+            let root=fs.child(app,"drive-c").ok_or("Private installer C drive missing")?;
+            let staged=fs.child(app,"chrome-bootstrap.exe").ok_or("Run msiprepare chrome; path first")?;
+            if !fs.entry(staged).is_some_and(|e|!e.dir&&e.owner==1&&e.len==175186864){return Err("Unexpected staged installer length");}
+            if fs.child(app,"chrome-stage.txt").is_none(){return Err("MSI staging not completed");}
+            fs.verify_file(&mut disk,staged)?;
+            let (size,expected)=crate::pe32_sparse::chrome_full_expected().ok_or("No qualified full installer identity")?;
+            let mut pack=alloc::vec::Vec::new();
+            pack.try_reserve_exact(size).map_err(|_|"Insufficient RAM for original installer backing")?;
+            pack.extend_from_slice(b"H5CHENT1");
+            for v in [175186864u32,1,0,175186864]{pack.extend_from_slice(&v.to_le_bytes());}
+            pack.resize(size,0);
+            for (i,b) in pack[24..].chunks_mut(64*1024).enumerate(){fs.read_at(&mut disk,staged,(i*64*1024)as u64,b)?;}
+            if crate::update_sha::digest(&pack)!=expected{return Err("Staged installer changed; exact qualified MSI required");}
+            serial::line("H5K: CHROME_MANUAL_SOURCE_VERIFIED");
+            let now=crate::security::now().unwrap_or(0);
+            // The projected executable path refers to the exact verified staged PE.
+            let exe=if let Some(id)=fs.child(root,"installer.exe"){
+                if !fs.entry(id).is_some_and(|e|!e.dir&&e.owner==1&&e.len==175186864){return Err("Existing private installer invalid");}
+                fs.verify_file(&mut disk,id)?;
+                let mut sha=crate::update_sha::Sha256::new();sha.update(&pack[..24]);
+                let mut b=[0u8;4096];let mut off=0usize;
+                while off<175186864{let n=(175186864-off).min(b.len());fs.read_at(&mut disk,id,off as u64,&mut b[..n])?;sha.update(&b[..n]);off+=n;}
+                if sha.finish()!=expected{return Err("Existing private installer differs from pinned source");}
+                id
+            }else{fs.create_stream(&mut disk,root,"installer.exe",175186864,now,|off,b|{
+                let a=24+off as usize;b.copy_from_slice(pack.get(a..a+b.len()).ok_or("Installer backing range")?);Ok(())
+            })?};
+            fs.verify_file(&mut disk,exe)?;
+            let hive=if let Some(id)=fs.child(app,"installer-attempt.h5r"){
+                if !fs.entry(id).is_some_and(|e|!e.dir&&e.owner==1&&e.len<=110000){return Err("Private installer hive invalid");}
+                crate::live_registry::Hive::decode(&fs.read(&mut disk,id)?).map_err(|_|"Private installer hive invalid")?
+            }else{crate::live_registry::Hive::new()};
+            // Transfer ownership of the catalogue; remount even on rejection.
+            let fs=self.hi5fs.take().ok_or("Mount Hi5FS first")?;
+            serial::line("H5K: CHROME_MANUAL_ATTEMPT_BEGIN");
+            let attempt=crate::x86_trial::manual_chrome_attempt(&pack,fs,disk,root,hive);
+            drop(pack);
+            let mut disk=self.store.hi5disk().ok_or("Remount Hi5FS after installer attempt")?;
+            self.hi5fs=crate::hi5fs::Fs::mount(&mut disk)?;
+            let fs=self.hi5fs.as_mut().ok_or("Installer volume remount failed")?;
+            self.fs_cwd=crate::hi5fs::HOME;self.fs_selected=None;self.file_clip=None;
+            let (report,hive)=attempt?;
+            let bytes=hive.encode();
+            if let Some(id)=fs.child(app,"installer-attempt.h5r"){fs.write(&mut disk,id,&bytes,now)?;}else{fs.create(&mut disk,app,"installer-attempt.h5r",&bytes,now)?;}
+            let text=alloc::format!("Chrome installer attempt (not an MSI transaction)\n{}\nPrivate C drive and diagnostic hive retained.\nChrome is NOT registered as installed.\n",report);
+            if let Some(id)=fs.child(app,"installer-attempt.txt"){fs.write(&mut disk,id,text.as_bytes(),now)?;}else{fs.create(&mut disk,app,"installer-attempt.txt",text.as_bytes(),now)?;}
+            self.fs_preview=text.into_bytes();
+            serial::line("H5K: CHROME_MANUAL_REPORT_SAVED");Ok("Installer attempt recorded; see report (not installed)")
+        })();
+        self.fs_msg=match result{Ok(v)=>v,Err(e)=>{serial::write("H5K: CHROME_MANUAL_REJECTED|");serial::line(e);e}};
     }
     fn wc56_action(&mut self,cmd:&str,arg:&str){
         if self.auth.stage!=0{return;}
@@ -879,13 +947,14 @@ impl Ui{
         if cmd=="pe32nativefile"{self.pe32_native_file_action();return;}
         if cmd=="pe32diskprobe"{self.pe32_disk_probe_action(arg);return;}
         if cmd=="pe32persist"{self.pe32_persist_action(arg);return;}
+        if cmd=="chromeinstall"{self.chrome_install_action(arg);return;}
         if matches!(cmd,"msiplan"|"msiprepare"|"msiactions"|"msiregprobe"){self.wc56_action(cmd,arg);return;}
         if matches!(cmd,"msiapply"|"msistatus"|"msiget"|"msiremove"){self.msi_action(cmd,arg);return;}
         if matches!(cmd,"wininit"|"winwrite"|"winread"|"winpath"|"regset"|"regget"){self.win_namespace(cmd,arg);return;}
         if matches!(cmd,"pkggraph"|"pkgrungui"){self.compat_graph(cmd,arg);return;}
         if matches!(cmd,"pkginspect"|"pkginstall"|"pkgrepair"|"pkgstatus"|"pkgremove"){self.compat_file(cmd,arg);return;}
         match cmd{
-            "help"=>{self.fs_msg="mkdir/new/write/cd/open/copy/move/rename/delete/saveword/savesheet/check";self.fs_preview=b"mkdir path | new path | cd path | open path\nwrite path; text | copy path; destination\nmove path; destination | rename path; name\ndelete path then confirm | saveword path.h5doc\nsavesheet path.h5sheet | exportsheet path.xlsx\nimport | download name | run path | check | ls | up | home\nusbinfo | transfer | getmedia FILE.EXT; destination\ninit | mount | legacy | PgUp/PgDn\nvolume | mkpattern path; bytes (diagnostic file)\nselect path | clipcopy | clipcut | paste [destination]\nfind filename (all mounted entries)\npkginspect path | pkginstall path | pkgrepair path\npkgstatus | pkgremove (approved 7-Zip only)\npkggraph path | pkgrungui path (approved pair only)\nwininit app | winpath app; C:/path\nwinwrite app; C:/path; text | winread app; C:/path\nregset app; HKCU/Software/key; name; dword:42\nregget app; HKCU/Software/key; name\nmsiapply app; path | msistatus app | msiremove app\nmsiget app; HKCU/Software/key; name (registry-only MSI)".to_vec();return;},
+            "help"=>{self.fs_msg="mkdir/new/write/cd/open/copy/move/rename/delete/saveword/savesheet/check";self.fs_preview=b"mkdir path | new path | cd path | open path\nwrite path; text | copy path; destination\nmove path; destination | rename path; name\ndelete path then confirm | saveword path.h5doc\nsavesheet path.h5sheet | exportsheet path.xlsx\nimport | download name | run path | check | ls | up | home\nusbinfo | transfer | getmedia FILE.EXT; destination\ninit | mount | legacy | PgUp/PgDn\nvolume | mkpattern path; bytes (diagnostic file)\nselect path | clipcopy | clipcut | paste [destination]\nfind filename (all mounted entries)\npkginspect path | pkginstall path | pkgrepair path\npkgstatus | pkgremove (approved 7-Zip only)\npkggraph path | pkgrungui path (approved pair only)\nwininit app | winpath app; C:/path\nwinwrite app; C:/path; text | winread app; C:/path\nregset app; HKCU/Software/key; name; dword:42\nregget app; HKCU/Software/key; name\nmsiapply app; path | msistatus app | msiremove app\nmsiget app; HKCU/Software/key; name (registry-only MSI)\nmsiplan/msiprepare chrome; path\nchromeinstall (staged, hash-pinned Chrome attempt)".to_vec();return;},
             "usbinfo"=>{use core::fmt::Write;let controllers=crate::usb_inventory::scan();let mut report=alloc::string::String::from("USB host controllers (PCI inventory only)\n");for c in &controllers{let _=writeln!(report,"{} {:02x}:{:02x}.{} {:04x}:{:04x}",c.kind,c.bus,c.device,c.function,c.vendor,c.product);if c.kind=="xHCI"{serial::line("H5K: USB_XHCI_FOUND");}}self.fs_preview=report.into_bytes();self.fs_scroll=0;self.fs_msg=if controllers.is_empty(){"No USB controllers detected"}else{"Controllers detected; USB device driver not yet available"};return;},
             "transfer"=>{self.fs_preview.clear();match self.store.transfer_list(){Ok(files)=>{let mut lines=alloc::string::String::from("HI5TRANSFER (read-only SATA)\ngetmedia FILE.EXT; destination\n");for f in files.iter().take(256){use core::fmt::Write;let _=writeln!(lines,"{}  {} bytes",f.name,f.len);}self.fs_preview=lines.into_bytes();self.fs_msg="Transfer disk listed; use getmedia to copy a file";serial::line("H5K: TRANSFER_LIST_OK");},Err(e)=>self.fs_msg=e}self.fs_scroll=0;return;},
             "getmedia"=>{let result=(||->Result<(),&'static str>{let(src,dst)=arg.split_once(';').ok_or("Usage: getmedia FILE.EXT; destination")?;let fs=self.hi5fs.as_mut().ok_or("Mount Hi5FS first")?;let(p,n)=fs.split_path(self.fs_cwd,dst.trim())?;if fs.child(p,&n).is_some(){return Err("Destination exists; choose another name");}let len=self.store.transfer_import(fs,p,&n,src.trim(),crate::security::now().unwrap_or(0))?;serial::metric("H5K: HW8_TRANSFER_BYTES=",len as u64);serial::line("H5K: TRANSFER_IMPORTED");Ok(())})();self.fs_msg=match result{Ok(())=>"Transfer imported and verified",Err(e)=>{serial::write("H5K: TRANSFER_ERROR|");serial::line(e);e}};self.fs_preview.clear();self.fs_scroll=0;return;},
