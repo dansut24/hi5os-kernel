@@ -19,6 +19,8 @@ pub fn import(dll:&str,symbol:&str)->Option<(usize,u8)>{
         return Some((crate::pe32_fls::FIRST+i,crate::pe32_fls::STACK_BYTES[i]));
     }
     match symbol{
+        "VirtualProtect"=>Some((31,16)),
+        "VirtualQuery"=>Some((32,12)),
         "GetCurrentProcessId"=>Some((1,0)),
         "GetCurrentThreadId"=>Some((4,0)),
         "GetLastError"=>Some((3,0)),
