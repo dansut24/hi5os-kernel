@@ -15,6 +15,9 @@ pub fn import(dll:&str,symbol:&str)->Option<(usize,u8)>{
     if let Some(i)=crate::pe32_critical::NAMES.iter().position(|&n|n==symbol){
         return Some((crate::pe32_critical::FIRST+i,crate::pe32_critical::STACK_BYTES[i]));
     }
+    if let Some(i)=crate::pe32_fls::NAMES.iter().position(|&n|n==symbol){
+        return Some((crate::pe32_fls::FIRST+i,crate::pe32_fls::STACK_BYTES[i]));
+    }
     match symbol{
         "GetCurrentProcessId"=>Some((1,0)),
         "GetCurrentThreadId"=>Some((4,0)),
