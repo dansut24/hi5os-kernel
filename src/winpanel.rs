@@ -4,8 +4,8 @@ pub fn class(name:&[u8])->Option<u64>{for (n,p) in [(b"SysListView32".as_slice()
 pub fn native(p:u64)->bool{matches!(p,LIST|COMBO|EDIT|STATUS|REBAR)}
 #[derive(Clone,Copy)]pub struct Text{pub len:usize,pub buf:[u16;128]}
 pub const TEXT:Text=Text{len:0,buf:[0;128]};
-#[derive(Clone,Copy)]pub struct Column{pub text:Text,pub width:i32}
-pub const COL:Column=Column{text:TEXT,width:100};
+#[derive(Clone,Copy)]pub struct Column{pub text:Text,pub width:i32,pub fmt:i32,pub subitem:i32,pub image:i32}
+pub const COL:Column=Column{text:TEXT,width:100,fmt:0,subitem:0,image:-1};
 #[derive(Clone,Copy)]pub struct Row{pub cells:[Text;6],pub state:u32,pub image:i32,pub data:u64,pub callback:u8}
 pub const ROW:Row=Row{cells:[TEXT;6],state:0,image:-1,data:0,callback:0};
 #[derive(Clone,Copy)]struct Control{h:u64,kind:u64,unicode:bool,ex:u32,images:[u64;3],text:Text,edit:u64,columns:[Column;6],cols:usize,rows:[Row;32],len:usize,parts:[i32;8],part_text:[Text;8],nparts:usize,redraw:bool,order:[usize;6],bands:[u64;4],band_count:usize}
@@ -49,5 +49,5 @@ impl Panels{
 pub fn test(p:&mut Panels)->bool{
     p.reset();if !p.create(1,LIST)||p.create(1,EDIT)||p.unicode(1,Some(true))!=Some(false)||p.unicode(1,None)!=Some(true)||p.ex(1,0,Some(3))!=Some(0)||p.ex(1,1,Some(0))!=Some(3){return false;}
     let mut text=TEXT;text.buf[0]=65;text.len=1;let mut row=ROW;row.cells[0]=text;row.data=42;
-    let ok=p.insert_col(1,0,Column{text,width:120})==Some(0)&&p.insert_row(1,0,row)==Some(0)&&p.row(1,0).is_some_and(|r|r.data==42&&r.cells[0].buf[0]==65)&&p.insert_row(1,1,Row{data:99,..ROW})==Some(1)&&p.select(1,1)&&p.selected(1)==Some(1)&&p.swap(1,0,1)&&p.selected(1)==Some(0)&&p.row(1,0).is_some_and(|r|r.data==99)&&p.delete_row(1,0)&&p.delete_row(1,0)&&p.count(1)==0&&p.delete_col(1,0)&&p.cols(1)==0&&p.create(2,STATUS)&&p.parts(2,&[80,-1])&&p.part_count(2)==2&&p.part_edge(2,0)==Some(80)&&p.part_edge(2,1)==Some(-1)&&p.part_edge(2,2).is_none()&&p.part(2,1,Some(text)).is_some()&&p.part(2,1,None).is_some_and(|v|v.len==1);p.reset();ok
+    let ok=p.insert_col(1,0,Column{text,width:120,..COL})==Some(0)&&p.insert_row(1,0,row)==Some(0)&&p.row(1,0).is_some_and(|r|r.data==42&&r.cells[0].buf[0]==65)&&p.insert_row(1,1,Row{data:99,..ROW})==Some(1)&&p.select(1,1)&&p.selected(1)==Some(1)&&p.swap(1,0,1)&&p.selected(1)==Some(0)&&p.row(1,0).is_some_and(|r|r.data==99)&&p.delete_row(1,0)&&p.delete_row(1,0)&&p.count(1)==0&&p.delete_col(1,0)&&p.cols(1)==0&&p.create(2,STATUS)&&p.parts(2,&[80,-1])&&p.part_count(2)==2&&p.part_edge(2,0)==Some(80)&&p.part_edge(2,1)==Some(-1)&&p.part_edge(2,2).is_none()&&p.part(2,1,Some(text)).is_some()&&p.part(2,1,None).is_some_and(|v|v.len==1);p.reset();ok
 }
