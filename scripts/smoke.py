@@ -213,9 +213,10 @@ def main():
                             # Locked desktop must not dispatch application shortcuts.
                             prior=len(log.read_bytes());send('f5');time.sleep(.3)
                             assert b'GUI_NOTEPAD_OPEN' not in log.read_bytes()[prior:]
-                            tail=action('ctrl-alt-x',b'HW8_LOCKED_SHORTCUT_BLOCKED')
+                            tail=action('ctrl-alt-o',b'HW8_LOCKED_SHORTCUT_BLOCKED',5)
                             assert b'GUI_OFFICE_OPEN' not in tail
                             type_text(password);action('ret',b'ACCOUNT_LOGIN_OK')
+                            action('ctrl-alt-o',b'GUI_OFFICE_OPEN')
                             action('ctrl-alt-s',b'SECURITY2_DASHBOARD_OPEN')
                             call('screendump',{'filename':str(ROOT/'dist'/f'hi5security2-{args.account_phase}.ppm')})
                             action('f12',b'GUI_STORE_OPEN')
@@ -223,6 +224,8 @@ def main():
                             action('ctrl-shift-l',b'ACCOUNT_LOCKED')
                             prior=len(log.read_bytes());send('f5');time.sleep(.3)
                             assert b'GUI_NOTEPAD_OPEN' not in log.read_bytes()[prior:]
+                            tail=action('ctrl-alt-o',b'HW8_LOCKED_SHORTCUT_BLOCKED',5)
+                            assert b'GUI_OFFICE_OPEN' not in tail
                             type_text(password);action('ret',b'ACCOUNT_LOGIN_OK')
                             assert password.encode() not in log.read_bytes(),'Test password leaked to serial'
                             call('quit');proc.wait(timeout=10)
