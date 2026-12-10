@@ -90,6 +90,14 @@ pub const OPS:[&str;10]=["RegOpenKeyEx","RegCreateKeyEx","RegSetValueEx","RegQue
 pub fn operation(name:&str)->Option<(usize,bool)>{for(i,n)in OPS.iter().enumerate(){if i>=8{if name==*n{return Some((i,false));}}else if let Some(s)=name.strip_prefix(n){if s=="A"||s=="W"{return Some((i,s=="W"));}}}None}
 pub fn argc(op:usize)->usize{[5,9,6,6,2,2,8,8,1,1][op]}
 pub fn call(s:&mut Session,m:&impl Memory,op:usize,wide:bool,ptrsize:usize,a:&[u64;9])->u32{
+    // Win64 DWORD/REGSAM arguments occupy 64-bit ABI slots but only their
+    // low 32 bits are defined. Never truncate pointers or HKEY handles.
+    let mut args=*a;
+    if ptrsize==8{
+        let scalar:&[usize]=match op{0=>&[2,3],1=>&[2,4,5],2=>&[2,3,5],6|7=>&[1],_=>&[]};
+        for &i in scalar{args[i]=args[i] as u32 as u64;}
+    }
+    let a=&args;
     let r=(||->R<()>{
         match op{
             0|1=>{let create=op==1;let (access,out)=if create{if a[2]!=0||a[3]!=0||a[4]!=0||a[6]!=0{return Err(50);}(a[5],a[7])}else{if a[2]!=0{return Err(BAD);}(a[3],a[4])};if access>u32::MAX as u64{return Err(BAD);}
@@ -118,5 +126,15 @@ pub fn call(s:&mut Session,m:&impl Memory,op:usize,wide:bool,ptrsize:usize,a:&[u
 pub fn self_test()->bool{let mut h=Hive::new();if h.create("HKCU/Software/Foo/Empty")!=Ok(true)||h.create("hkcu/software/foo/empty")!=Ok(false)||h.create("HKCU/System").is_ok(){return false;}
     if h.set("hkcu/software/foo","",4,42u32.to_le_bytes().to_vec()).is_err()||h.delete_key("hkcu/software/foo").is_ok(){return false;}
     let b=h.encode();if Hive::decode(&b).ok()!=Some(h.clone()){return false;}let mut b=b;b.push(0);if Hive::decode(&b).is_ok(){return false;}
-    let mut s=Session::new(h);let Ok((h,_))=s.open(0x80000001,"Software/Foo",1,false)else{return false;};if s.root(h,2)!=Err(DENIED)||s.close(h).is_err()||s.root(h,1)!=Err(HANDLE){return false;}true
+    let mut s=Session::new(h);let Ok((h,_))=s.open(0x80000001,"Software/Foo",1,false)else{return false;};if s.root(h,2)!=Err(DENIED){return false;}
+    // A Win64 caller may leave the upper DWORD of a stack argument dirty.
+    // Permission checks must still reject a write on a read-only HKEY.
+    struct NoMemory;
+    impl Memory for NoMemory{fn ptr(&self,_:u64,_:usize,_:bool)->Option<*mut u8>{None}}
+    let mut a=[0u64;9];a[0]=h;a[2]=0xdeadbeef00000000;a[3]=0xfeedface00000004;a[5]=0x0000000100000004;
+    if call(&mut s,&NoMemory,2,true,8,&a)!=DENIED{return false;}
+    // Full-width HKEY validation remains mandatory.
+    a[0]=h|0x0000000100000000;
+    if call(&mut s,&NoMemory,2,true,8,&a)!=HANDLE{return false;}
+    if s.close(h).is_err()||s.root(h,1)!=Err(HANDLE){return false;}true
 }
