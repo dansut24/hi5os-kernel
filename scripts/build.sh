@@ -35,6 +35,11 @@ clang --target=i686-pc-windows-msvc -c fixtures/pe32-sparse-disk.s -o target/hi5
 lld-link /entry:hi5_entry /subsystem:console /nodefaultlib /dynamicbase /base:0x400000 /machine:x86 /safeseh:no /timestamp:0 /out:target/hi5-fixture/pe32-sparse-disk.exe target/hi5-fixture/pe32-sparse-disk.obj target/hi5-fixture/kernel32-x86.lib
 clang --target=i686-pc-windows-msvc -c fixtures/pe32-sparse.s -o target/hi5-fixture/pe32-sparse.obj
 lld-link /entry:hi5_entry /subsystem:console /nodefaultlib /dynamicbase /base:0x400000 /machine:x86 /safeseh:no /timestamp:0 /out:target/hi5-fixture/pe32-sparse.exe target/hi5-fixture/pe32-sparse.obj target/hi5-fixture/kernel32-x86.lib
+for mode in write read; do
+    flags=(); if [ "$mode" = read ]; then flags+=(-DREAD_ONLY); fi
+    clang --target=i686-pc-windows-msvc -ffreestanding -fno-stack-protector -fno-builtin -O1 "${flags[@]}" -c fixtures/pe32-persist.c -o "target/hi5-fixture/pe32-persist-$mode.obj"
+    lld-link /entry:hi5_entry /subsystem:console /nodefaultlib /dynamicbase /base:0x400000 /machine:x86 /safeseh:no /timestamp:0 "/out:target/hi5-fixture/pe32-persist-$mode.exe" "target/hi5-fixture/pe32-persist-$mode.obj" target/hi5-fixture/kernel32-x86.lib
+done
 clang --target=i686-pc-windows-msvc -ffreestanding -fno-stack-protector -fno-builtin -O1 -c fixtures/pe32-native-file.c -o target/hi5-fixture/pe32-native-file.obj
 lld-link /entry:hi5_entry /subsystem:console /nodefaultlib /dynamicbase /base:0x400000 /machine:x86 /safeseh:no /timestamp:0 /out:target/hi5-fixture/pe32-native-file.exe target/hi5-fixture/pe32-native-file.obj target/hi5-fixture/kernel32-x86.lib
 lld-link /lib /def:fixtures/advapi32-x86.def /machine:x86 /out:target/hi5-fixture/advapi32-x86.lib
