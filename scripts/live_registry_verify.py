@@ -57,3 +57,19 @@ with pathlib.Path(sys.argv[1]).open("rb") as f:
         actual=f.read(size)
         assert actual==expected and zlib.crc32(actual)==crc
         print("PASS: raw Hi5FS sparse executable unchanged and checksum verified")
+
+    # Native Windows WriteFile results must be durable and isolated from other files.
+    root="/users/local/wincompat/fileprobe/drive-c/"
+    name=root+"program files/hi5probe/payload.bin"
+    size,start,crc=files[name][3:]
+    assert size==2*1024*1024+17
+    f.seek((32803+start)*512)
+    actual=f.read(size)
+    expected=bytearray(bytes(range(251))*(1024*1024//251+1))[:1024*1024]
+    expected[4090:4154]=b"\x5a"*64
+    expected.extend(bytes(1024*1024))
+    expected.extend(bytes(range(0xa0,0xb1)))
+    assert actual==expected and zlib.crc32(actual)==crc
+    assert not any(p.startswith(root+"temp/scratch") for p in files)
+    assert not any(path(i).startswith(root+"temp/scratch") for i in entries)
+    print("PASS: independent 2 MiB + 17 byte installer payload, overwritten range, zero gap, truncated tail and private namespace")
