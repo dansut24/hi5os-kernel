@@ -1,7 +1,7 @@
-name: Hi5OS 10.6f native MSI Type 1 custom actions
+name: Hi5OS 10.6g genuine Chrome raw entry diagnostic
 on:
   push:
-    branches: ['lab/hi5os-10.6f-stage']
+    branches: ['lab/hi5os-10.6g-stage']
   workflow_dispatch:
 permissions:
   contents: read
@@ -20,8 +20,15 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends qemu-system-x86 ovmf mtools dosfstools python3-pil fonts-dejavu-core clang lld p7zip-full python3-pefile python3-olefile python3-cryptography ca-certificates curl msitools
       - name: Prepare Rust target
         run: rustup target add x86_64-unknown-uefi
+      - name: Prepare hash-pinned Google installer diagnostic data
+        run: |
+          set -euo pipefail
+          curl --fail --show-error --silent --location --proto '=https' --proto-redir '=https' --max-filesize 268435456 --retry 2 --max-time 300 'https://dl.google.com/dl/chrome/install/googlechromestandaloneenterprise64.msi' -o "$RUNNER_TEMP/chrome.msi"
+          /usr/bin/python3 scripts/chrome_entry_pack.py "$RUNNER_TEMP/chrome.msi" "$RUNNER_TEMP/chrome-entry.pack" "$RUNNER_TEMP/chrome-entry-manifest.json"
       - name: Compile cumulative Hi5OS with independent x86 PE fixture
-        run: bash scripts/build.sh
+        run: |
+          HI5_CHROME_ENTRY_PACK="$RUNNER_TEMP/chrome-entry.pack" bash scripts/build.sh
+          cp "$RUNNER_TEMP/chrome-entry-manifest.json" dist/chrome-entry-manifest.json
       - name: Validate native PE32 loader on host
         run: |
           rustc +stable --edition=2021 -O scripts/pe32_host.rs -o "$RUNNER_TEMP/pe32-host"
@@ -36,16 +43,21 @@ jobs:
       - name: Independent genuine Chrome x86 installer dependency inventory
         run: |
           set -euo pipefail
-          curl --fail --show-error --silent --location --proto '=https' --proto-redir '=https' --max-filesize 268435456 --retry 2 --max-time 300 'https://dl.google.com/dl/chrome/install/googlechromestandaloneenterprise64.msi' -o "$RUNNER_TEMP/chrome.msi"
           /usr/bin/python3 scripts/chrome_pe32_inventory.py "$RUNNER_TEMP/chrome.msi" dist/chrome-pe32-inventory.json
           rustc +stable --edition=2021 -O scripts/pe32_modules_host.rs -o "$RUNNER_TEMP/pe32-modules-host"
           "$RUNNER_TEMP/pe32-modules-host" target/hi5-fixture/pe32-modules.exe target/hi5-fixture/h5x86.dll "$RUNNER_TEMP/chrome.msi" > dist/chrome-native-pe32-plan.txt
           python3 scripts/pe32_plan_compare.py dist/chrome-pe32-inventory.json dist/chrome-native-pe32-plan.txt
           rm "$RUNNER_TEMP/chrome.msi"
-      - name: 512 MiB guest native MSI custom actions and existing regressions
-        run: python3 scripts/smoke.py --memory 512 --timeout 120 --cpu-trace
-      - name: 2 GiB guest native MSI custom actions and existing regressions
-        run: python3 scripts/smoke.py --memory 2048 --timeout 120 --cpu-trace
+      - name: 512 MiB guest Chrome entry diagnostic and existing regressions
+        run: |
+          python3 scripts/smoke.py --memory 512 --timeout 120 --cpu-trace
+          grep -F 'H5K: PE32_CHROME_ENTRY_DIAGNOSTIC_OK' dist/boot-512m.log
+          grep -E 'H5K: CHROME_(RAW_|FIRST_IMPORT|NATIVE_CODE_REACHED)' dist/boot-512m.log
+      - name: 2 GiB guest Chrome entry diagnostic and existing regressions
+        run: |
+          python3 scripts/smoke.py --memory 2048 --timeout 120 --cpu-trace
+          grep -F 'H5K: PE32_CHROME_ENTRY_DIAGNOSTIC_OK' dist/boot-2048m.log
+          grep -E 'H5K: CHROME_(RAW_|FIRST_IMPORT|NATIVE_CODE_REACHED)' dist/boot-2048m.log
       - name: Native Hi5FS persistent installer writes, demand execution and cold boot persistence
         run: |
           set -euo pipefail
@@ -62,7 +74,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5OS-10.6f-MSI-Action-Evidence
+          name: Hi5OS-10.6g-Chrome-Entry-Evidence
           path: |
             dist/boot-*.log
             dist/boot-*.cpu-trace.txt
@@ -71,5 +83,6 @@ jobs:
             dist/*.ppm
             dist/chrome-pe32-inventory.json
             dist/chrome-native-pe32-plan.txt
+            dist/chrome-entry-manifest.json
           if-no-files-found: warn
           retention-days: 14
