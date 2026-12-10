@@ -521,6 +521,42 @@ impl Ui{
         let mut b=alloc::vec![0u8;131072];for i in 0..4{for docx in [false,true]{let name=if docx{crate::office::DOCX_NAMES[i]}else{crate::office::NAMES[i]};if fs.child(folder,name).is_none(){if let Some(n)=self.store.load_office(i,docx,&mut b){fs.create(&mut disk,folder,name,&b[..n],now)?;}}}}
         self.fs_cwd=folder;self.fs_scroll=0;self.fs_selected=None;serial::line("H5K: HI5FS_LEGACY_IMPORTED");Ok(())
     }
+    fn msi_action(&mut self,cmd:&str,arg:&str){
+        if self.auth.stage!=0{return;}
+        if matches!(cmd,"msiapply"|"msiremove")&&!self.admin_action(){return;}
+        self.fs_preview.clear();self.fs_scroll=0;
+        let result=(||->Result<&'static str,&'static str>{
+            let (app,rest)=arg.split_once(';').unwrap_or((arg,""));let app=crate::wincompat::app_id(app.trim())?;
+            let fs=self.hi5fs.as_mut().ok_or("Mount Hi5FS first")?;let mut disk=self.store.hi5disk().ok_or("Data disk unavailable")?;
+            let root=fs.child(crate::hi5fs::HOME,"WinCompat").ok_or("Run wininit first")?;
+            let folder=fs.child(root,&app).filter(|&id|fs.entry(id).is_some_and(|e|e.dir&&e.owner==1)).ok_or("Run wininit app first")?;
+            let installed=fs.child(folder,"msi-registry.h5r");
+            if cmd=="msiapply"{
+                if installed.is_some(){return Err("Package already installed; remove first");}
+                let id=fs.resolve(self.fs_cwd,rest.trim()).ok_or("MSI file not found")?;
+                let e=*fs.entry(id).ok_or("MSI file missing")?;
+                if e.dir||e.len>1024*1024{return Err("Registry-only MSI must be at most 1 MiB");}
+                fs.verify_file(&mut disk,id)?;
+                struct Input<'a>{fs:&'a crate::hi5fs::Fs,disk:&'a mut crate::disk::Hi5Disk,id:u32,len:u64}
+                impl crate::msi_file::Source for Input<'_>{fn len(&self)->u64{self.len}fn read_at(&mut self,off:u64,out:&mut[u8])->Result<(),&'static str>{self.fs.read_at(self.disk,self.id,off,out)}}
+                let plan=crate::msi_install::plan(&mut Input{fs,disk:&mut disk,id,len:e.len as u64})?;
+                let payload=plan.registry.encode();
+                fs.create(&mut disk,folder,"msi-registry.h5r",&payload,crate::security::now().unwrap_or(0))?;
+                self.fs_preview=alloc::format!("Installed registry-only MSI: {}\nRegistry values: {}\nNo executable or system changes",plan.product,plan.values).into_bytes();
+                serial::metric("H5K: COMPAT102_MSI_VALUES=",plan.values as u64);serial::line("H5K: COMPAT102_MSI_INSTALLED");return Ok("Registry-only MSI applied");
+            }
+            let Some(id)=installed else{if cmd=="msistatus"{serial::line("H5K: COMPAT102_MSI_ABSENT");return Ok("No registry-only MSI installed");}return Err("No registry-only MSI installed");};
+            let reg=crate::wincompat::Registry::decode(&fs.read(&mut disk,id)?)?;
+            let product=reg.get("HKCU/Software/Hi5CompatInstall","ProductName")?.ok_or("Install record invalid")?;
+            if cmd=="msiremove"{if !rest.is_empty(){return Err("Unexpected remove argument");}fs.remove(&mut disk,id)?;serial::line("H5K: COMPAT102_MSI_REMOVED");return Ok("Registry-only MSI removed; other files retained");}
+            if cmd=="msistatus"{if !rest.is_empty(){return Err("Unexpected status argument");}self.fs_preview=product.display().into_bytes();serial::line("H5K: COMPAT102_MSI_PRESENT");return Ok("Registry-only MSI installed");}
+            let (key,name)=rest.split_once(';').ok_or("Usage: msiget app; key; value")?;
+            let v=reg.get(key.trim(),name.trim())?.ok_or("Installed registry value missing")?;
+            self.fs_preview=v.display().into_bytes();if let crate::wincompat::Value::Dword(n)=v{serial::metric("H5K: COMPAT102_MSI_DWORD=",*n as u64);}
+            serial::line("H5K: COMPAT102_MSI_READ");Ok("Installed registry value")
+        })();
+        self.fs_msg=match result{Ok(v)=>v,Err(e)=>{serial::line("H5K: COMPAT102_MSI_REJECTED");serial::line(e);e}};
+    }
     fn win_namespace(&mut self,cmd:&str,arg:&str){
         if self.auth.stage!=0{return;}
         if matches!(cmd,"wininit"|"winwrite"|"regset")&&!self.admin_action(){return;}
@@ -651,11 +687,12 @@ impl Ui{
     fn fs_run(&mut self,line:&str){
         let line=line.trim();let (cmd,arg)=line.split_once(' ').unwrap_or((line,""));let arg=arg.trim();
         if cmd!="confirm"{self.fs_confirm=None;}
+        if matches!(cmd,"msiapply"|"msistatus"|"msiget"|"msiremove"){self.msi_action(cmd,arg);return;}
         if matches!(cmd,"wininit"|"winwrite"|"winread"|"winpath"|"regset"|"regget"){self.win_namespace(cmd,arg);return;}
         if matches!(cmd,"pkggraph"|"pkgrungui"){self.compat_graph(cmd,arg);return;}
         if matches!(cmd,"pkginspect"|"pkginstall"|"pkgrepair"|"pkgstatus"|"pkgremove"){self.compat_file(cmd,arg);return;}
         match cmd{
-            "help"=>{self.fs_msg="mkdir/new/write/cd/open/copy/move/rename/delete/saveword/savesheet/check";self.fs_preview=b"mkdir path | new path | cd path | open path\nwrite path; text | copy path; destination\nmove path; destination | rename path; name\ndelete path then confirm | saveword path.h5doc\nsavesheet path.h5sheet | exportsheet path.xlsx\nimport | download name | run path | check | ls | up | home\nusbinfo | transfer | getmedia FILE.EXT; destination\ninit | mount | legacy | PgUp/PgDn\nvolume | mkpattern path; bytes (diagnostic file)\nselect path | clipcopy | clipcut | paste [destination]\nfind filename (all mounted entries)\npkginspect path | pkginstall path | pkgrepair path\npkgstatus | pkgremove (approved 7-Zip only)\npkggraph path | pkgrungui path (approved pair only)\nwininit app | winpath app; C:/path\nwinwrite app; C:/path; text | winread app; C:/path\nregset app; HKCU/Software/key; name; dword:42\nregget app; HKCU/Software/key; name".to_vec();return;},
+            "help"=>{self.fs_msg="mkdir/new/write/cd/open/copy/move/rename/delete/saveword/savesheet/check";self.fs_preview=b"mkdir path | new path | cd path | open path\nwrite path; text | copy path; destination\nmove path; destination | rename path; name\ndelete path then confirm | saveword path.h5doc\nsavesheet path.h5sheet | exportsheet path.xlsx\nimport | download name | run path | check | ls | up | home\nusbinfo | transfer | getmedia FILE.EXT; destination\ninit | mount | legacy | PgUp/PgDn\nvolume | mkpattern path; bytes (diagnostic file)\nselect path | clipcopy | clipcut | paste [destination]\nfind filename (all mounted entries)\npkginspect path | pkginstall path | pkgrepair path\npkgstatus | pkgremove (approved 7-Zip only)\npkggraph path | pkgrungui path (approved pair only)\nwininit app | winpath app; C:/path\nwinwrite app; C:/path; text | winread app; C:/path\nregset app; HKCU/Software/key; name; dword:42\nregget app; HKCU/Software/key; name\nmsiapply app; path | msistatus app | msiremove app\nmsiget app; HKCU/Software/key; name (registry-only MSI)".to_vec();return;},
             "usbinfo"=>{use core::fmt::Write;let controllers=crate::usb_inventory::scan();let mut report=alloc::string::String::from("USB host controllers (PCI inventory only)\n");for c in &controllers{let _=writeln!(report,"{} {:02x}:{:02x}.{} {:04x}:{:04x}",c.kind,c.bus,c.device,c.function,c.vendor,c.product);if c.kind=="xHCI"{serial::line("H5K: USB_XHCI_FOUND");}}self.fs_preview=report.into_bytes();self.fs_scroll=0;self.fs_msg=if controllers.is_empty(){"No USB controllers detected"}else{"Controllers detected; USB device driver not yet available"};return;},
             "transfer"=>{self.fs_preview.clear();match self.store.transfer_list(){Ok(files)=>{let mut lines=alloc::string::String::from("HI5TRANSFER (read-only SATA)\ngetmedia FILE.EXT; destination\n");for f in files.iter().take(256){use core::fmt::Write;let _=writeln!(lines,"{}  {} bytes",f.name,f.len);}self.fs_preview=lines.into_bytes();self.fs_msg="Transfer disk listed; use getmedia to copy a file";serial::line("H5K: TRANSFER_LIST_OK");},Err(e)=>self.fs_msg=e}self.fs_scroll=0;return;},
             "getmedia"=>{let result=(||->Result<(),&'static str>{let(src,dst)=arg.split_once(';').ok_or("Usage: getmedia FILE.EXT; destination")?;let fs=self.hi5fs.as_mut().ok_or("Mount Hi5FS first")?;let(p,n)=fs.split_path(self.fs_cwd,dst.trim())?;if fs.child(p,&n).is_some(){return Err("Destination exists; choose another name");}let len=self.store.transfer_import(fs,p,&n,src.trim(),crate::security::now().unwrap_or(0))?;serial::metric("H5K: HW8_TRANSFER_BYTES=",len as u64);serial::line("H5K: TRANSFER_IMPORTED");Ok(())})();self.fs_msg=match result{Ok(())=>"Transfer imported and verified",Err(e)=>e};self.fs_preview.clear();self.fs_scroll=0;return;},
