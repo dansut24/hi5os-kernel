@@ -113,6 +113,45 @@ h5_x86_return:
     pop rbx
     popfq
     ret
+.global h5_x86_page_fault
+h5_x86_page_fault:
+    cmp qword ptr [rsp+16],0x3b
+    jne h5_x86_fault_error
+    cld
+    fxsave64 [rip+H5_X86_GUEST_FX]
+    push rax
+    push rcx
+    push rdx
+    push r8
+    push r9
+    push r10
+    push r11
+    mov rcx,cr2
+    mov rdx,[rsp+56]
+    sub rsp,40
+    call h5_x86_sparse_fault
+    add rsp,40
+    test eax,eax
+    jz h5_x86_sparse_reject
+    fxrstor64 [rip+H5_X86_GUEST_FX]
+    pop r11
+    pop r10
+    pop r9
+    pop r8
+    pop rdx
+    pop rcx
+    pop rax
+    add rsp,8
+    iretq
+h5_x86_sparse_reject:
+    pop r11
+    pop r10
+    pop r9
+    pop r8
+    pop rdx
+    pop rcx
+    pop rax
+    jmp h5_x86_fault_error
 .global h5_x86_fault_error
 h5_x86_fault_error:
     test byte ptr [rsp+16],3
@@ -248,6 +287,49 @@ pub fn native_file_probe(fs:crate::hi5fs::Fs,disk:crate::disk::Hi5Disk,folder:u3
     })();
     IO_ACTIVE=false;crate::x86_io::reset();ptr::write_bytes(BASE as *mut u8,0,WINDOW);
     ptr::write_bytes(ptr::addr_of_mut!(PT).cast::<u64>(),0,PAGE_COUNT);result
+}}
+#[no_mangle]extern "efiapi" fn h5_x86_sparse_fault(addr:u64,error:u64)->u32{
+    unsafe{crate::pe32_sparse::handle(addr,error)as u32}
+}
+pub fn sparse_probe()->bool{unsafe{
+    let high=crate::pe32_sparse::base();
+    if BASE==0||high==0||H5_X86_ACTIVE!=0{return false;}
+    let result=(||->Result<(),&'static str>{
+        // Recreate the image for every test, including after deliberate faults.
+        for mode in [0u32,1,2,3,0]{
+            MODULE=None;
+            let image=core::slice::from_raw_parts_mut(BASE as *mut u8,WINDOW);image.fill(0);
+            ptr::write_bytes(ptr::addr_of_mut!(PT).cast::<u64>(),0,PAGE_COUNT);
+            setup_env(image);put(PEB+8,high as u32);put(TEB+0x34,mode);
+            let entry=crate::pe32_sparse::prepare((BASE+pe32::SHIM as u64)as u32)?;
+            let flags:u64;asm!("pushfq","pop {}",out(reg)flags);asm!("cli",options(nomem,nostack));
+            let Some(old)=platform::sparse_map(high,crate::pe32_sparse::table())else{
+                asm!("push {}","popfq",in(reg)flags);return Err("PE32 sparse mapping unavailable");
+            };
+            let status=run(entry,BASE+TOP as u64-16,100);
+            platform::sparse_unmap(high,old);
+            asm!("push {}","popfq",in(reg)flags);
+            let pages=crate::pe32_sparse::resident();let faults=crate::pe32_sparse::faults();
+            serial::metric("H5K: PE32_SPARSE_MODE=",mode as u64);
+            serial::metric("H5K: PE32_SPARSE_STATUS=",status);
+            serial::metric("H5K: PE32_SPARSE_EXIT=",EXIT as u64);
+            serial::metric("H5K: PE32_SPARSE_FAULT_ADDR=",H5_X86_FAULT);
+            serial::metric("H5K: PE32_SPARSE_RESIDENT_BYTES=",(pages*4096)as u64);
+            crate::pe32_sparse::clear();
+            if pages!=faults||pages==0||pages>16{return Err("PE32 sparse resident accounting");}
+            if mode==0{
+                if status!=1||EXIT!=73||pages<6||CALLS[0]!=1||CALLS[1]!=1{return Err("PE32 sparse guest exit");}
+            }else{
+                if status!=2||H5_X86_FAULT<high||H5_X86_FAULT>=high+0x10000000{return Err("PE32 sparse containment");}
+                if mode==1&&H5_X86_FAULT!=entry{return Err("PE32 sparse code write fault");}
+                if mode==3&&H5_X86_FAULT!=high+0xff00000{return Err("PE32 sparse out of image fault");}
+            }
+        }Ok(())
+    })();
+    crate::pe32_sparse::clear();
+    ptr::write_bytes(BASE as *mut u8,0,WINDOW);
+    ptr::write_bytes(ptr::addr_of_mut!(PT).cast::<u64>(),0,PAGE_COUNT);
+    match result{Ok(())=>{serial::line("H5K: PE32_SPARSE_EXECUTION_OK");true},Err(e)=>{serial::line(e);false}}
 }}
 struct RegistryMem32;
 impl crate::live_registry::Memory for RegistryMem32{fn ptr(&self,a:u64,n:usize,w:bool)->Option<*mut u8>{unsafe{
