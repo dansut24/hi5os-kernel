@@ -47,6 +47,7 @@ impl Registry{
         if self.entries.len()>=32{return Err("Registry entry limit");}
         self.entries.push(Entry{key:k,name:n,value:v});Ok(())
     }
+    pub fn has_key(&self,k:&str)->R<bool>{let k=key(k)?;Ok(self.entries.iter().any(|e|e.key==k))}
     pub fn get(&self,k:&str,n:&str)->R<Option<&Value>>{let k=key(k)?;let n=name(n)?;Ok(self.entries.iter().find(|e|e.key==k&&e.name==n).map(|e|&e.value))}
     pub fn encode(&self)->Vec<u8>{
         let mut out=b"H5REG001".to_vec();out.extend_from_slice(&(self.entries.len()as u16).to_le_bytes());
