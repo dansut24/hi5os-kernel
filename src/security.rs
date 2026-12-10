@@ -20,6 +20,9 @@ static CLOCK_MODE:AtomicU8=AtomicU8::new(0);
 static RNG_MODE:AtomicU8=AtomicU8::new(0);
 pub fn clock_status()->u8{CLOCK_MODE.load(Ordering::Relaxed)}
 pub fn entropy_status()->u8{RNG_MODE.load(Ordering::Relaxed)}
+pub fn filetime()->Option<u64>{
+    if clock_status()==0{None}else{crate::pe32_startup::filetime(EPOCH.load(Ordering::Relaxed),crate::platform::ticks())}
+}
 pub fn now()->Option<u64>{if clock_status()==0{None}else{EPOCH.load(Ordering::Relaxed).checked_add(crate::platform::ticks()/100)}}
 fn features()->(bool,bool){
     unsafe{let max=__cpuid(0).eax;if max<1{return(false,false);}
