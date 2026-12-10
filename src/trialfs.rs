@@ -42,14 +42,14 @@ const WATCH:Watch=Watch{handle:0,path:Path::empty(),subtree:false,filter:0,signa
 const NATIVE_BASE:u64=0x31000;
 #[derive(Clone,Copy)]struct NativeHandle{used:bool,id:u32,pos:u32,read:bool,share:u32}
 const NATIVE_HANDLE:NativeHandle=NativeHandle{used:false,id:0,pos:0,read:false,share:0};
-struct Native{fs:crate::hi5fs::Fs,disk:crate::disk::Hi5Disk,folder:u32,handles:[NativeHandle;16]}
+struct Native{fs:crate::hi5fs::Fs,disk:crate::disk::Hi5Disk,folder:u32,limit:u32,handles:[NativeHandle;16]}
 fn docs()->Path{Path::parse(b"C:\\Documents").unwrap()}
 impl Native{
     fn entry(&self,p:Path)->Option<crate::hi5fs::Entry>{
         if p.parent()!=docs()||p==docs(){return None;}
         let name=core::str::from_utf8(p.name()).ok()?;
         let e=*self.fs.entry(self.fs.child(self.folder,name)?)?;
-        if e.dir||e.owner!=1||e.len>4*1024*1024{return None;}Some(e)
+        if e.dir||e.owner!=1||e.len>self.limit{return None;}Some(e)
     }
     fn info(&self,p:Path)->Option<Info>{let e=self.entry(p)?;let stamp=|t:u64|t.saturating_add(11644473600).saturating_mul(10000000);
         Some(Info{path:p,size:e.len,attrs:129,times:[stamp(e.created),stamp(e.modified),stamp(e.modified)]})}
@@ -76,13 +76,19 @@ impl Fs{
     pub fn reset(&mut self){self.native=None;self.watches.fill(WATCH);self.watch_next=WATCH_BASE;self.files.fill(FILE);self.dirs.fill(DIR);self.handles.fill(HANDLE);for b in &mut self.data{b.fill(0);}self.dirs[0]=Dir{path:Path::empty(),used:true};}
     // Native catalogue is owned by the foreground trial only; no writeback.
     pub fn attach_native(&mut self,fs:crate::hi5fs::Fs,disk:crate::disk::Hi5Disk,folder:u32)->Result<usize,u32>{
+        self.attach_native_limit(fs,disk,folder,4*1024*1024)
+    }
+    pub fn attach_native_large(&mut self,fs:crate::hi5fs::Fs,disk:crate::disk::Hi5Disk,folder:u32)->Result<usize,u32>{
+        self.attach_native_limit(fs,disk,folder,256*1024*1024)
+    }
+    fn attach_native_limit(&mut self,fs:crate::hi5fs::Fs,disk:crate::disk::Hi5Disk,folder:u32,limit:u32)->Result<usize,u32>{
         if self.native.is_some()||!self.dir(docs())||!fs.entry(folder).is_some_and(|e|e.dir&&e.owner==1&&e.parent==crate::hi5fs::DOCUMENTS&&e.name().eq_ignore_ascii_case("hi5share")){return Err(5);}
         let mut count=0;for e in fs.entries().iter().filter(|e|e.parent==folder){
             let p=Path::parse(alloc::format!("C:\\Documents\\{}",e.name()).as_bytes()).ok_or(123u32)?;
-            if e.dir||e.owner!=1||e.len>4*1024*1024||p.parent()!=docs()||!p.name().eq_ignore_ascii_case(e.name().as_bytes())||self.info(p).is_some(){return Err(5);}count+=1;
+            if e.dir||e.owner!=1||e.len>limit||p.parent()!=docs()||!p.name().eq_ignore_ascii_case(e.name().as_bytes())||self.info(p).is_some(){return Err(5);}count+=1;
         }
         if count==0{return Err(2);}
-        self.native=Some(Native{fs,disk,folder,handles:[NATIVE_HANDLE;16]});Ok(count)
+        self.native=Some(Native{fs,disk,folder,limit,handles:[NATIVE_HANDLE;16]});Ok(count)
     }
     fn native_path(&self,p:Path)->bool{self.native.is_some()&&(p==docs()||p.child(docs()))}
     fn native_handle(h:u64)->bool{(NATIVE_BASE..NATIVE_BASE+16).contains(&h)}
