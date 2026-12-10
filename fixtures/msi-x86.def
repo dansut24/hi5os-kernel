@@ -1,0 +1,6 @@
+LIBRARY MSI.dll
+EXPORTS
+_MsiGetPropertyA@16
+_MsiGetPropertyW@16
+_MsiSetPropertyA@12
+_MsiSetPropertyW@12
