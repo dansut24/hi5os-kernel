@@ -32,6 +32,7 @@ mod trial;
 mod pe32;
 mod pe32_plan;
 mod pe32_pages;
+mod pe32_sparse;
 mod x86_trial;
 mod x86_io;
 mod trialfs;
