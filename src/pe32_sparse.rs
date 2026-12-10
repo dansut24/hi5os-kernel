@@ -384,3 +384,17 @@ pub unsafe fn full_resource_check()->R<()>{
     crate::serial::metric("H5K: CHROME_FULL_RESOURCE_BYTES=",r.raw as u64);
     crate::serial::line("H5K: CHROME_FULL_RESOURCE_SOURCE_OK");Ok(())
 }
+
+
+// Synchronously borrow the exact verified original full pack from a user
+// workspace. No pointer to this temporary backing escapes the attempt.
+pub unsafe fn with_full_pack<T>(pack:&[u8],run:impl FnOnce()->T)->R<T>{
+    if STATE.is_some()||CHROME_ACTIVE||SOURCE.is_some(){return Err("Chrome runtime busy");}
+    let (size,hash)=chrome_full_expected().ok_or("This build has no approved full installer identity")?;
+    if pack.len()!=size||crate::update_sha::digest(pack)!=hash{return Err("Installer does not match the qualified Google payload");}
+    let old=CHROME;let old_full=CHROME_FULL;
+    CHROME=core::slice::from_raw_parts(pack.as_ptr(),pack.len());CHROME_FULL=true;
+    let result=run();
+    clear();CHROME=old;CHROME_FULL=old_full;
+    Ok(result)
+}
