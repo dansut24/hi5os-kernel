@@ -34,3 +34,10 @@ _RemoveDirectoryW@4
 _FlushFileBuffers@4
 _GetTempPathA@8
 _GetTempPathW@8
+_CreateThread@24
+_ExitThread@4
+_WaitForSingleObject@8
+_GetExitCodeThread@8
+_Sleep@4
+_GetCurrentThread@0
+_ResumeThread@4
