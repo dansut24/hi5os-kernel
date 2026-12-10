@@ -146,7 +146,9 @@ jobs:
           b[-1]^=1
           bad.write_bytes(b)
           PY
-          msibuild "$msi" -s "Hi5OS preflight fixture" "Hi5OS CI" "x64;1033" "{E6BC92F7-BDA9-41EB-996F-B62C87978400}" -a Hi5Payload "$payload"
+          # Separate operations: msibuild -s consumes optional positional arguments.
+          msibuild "$msi" -s "Hi5OS preflight fixture"
+          msibuild "$msi" -a Hi5Payload "$payload"
           /usr/bin/python3 - "$msi" <<'PY'
           import olefile, sys
           with olefile.OleFileIO(sys.argv[1]) as f:
