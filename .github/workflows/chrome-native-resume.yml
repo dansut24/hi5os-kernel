@@ -61,6 +61,9 @@ jobs:
           done
           /usr/bin/python3 scripts/wc56_verify.py host "$CHROME_MSI" dist
           python3 scripts/wc56_fixture.py "$RUNNER_TEMP/wc56-fixture"
+          python3 scripts/compat102_fixture.py "$RUNNER_TEMP/wc56-legacy"
+          rustc +stable --edition=2021 -O scripts/wc56_host.rs -o "$RUNNER_TEMP/wc56-host"
+          "$RUNNER_TEMP/wc56-host" "$CHROME_MSI" "$RUNNER_TEMP/wc56-fixture/ACTION.MSI" "$RUNNER_TEMP/wc56-fixture/BADACT.MSI" "$RUNNER_TEMP/wc56-legacy/REGTEST.MSI"
       - name: Native MSI plan, Chrome payload staging and restricted action execution in 2 GiB guest
         shell: bash
         run: |
