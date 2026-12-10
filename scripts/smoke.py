@@ -81,7 +81,7 @@ def main():
     parser.add_argument('--account-phase', choices=['create','reopen'])
     parser.add_argument('--hardware-media', type=pathlib.Path)
     parser.add_argument('--hardware-nvme', type=pathlib.Path)
-    parser.add_argument('--compat-phase', choices=['create','reopen','chrome','chrome-reopen'])
+    parser.add_argument('--compat-phase', choices=['create','reopen','chrome','chrome-reopen','installer','installer-reopen'])
     parser.add_argument('--compat-media', type=pathlib.Path)
     parser.add_argument('--display-test', action='store_true')
     parser.add_argument('--preferred-gop', action='store_true')
@@ -89,7 +89,7 @@ def main():
     parser.add_argument('--security-test', choices=['available','unavailable'])
     args = parser.parse_args()
     if bool(args.hardware_media)!=bool(args.hardware_nvme): parser.error('hardware media and NVMe image required together')
-    if bool(args.compat_media)!=(args.compat_phase in ('create','chrome')):parser.error('Compatibility create/chrome requires media; reopen must not have media')
+    if bool(args.compat_media)!=(args.compat_phase in ('create','chrome','installer')):parser.error('Compatibility create/chrome requires media; reopen must not have media')
     phases=sum(bool(x) for x in (args.storage_phase,args.account_phase,args.hardware_media,args.compat_phase))
     if phases!=int(bool(args.storage_image)): parser.error('storage image and exactly one phase required together')
     if args.memory < 128 or args.timeout < 1:
@@ -152,7 +152,7 @@ def main():
                                 while time.monotonic()<deadline:
                                     tail=log.read_bytes()[prior:]
                                     if marker in tail:return tail
-                                    if args.compat_phase in ('chrome','chrome-reopen') and any(err in tail for err in (b'TRANSFER_ERROR|',b'AHCI_DATA_DMA_BLOCKED',b'COMPAT10_REJECTED',b'COMPAT101_NAMESPACE_REJECTED',b'WC56_REJECTED|')):
+                                    if args.compat_phase in ('chrome','chrome-reopen','installer','installer-reopen') and any(err in tail for err in (b'TRANSFER_ERROR|',b'AHCI_DATA_DMA_BLOCKED',b'COMPAT10_REJECTED',b'COMPAT101_NAMESPACE_REJECTED',b'WC56_REJECTED|',b'CHROME_MANUAL_REJECTED|')):
                                         raise RuntimeError(f'Chrome guest command rejected: {tail[-5000:]!r}')
                                     if proc.poll() is not None:raise RuntimeError('Compatibility guest exited')
                                     time.sleep(.05)
@@ -163,6 +163,26 @@ def main():
                                     call('human-monitor-command',{'command-line':'sendkey '+key});time.sleep(.16)
                                 return action('ret',marker,timeout)
                             action('f2',b'GUI_FILES_OPEN');action('ctrl-h',b'HI5FS_EXPLORER')
+                            if args.compat_phase in ('installer','installer-reopen'):
+                                if args.compat_phase=='installer':
+                                    command('init',b'HI5FS_MOUNTED')
+                                    command('getmedia chrome.msi; documents/chrome.msi',b'TRANSFER_IMPORTED',timeout=1200)
+                                    command('wininit chrome',b'COMPAT101_NAMESPACE_READY')
+                                    command('msiplan chrome; documents/chrome.msi',b'WC5_PLAN_OK',timeout=900)
+                                    command('msiprepare chrome; documents/chrome.msi',b'WC6_STAGED',timeout=1200)
+                                    tail=command('chromeinstall',b'CHROME_MANUAL_REPORT_SAVED',timeout=1200)
+                                    assert b'CHROME_MANUAL_SOURCE_VERIFIED' in tail and b'CHROME_MANUAL_ATTEMPT_BEGIN' in tail
+                                    assert b'CHROME_FULL_RESOURCE_SOURCE_OK' in tail and b'CHROME_RAW_ENTRY=' in tail
+                                    assert b'CHROME_MANUAL_ATTEMPT_OK' in tail
+                                else:
+                                    command('mount',b'HI5FS_MOUNTED')
+                                command('msistatus chrome',b'COMPAT102_MSI_ABSENT')
+                                command('open wincompat/chrome/installer-attempt.txt',b'HI5FS_FILE_OPEN')
+                                command('check',b'HI5FS_CHECK_OK',timeout=900)
+                                call('screendump',{'filename':str(ROOT/'dist'/f'chrome-{args.compat_phase}.ppm')})
+                                call('quit');proc.wait(timeout=10);assert proc.returncode==0
+                                print(f'PASS: native Hi5Explorer staged installer attempt and report ({args.compat_phase}); not an MSI installation',flush=True)
+                                return
                             if args.compat_phase in ('chrome','chrome-reopen'):
                                 import os
                                 expected=os.environ['CHROME_SHA256'].encode()
