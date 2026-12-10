@@ -18,6 +18,16 @@ PY
 else
     : > target/hi5-fixture/chrome-entry.meta
 fi
+if [ -n "${HI5_CHROME_FULL_PACK:-}" ]; then
+    python3 - "$HI5_CHROME_FULL_PACK" <<'PY'
+import hashlib, pathlib, struct, sys
+b=pathlib.Path(sys.argv[1]).read_bytes()
+assert len(b)==175186864+24
+pathlib.Path("target/hi5-fixture/chrome-full.meta").write_bytes(struct.pack("<I",len(b))+hashlib.sha256(b).digest())
+PY
+else
+    : > target/hi5-fixture/chrome-full.meta
+fi
 # Independently compiled native user-mode ABI fixture, not linked into kernel text.
 clang --target=x86_64-unknown-none-elf -ffreestanding -fno-stack-protector -fpie -fvisibility=hidden -mno-red-zone -mcmodel=small -O2 -c fixtures/native-user.c -o target/hi5-fixture/native-user.o
 ld.lld -static -z max-page-size=4096 -T fixtures/native-user.ld -o target/hi5-fixture/native-user.elf target/hi5-fixture/native-user.o
