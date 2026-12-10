@@ -1,6 +1,6 @@
 //! Read-only, file-backed CFB preflight, not a Windows Installer engine.
 //! Bounded metadata allocation; no actions, payload extraction or execution.
-use alloc::{vec,vec::Vec};
+use alloc::{vec,vec::Vec,string::String};
 pub const MAX_FILE:u64=256*1024*1024;
 const FREE:u32=0xffffffff;const END:u32=0xfffffffe;const FAT:u32=0xfffffffd;
 type R<T>=Result<T,&'static str>;
@@ -26,7 +26,24 @@ fn chain(fat:&[u32],used:&mut[u8],mut id:u32,expected:Option<usize>,cap:usize)->
     if expected.is_some_and(|v|v!=out.len()){return Err("CFB truncated chain");}Ok(out)
 }
 fn units(n:u64,size:usize)->R<usize>{usize::try_from(n.checked_add(size as u64-1).ok_or("CFB length overflow")?/size as u64).map_err(|_|"CFB length overflow")}
-pub fn inspect(s:&mut impl Source)->R<Report>{
+pub struct Table{pub name:String,pub bytes:Vec<u8>}
+fn table_name(e:&[u8],names:usize)->R<Option<String>>{
+    if u16at(e,0)!=0x4840{
+        let summary:Vec<u16>="\u{5}SummaryInformation".encode_utf16().collect();
+        if names/2-1==summary.len()&&summary.iter().enumerate().all(|(i,v)|u16at(e,2*i)==*v){return Ok(None);}
+        return Err("Unsupported non-table stream in install profile");
+    }
+    let alphabet=b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz._";let mut name=String::new();
+    for i in (2..names-2).step_by(2){
+        let c=u16at(e,i);
+        if (0x3800..0x4800).contains(&c){let v=(c-0x3800)as usize;name.push(alphabet[v&63]as char);name.push(alphabet[v>>6]as char);}
+        else if (0x4800..0x4840).contains(&c){name.push(alphabet[(c-0x4800)as usize]as char);}
+        else{return Err("Unsupported encoded MSI table name");}
+    }if name.is_empty(){return Err("Empty MSI table name");}Ok(Some(name))
+}
+pub fn inspect(s:&mut impl Source)->R<Report>{inspect_inner(s,false).map(|v|v.0)}
+pub fn tables(s:&mut impl Source)->R<Vec<Table>>{inspect_inner(s,true).map(|v|v.1)}
+fn inspect_inner(s:&mut impl Source,capture:bool)->R<(Report,Vec<Table>)>{
     let len=s.len();if len<1024||len>MAX_FILE{return Err("CFB file size outside preflight limit");}
     let mut h=[0u8;512];s.read_at(0,&mut h)?;
     if &h[..8]!=b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"||u16at(&h,28)!=0xfffe||u16at(&h,32)!=6||u32at(&h,56)!=4096{return Err("Invalid CFB header");}
@@ -54,21 +71,31 @@ pub fn inspect(s:&mut impl Source)->R<Report>{
     for id in mini_ids{sector(s,n,size,id,&mut buf)?;for q in buf.chunks_exact(4){mini.push(u32at(q,0));}}
     let mini_slots=units(root_size,64)?;
     if mini_slots>mini.len()||mini_slots>262144||root.len()!=units(root_size,size)?{return Err("CFB mini-stream bounds");}
-    let mut mini_used=vec![0u8;mini_slots];let mut report=Report{major,sectors:n as u32,streams:0,bytes:0,largest:0,mini_streams:0};let mut root_seen=false;
+    let mut tables:Vec<Table>=Vec::new();let mut captured=0usize;let mut mini_used=vec![0u8;mini_slots];let mut report=Report{major,sectors:n as u32,streams:0,bytes:0,largest:0,mini_streams:0};let mut root_seen=false;
     for id in dirs{sector(s,n,size,id,&mut buf)?;
         for e in buf.chunks_exact(128){
             let ty=e[66];if ty==0{continue;}
             if !matches!(ty,1|2|5){return Err("CFB unknown directory entry");}
             let names=u16at(e,64)as usize;if !(2..=64).contains(&names)||names%2!=0||u16at(e,names-2)!=0{return Err("CFB invalid directory name");}
             if ty==5{if root_seen{return Err("CFB duplicate root");}root_seen=true;continue;}
-            if ty!=2{continue;}
+            if ty!=2{if capture{return Err("Nested storage unsupported in install profile");}continue;}
             let bytes=u64at(e,120);let start=u32at(e,116);
             if bytes>len||report.streams>=4096{return Err("CFB stream limit");}
-            if bytes<4096{chain(&mini,&mut mini_used,start,Some(units(bytes,64)?),64)?;report.mini_streams+=1;}
-            else{chain(&fat,&mut used,start,Some(units(bytes,size)?),n)?;}
+            let small=bytes<4096;
+            let ids=if small{report.mini_streams+=1;chain(&mini,&mut mini_used,start,Some(units(bytes,64)?),64)?}
+            else{chain(&fat,&mut used,start,Some(units(bytes,size)?),n)?};
+            if capture{if let Some(name)=table_name(e,names)?{
+                if bytes>65536||captured+bytes as usize>512*1024||tables.len()>=32||tables.iter().any(|t|t.name==name){return Err("MSI table collection limit or duplicate");}
+                let mut data=Vec::with_capacity(bytes as usize);let mut scratch=vec![0;size];
+                for id in ids{
+                    if small{let off=id as usize*64;let sid=*root.get(off/size).ok_or("Mini stream outside root")?;sector(s,n,size,sid,&mut scratch)?;let p=off%size;let take=(bytes as usize-data.len()).min(64);data.extend_from_slice(&scratch[p..p+take]);}
+                    else{sector(s,n,size,id,&mut scratch)?;let take=(bytes as usize-data.len()).min(size);data.extend_from_slice(&scratch[..take]);}
+                }
+                captured+=data.len();tables.push(Table{name,bytes:data});
+            }}
             report.streams+=1;report.bytes=report.bytes.checked_add(bytes).ok_or("CFB stream size overflow")?;report.largest=report.largest.max(bytes);
         }
     }
     if !root_seen||report.streams==0||report.bytes>len{return Err("CFB no valid streams");}
-    Ok(report)
+    Ok((report,tables))
 }
