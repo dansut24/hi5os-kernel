@@ -23,7 +23,9 @@ static mut PT:[platform::Table;8]=[const {platform::Table([0;512])};8];
 #[no_mangle]static mut H5_X86_FAULT:u64=0;
 #[no_mangle]static mut H5_X86_RIP:u64=0;
 static mut EXIT:u32=0;
-const API_COUNT:usize=59;
+const API_COUNT:usize=64;
+const PROCESS_STACK_BYTES:[u8;5]=[40,40,0,8,4];
+#[no_mangle]static mut H5_X86_PROCESS_ACTIVE:u64=0;
 const THREAD_STACK_BYTES:[u8;7]=[24,4,8,8,4,0,4];
 #[no_mangle]static mut H5_X86_THREADS_ACTIVE:u64=0;
 static mut IO_ACTIVE:bool=false;
@@ -189,6 +191,8 @@ h5_x86_sys:
     jne h5_trial_fault_noerror
     cmp qword ptr [rsp+8],0x3b
     jne h5_x86_fault_noerror
+    cmp qword ptr [rip+H5_X86_PROCESS_ACTIVE],1
+    je h5_x86_thread_sys
     cmp qword ptr [rip+H5_X86_THREADS_ACTIVE],1
     je h5_x86_thread_sys
     cld
@@ -248,10 +252,10 @@ unsafe fn stack_arg(sp:u64,n:usize)->Option<u32>{let off=sp.checked_sub(BASE)? a
     serial::metric("H5K: PE32_API_ID=",id as u64);
     match id{
         0=>{let Some(v)=stack_arg(sp,1)else{H5_X86_STATUS=4;return 0;};EXIT=v;H5_X86_STATUS=1;0},
-        1=>1, // isolated trial process identifier
+        1=>process_id(), // isolated trial process identifier
         2=>{let Some(v)=stack_arg(sp,1)else{H5_X86_STATUS=4;return 0;};put(current_teb()+0x34,v);0},
         3=>read(current_teb()+0x34),
-        4=>(current_thread()+1)as u32,
+        4=>if H5_X86_PROCESS_ACTIVE==1{process_id()}else{(current_thread()+1)as u32},
         5=>{if TLS_MASK==u32::MAX{put(current_teb()+0x34,8);u32::MAX}else{let i=(!TLS_MASK).trailing_zeros();TLS_MASK|=1<<i;clear_tls(i as usize);i}},
         6=>{let Some(i)=stack_arg(sp,1)else{H5_X86_STATUS=4;return 0;};if i>=32||TLS_MASK&(1<<i)==0{put(current_teb()+0x34,87);0}else{TLS_MASK&=!(1<<i);clear_tls(i as usize);1}},
         7=>{let (Some(i),Some(v))=(stack_arg(sp,1),stack_arg(sp,2))else{H5_X86_STATUS=4;return 0;};if i>=32||TLS_MASK&(1<<i)==0{put(current_teb()+0x34,87);0}else{put(current_teb()+0xe10+i as usize*4,v);1}},
@@ -378,7 +382,9 @@ unsafe fn thread_api(id:u32,frame:&mut[u64;12])->u32{
 #[no_mangle]extern "efiapi" fn h5_x86_thread_dispatch(frame:*mut [u64;12]){unsafe{
     let f=&mut *frame;let id=f[6]as u32;
     if id>=API_COUNT as u32||f[7]!=BASE+(pe32::SHIM+id as usize*16+7)as u64||stack_arg(f[10],0).is_none(){H5_X86_STATUS=4;return;}
-    let value=if id==37||id>=52{
+    let value=if H5_X86_PROCESS_ACTIVE==1&&matches!(id,0|37|54|55|59..=63){
+        CALLS[id as usize]+=1;serial::metric("H5K: PE32_API_ID=",id as u64);process_api(id,f)
+    }else if H5_X86_THREADS_ACTIVE==1&&(id==37||(52..59).contains(&id)){
         CALLS[id as usize]+=1;serial::metric("H5K: PE32_API_ID=",id as u64);thread_api(id,f)
     }else{h5_x86_dispatch(id,f[10],f[7])};
     f[6]=value as u64;
@@ -409,6 +415,146 @@ pub fn thread_probe()->bool{unsafe{
     H5_X86_THREADS_ACTIVE=0;TH=[EMPTY_THREAD;THREADS];CURRENT=0;SWITCHES=0;
     ptr::write_bytes(BASE as *mut u8,0,WINDOW);ptr::write_bytes(ptr::addr_of_mut!(PT).cast::<u64>(),0,PAGE_COUNT);
     match result{Ok(())=>{serial::line("H5K: PE32_COOPERATIVE_THREADS_OK");true},Err(e)=>{serial::line(e);false}}
+}}
+// Two independently loaded PE32 instances at the same guest virtual address.
+// The parent identity window is replaced by a distinct 2 MiB child backing
+// during execution. Only one process is runnable on the CPU at any instant.
+const CHILD_BYTES:usize=0x200000;
+const PH:u32=0x63001;
+const PTH:u32=0x63002;
+const SELF_PROCESS:u32=u32::MAX;
+static mut PROC_CHILD:bool=false;
+static mut PROC_STATE:u8=0; // 0 absent, 1 ready, 2 running, 3 exited
+static mut PROC_HANDLE:bool=false;
+static mut PROC_THREAD_HANDLE:bool=false;
+static mut PROC_EXIT:u32=259;
+static mut PROC_SWITCHES:usize=0;
+static mut PROC_PARENT_FRAME:[u64;12]=[0;12];
+static mut PROC_PARENT_FX:[u8;512]=[0;512];
+static mut PROC_PARENT_TLS:u32=0;
+static mut PROC_CHILD_ENTRY:u32=0;
+static mut PROC_PARENT_PT:[u64;PAGE_COUNT]=[0;PAGE_COUNT];
+static mut PROC_CHILD_PT:[u64;PAGE_COUNT]=[0;PAGE_COUNT];
+unsafe fn process_id()->u32{if H5_X86_PROCESS_ACTIVE==1&&PROC_CHILD{2}else{1}}
+unsafe fn proc_error(e:u32,v:u32)->u32{put(TEB+0x34,e);v}
+unsafe fn proc_reset(){
+    PROC_CHILD=false;PROC_STATE=0;PROC_HANDLE=false;PROC_THREAD_HANDLE=false;PROC_EXIT=259;
+    PROC_SWITCHES=0;PROC_PARENT_FRAME=[0;12];PROC_PARENT_FX=[0;512];PROC_PARENT_TLS=0;PROC_CHILD_ENTRY=0;
+    PROC_PARENT_PT.fill(0);PROC_CHILD_PT.fill(0);
+}
+unsafe fn proc_map(table:*const u64){
+    ptr::copy_nonoverlapping(table,ptr::addr_of_mut!(PT).cast::<u64>(),PAGE_COUNT);
+    let root=cpu::cr3();asm!("mov cr3,{}",in(reg)root,options(nostack,preserves_flags));
+    platform::x86_set_teb((BASE+TEB as u64)as u32);
+}
+unsafe fn proc_start(frame:&mut[u64;12]){
+    PROC_PARENT_FRAME=*frame;PROC_PARENT_FRAME[6]=0;
+    PROC_PARENT_FX=H5_X86_GUEST_FX.0;PROC_PARENT_TLS=TLS_MASK;
+    ptr::copy_nonoverlapping(ptr::addr_of!(PT).cast::<u64>(),ptr::addr_of_mut!(PROC_PARENT_PT).cast::<u64>(),PAGE_COUNT);
+    proc_map(ptr::addr_of!(PROC_CHILD_PT).cast::<u64>());
+    PROC_CHILD=true;PROC_STATE=2;PROC_SWITCHES+=1;TLS_MASK=0;
+    *frame=[0;12];frame[7]=PROC_CHILD_ENTRY as u64;frame[8]=0x3b;frame[9]=0x202;frame[10]=BASE+TOP as u64-16;frame[11]=0x1b;
+    H5_X86_GUEST_FX.0=[0;512];H5_X86_GUEST_FX.0[..2].copy_from_slice(&0x037fu16.to_le_bytes());H5_X86_GUEST_FX.0[24..28].copy_from_slice(&0x1f80u32.to_le_bytes());
+}
+unsafe fn proc_finish(frame:&mut[u64;12],code:u32){
+    proc_map(ptr::addr_of!(PROC_PARENT_PT).cast::<u64>());
+    PROC_CHILD=false;PROC_STATE=3;PROC_EXIT=code;PROC_SWITCHES+=1;
+    TLS_MASK=PROC_PARENT_TLS;H5_X86_GUEST_FX.0=PROC_PARENT_FX;
+    *frame=PROC_PARENT_FRAME;
+}
+unsafe fn proc_name(a:u32,wide:bool)->Option<bool>{
+    let name=b"hi5-child.exe\0";let step=if wide{2}else{1};
+    for (i,&expected) in name.iter().enumerate(){
+        let p=guest_ptr(a.checked_add((i*step)as u32)?,step,false)?;
+        let ch=if wide{ptr::read_unaligned(p.cast::<u16>())}else{*p as u16};
+        if ch>127||!(ch as u8).eq_ignore_ascii_case(&expected){return Some(false);}
+    }Some(true)
+}
+unsafe fn process_api(id:u32,frame:&mut[u64;12])->u32{
+    let n=match id{0|37|63=>1,54|55|62=>2,59|60=>10,61=>0,_=>0};
+    let mut a=[0u32;10];for i in 0..n{let Some(v)=stack_arg(frame[10],i+1)else{H5_X86_STATUS=4;return 0;};a[i]=v;}
+    match id{
+        0=>{if PROC_CHILD{proc_finish(frame,a[0]);0}else{EXIT=a[0];H5_X86_STATUS=1;0}},
+        37=>{
+            if PROC_CHILD{return proc_error(6,0);}
+            match a[0]{PH if PROC_HANDLE=>{PROC_HANDLE=false;1},PTH if PROC_THREAD_HANDLE=>{PROC_THREAD_HANDLE=false;1},_=>proc_error(6,0)}
+        },
+        54=>{
+            if PROC_CHILD||!(a[0]==PH&&PROC_HANDLE||a[0]==PTH&&PROC_THREAD_HANDLE){return proc_error(6,u32::MAX);}
+            if PROC_STATE==3{return 0;}if a[1]==0{return 258;}if a[1]!=u32::MAX{return proc_error(50,u32::MAX);}
+            if PROC_STATE!=1{return proc_error(1131,u32::MAX);}
+            proc_start(frame);0
+        },
+        55|62=>{
+            let own=if id==55{a[0]==TH_PSEUDO}else{a[0]==SELF_PROCESS};
+            let child=!PROC_CHILD&&if id==55{a[0]==PTH&&PROC_THREAD_HANDLE}else{a[0]==PH&&PROC_HANDLE};
+            if !own&&!child{return proc_error(6,0);}
+            let Some(p)=guest_ptr(a[1],4,true)else{return proc_error(87,0);};
+            ptr::write_unaligned(p.cast::<u32>(),if child{PROC_EXIT}else{259});1
+        },
+        59|60=>{
+            if PROC_CHILD{return proc_error(5,0);}
+            if a[1..8].iter().any(|&x|x!=0){return proc_error(50,0);}
+            match proc_name(a[0],id==60){Some(true)=>{},Some(false)=>return proc_error(2,0),None=>return proc_error(87,0)}
+            let Some(si)=guest_ptr(a[8],68,false)else{return proc_error(87,0);};
+            if ptr::read_unaligned(si.cast::<u32>())!=68||core::slice::from_raw_parts(si.add(4),64).iter().any(|&b|b!=0){return proc_error(50,0);}
+            let Some(pi)=guest_ptr(a[9],16,true)else{return proc_error(87,0);};
+            if PROC_STATE!=0{return proc_error(8,0);}
+            for (i,v) in [PH,PTH,2,2].into_iter().enumerate(){ptr::write_unaligned(pi.add(i*4).cast::<u32>(),v);}
+            PROC_STATE=1;PROC_HANDLE=true;PROC_THREAD_HANDLE=true;1
+        },
+        61=>SELF_PROCESS,
+        63=>{if a[0]==SELF_PROCESS{process_id()}else if !PROC_CHILD&&a[0]==PH&&PROC_HANDLE{2}else{proc_error(6,0)}},
+        _=>proc_error(120,0)
+    }
+}
+unsafe fn proc_child_page(phys:u64,off:usize,flags:u64){
+    PROC_CHILD_PT[off/4096]=(phys+off as u64)|flags;
+}
+unsafe fn proc_stage_child(exe:&[u8],phys:u64)->Result<(),&'static str>{
+    let image=core::slice::from_raw_parts_mut(phys as *mut u8,CHILD_BYTES);image.fill(0);
+    let base=BASE as u32;
+    let r=pe32::map_module(exe,image,base,false,|dll,s|{let pe32::Symbol::Name(n)=s else{return None;};pe32::api(dll,n).map(|k|base+(pe32::SHIM+k*16)as u32)})?;
+    for off in (0..r.headers.div_ceil(4096)*4096).step_by(4096){proc_child_page(phys,off,5|NX);}
+    for sec in &r.sections{let flags=5|if sec.attr&0x80000000!=0{2}else{0}|if sec.attr&0x20000000==0{NX}else{0};
+        for off in (sec.va..sec.va+sec.size.div_ceil(4096)*4096).step_by(4096){proc_child_page(phys,off,flags);}}
+    // Same virtual shim, TEB and PEB layout, copied into distinct physical frames.
+    for off in [pe32::SHIM,TEB,PEB]{
+        ptr::copy_nonoverlapping((BASE+off as u64)as *const u8,image.as_mut_ptr().add(off),4096);
+        proc_child_page(phys,off,if off==pe32::SHIM{5}else{7|NX});
+    }
+    for off in (STACK..TOP).step_by(4096){proc_child_page(phys,off,7|NX);}
+    for (off,v) in [(TEB+0x20,2u32),(TEB+0x24,2u32)]{image[off..off+4].copy_from_slice(&v.to_le_bytes());}
+    PROC_CHILD_ENTRY=r.entry;Ok(())
+}
+pub fn process_probe()->bool{unsafe{
+    const A:&[u8]=include_bytes!("../target/hi5-fixture/pe32-process.exe");
+    const W:&[u8]=include_bytes!("../target/hi5-fixture/pe32-process-wide.exe");
+    if BASE==0||H5_X86_ACTIVE!=0{return false;}
+    let layout=alloc::alloc::Layout::from_size_align(CHILD_BYTES,4096).unwrap();
+    let child=alloc::alloc::alloc_zeroed(layout);
+    if child.is_null(){return false;}
+    let phys=child as u64;
+    let result=(||->Result<(),&'static str>{
+        if phys.checked_add(CHILD_BYTES as u64).is_none_or(|end|end>0x1_0000_0000||phys<BASE+WINDOW as u64&&BASE<end)||
+            !(0..CHILD_BYTES).step_by(4096).all(|off|cpu::writable_identity(phys+off as u64)){return Err("PE32 child backing geometry");}
+        for exe in [A,W]{
+            proc_reset();MODULE=None;
+            let image=core::slice::from_raw_parts_mut(BASE as *mut u8,WINDOW);image.fill(0);
+            let base=BASE as u32;
+            let r=pe32::map_module(exe,image,base,false,|dll,s|{let pe32::Symbol::Name(n)=s else{return None;};pe32::api(dll,n).map(|k|base+(pe32::SHIM+k*16)as u32)})?;
+            ptr::write_bytes(ptr::addr_of_mut!(PT).cast::<u64>(),0,PAGE_COUNT);map_pages(&r);setup_env(image);
+            proc_stage_child(exe,phys)?;
+            H5_X86_PROCESS_ACTIVE=1;let status=run(r.entry as u64,BASE+TOP as u64-16,200);H5_X86_PROCESS_ACTIVE=0;
+            serial::metric("H5K: PE32_PROCESS_STATUS=",status);serial::metric("H5K: PE32_PROCESS_EXIT=",EXIT as u64);
+            serial::metric("H5K: PE32_CHILD_EXIT=",PROC_EXIT as u64);serial::metric("H5K: PE32_PROCESS_SWITCHES=",PROC_SWITCHES as u64);
+            if status!=1||EXIT!=73||PROC_CHILD||PROC_STATE!=3||PROC_EXIT!=42||PROC_SWITCHES!=2||
+                PROC_HANDLE||PROC_THREAD_HANDLE||TLS_MASK!=0||CALLS[59..64].contains(&0){return Err("PE32 process lifecycle qualification");}
+        }Ok(())
+    })();
+    H5_X86_PROCESS_ACTIVE=0;proc_reset();ptr::write_bytes(child,0,CHILD_BYTES);alloc::alloc::dealloc(child,layout);
+    ptr::write_bytes(BASE as *mut u8,0,WINDOW);ptr::write_bytes(ptr::addr_of_mut!(PT).cast::<u64>(),0,PAGE_COUNT);
+    match result{Ok(())=>{serial::line("H5K: PE32_CHILD_PROCESS_OK");true},Err(e)=>{serial::line(e);false}}
 }}
 unsafe fn guest_ptr(a:u32,n:usize,w:bool)->Option<*mut u8>{
     <RegistryMem32 as crate::live_registry::Memory>::ptr(&RegistryMem32,a as u64,n,w)
@@ -611,7 +757,7 @@ unsafe fn map_pages(r:&pe32::Image){
 unsafe fn setup_env(image:&mut[u8]){
     page(pe32::SHIM,5);for off in [TEB,PEB]{page(off,7|NX);}
     for off in (STACK..TOP).step_by(4096){page(off,7|NX);}
-    for i in 0..API_COUNT{let p=pe32::SHIM+i*16;let stack=if i<11{[4,0,4,0,0,0,4,8,4,4,8][i]}else{if i<29{let k=i-11;let op=if k<16{k/2}else{k-8};(crate::live_registry::argc(op)*4)as u8}else if i<52{crate::x86_io::STACK_BYTES[i-29]}else{THREAD_STACK_BYTES[i-52]}};let code=[0xb8,i as u8,0,0,0,0xcd,VECTOR as u8,0xc2,stack,0];image[p..p+code.len()].copy_from_slice(&code);}
+    for i in 0..API_COUNT{let p=pe32::SHIM+i*16;let stack=if i<11{[4,0,4,0,0,0,4,8,4,4,8][i]}else{if i<29{let k=i-11;let op=if k<16{k/2}else{k-8};(crate::live_registry::argc(op)*4)as u8}else if i<52{crate::x86_io::STACK_BYTES[i-29]}else if i<59{THREAD_STACK_BYTES[i-52]}else{PROCESS_STACK_BYTES[i-59]}};let code=[0xb8,i as u8,0,0,0,0xcd,VECTOR as u8,0xc2,stack,0];image[p..p+code.len()].copy_from_slice(&code);}
     put(TEB+0x04,(BASE+TOP as u64)as u32);put(TEB+0x08,(BASE+STACK as u64)as u32);
     put(TEB+0x18,(BASE+TEB as u64)as u32);put(TEB+0x20,1);put(TEB+0x24,1);put(TEB+0x30,(BASE+PEB as u64)as u32);put(PEB+8,BASE as u32);
 }
