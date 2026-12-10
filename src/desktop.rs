@@ -558,6 +558,30 @@ impl Ui{
         })();
         self.fs_msg=match result{Ok(v)=>v,Err(e)=>{serial::write("H5K: LIVE_REGISTRY_REJECTED|");serial::line(e);e}};
     }
+    fn pe32_disk_probe_action(&mut self,arg:&str){
+        if self.auth.stage!=0{return;}
+        if arg=="prepare"&&!self.admin_action(){return;}
+        let result=(||->Result<&'static str,&'static str>{
+            let user=self.auth.account.as_ref().map_or("Local",|a|a.username());
+            let mut disk=self.store.hi5disk().ok_or("Data disk unavailable")?;
+            if arg=="prepare"{
+                let fs=self.hi5fs.as_mut().ok_or("Mount Hi5FS first")?;
+                if !fs.entry(crate::hi5fs::HOME).is_some_and(|e|e.name()==user){return Err("Volume belongs to another workspace");}
+                let name="pe32-disk-probe.exe";
+                if fs.child(crate::hi5fs::DOCUMENTS,name).is_some(){return Err("Fixture already exists");}
+                let id=fs.create(&mut disk,crate::hi5fs::DOCUMENTS,name,crate::pe32_sparse::DISK_FILE,crate::security::now().unwrap_or(0))?;
+                fs.verify_file(&mut disk,id)?;
+                serial::line("H5K: PE32_DISK_FIXTURE_COMMITTED");return Ok("Pinned sparse diagnostic stored");
+            }
+            if arg!="run"{return Err("Use pe32diskprobe prepare/run");}
+            let fs=crate::hi5fs::Fs::mount(&mut disk)?.ok_or("Mount Hi5FS first")?;
+            if !fs.entry(crate::hi5fs::HOME).is_some_and(|e|e.name()==user){return Err("Volume belongs to another workspace");}
+            let id=fs.child(crate::hi5fs::DOCUMENTS,"pe32-disk-probe.exe").ok_or("Prepare sparse disk fixture first")?;
+            crate::x86_trial::sparse_disk_probe(fs,disk,id)?;
+            Ok("Native disk-backed PE32 diagnostic passed")
+        })();
+        self.fs_msg=match result{Ok(v)=>v,Err(e)=>{serial::write("H5K: PE32_DISK_PROBE_REJECTED|");serial::line(e);e}};
+    }
     fn pe32_native_file_action(&mut self){
         if self.auth.stage!=0{return;}
         let result=(||->Result<&'static str,&'static str>{
@@ -827,6 +851,7 @@ impl Ui{
         if cmd=="regliveprobe"{self.live_registry_action(arg);return;}
         if cmd=="pe32plan"{self.pe32_plan_action(arg);return;}
         if cmd=="pe32nativefile"{self.pe32_native_file_action();return;}
+        if cmd=="pe32diskprobe"{self.pe32_disk_probe_action(arg);return;}
         if matches!(cmd,"msiplan"|"msiprepare"|"msiactions"|"msiregprobe"){self.wc56_action(cmd,arg);return;}
         if matches!(cmd,"msiapply"|"msistatus"|"msiget"|"msiremove"){self.msi_action(cmd,arg);return;}
         if matches!(cmd,"wininit"|"winwrite"|"winread"|"winpath"|"regset"|"regget"){self.win_namespace(cmd,arg);return;}
