@@ -26,6 +26,8 @@ jobs:
         run: |
           rustc +stable --edition=2021 -O scripts/pe32_host.rs -o "$RUNNER_TEMP/pe32-host"
           "$RUNNER_TEMP/pe32-host" target/hi5-fixture/pe32-runtime.exe
+          rustc +stable --edition=2021 -O scripts/live_registry_host.rs -o "$RUNNER_TEMP/live-registry-host"
+          "$RUNNER_TEMP/live-registry-host"
       - name: Independent genuine Chrome x86 installer dependency inventory
         run: |
           set -euo pipefail

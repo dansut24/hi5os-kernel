@@ -1803,7 +1803,7 @@ fn original_gui_start(live:bool,width:usize,height:usize)->bool{unsafe{
         if LAST_API<N{let a=ptr::addr_of!(APIS).cast::<Api>().add(LAST_API).read();serial::write("H5K: ORIGINAL_GUI_LAST_API|");serial::write(core::str::from_utf8(&a.dll[..a.dn]).unwrap_or("?"));serial::write("|");serial::line(core::str::from_utf8(&a.name[..a.nn]).unwrap_or("?"));}
         Ok(CALLS)
     })();
-    if !LIVE{ORIGINAL_GUI=false;GUI_ACTIVE=false;GUI_RECT=None;GUI_DC=0;LIVE_REQUEST=false;}
+    if !LIVE{ORIGINAL_GUI=false;GUI_ACTIVE=false;GUI_RECT=None;GUI_DC=0;LIVE_REQUEST=false;LIVE_REG=None;}
     match result{Ok(n) if n>0=>{GUI_STARTUP_RESULT=n;serial::line("H5K: ORIGINAL_GUI_RUNTIME_REACHED");true},Ok(_)=>{serial::line("H5K: ORIGINAL_GUI_NO_API_CALLS");false},Err(e)=>{serial::write("H5K: ORIGINAL_GUI_STAGE_ERROR|");serial::line(e);false}}
 }}
 pub fn original_gui_calls()->u64{unsafe{GUI_STARTUP_RESULT}}

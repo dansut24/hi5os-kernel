@@ -69,6 +69,7 @@ impl Session{
         let fresh=if create{self.hive.create(&key)?}else{if !self.hive.keys.contains(&key){return Err(MISSING);}false};
         let out=self.next;self.next+=1;self.handles.push(Handle{h:out,key,rights});Ok((out,fresh))
     }
+    fn delete_key(&mut self,k:&str)->R<()>{self.hive.delete_key(k)?;self.handles.retain(|v|v.key!=k);Ok(())}
     fn close(&mut self,h:u64)->R<()>{if matches!(h,0x80000001|0x80000002|0xffffffff80000001|0xffffffff80000002){return Ok(());}let i=self.handles.iter().position(|v|v.h==h).ok_or(HANDLE)?;self.handles.remove(i);Ok(())}
 }
 // Architecture adapters validate every guest page and provide physical pointers.
@@ -99,7 +100,7 @@ pub fn call(s:&mut Session,m:&impl Memory,op:usize,wide:bool,ptrsize:usize,a:&[u
                 check(m,a[5],4,true)?;if a[3]!=0{check(m,a[3],4,true)?;}if a[4]!=0&&cap>=data.len()&&!data.is_empty(){check(m,a[4],data.len(),true)?;}
                 if a[3]!=0{u32put(m,a[3],v.ty)?;}u32put(m,a[5],data.len()as u32)?;if a[4]==0{return Ok(());}if cap<data.len(){return Err(234);}store(m,a[4],&data)},
             4=>{let k=s.root(a[0],2)?;let n=string(m,a[1],wide,64)?;s.hive.delete_value(&k,&n)},
-            5=>{let sub=string(m,a[1],wide,192)?;if sub.is_empty(){return Err(BAD);}let k=s.path(a[0],&sub,4)?;s.hive.delete_key(&k)},
+            5=>{let sub=string(m,a[1],wide,192)?;if sub.is_empty(){return Err(BAD);}let k=s.path(a[0],&sub,4)?;s.delete_key(&k)},
             6=>{if a[4]!=0||a[5]!=0||a[6]!=0||a[7]!=0{return Err(50);}let k=s.root(a[0],8)?;
                 let child=s.hive.keys.iter().filter_map(|v|v.strip_prefix(&k).and_then(|v|v.strip_prefix('/')).filter(|v|!v.contains('/'))).nth(a[1]as usize).ok_or(259u32)?;
                 let cap=u32get(m,a[3])?as usize;if cap<=child.len(){return Err(234);}check(m,a[3],4,true)?;store(m,a[2],&chars(child,wide))?;u32put(m,a[3],child.len()as u32)},

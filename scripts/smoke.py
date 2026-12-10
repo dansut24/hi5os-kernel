@@ -535,6 +535,7 @@ def main():
                                 command('regliveprobe regprobe; read',b'LIVE_REGISTRY_REOPEN_OK')
                                 command('check',b'HI5FS_CHECK_OK')
                             elif args.storage_phase=='registry-reopen':
+                                command('check',b'HI5FS_CHECK_OK')
                                 command('regliveprobe regprobe; read',b'LIVE_REGISTRY_REOPEN_OK')
                                 command('check',b'HI5FS_CHECK_OK')
                             elif args.storage_phase=='archive-reopen':
