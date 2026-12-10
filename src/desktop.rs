@@ -558,6 +558,32 @@ impl Ui{
         })();
         self.fs_msg=match result{Ok(v)=>v,Err(e)=>{serial::write("H5K: LIVE_REGISTRY_REJECTED|");serial::line(e);e}};
     }
+    fn pe32_persist_action(&mut self,arg:&str){
+        if self.auth.stage!=0{return;}
+        if arg=="write"&&!self.admin_action(){return;}
+        let result=(||->Result<&'static str,&'static str>{
+            if !matches!(arg,"write"|"read"){return Err("Use pe32persist write/read");}
+            let user=self.auth.account.as_ref().map_or("Local",|a|a.username());
+            let disk=self.store.hi5disk().ok_or("Data disk unavailable")?;
+            let fs=self.hi5fs.as_ref().ok_or("Mount Hi5FS first")?;
+            if !fs.entry(crate::hi5fs::HOME).is_some_and(|e|e.name()==user){return Err("Volume belongs to another workspace");}
+            let top=fs.child(crate::hi5fs::HOME,"WinCompat").ok_or("Run wininit fileprobe first")?;
+            let app=fs.child(top,"fileprobe").ok_or("Run wininit fileprobe first")?;
+            let root=fs.child(app,"drive-c").ok_or("Private C drive missing")?;
+            // Transfer sole catalogue ownership to foreground session. Remount even on failure,
+            // so no stale desktop catalogue can overwrite a committed guest transaction.
+            let fs=self.hi5fs.take().ok_or("Mount Hi5FS first")?;
+            let trial=crate::x86_trial::persistent_file_probe(fs,disk,root,arg=="write");
+            let mut disk=self.store.hi5disk().ok_or("Remount Hi5FS after native trial")?;
+            self.hi5fs=crate::hi5fs::Fs::mount(&mut disk)?;
+            if self.hi5fs.is_none(){return Err("Native volume remount failed");}
+            self.fs_cwd=crate::hi5fs::HOME;self.fs_selected=None;self.file_clip=None;
+            trial?;
+            serial::line("H5K: PE32_PERSIST_REMOUNT_OK");
+            Ok("Persistent native file diagnostic passed")
+        })();
+        self.fs_msg=match result{Ok(v)=>v,Err(e)=>{serial::write("H5K: PE32_PERSIST_REJECTED|");serial::line(e);e}};
+    }
     fn pe32_disk_probe_action(&mut self,arg:&str){
         if self.auth.stage!=0{return;}
         if arg=="prepare"&&!self.admin_action(){return;}
@@ -852,6 +878,7 @@ impl Ui{
         if cmd=="pe32plan"{self.pe32_plan_action(arg);return;}
         if cmd=="pe32nativefile"{self.pe32_native_file_action();return;}
         if cmd=="pe32diskprobe"{self.pe32_disk_probe_action(arg);return;}
+        if cmd=="pe32persist"{self.pe32_persist_action(arg);return;}
         if matches!(cmd,"msiplan"|"msiprepare"|"msiactions"|"msiregprobe"){self.wc56_action(cmd,arg);return;}
         if matches!(cmd,"msiapply"|"msistatus"|"msiget"|"msiremove"){self.msi_action(cmd,arg);return;}
         if matches!(cmd,"wininit"|"winwrite"|"winread"|"winpath"|"regset"|"regget"){self.win_namespace(cmd,arg);return;}
