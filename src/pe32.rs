@@ -16,6 +16,10 @@ pub fn api(dll:&str,name:&str)->Option<usize>{
         const NAMES:[&str;18]=["RegOpenKeyExA","RegOpenKeyExW","RegCreateKeyExA","RegCreateKeyExW","RegSetValueExA","RegSetValueExW","RegQueryValueExA","RegQueryValueExW","RegDeleteValueA","RegDeleteValueW","RegDeleteKeyA","RegDeleteKeyW","RegEnumKeyExA","RegEnumKeyExW","RegEnumValueA","RegEnumValueW","RegCloseKey","RegFlushKey"];
         return NAMES.iter().position(|v|*v==n).map(|i|11+i);
     }
+    if dll.eq_ignore_ascii_case("msi.dll"){
+        let n=name.strip_prefix('_').unwrap_or(name);let n=n.split('@').next()?;
+        return ["MsiGetPropertyA","MsiGetPropertyW","MsiSetPropertyA","MsiSetPropertyW"].iter().position(|v|*v==n).map(|i|75+i);
+    }
     if !dll.eq_ignore_ascii_case("kernel32.dll"){return None;}Some(match name{
     "ExitProcess"|"_ExitProcess@4"=>0,"GetCurrentProcessId"|"_GetCurrentProcessId@0"=>1,
     "SetLastError"|"_SetLastError@4"=>2,"GetLastError"|"_GetLastError@0"=>3,
