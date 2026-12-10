@@ -36,6 +36,7 @@ pub fn on_stack(info:BootInfo)->! {
     let ram=allocator.total/256;
     if let Err(e)=platform::init(&info){fail(&mut screen,e);}
     crate::x86_trial::reserve(allocator);
+    crate::pe32_sparse::select(&info);
     if !crate::heap::init(allocator){fail(&mut screen,"HEAP_RESERVE");}
     if !crate::heap::self_test(){fail(&mut screen,"HEAP_TEST");}
     serial::line("H5K: HEAP_ALLOC_FREE_OK");
