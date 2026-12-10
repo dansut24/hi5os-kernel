@@ -1385,6 +1385,7 @@ pub fn chrome_entry_probe()->bool{unsafe{
             serial::line("H5K: CHROME_NATIVE_CODE_REACHED_IMPORT");
         }else if status==2&&sparse::chrome_executable(H5_X86_RIP){
             CHROME_REPORT=Some(alloc::format!("Installer native fault RVA {:#x} ({} completed calls). Not installed.",H5_X86_RIP-high,completions));
+            serial::metric("H5K: CHROME_NATIVE_FAULT_RVA=",H5_X86_RIP-high);
             if H5_X86_RIP!=entry{serial::line("H5K: CHROME_NATIVE_CODE_REACHED_FAULT");}
             else{serial::line("H5K: CHROME_RAW_ENTRY_FAULT");}
         }else{return Err("Chrome entry did not reach a classified stop");}
