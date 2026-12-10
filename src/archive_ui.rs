@@ -86,5 +86,5 @@ impl Ui{
         let rows=self.archive_rows();let ids=self.archive_ids();for j in 0..4{if self.archive_page_button(j).hit(x,y){let n=&mut self.native[11];match j{0=>n.archive_page=n.archive_page.saturating_sub(1),1=>n.archive_page=(n.archive_page+1).min(ids.len().saturating_sub(1)/rows),2=>n.archive_member_page=n.archive_member_page.saturating_sub(1),_=>n.archive_member_page=(n.archive_member_page+1).min(n.archive_preview.len().saturating_sub(1)/rows)}self.draw();return;}}
         let a=self.archive_area();if x>=a.x&&x<a.x+a.w/2&&y>=a.y+32&&y<a.y+a.h{let i=self.native[11].archive_page*rows+(y-a.y-32)/27;if let Some(&id)=ids.get(i){if self.native[11].archive_selected==Some(id){self.archive_action(1);return;}self.native[11].archive_selected=Some(id);self.native[11].archive_preview.clear();self.native[11].archive_member_page=0;self.native[11].msg=alloc::string::String::from("Open, extract, or create an archive");self.draw();}}
     }
-    fn archive_key(&mut self,key:u8){match key{0x1c=>self.archive_action(1),0x0e=>self.archive_action(0),_=>{}}}
+    fn archive_key(&mut self,key:u8){if self.ctrl{match key{0x31=>self.archive_action(3),0x14=>self.archive_action(4),0x12=>self.archive_action(2),0x18=>self.archive_action(5),_=>{}}return;}match key{0x1c=>self.archive_action(1),0x0e=>self.archive_action(0),_=>{}}}
 }
