@@ -51,6 +51,10 @@ jobs:
         run: |
           rustc +stable --edition=2021 -O --test scripts/hardware8_transfer_test.rs -o "$RUNNER_TEMP/hardware8-test"
           "$RUNNER_TEMP/hardware8-test" --nocapture
+      - name: Hi5Compat registry and virtual path model tests
+        run: |
+          rustc +stable --edition=2021 -O --test scripts/compat101_model_test.rs -o "$RUNNER_TEMP/compat101-test"
+          "$RUNNER_TEMP/compat101-test" --nocapture
       - name: Compile single cumulative native Hi5OS image
         run: bash scripts/build.sh
       - name: Qualify 512 MiB guest
@@ -165,12 +169,15 @@ jobs:
           mcopy -i "$media" "$exe" ::7ZA.EXE
           mcopy -i "$media" "$bad" ::BAD.EXE
           mcopy -i "$media" "$msi" ::TEST.MSI
+          mcopy -i "$media" target/hi5-fixture/h5gui.exe ::H5GUI.EXE
+          mcopy -i "$media" target/hi5-fixture/h5dll.dll ::H5DLL.DLL
           sha256sum "$media" > "$RUNNER_TEMP/compat10-media.sha256"
           python3 scripts/smoke.py --memory 512 --timeout 120 --storage-image "$disk" --compat-phase create --compat-media "$media"
           grep -F "H5K: COMPAT10_FILE_SHA256=$(sha256sum "$msi" | cut -d' ' -f1)" dist/hi5compat10-create.log
           grep -F "H5K: COMPAT10_FILE_SHA256=$(sha256sum "$exe" | cut -d' ' -f1)" dist/hi5compat10-create.log
           sha256sum -c "$RUNNER_TEMP/compat10-media.sha256"
           python3 scripts/smoke.py --memory 512 --timeout 120 --storage-image "$disk" --compat-phase reopen
+          python3 scripts/compat101_verify.py "$disk"
           echo "PASS: native imported MSI/PE preflight, original media unchanged, verified 7-Zip cold-boot lifecycle"
           rm "$disk" "$media" "$payload" "$msi" "$bad"
       - name: Native HTTPS regression
