@@ -224,6 +224,20 @@ def main():
                                 action('f4',b'GUI_TERMINAL_OPEN')
                                 tail=command('7za -h',b'SHELL_7ZIP_RETURNED')
                                 assert b'SEVENZIP_HELP_OK' in tail and b'TRIAL_EXIT=0x0000000000000000' in tail
+                            # Explicitly share a native file with the pinned interactive guest.
+                            # The RAM bridge must read back exact bytes; native storage remains intact.
+                            if args.compat_phase=='create':
+                                action('f2',b'GUI_FILES_OPEN')
+                                command('mkdir documents/hi5share',b'HI5FS_TRANSACTION_OK')
+                                command('write documents/hi5share/sample.txt; hello',b'HI5FS_TRANSACTION_OK')
+                                action('f12',b'GUI_STORE_OPEN')
+                                tail=action('h',b'STORE_GUI_LAUNCHED',timeout=120)
+                                assert b'COMPAT103_SHARED_FILES=0x0000000000000001' in tail
+                                assert b'COMPAT103_SHARED_BYTES=0x0000000000000005' in tail
+                                assert b'COMPAT103_SHARE_READBACK_OK' in tail
+                                action('ctrl-esc',b'GUI_HOME')
+                                action('f2',b'GUI_FILES_OPEN')
+                                command('check',b'HI5FS_CHECK_OK')
                             call('screendump',{'filename':str(ROOT/'dist'/f'hi5compat10-{args.compat_phase}.ppm')})
                             call('quit');proc.wait(timeout=10);assert proc.returncode==0
                             print(f'PASS: actual pinned official 7-Zip install lifecycle {args.compat_phase}',flush=True)
