@@ -41,3 +41,8 @@ _GetExitCodeThread@8
 _Sleep@4
 _GetCurrentThread@0
 _ResumeThread@4
+_CreateProcessA@40
+_CreateProcessW@40
+_GetCurrentProcess@0
+_GetExitCodeProcess@8
+_GetProcessId@4
