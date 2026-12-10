@@ -154,7 +154,7 @@ def main():
                                 raise RuntimeError(f'Missing compatibility marker {marker!r}: {log.read_bytes()[prior:][-3000:]!r}')
                             def command(cmd,marker,timeout=120):
                                 for ch in cmd:
-                                    key={' ':'spc',';':'semicolon','.':'dot','/':'slash','-':'minus'}.get(ch,ch)
+                                    key={' ':'spc',';':'semicolon','.':'dot','/':'slash','-':'minus',':':'shift-semicolon'}.get(ch,ch)
                                     call('human-monitor-command',{'command-line':'sendkey '+key});time.sleep(.16)
                                 return action('ret',marker,timeout)
                             action('f2',b'GUI_FILES_OPEN');action('ctrl-h',b'HI5FS_EXPLORER')
@@ -169,8 +169,30 @@ def main():
                                 command('pkginstall documents/bad.exe',b'COMPAT10_REJECTED')
                                 command('pkgstatus',b'COMPAT10_NOT_INSTALLED')
                                 command('pkginstall documents/7za.exe',b'COMPAT10_INSTALLED_FROM_FILE')
+                                command('getmedia h5gui.exe; documents/h5gui.exe',b'TRANSFER_IMPORTED')
+                                command('pkggraph documents/h5gui.exe',b'COMPAT101_GRAPH_REJECTED')
+                                command('getmedia h5dll.dll; documents/h5dll.dll',b'TRANSFER_IMPORTED')
+                                tail=command('pkggraph documents/h5gui.exe',b'COMPAT101_GRAPH_OK')
+                                assert b'COMPAT101_GRAPH_MODULES=0x0000000000000002' in tail and b'COMPAT101_GRAPH_LOCAL=0x0000000000000001' in tail
+                                tail=command('pkgrungui documents/h5gui.exe',b'COMPAT101_DISK_GUI_EXECUTED')
+                                assert b'GUI_PE_DLL_EXECUTED' in tail and b'GUI_PE_EXIT=0x000000000000002a' in tail
+                                command('pkgrungui documents/bad.exe',b'COMPAT101_GRAPH_REJECTED')
+                                command('wininit alpha',b'COMPAT101_NAMESPACE_READY')
+                                command('wininit beta',b'COMPAT101_NAMESPACE_READY')
+                                command('winpath alpha; c:/program files',b'COMPAT101_PATH_RESOLVED')
+                                command('winwrite alpha; c:/temp/one.txt; hello',b'COMPAT101_FILE_WRITTEN')
+                                command('regset alpha; hkcu/software/test; version; dword:42',b'COMPAT101_REGISTRY_SAVED')
+                                command('regset alpha; hklm/software/test; label; sz:private',b'COMPAT101_REGISTRY_SAVED')
                             else:
                                 command('pkgstatus',b'COMPAT10_INSTALLED')
+                            tail=command('winread alpha; c:/temp/one.txt',b'COMPAT101_FILE_READ')
+                            assert b'COMPAT101_FILE_BYTES=0x0000000000000005' in tail
+                            tail=command('regget alpha; hkcu/software/test; version',b'COMPAT101_REGISTRY_READ')
+                            assert b'COMPAT101_REGISTRY_DWORD=0x000000000000002a' in tail
+                            command('winread beta; c:/temp/one.txt',b'COMPAT101_NAMESPACE_REJECTED')
+                            command('regget beta; hkcu/software/test; version',b'COMPAT101_NAMESPACE_REJECTED')
+                            command('winwrite alpha; c:/../notes.txt; blocked',b'COMPAT101_NAMESPACE_REJECTED')
+                            command('check',b'HI5FS_CHECK_OK')
                             action('f4',b'GUI_TERMINAL_OPEN')
                             tail=command('7za -h',b'SHELL_7ZIP_RETURNED')
                             assert b'SEVENZIP_HELP_OK' in tail and b'TRIAL_EXIT=0x0000000000000000' in tail
