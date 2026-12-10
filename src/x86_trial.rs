@@ -322,7 +322,7 @@ pub fn sparse_probe()->bool{unsafe{
             serial::metric("H5K: PE32_SPARSE_FAULT_ADDR=",H5_X86_FAULT);
             serial::metric("H5K: PE32_SPARSE_RESIDENT_BYTES=",(pages*4096)as u64);
             crate::pe32_sparse::clear();
-            if pages!=faults||pages==0||pages>if mode==4{64}else{16}{return Err("PE32 sparse resident accounting");}
+            if pages!=faults||pages==0||pages>(if mode==4{64}else{16}){return Err("PE32 sparse resident accounting");}
             if mode==0{
                 if status!=1||EXIT!=73||pages<6||CALLS[0]!=1||CALLS[1]!=1{return Err("PE32 sparse guest exit");}
             }else{
