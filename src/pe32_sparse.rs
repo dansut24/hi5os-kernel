@@ -1,6 +1,6 @@
 //! Sparse native PE32 image staging for the pinned embedded fixture only.
-//! 256 MiB guest VA; 64-page preallocated resident pool; no allocations or disk I/O in #PF.
-use alloc::vec::Vec;
+//! 256 MiB guest VA; preallocated resident pool; bounded polling reads from a verified disk source.
+use alloc::{vec::Vec,alloc::{alloc_zeroed,dealloc,Layout}};
 use core::{ptr,arch::asm};
 use crate::{pe32_pages::{Image,Access,PAGE},platform,cpu,boot::BootInfo};
 const WINDOW:u64=256*1024*1024;
@@ -8,6 +8,13 @@ const TABLES:usize=128;
 const RESIDENT:usize=64;
 const NX:u64=1<<63;
 const FILE:&[u8]=include_bytes!("../target/hi5-fixture/pe32-sparse.exe");
+pub const DISK_FILE:&[u8]=include_bytes!("../target/hi5-fixture/pe32-sparse-disk.exe");
+struct DiskSource{fs:crate::hi5fs::Fs,disk:crate::disk::Hi5Disk,id:u32,len:u64}
+static mut SOURCE:Option<DiskSource>=None;
+static mut DYNAMIC:*mut u8=ptr::null_mut();
+static mut CAP:usize=RESIDENT;
+static mut DISK_READS:usize=0;
+static mut DISK_BYTES:usize=0;
 type R<T>=Result<T,&'static str>;
 #[repr(C,align(4096))]struct Pool([u8;RESIDENT*PAGE]);
 static mut POOL:Pool=Pool([0;RESIDENT*PAGE]);
@@ -18,6 +25,11 @@ static mut USED:usize=0;
 static mut FAULTS:usize=0;
 struct Stage{image:Image,patches:Vec<(u32,u32)>}
 fn file_read(off:u64,b:&mut[u8])->R<()>{
+    unsafe{if let Some(s)=SOURCE.as_mut(){
+        s.fs.read_at(&mut s.disk,s.id,off,b)?;
+        DISK_READS+=1;DISK_BYTES+=b.len();return Ok(());
+    }}
+
     let off=usize::try_from(off).map_err(|_|"PE32 file offset")?;
     b.copy_from_slice(FILE.get(off..off.checked_add(b.len()).ok_or("PE32 file overflow")?).ok_or("PE32 source range")?);Ok(())
 }
@@ -51,7 +63,8 @@ fn read_rva(img:&Image,rva:u32,out:&mut[u8])->R<()>{
 }
 fn u32at(img:&Image,rva:u32)->R<u32>{let mut b=[0;4];read_rva(img,rva,&mut b)?;Ok(u32::from_le_bytes(b))}
 fn stage(base:u32,shim:u32)->R<Stage>{
-    let img=Image::open(FILE.len()as u64,file_read)?;
+    let len=unsafe{SOURCE.as_ref().map_or(FILE.len()as u64,|s|s.len)};
+    let img=Image::open(len,file_read)?;
     if img.plan.dll||img.plan.image<176*1024*1024||img.plan.image as u64>WINDOW||img.plan.entry==0{return Err("PE32 sparse fixture geometry");}
     // Reject unsupported directories rather than pretend they were initialized.
     for(i,d)in img.plan.dirs.iter().enumerate(){if d.1!=0&&!matches!(i,1|5|12){return Err("PE32 sparse unsupported directory");}}
@@ -95,6 +108,32 @@ pub unsafe fn prepare(shim:u32)->R<u64>{
     ptr::write_bytes(ptr::addr_of_mut!(POOL).cast::<u8>(),0,RESIDENT*PAGE);
     USED=0;FAULTS=0;STATE=Some(s);Ok(entry)
 }
+// The diagnostic source must exactly match the build-pinned fixture. Do not authorize arbitrary code.
+pub unsafe fn attach_disk(fs:crate::hi5fs::Fs,mut disk:crate::disk::Hi5Disk,id:u32)->R<()>{
+    if STATE.is_some()||SOURCE.is_some()||BASE==0{return Err("PE32 disk source busy");}
+    if !disk.paging_aperture_safe(BASE,WINDOW){return Err("PE32 disk MMIO overlaps aperture");}
+    let e=fs.entry(id).ok_or("PE32 source missing")?;
+    if e.dir||e.owner!=1||e.len as usize!=DISK_FILE.len(){return Err("PE32 disk fixture identity");}
+    fs.verify_file(&mut disk,id)?;
+    let mut b=[0u8;PAGE];
+    for (i,expected) in DISK_FILE.chunks(PAGE).enumerate(){
+        fs.read_at(&mut disk,id,(i*PAGE)as u64,&mut b[..expected.len()])?;
+        if b[..expected.len()]!=*expected{return Err("PE32 disk fixture mismatch");}
+    }
+    // Select a RAM-scaled cap before entering the guest; never allocate in #PF.
+    let cap=if crate::heap::capacity()>=512*1024*1024{4096}else{1024};
+    let layout=Layout::from_size_align(cap*PAGE,PAGE).map_err(|_|"PE32 pool layout")?;
+    let p=alloc_zeroed(layout);if p.is_null(){return Err("PE32 resident allocation");}
+    if (p as u64).checked_add(layout.size()as u64).is_none_or(|v|v>0x1_0000_0000)||
+        ((p as u64)<BASE+WINDOW&&BASE<(p as u64)+layout.size()as u64)||
+        !(0..cap).all(|i|cpu::writable_identity(p as u64+(i*PAGE)as u64)){
+        dealloc(p,layout);return Err("PE32 resident mapping");
+    }
+    DYNAMIC=p;CAP=cap;SOURCE=Some(DiskSource{fs,disk,id,len:DISK_FILE.len()as u64});Ok(())
+}
+pub unsafe fn reset_io_counts(){DISK_READS=0;DISK_BYTES=0;}
+pub unsafe fn io_counts()->(usize,usize){(DISK_READS,DISK_BYTES)}
+pub unsafe fn capacity()->usize{CAP}
 pub unsafe fn table()->u64{ptr::addr_of!(PT)as u64}
 pub unsafe fn resident()->usize{USED}
 pub unsafe fn faults()->usize{FAULTS}
@@ -102,11 +141,17 @@ pub unsafe fn clear(){
     // Caller has restored kernel mappings; scrub every used physical page.
     ptr::write_bytes(ptr::addr_of_mut!(PT).cast::<u64>(),0,TABLES*512);
     ptr::write_bytes(ptr::addr_of_mut!(POOL).cast::<u8>(),0,RESIDENT*PAGE);
+    if !DYNAMIC.is_null(){
+        ptr::write_bytes(DYNAMIC,0,CAP*PAGE);
+        dealloc(DYNAMIC,Layout::from_size_align_unchecked(CAP*PAGE,PAGE));
+        DYNAMIC=ptr::null_mut();
+    }
+    SOURCE=None;CAP=RESIDENT;DISK_READS=0;DISK_BYTES=0;
     STATE=None;USED=0;FAULTS=0;
 }
 pub unsafe fn handle(addr:u64,error:u64)->bool{
     // Only user, not-present faults; never bypass present-page protection.
-    if error&!0x16!=0||error&4==0||USED>=RESIDENT{return false;}
+    if error&!0x16!=0||error&4==0||USED>=CAP{return false;}
     let Some(s)=STATE.as_ref()else{return false;};
     let Some(off)=addr.checked_sub(BASE).filter(|v|*v<s.image.plan.image as u64)else{return false;};
     let rva=(off as u32)&!4095;
@@ -114,7 +159,7 @@ pub unsafe fn handle(addr:u64,error:u64)->bool{
     if error&2!=0&&access!=Access::ReadWrite||error&16!=0&&access!=Access::ReadExecute{return false;}
     let pte=ptr::addr_of_mut!(PT).cast::<u64>().add(rva as usize/PAGE);
     if pte.read()!=0{return false;}
-    let phys=ptr::addr_of_mut!(POOL).cast::<u8>().add(USED*PAGE);
+    let phys=if DYNAMIC.is_null(){ptr::addr_of_mut!(POOL).cast::<u8>()}else{DYNAMIC}.add(USED*PAGE);
     if !cpu::writable_identity(phys as u64){return false;}
     let page=&mut *phys.cast::<[u8;PAGE]>();
     if s.image.page(rva,page,file_read).is_err(){return false;}
