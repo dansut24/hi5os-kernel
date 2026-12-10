@@ -1,0 +1,130 @@
+//! Sparse native PE32 image staging for the pinned embedded fixture only.
+//! 256 MiB guest VA; 64-page preallocated resident pool; no allocations or disk I/O in #PF.
+use alloc::vec::Vec;
+use core::{ptr,arch::asm};
+use crate::{pe32_pages::{Image,Access,PAGE},platform,cpu,boot::BootInfo};
+const WINDOW:u64=256*1024*1024;
+const TABLES:usize=128;
+const RESIDENT:usize=64;
+const NX:u64=1<<63;
+const FILE:&[u8]=include_bytes!("../target/hi5-fixture/pe32-sparse.exe");
+type R<T>=Result<T,&'static str>;
+#[repr(C,align(4096))]struct Pool([u8;RESIDENT*PAGE]);
+static mut POOL:Pool=Pool([0;RESIDENT*PAGE]);
+static mut PT:[platform::Table;TABLES]=[const{platform::Table([0;512])};TABLES];
+static mut BASE:u64=0;
+static mut STATE:Option<Stage>=None;
+static mut USED:usize=0;
+static mut FAULTS:usize=0;
+struct Stage{image:Image,patches:Vec<(u32,u32)>}
+fn file_read(off:u64,b:&mut[u8])->R<()>{
+    let off=usize::try_from(off).map_err(|_|"PE32 file offset")?;
+    b.copy_from_slice(FILE.get(off..off.checked_add(b.len()).ok_or("PE32 file overflow")?).ok_or("PE32 source range")?);Ok(())
+}
+// Only borrow an unused virtual hole; never replace RAM, firmware code or framebuffer.
+// Reserved/MMIO descriptors are not treated as usable memory; no MMIO in guest path.
+pub fn select(info:&BootInfo){unsafe{
+    for base in (0x80000000u64..0xf0000000).step_by(WINDOW as usize){
+        let end=base+WINDOW;
+        if info.framebuffer.is_some_and(|f|base<(f.base as u64).saturating_add(f.size as u64)&&(f.base as u64)<end){continue;}
+        let mut safe=true;
+        for off in (0..info.map_size).step_by(info.descriptor_size){
+            let p=info.map.add(off);let kind=ptr::read_unaligned(p.cast::<u32>());
+            let lo=ptr::read_unaligned(p.add(8).cast::<u64>());
+            let pages=ptr::read_unaligned(p.add(24).cast::<u64>());
+            let Some(hi)=pages.checked_mul(4096).and_then(|n|lo.checked_add(n))else{safe=false;break;};
+            if base<hi&&lo<end&&!matches!(kind,0|11|12){safe=false;break;}
+        }
+        if safe{BASE=base;break;}
+    }
+}}
+pub fn base()->u64{unsafe{BASE}}
+fn read_rva(img:&Image,rva:u32,out:&mut[u8])->R<()>{
+    let mut pos=0;let mut page=[0u8;PAGE];
+    while pos<out.len(){
+        let at=rva.checked_add(pos as u32).ok_or("PE32 RVA overflow")?;
+        let start=at&!4095;let skip=(at-start)as usize;
+        img.page(start,&mut page,file_read)?;
+        let n=(PAGE-skip).min(out.len()-pos);
+        out[pos..pos+n].copy_from_slice(&page[skip..skip+n]);pos+=n;
+    }Ok(())
+}
+fn u32at(img:&Image,rva:u32)->R<u32>{let mut b=[0;4];read_rva(img,rva,&mut b)?;Ok(u32::from_le_bytes(b))}
+fn stage(base:u32,shim:u32)->R<Stage>{
+    let img=Image::open(FILE.len()as u64,file_read)?;
+    if img.plan.dll||img.plan.image<176*1024*1024||img.plan.image as u64>WINDOW||img.plan.entry==0{return Err("PE32 sparse fixture geometry");}
+    // Reject unsupported directories rather than pretend they were initialized.
+    for(i,d)in img.plan.dirs.iter().enumerate(){if d.1!=0&&!matches!(i,1|5|12){return Err("PE32 sparse unsupported directory");}}
+    let (rva,len)=img.plan.dirs[5];if len==0||len>1024*1024{return Err("PE32 sparse relocations");}
+    let end=rva.checked_add(len).ok_or("PE32 relocation overflow")?;
+    let mut pos=rva;let mut patches=Vec::new();
+    while pos<end{
+        if end-pos<8{return Err("PE32 relocation header");}
+        let page=u32at(&img,pos)?;let block=u32at(&img,pos+4)?;
+        if page&4095!=0||block<8||block%4!=0||block>end-pos{return Err("PE32 relocation block");}
+        for i in (8..block).step_by(2){
+            let mut b=[0;2];read_rva(&img,pos+i,&mut b)?;let r=u16::from_le_bytes(b);
+            if r>>12==0{continue;}if r>>12!=3{return Err("PE32 relocation type");}
+            let target=page.checked_add((r&4095)as u32).ok_or("PE32 relocation target")?;
+            if target.checked_add(4).is_none_or(|v|v>img.plan.image)||patches.len()>=65536||
+                !img.plan.sections.iter().any(|s|target>=s.rva&&target+4<=s.rva+s.mapped){return Err("PE32 relocation range");}
+            let value=u32at(&img,target)?;
+            let offset=value.checked_sub(img.plan.preferred).filter(|v|*v<img.plan.image).ok_or("PE32 relocation address")?;
+            patches.push((target,base.checked_add(offset).ok_or("PE32 relocation overflow")?));
+        }
+        pos+=block;
+    }
+    if patches.is_empty(){return Err("PE32 sparse no relocations");}
+    for i in &img.plan.imports{
+        if i.delayed||i.symbol.starts_with('#')||i.slot.checked_add(4).is_none_or(|v|v>img.plan.image){return Err("PE32 sparse unsupported import");}
+        let id=crate::pe32::api(&i.dll,&i.symbol).filter(|v|matches!(*v,0|1)).ok_or("PE32 sparse unresolved import")?;
+        patches.push((i.slot,shim+(id*16)as u32));
+    }
+    if img.plan.imports.len()!=2{return Err("PE32 sparse fixture imports");}
+    patches.sort_unstable_by_key(|v|v.0);
+    if patches.windows(2).any(|w|w[0].0+4>w[1].0){return Err("PE32 sparse overlapping patches");}
+    Ok(Stage{image:img,patches})
+}
+pub unsafe fn prepare(shim:u32)->R<u64>{
+    if BASE==0||STATE.is_some(){return Err("PE32 sparse VA unavailable");}
+    let s=stage(BASE as u32,shim)?;
+    let entry=BASE+s.image.plan.entry as u64;
+    crate::serial::metric("H5K: PE32_SPARSE_IMAGE_BYTES=",s.image.plan.image as u64);
+    crate::serial::metric("H5K: PE32_SPARSE_RELOCATIONS=",s.patches.len() as u64);
+    ptr::write_bytes(ptr::addr_of_mut!(PT).cast::<u64>(),0,TABLES*512);
+    ptr::write_bytes(ptr::addr_of_mut!(POOL).cast::<u8>(),0,RESIDENT*PAGE);
+    USED=0;FAULTS=0;STATE=Some(s);Ok(entry)
+}
+pub unsafe fn table()->u64{ptr::addr_of!(PT)as u64}
+pub unsafe fn resident()->usize{USED}
+pub unsafe fn faults()->usize{FAULTS}
+pub unsafe fn clear(){
+    // Caller has restored kernel mappings; scrub every used physical page.
+    ptr::write_bytes(ptr::addr_of_mut!(PT).cast::<u64>(),0,TABLES*512);
+    ptr::write_bytes(ptr::addr_of_mut!(POOL).cast::<u8>(),0,RESIDENT*PAGE);
+    STATE=None;USED=0;FAULTS=0;
+}
+pub unsafe fn handle(addr:u64,error:u64)->bool{
+    // Only user, not-present faults; never bypass present-page protection.
+    if error&!0x16!=0||error&4==0||USED>=RESIDENT{return false;}
+    let Some(s)=STATE.as_ref()else{return false;};
+    let Some(off)=addr.checked_sub(BASE).filter(|v|*v<s.image.plan.image as u64)else{return false;};
+    let rva=(off as u32)&!4095;
+    let Ok(access)=s.image.access(rva)else{return false;};
+    if error&2!=0&&access!=Access::ReadWrite||error&16!=0&&access!=Access::ReadExecute{return false;}
+    let pte=ptr::addr_of_mut!(PT).cast::<u64>().add(rva as usize/PAGE);
+    if pte.read()!=0{return false;}
+    let phys=ptr::addr_of_mut!(POOL).cast::<u8>().add(USED*PAGE);
+    if !cpu::writable_identity(phys as u64){return false;}
+    let page=&mut *phys.cast::<[u8;PAGE]>();
+    if s.image.page(rva,page,file_read).is_err(){return false;}
+    let end=rva+PAGE as u32;
+    for &(at,value) in &s.patches{
+        if at>=end{break;}if at+4<=rva{continue;}
+        let lo=at.max(rva);let hi=(at+4).min(end);
+        page[(lo-rva)as usize..(hi-rva)as usize].copy_from_slice(&value.to_le_bytes()[(lo-at)as usize..(hi-at)as usize]);
+    }
+    let flags=match access{Access::Read=>5|NX,Access::ReadWrite=>7|NX,Access::ReadExecute=>5};
+    pte.write(phys as u64|flags);asm!("invlpg [{}]",in(reg)(BASE+rva as u64),options(nostack,preserves_flags));
+    USED+=1;FAULTS+=1;true
+}
