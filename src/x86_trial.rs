@@ -542,6 +542,11 @@ unsafe fn process_prng(sp:u64)->Result<u32,u32>{
 }
 unsafe fn startup_call(id:usize,sp:u64)->Result<u32,u32>{
     match id{
+        0 if CHROME_ENTRY_ACTIVE=>{
+            let v=stack_arg(sp,1).ok_or(87u32)?;
+            if !FLS.can_exit(){return Err(50);}
+            EXIT=v;H5_X86_STATUS=1;Ok(0)
+        },
         1=>Ok(process_id()),
         2=>{let v=stack_arg(sp,1).ok_or(87u32)?;put(current_teb()+0x34,v);Ok(0)},
         3=>Ok(read(current_teb()+0x34)),
@@ -1383,6 +1388,9 @@ pub fn chrome_entry_probe()->bool{unsafe{
             }
             serial::metric("H5K: CHROME_IMPORT_CALLER_RVA=",CHROME_CALLER as u64-high);
             serial::line("H5K: CHROME_NATIVE_CODE_REACHED_IMPORT");
+        }else if status==1{
+            CHROME_REPORT=Some(alloc::format!("Installer returned exit code {} ({} completed calls). MSI transaction not verified.",EXIT,completions));
+            serial::metric("H5K: CHROME_BOOTSTRAP_EXIT=",EXIT as u64);
         }else if status==2&&sparse::chrome_executable(H5_X86_RIP){
             CHROME_REPORT=Some(alloc::format!("Installer native fault RVA {:#x} ({} completed calls). Not installed.",H5_X86_RIP-high,completions));
             serial::metric("H5K: CHROME_NATIVE_FAULT_RVA=",H5_X86_RIP-high);
