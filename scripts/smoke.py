@@ -12,7 +12,7 @@ import re
 import datetime
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-REQUIRED = [b'H5K: BOOT v0.3.4', b'H5K: GOP_FOUND', b'H5K: EXIT_BOOT_SERVICES_OK', b'H5K: KERNEL_ENTERED', b'H5K: STACK_OK', b'H5K: MEMORY_MAP_OK', b'H5K: ALLOCATOR_OK', b'H5K: FRAME_RW_REUSE_OK', b'H5K: STACK_CANARY_OK', b'H5K: CPUID_MAX=', b'H5K: GDT_IDT_BREAKPOINT_OK', b'H5K: OWN_PAGING_OK', b'H5K: GUARD_FAULT_OK', b'H5K: USER_SYSCALL_OK', b'H5K: HEAP_ALLOC_FREE_OK', b'H5K: SECURITY_FOUNDATIONS_OK', b'H5K: SHEET_FORMULAS_OK', b'H5K: OFFICE_FORMATS_OK', b'H5K: HI5UI_TOKENS_OK', b'H5K: POINTER_MODEL_OK', b'H5K: DISPLAY_MODEL_OK', b'H5K: SVGA_MODEL_OK', b'H5K: SHELL_LAYOUT_OK', b'H5K: HI5SCRIPT_CORE_OK', b'H5K: HI5SCRIPT_VALUES_GC_OK', b'H5K: HI5SCRIPT_FUNCTIONS_OK', b'H5K: HI5SCRIPT_CLOSURES_EXCEPTIONS_OK', b'H5K: HI5SCRIPT_PROTOTYPES_LIBRARY_OK', b'H5K: HI5SCRIPT_PROMISES_MICROTASKS_OK', b'H5K: HI5SCRIPT_DOM_MODEL_OK', b'H5K: COMPOSITOR_MODEL_OK', b'H5K: WINDOW_REFINEMENT_OK', b'H5K: COOPERATIVE_SCHEDULER_OK', b'H5K: PROCESS_MODEL_OK', b'H5K: RAMFS_OK', b'H5K: HI5FS_MODEL_OK', b'H5K: HI5UPDATE_MODEL_OK', b'H5K: POWER_MODEL_OK', b'H5K: WINDOW_OBJECT_TEST_OK', b'H5K: MSI_CONTAINER_TEST_OK', b'H5K: COMPAT_FORMAT_PROBE_OK', b'H5K: PE_STAGE_OK', b'H5K: PE_IMPORT_KERNEL32_EXITPROCESS_RESOLVED', b'H5K: PE_EXIT_CODE=0x000000000000002a', b'H5K: PE_WINDOWS_FIXTURE_EXECUTED', b'H5K: PE_IMPORT_INVENTORY_OK', b'H5K: PE_RELOC_SELFTEST_OK', b'H5K: PE_RUNTIME_FOUR_IMPORTS_RESOLVED', b'H5K: PE_RUNTIME_EXIT=0x000000000000002a', b'H5K: PE_RUNTIME_EXECUTED', b'H5K: PE_CONSOLE_IMPORTS_RESOLVED', b'H5K: PE_CONSOLE_EXIT=0x000000000000002a', b'H5K: PE_CONSOLE_OUTPUT=Hello from Windows console!', b'H5K: PE_CONSOLE_EXECUTED', b'H5K: PCI_SCAN_OK', b'H5K: DOUBLE_BUFFER_OK', b'H5K: FRAMEBUFFER_OK', b'H5K: DESKTOP_READY', b'H5K: TIMER_IRQ_OK', b'H5K: RUNTIME2_PROCESS_THREAD_SERVICE_OK', b'H5K: RUNTIME2_MAILBOX_WAIT_OK', b'H5K: NATIVE_ELF_MEMORY_OK', b'H5K: NATIVE_ELF_ABI_OK', b'H5K: QUICKJS_NATIVE_CPL3_OK', b'H5K: QUICKJS_DEFERRED_600_JOBS_OK', b'H5K: QUICKJS_DYNAMIC_10000_JOBS_OK', b'H5K: QUICKJS_DYNAMIC_WATCHDOG_OK', b'H5K: QUICKJS_DYNAMIC_MODULE_10000_OK', b'H5K: QUICKJS_DYNAMIC_INFINITE_STOP_OK', b'H5K: QUICKJS_NATIVE_SESSION_OK', b'H5K: HI5SCRIPT_WORKER_WIRE_CPL3_OK', b'H5K: HI5SCRIPT_WORKER_EXEC_CPL3_OK', b'H5K: JS_PERF_NATIVE_CPL3_LOOP_OK', b'H5K: HI5SCRIPT_WORKER_SCALAR_CPL3_OK', b'H5K: HI5SCRIPT_WORKER_DOM_CPL3_OK', b'H5K: HI5SCRIPT_WORKER_SESSION_CPL3_OK', b'H5K: NATIVE_PREEMPTION_OK', b'H5K: NATIVE_ADDRESS_SPACE_OK', b'H5K: NATIVE_IPC_OK', b'H5K: NATIVE_FAULT_ISOLATION_OK', b'H5K: NATIVE_FILE_HANDLE_OK', b'H5K: NATIVE_THREAD_LIFECYCLE_OK', b'H5K: NATIVE_RUNTIME_OK', b'H5K: HYBRID_BROWSER_CPP_TEXT_OK', b'H5K: HYBRID_BROWSER_GIF_BMP_OK', b'H5K: SECURITY2_SESSION_POLICY_OK', b'H5K: NET_FORMAT_TEST_OK', b'H5K: HI5SCRIPT_NATIVE_PAGE_OK', b'H5K: KERNEL_READY']
+REQUIRED = [b'H5K: BOOT v0.3.4', b'H5K: GOP_FOUND', b'H5K: EXIT_BOOT_SERVICES_OK', b'H5K: KERNEL_ENTERED', b'H5K: STACK_OK', b'H5K: MEMORY_MAP_OK', b'H5K: ALLOCATOR_OK', b'H5K: FRAME_RW_REUSE_OK', b'H5K: STACK_CANARY_OK', b'H5K: CPUID_MAX=', b'H5K: GDT_IDT_BREAKPOINT_OK', b'H5K: OWN_PAGING_OK', b'H5K: GUARD_FAULT_OK', b'H5K: USER_SYSCALL_OK', b'H5K: HEAP_ALLOC_FREE_OK', b'H5K: SECURITY_FOUNDATIONS_OK', b'H5K: SHEET_FORMULAS_OK', b'H5K: OFFICE_FORMATS_OK', b'H5K: HI5UI_TOKENS_OK', b'H5K: POINTER_MODEL_OK', b'H5K: DISPLAY_MODEL_OK', b'H5K: SVGA_MODEL_OK', b'H5K: SHELL_LAYOUT_OK', b'H5K: HI5SCRIPT_CORE_OK', b'H5K: HI5SCRIPT_VALUES_GC_OK', b'H5K: HI5SCRIPT_FUNCTIONS_OK', b'H5K: HI5SCRIPT_CLOSURES_EXCEPTIONS_OK', b'H5K: HI5SCRIPT_PROTOTYPES_LIBRARY_OK', b'H5K: HI5SCRIPT_PROMISES_MICROTASKS_OK', b'H5K: HI5SCRIPT_DOM_MODEL_OK', b'H5K: COMPOSITOR_MODEL_OK', b'H5K: WINDOW_REFINEMENT_OK', b'H5K: COOPERATIVE_SCHEDULER_OK', b'H5K: PROCESS_MODEL_OK', b'H5K: RAMFS_OK', b'H5K: HI5FS_MODEL_OK', b'H5K: HI5UPDATE_MODEL_OK', b'H5K: POWER_MODEL_OK', b'H5K: WINDOW_OBJECT_TEST_OK', b'H5K: MSI_CONTAINER_TEST_OK', b'H5K: COMPAT_FORMAT_PROBE_OK', b'H5K: PE_STAGE_OK', b'H5K: PE_IMPORT_KERNEL32_EXITPROCESS_RESOLVED', b'H5K: PE_EXIT_CODE=0x000000000000002a', b'H5K: PE_WINDOWS_FIXTURE_EXECUTED', b'H5K: PE_IMPORT_INVENTORY_OK', b'H5K: PE_RELOC_SELFTEST_OK', b'H5K: PE_RUNTIME_FOUR_IMPORTS_RESOLVED', b'H5K: PE_RUNTIME_EXIT=0x000000000000002a', b'H5K: PE_RUNTIME_EXECUTED', b'H5K: PE_CONSOLE_IMPORTS_RESOLVED', b'H5K: PE_CONSOLE_EXIT=0x000000000000002a', b'H5K: PE_CONSOLE_OUTPUT=Hello from Windows console!', b'H5K: PE_CONSOLE_EXECUTED', b'H5K: PCI_SCAN_OK', b'H5K: HW8_INVENTORY_OK', b'H5K: DOUBLE_BUFFER_OK', b'H5K: FRAMEBUFFER_OK', b'H5K: DESKTOP_READY', b'H5K: TIMER_IRQ_OK', b'H5K: RUNTIME2_PROCESS_THREAD_SERVICE_OK', b'H5K: RUNTIME2_MAILBOX_WAIT_OK', b'H5K: NATIVE_ELF_MEMORY_OK', b'H5K: NATIVE_ELF_ABI_OK', b'H5K: QUICKJS_NATIVE_CPL3_OK', b'H5K: QUICKJS_DEFERRED_600_JOBS_OK', b'H5K: QUICKJS_DYNAMIC_10000_JOBS_OK', b'H5K: QUICKJS_DYNAMIC_WATCHDOG_OK', b'H5K: QUICKJS_DYNAMIC_MODULE_10000_OK', b'H5K: QUICKJS_DYNAMIC_INFINITE_STOP_OK', b'H5K: QUICKJS_NATIVE_SESSION_OK', b'H5K: HI5SCRIPT_WORKER_WIRE_CPL3_OK', b'H5K: HI5SCRIPT_WORKER_EXEC_CPL3_OK', b'H5K: JS_PERF_NATIVE_CPL3_LOOP_OK', b'H5K: HI5SCRIPT_WORKER_SCALAR_CPL3_OK', b'H5K: HI5SCRIPT_WORKER_DOM_CPL3_OK', b'H5K: HI5SCRIPT_WORKER_SESSION_CPL3_OK', b'H5K: NATIVE_PREEMPTION_OK', b'H5K: NATIVE_ADDRESS_SPACE_OK', b'H5K: NATIVE_IPC_OK', b'H5K: NATIVE_FAULT_ISOLATION_OK', b'H5K: NATIVE_FILE_HANDLE_OK', b'H5K: NATIVE_THREAD_LIFECYCLE_OK', b'H5K: NATIVE_RUNTIME_OK', b'H5K: HYBRID_BROWSER_CPP_TEXT_OK', b'H5K: HYBRID_BROWSER_GIF_BMP_OK', b'H5K: SECURITY2_SESSION_POLICY_OK', b'H5K: NET_FORMAT_TEST_OK', b'H5K: HI5SCRIPT_NATIVE_PAGE_OK', b'H5K: KERNEL_READY']
 
 def validate(data):
     pos = 0
@@ -78,24 +78,29 @@ def main():
     parser.add_argument('--storage-image', type=pathlib.Path)
     parser.add_argument('--storage-phase', choices=['create','reopen','recover'])
     parser.add_argument('--account-phase', choices=['create','reopen'])
+    parser.add_argument('--hardware-media', type=pathlib.Path)
+    parser.add_argument('--hardware-nvme', type=pathlib.Path)
     parser.add_argument('--display-test', action='store_true')
     parser.add_argument('--preferred-gop', action='store_true')
     parser.add_argument('--cpu', default='qemu64')
     parser.add_argument('--security-test', choices=['available','unavailable'])
     args = parser.parse_args()
-    if bool(args.storage_image)!=bool(args.storage_phase or args.account_phase) or (args.storage_phase and args.account_phase): parser.error('storage image and exactly one phase required together')
+    if bool(args.hardware_media)!=bool(args.hardware_nvme): parser.error('hardware media and NVMe image required together')
+    phases=sum(bool(x) for x in (args.storage_phase,args.account_phase,args.hardware_media))
+    if phases!=int(bool(args.storage_image)): parser.error('storage image and exactly one phase required together')
     if args.memory < 128 or args.timeout < 1:
         parser.error('memory must be >=128 MiB and timeout positive')
     code, var = firmware()
     img = ROOT/'dist/hi5os-v0.3.4.img'
     if not img.is_file(): raise SystemExit('Run scripts/build.sh first')
-    log = ROOT / 'dist' / (f'hi5security2-{args.account_phase}.log' if args.account_phase else f'hi5fs2-{args.storage_phase}.log' if args.storage_phase else f'boot-{args.memory}m.log')
+    log = ROOT / 'dist' / ('hi5hardware8.log' if args.hardware_media else f'hi5security2-{args.account_phase}.log' if args.account_phase else f'hi5fs2-{args.storage_phase}.log' if args.storage_phase else f'boot-{args.memory}m.log')
     log.unlink(missing_ok=True)
     with tempfile.TemporaryDirectory(prefix='hi5os-vm-') as tmp:
         variables = pathlib.Path(tmp)/'vars.fd'
         shutil.copyfile(var, variables)
-        cmd = ['qemu-system-x86_64','-machine','q35,accel=tcg','-cpu',args.cpu,'-m',str(args.memory),'-smp',str(args.smp), '-drive',f'if=pflash,format=raw,readonly=on,file={code}', '-drive',f'if=pflash,format=raw,file={variables}', '-drive',f'if=none,id=os,format=raw,readonly=on,file={img}', '-device','qemu-xhci','-device','usb-storage,drive=os,bootindex=1','-vga','std','-nic','none','-monitor','none','-no-reboot','-serial',f'file:{log}']
+        cmd = ['qemu-system-x86_64','-machine','q35,accel=tcg','-cpu',args.cpu,'-m',str(args.memory),'-smp',f'{args.smp},sockets=1,cores={args.smp},threads=1' if args.hardware_media else str(args.smp), '-drive',f'if=pflash,format=raw,readonly=on,file={code}', '-drive',f'if=pflash,format=raw,file={variables}', '-drive',f'if=none,id=os,format=raw,readonly=on,file={img}', '-device','qemu-xhci','-device','usb-storage,drive=os,bootindex=1','-vga','std','-nic','none','-monitor','none','-no-reboot','-serial',f'file:{log}']
         if args.storage_image: cmd += ['-drive',f'if=none,id=data,format=raw,file={args.storage_image.resolve()}','-device','ide-hd,bus=ide.1,drive=data,bootindex=2']
+        if args.hardware_media: cmd += ['-drive',f'if=none,id=media,format=raw,file={args.hardware_media.resolve()}','-device','ide-hd,bus=ide.2,drive=media','-drive',f'if=none,id=nvme8,format=raw,file={args.hardware_nvme.resolve()}','-device','nvme,drive=nvme8,serial=HI5TEST8']
         if args.security_test: cmd += ['-rtc','base=2026-01-02T03:04:05,clock=vm']
         if args.interactive:
             return subprocess.call(cmd)
@@ -132,6 +137,43 @@ def main():
                         call('qmp_capabilities')
                         shot=ROOT/'dist'/f'desktop-{args.memory}m.ppm'
                         call('screendump',{'filename':str(shot)})
+                        if args.hardware_media:
+                            def metric(name):
+                                m=re.search(rb'H5K: '+name+rb'=0x([0-9a-fA-F]+)',data)
+                                assert m, name
+                                return int(m.group(1),16)
+                            assert metric(b'HW8_AHCI_COUNT')>=1 and metric(b'HW8_XHCI_COUNT')>=1 and metric(b'HW8_NVME_COUNT')>=1
+                            assert metric(b'HW8_ACTIVE_CPUS')==1
+                            assert metric(b'HW8_PACKAGE_LOGICAL')==args.smp, 'CPUID package topology mismatch'
+                            def action(key,marker,timeout=15):
+                                prior=len(log.read_bytes())
+                                call('human-monitor-command',{'command-line':'sendkey '+key})
+                                deadline=time.monotonic()+timeout
+                                while time.monotonic()<deadline:
+                                    if marker in log.read_bytes()[prior:]:return
+                                    if proc.poll() is not None:raise RuntimeError('Hardware guest exited')
+                                    time.sleep(.05)
+                                raise RuntimeError(f'Missing hardware marker {marker!r}: {log.read_bytes()[prior:][-3000:]!r}')
+                            def command(cmd,marker,timeout=120):
+                                for ch in cmd:
+                                    key={' ':'spc',';':'semicolon','.':'dot','/':'slash','-':'minus'}.get(ch,ch)
+                                    call('human-monitor-command',{'command-line':'sendkey '+key});time.sleep(.16)
+                                action('ret',marker,timeout)
+                            action('ctrl-alt-h',b'HW8_DEVICE_MANAGER_OPEN')
+                            action('r',b'HW8_INVENTORY_OK')
+                            call('human-monitor-command',{'command-line':'sendkey pgdn'});time.sleep(.25)
+                            call('screendump',{'filename':str(ROOT/'dist'/'hi5hardware8.ppm')})
+                            action('esc',b'GUI_HOME')
+                            action('2',b'GUI_FILES_OPEN');action('ctrl-h',b'HI5FS_EXPLORER')
+                            command('init',b'HI5FS_MOUNTED')
+                            command('transfer',b'TRANSFER_LIST_OK')
+                            command('getmedia big.bin; documents/import.bin',b'TRANSFER_IMPORTED')
+                            assert b'HW8_TRANSFER_BYTES=0x0000000000800011' in log.read_bytes()
+                            command('check',b'HI5FS_CHECK_OK')
+                            call('screendump',{'filename':str(ROOT/'dist'/'hi5hardware8-transfer.ppm')})
+                            call('quit');proc.wait(timeout=10);assert proc.returncode==0
+                            print('PASS: actual PCI AHCI/xHCI/NVMe inventory and native 8 MiB FAT32 streamed import',flush=True)
+                            return
                         if args.account_phase:
                             # Disposable test account; never use personal credentials.
                             assert any(m in data for m in (b'ENTROPY_RDSEED',b'ENTROPY_RDRAND')), 'Hardware entropy required'
@@ -171,6 +213,8 @@ def main():
                             # Locked desktop must not dispatch application shortcuts.
                             prior=len(log.read_bytes());send('f5');time.sleep(.3)
                             assert b'GUI_NOTEPAD_OPEN' not in log.read_bytes()[prior:]
+                            tail=action('ctrl-alt-x',b'HW8_LOCKED_SHORTCUT_BLOCKED')
+                            assert b'GUI_OFFICE_OPEN' not in tail
                             type_text(password);action('ret',b'ACCOUNT_LOGIN_OK')
                             action('ctrl-alt-s',b'SECURITY2_DASHBOARD_OPEN')
                             call('screendump',{'filename':str(ROOT/'dist'/f'hi5security2-{args.account_phase}.ppm')})
