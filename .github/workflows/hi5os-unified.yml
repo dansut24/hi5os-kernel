@@ -11,7 +11,7 @@ permissions:
 jobs:
   unified-build:
     runs-on: ubuntu-24.04
-    timeout-minutes: 50
+    timeout-minutes: 65
     steps:
       - uses: actions/checkout@v4
         with:
@@ -55,6 +55,13 @@ jobs:
         run: |
           rustc +stable --edition=2021 -O --test scripts/compat101_model_test.rs -o "$RUNNER_TEMP/compat101-test"
           "$RUNNER_TEMP/compat101-test" --nocapture
+      - name: Independent ZIP and TAR interoperability and malformed archive tests
+        run: |
+          set -euo pipefail
+          python3 scripts/archive_fixtures.py "$RUNNER_TEMP/archive-fixtures" create
+          rustc +stable --edition=2021 -O scripts/archive_host.rs -o "$RUNNER_TEMP/archive-host"
+          "$RUNNER_TEMP/archive-host" "$RUNNER_TEMP/archive-fixtures"
+          python3 scripts/archive_fixtures.py "$RUNNER_TEMP/archive-fixtures" verify
       - name: Compile single cumulative native Hi5OS image
         run: bash scripts/build.sh
       - name: Qualify 512 MiB guest
@@ -185,13 +192,82 @@ jobs:
           cp "$media" "$RUNNER_TEMP/hi5os-manual-transfer.img"
           echo "PASS: native imported MSI/PE preflight, original media unchanged, verified 7-Zip cold-boot lifecycle"
           rm "$disk" "$media" "$payload" "$msi" "$bad"
+      - name: 512 MiB guest native graphical archive creation, extraction and reopen
+        run: |
+          set -euo pipefail
+          disk="$RUNNER_TEMP/archive-storage.img"
+          python3 scripts/data_image.py "$disk" --large
+          before=$(head -c 16777216 "$disk" | sha256sum)
+          python3 scripts/smoke.py --memory 512 --timeout 120 --storage-image "$disk" --storage-phase archive-create
+          python3 scripts/archive_disk_verify.py "$disk"
+          python3 scripts/smoke.py --memory 512 --timeout 120 --storage-image "$disk" --storage-phase archive-reopen
+          python3 scripts/archive_disk_verify.py "$disk"
+          test "$before" = "$(head -c 16777216 "$disk" | sha256sum)"
+          rm "$disk"
+      - name: Download genuine stable Chrome Windows x64 enterprise MSI and inventory
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          curl --fail --show-error --silent --location --proto '=https' --proto-redir '=https' --max-filesize 268435456 --retry 2 --max-time 300 'https://dl.google.com/dl/chrome/install/googlechromestandaloneenterprise64.msi' -o "$RUNNER_TEMP/chrome.msi"
+          export CHROME_MSI="$RUNNER_TEMP/chrome.msi"
+          /usr/bin/python3 - <<'PY' | tee dist/chrome-host-inventory.txt
+          import hashlib, os, pathlib, olefile
+          p=pathlib.Path(os.environ['CHROME_MSI'])
+          size=p.stat().st_size
+          assert 32*1024*1024 < size <= 256*1024*1024, size
+          h=hashlib.sha256()
+          with p.open('rb') as f:
+              for b in iter(lambda:f.read(65536),b''): h.update(b)
+          with olefile.OleFileIO(str(p)) as o:
+              streams=o.listdir(streams=True,storages=False)
+              sizes=[o.get_size(n) for n in streams]
+              assert sizes
+              vals={'CHROME_SHA256':h.hexdigest(),'CHROME_SIZE':size,'CHROME_STREAMS':len(sizes),'CHROME_LARGEST':max(sizes)}
+              for k,v in vals.items(): print(f'{k}={v}')
+              for n,s in zip(streams,sizes): print(repr(n),s)
+          with open(os.environ['GITHUB_ENV'],'a') as f:
+              for k,v in vals.items(): f.write(f'{k}={v}\n')
+          PY
+          msiinfo tables "$CHROME_MSI" | tee dist/chrome-msi-tables.txt
+          for t in Property InstallExecuteSequence CustomAction File Media; do
+            if grep -Fxq "$t" dist/chrome-msi-tables.txt; then
+              msiinfo export "$CHROME_MSI" "$t" > "dist/chrome-table-$t.txt"
+            fi
+          done
+          /usr/bin/python3 scripts/wc56_verify.py host "$CHROME_MSI" dist
+          python3 scripts/wc56_fixture.py "$RUNNER_TEMP/wc56-fixture"
+          python3 scripts/compat102_fixture.py "$RUNNER_TEMP/wc56-legacy"
+          rustc +stable --edition=2021 -O scripts/wc56_host.rs -o "$RUNNER_TEMP/wc56-host"
+          "$RUNNER_TEMP/wc56-host" "$CHROME_MSI" "$RUNNER_TEMP/wc56-fixture/ACTION.MSI" "$RUNNER_TEMP/wc56-fixture/BADACT.MSI" "$RUNNER_TEMP/wc56-legacy/REGTEST.MSI"
+      - name: Native MSI plan, Chrome payload staging and restricted action execution in 2 GiB guest
+        shell: bash
+        run: |
+          set -euo pipefail
+          disk="$RUNNER_TEMP/chrome-hi5fs.img"
+          media="$RUNNER_TEMP/chrome-transfer.img"
+          python3 scripts/data_image.py "$disk" --large
+          truncate -s 512M "$media"
+          mkfs.fat -F 32 -s 4 -n HI5TRANSFER "$media"
+          mcopy -i "$media" "$RUNNER_TEMP/chrome.msi" ::CHROME.MSI
+          mcopy -i "$media" "$RUNNER_TEMP/wc56-fixture/ACTION.MSI" ::ACTION.MSI
+          mcopy -i "$media" "$RUNNER_TEMP/wc56-fixture/BADACT.MSI" ::BADACT.MSI
+          sha256sum "$media" > "$RUNNER_TEMP/chrome-media.sha256"
+          head -c 16777216 "$disk" | sha256sum > "$RUNNER_TEMP/chrome-legacy.sha256"
+          python3 scripts/smoke.py --memory 2048 --timeout 180 --storage-image "$disk" --compat-phase chrome --compat-media "$media"
+          /usr/bin/python3 scripts/wc56_verify.py disk "$disk" dist chrome
+          sha256sum -c "$RUNNER_TEMP/chrome-media.sha256"
+          python3 scripts/smoke.py --memory 2048 --timeout 180 --storage-image "$disk" --compat-phase chrome-reopen
+          /usr/bin/python3 scripts/wc56_verify.py disk "$disk" dist chrome-reopen
+          head -c 16777216 "$disk" | sha256sum | diff - "$RUNNER_TEMP/chrome-legacy.sha256"
+          rm -f "$disk" "$media" "$RUNNER_TEMP/chrome.msi"
       - name: Native HTTPS regression
         run: /usr/bin/python3 scripts/tls_qualify.py
       - name: Browser interaction regression
         run: sudo -n unshare --net bash -c 'ip link set lo up; exec runuser -u "$1" -- python3 scripts/network.py browse' bash "$USER"
       - name: Record focused qualification and package manual images
         run: |
-          printf 'Hi5OS unified development\nRun: %s\nCommit: %s\nBuild 10.2 from qualified Build 10.1; restricted MSI RegistryOnly1 profile, genuine Property and Registry tables, native apply/read/remove/reinstall and cold-boot persistence; earlier PE/DLL, registry, filesystem, 7-Zip, OS and browser gates passed. No generic MSI actions, executable payloads or live Win32 redirection. Manual UTM/VMware qualification required before 10.3.\n' "$GITHUB_RUN_NUMBER" "$GITHUB_SHA" > dist/CI-QUALIFICATION.txt
+          printf 'Hi5OS unified development\nRun: %s\nCommit: %s\nBuild 10.5 cumulative integration: core 10.4.1, Hi5Archive A1 and Chrome WC5/WC6. Native ZIP/TAR, MSI planner, staged Chrome payloads and read-only registry fixture qualified alongside earlier OS gates. Chrome not installed or executed; no default browser change. Manual UTM/VMware qualification required.\n' "$GITHUB_RUN_NUMBER" "$GITHUB_SHA" > dist/CI-QUALIFICATION.txt
           python3 scripts/vmware_package.py dist/hi5os-v0.3.4.img target/vmware-upgrade
           cp scripts/Upgrade-Hi5OS.ps1 dist/CI-QUALIFICATION.txt dist/FONT-NOTICE.txt dist/BEARSSL-LICENSE.txt dist/STB-LICENSE.txt target/vmware-upgrade/
           cp -r dist/hi5-js-notices dist/7zip-notices target/vmware-upgrade/

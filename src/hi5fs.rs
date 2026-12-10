@@ -140,9 +140,10 @@ impl Fs{
     pub fn capacity_bytes(&self)->u64{extent_limit(self.end)as u64*512}
     pub fn max_file(&self)->usize{limit(self.end)}
     fn disk_ok(&self,d:&impl Device)->R<()>{if d.end()!=self.end{Err("Volume geometry changed; remount")}else{Ok(())}}
-    fn alloc(&self,n:usize)->R<u32>{
+    fn alloc_reserved(&self,n:usize,extra:&[Entry])->R<u32>{
         if n==0{return Ok(0);}let mut used:Vec<(u32,u32)>=Vec::new();
         for c in core::iter::once(&self.cat).chain(self.old.iter()){for e in &c.entries{if e.blocks()>0{used.push((e.start,e.start+e.blocks()as u32));}}}
+        for e in extra{if e.blocks()>0{used.push((e.start,e.start+e.blocks()as u32));}}
         used.sort_unstable();let mut cursor=0u32;
         for (a,b) in used{if a>=cursor&&a as usize-cursor as usize>=n{return Ok(cursor);}cursor=cursor.max(b);}
         if extent_limit(self.end).saturating_sub(cursor as usize)>=n{Ok(cursor)}else{Err("No contiguous space (previous generation retained)")}
@@ -158,10 +159,11 @@ impl Fs{
     fn payload(&mut self,d:&mut impl Device,e:&mut Entry,data:&[u8])->R<()>{
         self.stage(d,e,data.len(),None,|_,pos,out|{out.copy_from_slice(&data[pos as usize..pos as usize+out.len()]);Ok(())})
     }
-    fn stage<D:Device>(&mut self,d:&mut D,e:&mut Entry,length:usize,expected:Option<u32>,mut fill:impl FnMut(&mut D,u64,&mut[u8])->R<()>)->R<()>{
+    fn stage<D:Device>(&mut self,d:&mut D,e:&mut Entry,length:usize,expected:Option<u32>,fill:impl FnMut(&mut D,u64,&mut[u8])->R<()>)->R<()>{self.stage_reserved(d,e,length,expected,&[],fill)}
+    fn stage_reserved<D:Device>(&mut self,d:&mut D,e:&mut Entry,length:usize,expected:Option<u32>,extra:&[Entry],mut fill:impl FnMut(&mut D,u64,&mut[u8])->R<()>)->R<()>{
         self.disk_ok(d)?;if self.readonly{return Err("Volume read-only; reopen");}
         if length>self.max_file(){return Err("File exceeds volume limit");}
-        let start=self.alloc((length+511)/512)?;let mut buf=vec![0;CHUNK];let mut pos=0usize;let mut sum=0xffffffff;
+        let start=self.alloc_reserved((length+511)/512,extra)?;let mut buf=vec![0;CHUNK];let mut pos=0usize;let mut sum=0xffffffff;
         while pos<length{
             let n=(length-pos).min(CHUNK);let padded=(n+511)/512*512;
             fill(d,pos as u64,&mut buf[..n])?;sum=crc_step(sum,&buf[..n]);buf[n..padded].fill(0);
@@ -179,6 +181,11 @@ impl Fs{
         let mut e=Entry::new(id,parent,false,1,name,now);self.stage(d,&mut e,length,expected,fill)?;
         c.entries.push(e);self.commit(d,c)?;Ok(id)
     }
+    // Derived file from an immutable, CRC-verified source on the same disk.
+    pub fn create_derived<D:Device>(&mut self,d:&mut D,source:u32,parent:u32,name:&str,length:usize,now:u64,mut fill:impl FnMut(u64,&mut[u8],&mut dyn FnMut(u64,&mut[u8])->R<()>)->R<()>)->R<u32>{
+        let e=*self.entry(source).ok_or("Source missing")?;if e.dir||e.owner!=1{return Err("Invalid source");}self.verify_file(d,source)?;
+        self.create_from(d,parent,name,length,now,None,|disk,pos,out|{let mut reader=|off,b:&mut[u8]|read_range(disk,&e,off,b);fill(pos,out,&mut reader)})
+    }
     pub fn create_stream(&mut self,d:&mut impl Device,parent:u32,name:&str,length:usize,now:u64,mut fill:impl FnMut(u64,&mut[u8])->R<()>)->R<u32>{
         self.create_from(d,parent,name,length,now,None,|_,pos,b|fill(pos,b))
     }
@@ -186,6 +193,28 @@ impl Fs{
     pub fn copy(&mut self,d:&mut impl Device,id:u32,parent:u32,name:&str,now:u64)->R<u32>{let source=*self.entry(id).ok_or("File missing")?;if source.dir{return Err("Directory copy unsupported");}self.create_from(d,parent,name,source.len as usize,now,Some(source.sum),|disk,pos,b|read_range(disk,&source,pos,b))}
     pub fn relocate(&mut self,d:&mut impl Device,id:u32,parent:u32,name:&str,now:u64)->R<()>{if !self.cat.writable_parent(parent)||!name_ok(name)||self.child(parent,name).is_some_and(|v|v!=id){return Err("Protected parent or duplicate name");}let mut c=self.cat.clone();let e=c.entries.iter_mut().find(|e|e.id==id).ok_or("Entry missing")?;if e.owner!=1{return Err("Protected entry");}let mut n=[0;64];n[..name.len()].copy_from_slice(name.as_bytes());e.parent=parent;e.name=n;e.n=name.len()as u8;e.modified=now;self.commit(d,c)}
     pub fn remove(&mut self,d:&mut impl Device,id:u32)->R<()>{if !self.entry(id).is_some_and(|e|e.owner==1){return Err("Protected or missing entry");}if self.cat.entries.iter().any(|e|e.parent==id){return Err("Directory not empty");}let mut c=self.cat.clone();c.entries.retain(|e|e.id!=id);self.commit(d,c)}
+    // All output appears in one catalogue commit. No existing entry is changed.
+    // Failed staging leaves only unreferenced payload sectors.
+    pub fn create_tree<D:Device>(&mut self,d:&mut D,parent:u32,name:&str,items:&[(&str,bool,&[u8])],now:u64)->R<u32>{
+        if !self.cat.writable_parent(parent)||!name_ok(name)||self.child(parent,name).is_some(){return Err("Destination exists or protected");}
+        let mut c=self.cat.clone();
+        fn add(c:&mut Catalog,parent:u32,name:&str,dir:bool,now:u64)->R<u32>{if !name_ok(name)||c.entries.len()>=COUNT||c.child(parent,name).is_some(){return Err("Invalid, duplicate or full archive destination");}let id=c.next;c.next=c.next.checked_add(1).ok_or("ID exhausted")?;c.entries.push(Entry::new(id,parent,dir,1,name,now));Ok(id)}
+        let root=add(&mut c,parent,name,true,now)?;
+        let mut payloads=Vec::new();
+        for &(path,dir,data) in items{
+            if path.is_empty()||path.len()>192||path.split('/').count()>8||dir&&!data.is_empty(){return Err("Invalid archive member");}
+            let mut parts=path.split('/').peekable();let mut p=root;
+            while let Some(n)=parts.next(){if !name_ok(n){return Err("Unsafe archive path");}let last=parts.peek().is_none();let is_dir=!last||dir;
+                if let Some(e)=c.child(p,n){if !is_dir||!e.dir{return Err("Archive member conflict");}p=e.id;}
+                else{p=add(&mut c,p,n,is_dir,now)?;if !is_dir{if data.len()>self.max_file(){return Err("File exceeds volume limit");}payloads.push((p,data));}}
+            }
+        }
+        // Validate and allocate against both retained catalogues and staged extents.
+        c.validate(self.end)?;
+        for (id,data) in payloads{let i=c.entries.iter().position(|e|e.id==id).ok_or("Missing archive entry")?;let mut e=c.entries[i];
+            self.stage_reserved(d,&mut e,data.len(),None,&c.entries,|_,pos,out|{out.copy_from_slice(&data[pos as usize..pos as usize+out.len()]);Ok(())})?;c.entries[i]=e;}
+        self.commit(d,c)?;Ok(root)
+    }
     pub fn check(&self,d:&mut impl Device)->R<()>{self.disk_ok(d)?;self.cat.validate(self.end)?;for e in self.entries().iter().filter(|e|!e.dir){verify_data(d,e)?;}Ok(())}
 }
 pub struct MemoryDisk{data:Vec<u8>,pub writes:usize,pub fail_after:Option<usize>}

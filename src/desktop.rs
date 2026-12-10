@@ -10,6 +10,7 @@ const APPS:[App;7]=[App::System,App::Files,App::Network,App::Terminal,App::Notep
 const LAUNCH:[App;9]=[App::Word,App::Sheet,App::Browser,App::Files,App::Notepad,App::Store,App::System,App::Network,App::Terminal];
 const LABELS:[&str;9]=["Hi5Word","Hi5Sheet","Browser","Files","Notepad","Hi5Store","Settings","Network","Terminal"];
 include!("native_apps.rs");
+include!("archive_ui.rs");
 const PINNED:[App;6]=[App::Files,App::Browser,App::Word,App::Sheet,App::Store,App::System];
 fn pin_layout_test()->bool{let r=Rect{x:12,y:20,w:456,h:392};(0..9).all(|i|{let t=Ui::menu_tile(r,i);let p=Ui::menu_pin_rect(t);p.x>=t.x&&p.y>=t.y&&p.x+p.w<=t.x+t.w&&p.y+p.h<=t.y+t.h&&!p.hit(t.x+t.w/2,t.y+t.h/2)})&&(0..6).all(|i|{let s=Ui::pin_slot_rect(r,i);s.x>=r.x&&s.x+s.w<=r.x+r.w&&s.y+s.h<=Ui::pin_cancel_rect(r).y})}
 const RAIL:[&str;7]=["Home","Hi5Central","Hi5Browser","Hi5Word","Hi5Sheet","Hi5Office","More Apps"];
@@ -468,18 +469,19 @@ impl Ui{
     fn fs_mount(&mut self,format:bool){self.file_clip=None;
         if self.auth.stage!=0{return;}
         let Some(mut disk)=self.store.hi5disk()else{self.fs_msg="Recognised data disk required";return;};
-        if self.native.iter().any(|n|n.dirty&&n.file.is_some())||self.word_native.is_some()&&self.word.dirty||self.sheet_native.is_some()&&self.sheet_changed||self.slides_native.is_some()&&self.slides.dirty||self.pdf_native.is_some()&&self.pdf.dirty{self.fs_msg="Save native Office changes before remount";return;}for n in self.native.iter_mut(){n.file=None;}self.sheet_native=None;self.slides_native=None;self.pdf_native=None;if self.word_native.take().is_some(){self.word_loaded=false;}self.hi5fs=None;self.fs_selected=None;self.fs_confirm=None;self.fs_preview.clear();self.fs_scroll=0;self.fs_cwd=crate::hi5fs::HOME;
+        if self.native.iter().any(|n|n.dirty&&n.file.is_some())||self.word_native.is_some()&&self.word.dirty||self.sheet_native.is_some()&&self.sheet_changed||self.slides_native.is_some()&&self.slides.dirty||self.pdf_native.is_some()&&self.pdf.dirty{self.fs_msg="Save native Office changes before remount";return;}for n in self.native.iter_mut(){n.file=None;}self.native[11].archive_dir=crate::hi5fs::DOCUMENTS;self.native[11].archive_selected=None;self.native[11].archive_preview.clear();self.native[11].archive_page=0;self.native[11].archive_member_page=0;self.sheet_native=None;self.slides_native=None;self.pdf_native=None;if self.word_native.take().is_some(){self.word_loaded=false;}self.hi5fs=None;self.fs_selected=None;self.fs_confirm=None;self.fs_preview.clear();self.fs_scroll=0;self.fs_cwd=crate::hi5fs::HOME;
         let result=if format{crate::hi5fs::Fs::format(&mut disk,self.auth.account.as_ref().map_or("Local",|a|a.username()),crate::security::now().unwrap_or(0)).map(Some)}else{crate::hi5fs::Fs::mount(&mut disk)};
         match result{Ok(Some(fs))=>{let user=self.auth.account.as_ref().map_or("Local",|a|a.username());if !fs.entry(crate::hi5fs::HOME).is_some_and(|e|e.name()==user){self.fs_msg="Volume belongs to a different local workspace";return;}self.fs_msg=if fs.recovered{"Recovered previous valid generation"}else{"Hi5FS mounted - type help for commands"};serial::line(if fs.recovered{"H5K: HI5FS_RECOVERED"}else{"H5K: HI5FS_MOUNTED"});serial::metric("H5K: HI5FS_GENERATION=",fs.generation()as u64);serial::metric("H5K: HI5FS_VOLUME_VERSION=",fs.version()as u64);self.hi5fs=Some(fs);},Ok(None)=>self.fs_msg="Blank Hi5FS area - type init to create",Err(e)=>self.fs_msg=e}
     }
     fn fs_enter(&mut self){self.fs_view=true;self.file_search_focus=false;self.fs_len=0;self.fs_confirm=None;self.fs_preview.clear();if self.hi5fs.is_none(){self.fs_mount(false);}serial::line("H5K: HI5FS_EXPLORER");self.draw();}
     fn fs_ids(&self)->alloc::vec::Vec<u32>{let Some(fs)=&self.hi5fs else{return alloc::vec::Vec::new();};let mut entries:alloc::vec::Vec<_>=fs.entries().iter().filter(|e|e.parent==self.fs_cwd).collect();entries.sort_unstable_by(|a,b|b.dir.cmp(&a.dir).then(a.name().cmp(b.name())));entries.iter().map(|e|e.id).collect()}
     fn fs_rows(&self)->usize{self.win.h.saturating_sub(264).checked_div(27).unwrap_or(0).max(2).min(12)}
+    fn fs_toolbar(&self,i:usize)->Rect{let r=self.win;let w=r.w.saturating_sub(44)/6;Rect{x:r.x+22+i*w,y:r.y+116,w:w.saturating_sub(5),h:28}}
     fn fs_draw(&self,q:Palette){
         let c=&self.c;let r=self.win;let x=r.x+22;let y=r.y+58;let right=r.x+r.w-14;
         c.title(x,y,if self.hi5fs.as_ref().is_some_and(|f|f.version()==2){"Hi5FS 2.0"}else{"Hi5FS"},q.ink);self.button(Rect{x:right-108,y,w:100,h:29},"Legacy",q.sub,q.ink);self.button(Rect{x:right-224,y,w:108,h:29},"Transfer",q.sub,q.ink);
         if let Some(fs)=&self.hi5fs{let path=fs.path(self.fs_cwd);c.text_limit(x,y+32,&path,q.ink,false,right);
-            self.button(Rect{x,y:y+58,w:70,h:28},"Up",q.sub,q.ink);self.button(Rect{x:x+76,y:y+58,w:83,h:28},"Home",q.sub,q.ink);self.button(Rect{x:x+165,y:y+58,w:83,h:28},"Open",BLUE,WHITE);self.button(Rect{x:x+254,y:y+58,w:83,h:28},"Import",q.sub,q.ink);self.button(Rect{x:x+343,y:y+58,w:83,h:28},"Check",q.sub,q.ink);
+            for(i,label)in ["Up","Home","Open","Import","Check","Archive"].iter().enumerate(){self.button(self.fs_toolbar(i),label,if i==2{BLUE}else{q.sub},if i==2{WHITE}else{q.ink});}
             if self.fs_preview.is_empty(){let ids=self.fs_ids();for(row,id)in ids.iter().skip(self.fs_scroll).take(self.fs_rows()).enumerate(){let e=fs.entry(*id).unwrap();let yy=y+91+row*27;c.round(x,yy,r.w-44,25,5,if self.fs_selected==Some(*id){q.edge}else{q.sub});c.text_limit(x+7,yy+1,if e.dir{"[DIR]"}else{"[FILE]"},q.muted,false,x+65);c.text_limit(x+65,yy+1,e.name(),q.ink,false,right-104);if !e.dir{c.num(right-93,yy+1,e.len as u64,q.muted);}else{c.text_limit(right-93,yy+1,"Folder",q.muted,false,right);}}}
             else{let text=core::str::from_utf8(&self.fs_preview).unwrap_or("Binary file - use Hi5Word for .h5doc");for(i,line)in text.lines().take(self.fs_rows()).enumerate(){c.text_limit(x,y+91+i*27,line,q.ink,false,right);}}
             let sy=r.y+r.h-114;let info=alloc::format!("{} MiB used / {} MiB total",fs.used_blocks()as u64*512/1048576,fs.capacity_bytes()/1048576);c.text_limit(x,sy,if fs.readonly{"Read-only after I/O failure; remount"}else{&info},q.muted,false,right);
@@ -491,6 +493,7 @@ impl Ui{
         let Some(fs)=&self.hi5fs else{return;};let Some(e)=fs.entry(id).copied()else{return;};
         self.fs_confirm=None;self.fs_preview.clear();
         if e.dir{self.fs_cwd=id;self.fs_selected=None;self.fs_scroll=0;self.fs_msg="Directory opened";serial::line("H5K: HI5FS_DIRECTORY_OPEN");return;}
+        if crate::hi5archive::supported(e.name()){self.archive_open(Some(id),e.parent,true);return;}
         let Some(mut disk)=self.store.hi5disk()else{self.fs_msg="Data disk unavailable";return;};
         if e.len as usize>crate::hi5fs::BUFFERED_MAX{let mut preview=[0u8;1024];match fs.read_at(&mut disk,id,0,&mut preview){Ok(())=>{self.fs_preview=preview.iter().map(|&b|if b==10||(32..127).contains(&b){b}else{b'.'}).collect();self.fs_msg="Large file preview (unverified range); use check for checksum";},Err(e)=>self.fs_msg=e}return;}
         match fs.read(&mut disk,id){Ok(v)=>{if e.name().to_ascii_lowercase().ends_with(".h5doc"){
@@ -520,6 +523,67 @@ impl Ui{
         for i in 0..FILE_COUNT{if fs.child(folder,NAMES[i]).is_none(){if let Some(data)=self.store.legacy_note(i){fs.create(&mut disk,folder,NAMES[i],&data,now)?;}}}
         let mut b=alloc::vec![0u8;131072];for i in 0..4{for docx in [false,true]{let name=if docx{crate::office::DOCX_NAMES[i]}else{crate::office::NAMES[i]};if fs.child(folder,name).is_none(){if let Some(n)=self.store.load_office(i,docx,&mut b){fs.create(&mut disk,folder,name,&b[..n],now)?;}}}}
         self.fs_cwd=folder;self.fs_scroll=0;self.fs_selected=None;serial::line("H5K: HI5FS_LEGACY_IMPORTED");Ok(())
+    }
+    fn wc56_action(&mut self,cmd:&str,arg:&str){
+        if self.auth.stage!=0{return;}
+        if matches!(cmd,"msiprepare"|"msiactions")&&!self.admin_action(){return;}
+        self.fs_preview.clear();self.fs_scroll=0;
+        let result=(||->Result<&'static str,&'static str>{
+            let (app,source)=arg.split_once(';').unwrap_or((arg,""));let app=crate::wincompat::app_id(app.trim())?;
+            let fs=self.hi5fs.as_mut().ok_or("Mount Hi5FS first")?;let mut disk=self.store.hi5disk().ok_or("Data disk unavailable")?;
+            let root=fs.child(crate::hi5fs::HOME,"WinCompat").ok_or("Run wininit first")?;
+            let folder=fs.child(root,&app).filter(|&id|fs.entry(id).is_some_and(|e|e.dir&&e.owner==1)).ok_or("Run wininit app first")?;
+            if cmd=="msiregprobe"{
+                if !source.trim().is_empty(){return Err("Unexpected probe argument");}
+                let id=fs.child(folder,"msi-registry.h5r").ok_or("Install declarative fixture first")?;
+                let reg=crate::wincompat::Registry::decode(&fs.read(&mut disk,id)?)?;
+                if !crate::trial::registry_probe(reg){return Err("Live registry probe failed");}
+                serial::line("H5K: WC6_LIVE_REGISTRY_OK");return Ok("Private installed registry read through guest API");
+            }
+            let id=fs.resolve(self.fs_cwd,source.trim()).ok_or("MSI file not found")?;
+            let e=*fs.entry(id).ok_or("MSI file missing")?;if e.dir||e.owner!=1{return Err("Select a user MSI");}
+            fs.verify_file(&mut disk,id)?;
+            struct Input<'a>{fs:&'a crate::hi5fs::Fs,disk:&'a mut crate::disk::Hi5Disk,id:u32,len:u64}
+            impl crate::msi_file::Source for Input<'_>{fn len(&self)->u64{self.len}fn read_at(&mut self,off:u64,out:&mut[u8])->Result<(),&'static str>{self.fs.read_at(self.disk,self.id,off,out)}}
+            let inv=crate::msi_file::inventory(&mut Input{fs,disk:&mut disk,id,len:e.len as u64})?;
+            let p=crate::msi_actions::inventory(&inv)?;
+            if cmd=="msiactions"{
+                if fs.child(folder,"msi-registry.h5r").is_some(){return Err("Package already installed");}
+                let reg=crate::msi_actions::execute(&inv,&p)?;
+                fs.create(&mut disk,folder,"msi-registry.h5r",&reg.encode(),crate::security::now().unwrap_or(0))?;
+                serial::line("H5K: WC6_ACTIONS_COMMITTED");return Ok("Restricted declarative actions applied");
+            }
+            use core::fmt::Write;
+            let mut preview=alloc::format!("{} | MSI action inventory (not installed)\n{} sequence rows | {} custom actions\n",p.property("ProductName").unwrap_or("Unnamed"),p.steps.len(),p.actions.len());
+            serial::metric("H5K: WC5_ACTIONS=",p.actions.len()as u64);serial::metric("H5K: WC5_STEPS=",p.steps.len()as u64);
+            for a in &p.actions{let _=writeln!(preview,"{} (type {})",a.name,a.ty);serial::line(&alloc::format!("H5K: WC5_ACTION|{}|{}",a.name,a.ty));}
+            for step in &p.steps{serial::line(&alloc::format!("H5K: WC5_SEQUENCE|{}|{}",step.action,step.sequence));}
+            for v in &inv.payloads{serial::line(&alloc::format!("H5K: WC5_BINARY|{}|{}",v.name,v.bytes));}
+            self.fs_preview=preview.into_bytes();
+            if cmd=="msiplan"{serial::line("H5K: WC5_PLAN_OK");return Ok("MSI plan inspected; no actions executed");}
+            // Stage only the two actual embedded PE payloads named in this lab.
+            // No executable/custom-action execution or installed-state mutation.
+            if app!="chrome"||p.property("ProductName")!=Some("Google Chrome")||p.binary.len()!=2||!p.actions.iter().any(|a|a.name=="DoInstall"&&a.ty==3074&&a.source=="GoogleChromeInstaller"){return Err("Not the expected Chrome installer plan");}
+            let wanted=[("Binary.GoogleChromeInstaller","chrome-bootstrap.exe"),("Binary.MsiInstallerCustomActionDll","chrome-action.dll")];
+            if fs.child(folder,"chrome-stage.txt").is_some(){return Err("Already staged; use a fresh lab workspace");}
+            for (stream,name) in wanted{
+                if fs.child(folder,name).is_some(){return Err("Existing staged file; use fresh workspace");}
+                let v=inv.payloads.iter().find(|v|v.name==stream).ok_or("Missing embedded installer")?;
+                let mut head=[0u8;64];v.read(0,&mut head,|off,b|fs.read_at(&mut disk,id,off,b))?;
+                if &head[..2]!=b"MZ"{return Err("Embedded payload is not PE");}let pe=u32::from_le_bytes(head[60..64].try_into().unwrap())as u64;
+                let mut h=[0u8;26];v.read(pe,&mut h,|off,b|fs.read_at(&mut disk,id,off,b))?;
+                if &h[..4]!=b"PE\0\0"||!matches!(u16::from_le_bytes([h[4],h[5]]),0x14c|0x8664)||!matches!(u16::from_le_bytes([h[24],h[25]]),0x10b|0x20b){return Err("Unsupported embedded PE header");}
+                serial::line(&alloc::format!("H5K: WC6_PE|{}|{:04x}|{}",name,u16::from_le_bytes([h[4],h[5]]),v.bytes));
+                let mut sha=crate::update_sha::Sha256::new();
+                let new=fs.create_derived(&mut disk,id,folder,name,v.bytes as usize,crate::security::now().unwrap_or(0),|pos,out,reader|{v.read(pos,out,reader)?;sha.update(out);Ok(())})?;
+                let mut hash=alloc::string::String::new();for b in sha.finish(){let _=write!(hash,"{:02x}",b);}
+                fs.verify_file(&mut disk,new)?;
+                serial::line(&alloc::format!("H5K: WC6_PAYLOAD|{}|{}",name,hash));
+            }
+            fs.create(&mut disk,folder,"chrome-stage.txt",b"STAGED ONLY - NOT INSTALLED\nNative runtime approval and custom action execution pending.\n",crate::security::now().unwrap_or(0))?;
+            serial::line("H5K: WC6_STAGED");Ok("Chrome payloads staged; execution remains blocked")
+        })();
+        self.fs_msg=match result{Ok(v)=>v,Err(e)=>{serial::write("H5K: WC56_REJECTED|");serial::line(e);e}};
     }
     fn msi_action(&mut self,cmd:&str,arg:&str){
         if self.auth.stage!=0{return;}
@@ -687,6 +751,7 @@ impl Ui{
     fn fs_run(&mut self,line:&str){
         let line=line.trim();let (cmd,arg)=line.split_once(' ').unwrap_or((line,""));let arg=arg.trim();
         if cmd!="confirm"{self.fs_confirm=None;}
+        if matches!(cmd,"msiplan"|"msiprepare"|"msiactions"|"msiregprobe"){self.wc56_action(cmd,arg);return;}
         if matches!(cmd,"msiapply"|"msistatus"|"msiget"|"msiremove"){self.msi_action(cmd,arg);return;}
         if matches!(cmd,"wininit"|"winwrite"|"winread"|"winpath"|"regset"|"regget"){self.win_namespace(cmd,arg);return;}
         if matches!(cmd,"pkggraph"|"pkgrungui"){self.compat_graph(cmd,arg);return;}
@@ -695,7 +760,7 @@ impl Ui{
             "help"=>{self.fs_msg="mkdir/new/write/cd/open/copy/move/rename/delete/saveword/savesheet/check";self.fs_preview=b"mkdir path | new path | cd path | open path\nwrite path; text | copy path; destination\nmove path; destination | rename path; name\ndelete path then confirm | saveword path.h5doc\nsavesheet path.h5sheet | exportsheet path.xlsx\nimport | download name | run path | check | ls | up | home\nusbinfo | transfer | getmedia FILE.EXT; destination\ninit | mount | legacy | PgUp/PgDn\nvolume | mkpattern path; bytes (diagnostic file)\nselect path | clipcopy | clipcut | paste [destination]\nfind filename (all mounted entries)\npkginspect path | pkginstall path | pkgrepair path\npkgstatus | pkgremove (approved 7-Zip only)\npkggraph path | pkgrungui path (approved pair only)\nwininit app | winpath app; C:/path\nwinwrite app; C:/path; text | winread app; C:/path\nregset app; HKCU/Software/key; name; dword:42\nregget app; HKCU/Software/key; name\nmsiapply app; path | msistatus app | msiremove app\nmsiget app; HKCU/Software/key; name (registry-only MSI)".to_vec();return;},
             "usbinfo"=>{use core::fmt::Write;let controllers=crate::usb_inventory::scan();let mut report=alloc::string::String::from("USB host controllers (PCI inventory only)\n");for c in &controllers{let _=writeln!(report,"{} {:02x}:{:02x}.{} {:04x}:{:04x}",c.kind,c.bus,c.device,c.function,c.vendor,c.product);if c.kind=="xHCI"{serial::line("H5K: USB_XHCI_FOUND");}}self.fs_preview=report.into_bytes();self.fs_scroll=0;self.fs_msg=if controllers.is_empty(){"No USB controllers detected"}else{"Controllers detected; USB device driver not yet available"};return;},
             "transfer"=>{self.fs_preview.clear();match self.store.transfer_list(){Ok(files)=>{let mut lines=alloc::string::String::from("HI5TRANSFER (read-only SATA)\ngetmedia FILE.EXT; destination\n");for f in files.iter().take(256){use core::fmt::Write;let _=writeln!(lines,"{}  {} bytes",f.name,f.len);}self.fs_preview=lines.into_bytes();self.fs_msg="Transfer disk listed; use getmedia to copy a file";serial::line("H5K: TRANSFER_LIST_OK");},Err(e)=>self.fs_msg=e}self.fs_scroll=0;return;},
-            "getmedia"=>{let result=(||->Result<(),&'static str>{let(src,dst)=arg.split_once(';').ok_or("Usage: getmedia FILE.EXT; destination")?;let fs=self.hi5fs.as_mut().ok_or("Mount Hi5FS first")?;let(p,n)=fs.split_path(self.fs_cwd,dst.trim())?;if fs.child(p,&n).is_some(){return Err("Destination exists; choose another name");}let len=self.store.transfer_import(fs,p,&n,src.trim(),crate::security::now().unwrap_or(0))?;serial::metric("H5K: HW8_TRANSFER_BYTES=",len as u64);serial::line("H5K: TRANSFER_IMPORTED");Ok(())})();self.fs_msg=match result{Ok(())=>"Transfer imported and verified",Err(e)=>e};self.fs_preview.clear();self.fs_scroll=0;return;},
+            "getmedia"=>{let result=(||->Result<(),&'static str>{let(src,dst)=arg.split_once(';').ok_or("Usage: getmedia FILE.EXT; destination")?;let fs=self.hi5fs.as_mut().ok_or("Mount Hi5FS first")?;let(p,n)=fs.split_path(self.fs_cwd,dst.trim())?;if fs.child(p,&n).is_some(){return Err("Destination exists; choose another name");}let len=self.store.transfer_import(fs,p,&n,src.trim(),crate::security::now().unwrap_or(0))?;serial::metric("H5K: HW8_TRANSFER_BYTES=",len as u64);serial::line("H5K: TRANSFER_IMPORTED");Ok(())})();self.fs_msg=match result{Ok(())=>"Transfer imported and verified",Err(e)=>{serial::write("H5K: TRANSFER_ERROR|");serial::line(e);e}};self.fs_preview.clear();self.fs_scroll=0;return;},
             "run"=>{self.runtime_file(arg);return;},"mount"=>{self.fs_mount(false);return;},"init"=>{self.fs_mount(true);return;},
             "legacy"=>{self.fs_view=false;self.fs_preview.clear();return;},
             "volume"=>{if let Some(fs)=&self.hi5fs{self.fs_preview=alloc::format!("Hi5FS version {}\nCapacity: {} bytes\nUsed by current files: {} bytes\nMaximum file: {} bytes\nCatalogue: {} / 64 entries\nGeneration: {}",fs.version(),fs.capacity_bytes(),fs.used_blocks()as u64*512,fs.max_file(),fs.entries().len(),fs.generation()).into_bytes();serial::metric("H5K: HI5FS_VOLUME_VERSION=",fs.version()as u64);serial::metric("H5K: HI5FS_VOLUME_BYTES=",fs.capacity_bytes());self.fs_msg="Volume information";}else{self.fs_msg="Mount Hi5FS first";}return;},
@@ -731,6 +796,7 @@ impl Ui{
         })();self.fs_msg=match result{Ok(s)=>s,Err(s)=>s};self.fs_preview.clear();self.fs_scroll=0;
     }
     fn fs_key(&mut self,key:u8){
+        if self.ctrl&&self.term.shift&&key==0x1e{self.archive_open(self.fs_selected,self.fs_cwd,false);return;}
         if self.ctrl&&matches!(key,0x2e|0x2d|0x2f){let cmd=match key{0x2e=>"clipcopy",0x2d=>"clipcut",_=>"paste"};self.fs_run(cmd);self.draw();return;}
         if key==1{if self.fs_len>0||self.fs_confirm.is_some()||!self.fs_preview.is_empty(){self.fs_len=0;self.fs_confirm=None;self.fs_preview.clear();}else{self.fs_view=false;}self.draw();return;}
         if key==0x1c{let line=alloc::string::String::from(core::str::from_utf8(&self.fs_line[..self.fs_len]).unwrap_or(""));self.fs_len=0;self.fs_line.fill(0);self.fs_run(&line);self.draw();return;}
@@ -740,7 +806,7 @@ impl Ui{
         let r=self.win;let bx=r.x+22;let yy=r.y+58;let right=r.x+r.w-14;
         if x>=right-108&&y>=yy&&y<yy+29{self.fs_view=false;self.draw();return;}if x>=right-224&&x<right-116&&y>=yy&&y<yy+29{self.fs_run("transfer");self.draw();return;}
         if self.hi5fs.is_none(){if y>=yy+75&&y<yy+109{if x>=bx&&x<bx+140{self.fs_mount(false);}else if x>=bx+150&&x<bx+300{self.fs_mount(true);}}self.draw();return;}
-        if y>=yy+58&&y<yy+86&&x>=bx{let a=x-bx;match a{0..=69=>self.fs_run("up"),76..=158=>self.fs_run("home"),165..=247=>self.fs_run("open"),254..=336=>self.fs_run("import"),343..=425=>self.fs_run("check"),_=>{}}self.draw();return;}
+        for i in 0..6{if self.fs_toolbar(i).hit(x,y){if i==5{self.archive_open(self.fs_selected,self.fs_cwd,false);return;}self.fs_run(["up","home","open","import","check"][i]);self.draw();return;}}
         if y>=yy+91&&y<yy+91+self.fs_rows()*27&&x>=bx&&x<right{let ids=self.fs_ids();if let Some(&id)=ids.get(self.fs_scroll+(y-yy-91)/27){self.fs_confirm=None;if self.fs_selected==Some(id){self.fs_open_id(id);}else{self.fs_selected=Some(id);self.fs_preview.clear();}}self.draw();}
     }
     fn explorer_cell(&self,i:usize)->Rect{let r=self.win;let x=r.x+22;let y=r.y+146;if self.explorer_grid{let cw=(r.w-50)/2;Rect{x:x+(i%2)*cw,y:y+(i/2)*62,w:cw-5,h:56}}else{Rect{x,y:y+i*31,w:r.w-44,h:29}}}
@@ -948,7 +1014,7 @@ impl Ui{
             }
         }
     }
-    fn select(&mut self,a:App){if self.auth.stage!=0{return;}self.pin_target=None;self.ribbon_hover=None;self.office_menu=None;self.slides_present=false;self.rmm.cancel_input();let animate=a!=App::WinLive&&(self.app.is_none()||self.minimized||self.app!=Some(a));self.file_search_focus=false;self.context=None;self.notifications=false;self.task_switch=false;if a==App::Files&&self.app!=Some(a)&&!self.background.iter().flatten().any(|s|s.app==a){self.explorer_tab=0;self.file_search_len=0;}if a==App::System&&self.app!=Some(a)&&!self.background.iter().flatten().any(|s|s.app==a){self.settings_tab=0;}self.search_focus=false;self.search_len=0;self.shell_notice=None;if self.app!=Some(a){let previous=self.app;if previous==Some(App::WinLive){crate::trial::live_close();}else{self.park_window();}if let Some(s)=self.take_window(a){self.win=s.win;self.restore=s.restore;self.maximized=s.maximized;}else{if office_app(a)||matches!(a,App::Native(_))||self.c.fb.width>=1600{self.win=office_default(self.c.fb.width,self.bar_y());}else if previous.is_some_and(office_app){let w=if crate::boot::vmware(){900}else{560}.min(self.c.fb.width.saturating_sub(108));let h=if crate::boot::vmware(){640}else{365}.min(self.bar_y().saturating_sub(12));self.win=Rect{x:((self.c.fb.width-w)/2+44).min(self.c.fb.width-w),y:((self.bar_y().saturating_sub(h))/2+18).min(self.bar_y().saturating_sub(h)),w,h};}else{self.win=self.restore;self.win.x=(self.win.x+24).min(self.c.fb.width.saturating_sub(self.win.w));self.win.y=(self.win.y+18).min(self.bar_y().saturating_sub(self.win.h));}self.restore=self.win;self.maximized=false;}serial::line("H5K: GUI_WINDOW_FOCUSED");if office_app(a){serial::metric("H5K: OFFICE_WINDOW_WIDTH=",self.win.w as u64);serial::metric("H5K: OFFICE_WINDOW_HEIGHT=",self.win.h as u64);}}if a==App::WinLive&&!self.maximized{self.restore=self.win;self.win=self.full_window();self.maximized=true;}if a==App::WinDemo{self.store_msg=if crate::trial::run_gui_fixture(){"PE/DLL and Win32 drawing fixture passed"}else{"PE GUI fixture failed"};}if a==App::Store{let b=unsafe{&mut *ptr::addr_of_mut!(APP_BUFFER)};self.package_installed=self.store.load_7zip(b).is_some();}if a==App::Notepad&&!self.dirty{self.load_note();}if a==App::Word&&!self.word_loaded{self.word_open(0);self.word_loaded=true;}self.app=Some(a);self.minimized=false;self.menu=false;if a==App::WinLive{serial::metric("H5K: COMPAT1041_POINTER=",((self.mx as u64)<<32)|self.my as u64);serial::metric("H5K: COMPAT1041_GUI_ORIGIN=",((self.content_x(a)as u64)<<32)|(self.win.y+58)as u64);}serial::line(match a{App::System=>"H5K: GUI_SYSTEM_OPEN",App::Files=>"H5K: GUI_FILES_OPEN",App::Network=>"H5K: GUI_NETWORK_OPEN",App::Terminal=>"H5K: GUI_TERMINAL_OPEN",App::Notepad=>"H5K: GUI_NOTEPAD_OPEN",App::Browser=>"H5K: GUI_BROWSER_OPEN",App::Sheet=>"H5K: GUI_SHEET_OPEN",App::Store=>"H5K: GUI_STORE_OPEN",App::WinDemo=>"H5K: GUI_WINDEMO_OPEN",App::WinLive=>"H5K: GUI_WINLIVE_OPEN",App::Word=>"H5K: GUI_WORD_OPEN",App::TaskManager=>"H5K: GUI_TASKMANAGER_OPEN",App::Office=>"H5K: GUI_OFFICE_OPEN",App::Slides=>"H5K: GUI_SLIDES_OPEN",App::Pdf=>"H5K: GUI_PDF_OPEN",App::Native(_)=>"H5K: GUI_NATIVE_OPEN"});if let App::Native(i)=a{serial::line(&alloc::format!("H5K: NATIVE_APP_OPEN={}",NATIVE_NAMES[i as usize]));}self.draw();if animate{self.animate_window(self.win,true);}}
+    fn select(&mut self,a:App){if self.auth.stage!=0{return;}self.pin_target=None;self.ribbon_hover=None;self.office_menu=None;self.slides_present=false;self.rmm.cancel_input();let animate=a!=App::WinLive&&(self.app.is_none()||self.minimized||self.app!=Some(a));self.file_search_focus=false;self.context=None;self.notifications=false;self.task_switch=false;if a==App::Files&&self.app!=Some(a)&&!self.background.iter().flatten().any(|s|s.app==a){self.explorer_tab=0;self.file_search_len=0;}if a==App::System&&self.app!=Some(a)&&!self.background.iter().flatten().any(|s|s.app==a){self.settings_tab=0;}self.search_focus=false;self.search_len=0;self.shell_notice=None;if self.app!=Some(a){let previous=self.app;if previous==Some(App::WinLive){crate::trial::live_close();}else{self.park_window();}if let Some(s)=self.take_window(a){self.win=s.win;self.restore=s.restore;self.maximized=s.maximized;}else{if office_app(a)||matches!(a,App::Native(_))||self.c.fb.width>=1600{self.win=office_default(self.c.fb.width,self.bar_y());}else if previous.is_some_and(office_app){let w=if crate::boot::vmware(){900}else{560}.min(self.c.fb.width.saturating_sub(108));let h=if crate::boot::vmware(){640}else{365}.min(self.bar_y().saturating_sub(12));self.win=Rect{x:((self.c.fb.width-w)/2+44).min(self.c.fb.width-w),y:((self.bar_y().saturating_sub(h))/2+18).min(self.bar_y().saturating_sub(h)),w,h};}else{self.win=self.restore;self.win.x=(self.win.x+24).min(self.c.fb.width.saturating_sub(self.win.w));self.win.y=(self.win.y+18).min(self.bar_y().saturating_sub(self.win.h));}self.restore=self.win;self.maximized=false;}serial::line("H5K: GUI_WINDOW_FOCUSED");if office_app(a){serial::metric("H5K: OFFICE_WINDOW_WIDTH=",self.win.w as u64);serial::metric("H5K: OFFICE_WINDOW_HEIGHT=",self.win.h as u64);}}if a==App::WinLive&&!self.maximized{self.restore=self.win;self.win=self.full_window();self.maximized=true;}if a==App::WinDemo{self.store_msg=if crate::trial::run_gui_fixture(){"PE/DLL and Win32 drawing fixture passed"}else{"PE GUI fixture failed"};}if a==App::Store{let b=unsafe{&mut *ptr::addr_of_mut!(APP_BUFFER)};self.package_installed=self.store.load_7zip(b).is_some();}if a==App::Native(11)&&self.hi5fs.is_none(){self.fs_mount(false);}if a==App::Notepad&&!self.dirty{self.load_note();}if a==App::Word&&!self.word_loaded{self.word_open(0);self.word_loaded=true;}self.app=Some(a);self.minimized=false;self.menu=false;if a==App::WinLive{serial::metric("H5K: COMPAT1041_POINTER=",((self.mx as u64)<<32)|self.my as u64);serial::metric("H5K: COMPAT1041_GUI_ORIGIN=",((self.content_x(a)as u64)<<32)|(self.win.y+58)as u64);}serial::line(match a{App::System=>"H5K: GUI_SYSTEM_OPEN",App::Files=>"H5K: GUI_FILES_OPEN",App::Network=>"H5K: GUI_NETWORK_OPEN",App::Terminal=>"H5K: GUI_TERMINAL_OPEN",App::Notepad=>"H5K: GUI_NOTEPAD_OPEN",App::Browser=>"H5K: GUI_BROWSER_OPEN",App::Sheet=>"H5K: GUI_SHEET_OPEN",App::Store=>"H5K: GUI_STORE_OPEN",App::WinDemo=>"H5K: GUI_WINDEMO_OPEN",App::WinLive=>"H5K: GUI_WINLIVE_OPEN",App::Word=>"H5K: GUI_WORD_OPEN",App::TaskManager=>"H5K: GUI_TASKMANAGER_OPEN",App::Office=>"H5K: GUI_OFFICE_OPEN",App::Slides=>"H5K: GUI_SLIDES_OPEN",App::Pdf=>"H5K: GUI_PDF_OPEN",App::Native(_)=>"H5K: GUI_NATIVE_OPEN"});if let App::Native(i)=a{serial::line(&alloc::format!("H5K: NATIVE_APP_OPEN={}",NATIVE_NAMES[i as usize]));}self.draw();if animate{self.animate_window(self.win,true);}}
     fn persist_appearance(&mut self){self.auth.dark=self.dark;if self.store.save_appearance(self.dark as u8|((self.alternate_wall as u8)<<1)){serial::line("H5K: APPEARANCE_SAVED");self.notify("Appearance preferences saved");}}
     fn theme(&mut self){self.dark=!self.dark;self.persist_appearance();serial::line(if self.dark{"H5K: GUI_THEME_DARK"}else{"H5K: GUI_THEME_LIGHT"});self.draw();}
     fn cache_current(&mut self){let s=&mut self.cache[self.file];s.data=self.files.data;s.len=self.files.len;s.present=self.files.present;}

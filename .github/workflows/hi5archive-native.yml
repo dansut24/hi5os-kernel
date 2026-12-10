@@ -1,0 +1,76 @@
+name: Hi5Archive A1 native graphical qualification
+on:
+  push:
+    branches: ['lab/hi5archive-native']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: hi5archive-native-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  archive:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install native build and VM tools
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends qemu-system-x86 ovmf mtools dosfstools python3-pil fonts-dejavu-core clang lld p7zip-full python3-pefile python3-olefile python3-cryptography ca-certificates curl msitools
+      - name: Prepare Rust target
+        run: rustup target add x86_64-unknown-uefi
+      - name: Independent ZIP and TAR interoperability and malformed archive tests
+        run: |
+          set -euo pipefail
+          python3 scripts/archive_fixtures.py "$RUNNER_TEMP/archive-fixtures" create
+          rustc +stable --edition=2021 -O scripts/archive_host.rs -o "$RUNNER_TEMP/archive-host"
+          "$RUNNER_TEMP/archive-host" "$RUNNER_TEMP/archive-fixtures"
+          python3 scripts/archive_fixtures.py "$RUNNER_TEMP/archive-fixtures" verify
+      - name: Hi5FS regression and atomic multi-member extraction
+        run: |
+          rustc +stable --edition=2021 -O --test scripts/hi5fs2_host_test.rs -o "$RUNNER_TEMP/archive-fs"
+          "$RUNNER_TEMP/archive-fs" --nocapture
+      - name: Compile native Hi5OS image
+        run: bash scripts/build.sh
+      - name: 512 MiB guest native graphical archive creation, extraction and reopen
+        run: |
+          set -euo pipefail
+          disk="$RUNNER_TEMP/archive-storage.img"
+          python3 scripts/data_image.py "$disk" --large
+          before=$(head -c 16777216 "$disk" | sha256sum)
+          python3 scripts/smoke.py --memory 512 --timeout 120 --storage-image "$disk" --storage-phase archive-create
+          python3 scripts/archive_disk_verify.py "$disk"
+          python3 scripts/smoke.py --memory 512 --timeout 120 --storage-image "$disk" --storage-phase archive-reopen
+          python3 scripts/archive_disk_verify.py "$disk"
+          test "$before" = "$(head -c 16777216 "$disk" | sha256sum)"
+          rm "$disk"
+      - name: Record focused qualification
+        run: |
+          printf 'Hi5Archive A1 experimental lab, focused ZIP/TAR GUI, format interoperability and Hi5FS tests. Not merged to core. Commit %s\n' "$GITHUB_SHA" > dist/CI-QUALIFICATION.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Hi5Archive-A1-UTM
+          path: |
+            dist/hi5os-v0.3.4.img
+            dist/hi5os-setup-data.img
+            dist/CI-QUALIFICATION.txt
+            dist/FONT-NOTICE.txt
+            dist/BEARSSL-LICENSE.txt
+            dist/STB-LICENSE.txt
+            dist/hi5-js-notices/
+            dist/7zip-notices/
+          if-no-files-found: error
+          retention-days: 14
+      - name: Preserve diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Hi5Archive-A1-Evidence
+          path: |
+            dist/hi5fs2-archive-*.log
+            dist/hi5fs2-archive-*.ppm
+            dist/hi5archive-*.ppm
+            dist/CI-QUALIFICATION.txt
+          if-no-files-found: warn
+          retention-days: 14

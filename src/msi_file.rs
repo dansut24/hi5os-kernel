@@ -27,6 +27,31 @@ fn chain(fat:&[u32],used:&mut[u8],mut id:u32,expected:Option<usize>,cap:usize)->
 }
 fn units(n:u64,size:usize)->R<usize>{usize::try_from(n.checked_add(size as u64-1).ok_or("CFB length overflow")?/size as u64).map_err(|_|"CFB length overflow")}
 pub struct Table{pub name:String,pub bytes:Vec<u8>}
+pub struct Payload{pub name:String,pub bytes:u64,sector_size:usize,ids:Vec<u32>}
+impl Payload{
+    pub fn read(&self,off:u64,out:&mut[u8],mut read:impl FnMut(u64,&mut[u8])->R<()>)->R<()>{
+        if off.checked_add(out.len()as u64).is_none_or(|n|n>self.bytes){return Err("Payload range outside stream");}
+        let mut done=0;while done<out.len(){let pos=off+done as u64;let i=(pos/self.sector_size as u64)as usize;let within=(pos%self.sector_size as u64)as usize;
+            let id=*self.ids.get(i).ok_or("Payload chain truncated")?;let mut take=(self.sector_size-within).min(out.len()-done);
+            while take<out.len()-done&&(within+take)%self.sector_size==0{
+                let step=(within+take)/self.sector_size;
+                if self.ids.get(i+step).copied()!=id.checked_add(step as u32){break;}
+                take+=(out.len()-done-take).min(self.sector_size);
+            }
+            read((id as u64+1)*self.sector_size as u64+within as u64,&mut out[done..done+take])?;done+=take;
+        }Ok(())
+    }
+}
+pub struct Inventory{pub report:Report,pub tables:Vec<Table>,pub payloads:Vec<Payload>}
+fn stream_name(e:&[u8],names:usize)->R<String>{
+    let alphabet=b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz._";let mut name=String::new();
+    for i in (0..names-2).step_by(2){let c=u16at(e,i);
+        if (0x3800..0x4800).contains(&c){let v=(c-0x3800)as usize;name.push(alphabet[v&63]as char);name.push(alphabet[v>>6]as char);}
+        else if (0x4800..0x4840).contains(&c){name.push(alphabet[(c-0x4800)as usize]as char);}
+        else if c==5|| (32..127).contains(&c){name.push(char::from_u32(c as u32).ok_or("Invalid stream character")?);}
+        else{return Err("Unsupported MSI stream name");}
+    }Ok(name)
+}
 fn table_name(e:&[u8],names:usize)->R<Option<String>>{
     if u16at(e,0)!=0x4840{
         let summary:Vec<u16>="\u{5}SummaryInformation".encode_utf16().collect();
@@ -41,9 +66,10 @@ fn table_name(e:&[u8],names:usize)->R<Option<String>>{
         else{return Err("Unsupported encoded MSI table name");}
     }if name.is_empty(){return Err("Empty MSI table name");}Ok(Some(name))
 }
-pub fn inspect(s:&mut impl Source)->R<Report>{inspect_inner(s,false).map(|v|v.0)}
-pub fn tables(s:&mut impl Source)->R<Vec<Table>>{inspect_inner(s,true).map(|v|v.1)}
-fn inspect_inner(s:&mut impl Source,capture:bool)->R<(Report,Vec<Table>)>{
+pub fn inspect(s:&mut impl Source)->R<Report>{inspect_inner(s,0).map(|v|v.report)}
+pub fn tables(s:&mut impl Source)->R<Vec<Table>>{inspect_inner(s,1).map(|v|v.tables)}
+pub fn inventory(s:&mut impl Source)->R<Inventory>{inspect_inner(s,2)}
+fn inspect_inner(s:&mut impl Source,mode:u8)->R<Inventory>{
     let len=s.len();if len<1024||len>MAX_FILE{return Err("CFB file size outside preflight limit");}
     let mut h=[0u8;512];s.read_at(0,&mut h)?;
     if &h[..8]!=b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"||u16at(&h,28)!=0xfffe||u16at(&h,32)!=6||u32at(&h,56)!=4096{return Err("Invalid CFB header");}
@@ -71,20 +97,20 @@ fn inspect_inner(s:&mut impl Source,capture:bool)->R<(Report,Vec<Table>)>{
     for id in mini_ids{sector(s,n,size,id,&mut buf)?;for q in buf.chunks_exact(4){mini.push(u32at(q,0));}}
     let mini_slots=units(root_size,64)?;
     if mini_slots>mini.len()||mini_slots>262144||root.len()!=units(root_size,size)?{return Err("CFB mini-stream bounds");}
-    let mut tables:Vec<Table>=Vec::new();let mut captured=0usize;let mut mini_used=vec![0u8;mini_slots];let mut report=Report{major,sectors:n as u32,streams:0,bytes:0,largest:0,mini_streams:0};let mut root_seen=false;
+    let mut payloads:Vec<Payload>=Vec::new();let mut tables:Vec<Table>=Vec::new();let mut captured=0usize;let mut mini_used=vec![0u8;mini_slots];let mut report=Report{major,sectors:n as u32,streams:0,bytes:0,largest:0,mini_streams:0};let mut root_seen=false;
     for id in dirs{sector(s,n,size,id,&mut buf)?;
         for e in buf.chunks_exact(128){
             let ty=e[66];if ty==0{continue;}
             if !matches!(ty,1|2|5){return Err("CFB unknown directory entry");}
             let names=u16at(e,64)as usize;if !(2..=64).contains(&names)||names%2!=0||u16at(e,names-2)!=0{return Err("CFB invalid directory name");}
             if ty==5{if root_seen{return Err("CFB duplicate root");}root_seen=true;continue;}
-            if ty!=2{if capture{return Err("Nested storage unsupported in install profile");}continue;}
+            if ty!=2{if mode!=0{return Err("Nested storage unsupported in install profile");}continue;}
             let bytes=u64at(e,120);let start=u32at(e,116);
             if bytes>len||report.streams>=4096{return Err("CFB stream limit");}
             let small=bytes<4096;
             let ids=if small{report.mini_streams+=1;chain(&mini,&mut mini_used,start,Some(units(bytes,64)?),64)?}
             else{chain(&fat,&mut used,start,Some(units(bytes,size)?),n)?};
-            if capture{if let Some(name)=table_name(e,names)?{
+            if mode==2&&u16at(e,0)!=0x4840{let name=stream_name(e,names)?;if name.starts_with("Binary."){if small||payloads.len()>=32||payloads.iter().any(|p|p.name==name){return Err("Unsupported or duplicate binary stream");}payloads.push(Payload{name,bytes,sector_size:size,ids});}}else if mode!=0{if let Some(name)=table_name(e,names)?{
                 if bytes>65536||captured+bytes as usize>512*1024||tables.len()>=32||tables.iter().any(|t|t.name==name){return Err("MSI table collection limit or duplicate");}
                 let mut data=Vec::with_capacity(bytes as usize);let mut scratch=vec![0;size];
                 for id in ids{
@@ -97,5 +123,5 @@ fn inspect_inner(s:&mut impl Source,capture:bool)->R<(Report,Vec<Table>)>{
         }
     }
     if !root_seen||report.streams==0||report.bytes>len{return Err("CFB no valid streams");}
-    Ok((report,tables))
+    Ok(Inventory{report,tables,payloads})
 }

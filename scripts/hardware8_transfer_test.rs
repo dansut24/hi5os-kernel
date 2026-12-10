@@ -15,7 +15,7 @@ fn cluster(i:usize)->u32{if i<1024{3+i as u32}else{5000+(i-1024)as u32}}
 fn fat(d:&mut Disk,c:u32,next:u32){let b=d.sectors.entry(32+c/128).or_insert([0;512]);put32(b,(c%128)as usize*4,next);}
 fn fixture()->Disk{
     let mut d=Disk{sectors:BTreeMap::new(),bulk:0,max_bulk:0};let mut b=[0;512];
-    put16(&mut b,11,512);b[13]=1;put16(&mut b,14,32);b[16]=1;put32(&mut b,32,LIMIT);put32(&mut b,36,1024);put32(&mut b,44,2);b[71..82].copy_from_slice(b"HI5TRANSFER");b[510..].copy_from_slice(&[0x55,0xaa]);d.sectors.insert(0,b);
+    put16(&mut b,11,512);b[13]=1;put16(&mut b,14,32);b[16]=1;put32(&mut b,32,131072);put32(&mut b,36,1024);put32(&mut b,44,2);b[71..82].copy_from_slice(b"HI5TRANSFER");b[510..].copy_from_slice(&[0x55,0xaa]);d.sectors.insert(0,b);
     let mut root=[0;512];root[..11].copy_from_slice(b"BIG     BIN");root[11]=0x20;put16(&mut root,26,3);put32(&mut root,28,LEN as u32);d.sectors.insert(DATA,root);fat(&mut d,2,0x0fff_ffff);
     let n=(LEN+511)/512;
     for i in 0..n{let c=cluster(i);fat(&mut d,c,if i+1==n{0x0fff_ffff}else{cluster(i+1)});let mut b=[0;512];for(j,x)in b.iter_mut().enumerate(){*x=((i*512+j)%251)as u8;}d.sectors.insert(DATA+c-2,b);}

@@ -76,11 +76,11 @@ def main():
     parser.add_argument('--timeout', type=int, default=60)
     parser.add_argument('--interactive', action='store_true')
     parser.add_argument('--storage-image', type=pathlib.Path)
-    parser.add_argument('--storage-phase', choices=['create','reopen','recover'])
+    parser.add_argument('--storage-phase', choices=['create','reopen','recover','archive-create','archive-reopen'])
     parser.add_argument('--account-phase', choices=['create','reopen'])
     parser.add_argument('--hardware-media', type=pathlib.Path)
     parser.add_argument('--hardware-nvme', type=pathlib.Path)
-    parser.add_argument('--compat-phase', choices=['create','reopen'])
+    parser.add_argument('--compat-phase', choices=['create','reopen','chrome','chrome-reopen'])
     parser.add_argument('--compat-media', type=pathlib.Path)
     parser.add_argument('--display-test', action='store_true')
     parser.add_argument('--preferred-gop', action='store_true')
@@ -88,7 +88,7 @@ def main():
     parser.add_argument('--security-test', choices=['available','unavailable'])
     args = parser.parse_args()
     if bool(args.hardware_media)!=bool(args.hardware_nvme): parser.error('hardware media and NVMe image required together')
-    if bool(args.compat_media)!=(args.compat_phase=='create'):parser.error('Compatibility create requires media; reopen must not have media')
+    if bool(args.compat_media)!=(args.compat_phase in ('create','chrome')):parser.error('Compatibility create/chrome requires media; reopen must not have media')
     phases=sum(bool(x) for x in (args.storage_phase,args.account_phase,args.hardware_media,args.compat_phase))
     if phases!=int(bool(args.storage_image)): parser.error('storage image and exactly one phase required together')
     if args.memory < 128 or args.timeout < 1:
@@ -149,6 +149,8 @@ def main():
                                 while time.monotonic()<deadline:
                                     tail=log.read_bytes()[prior:]
                                     if marker in tail:return tail
+                                    if args.compat_phase in ('chrome','chrome-reopen') and any(err in tail for err in (b'TRANSFER_ERROR|',b'AHCI_DATA_DMA_BLOCKED',b'COMPAT10_REJECTED',b'COMPAT101_NAMESPACE_REJECTED',b'WC56_REJECTED|')):
+                                        raise RuntimeError(f'Chrome guest command rejected: {tail[-5000:]!r}')
                                     if proc.poll() is not None:raise RuntimeError('Compatibility guest exited')
                                     time.sleep(.05)
                                 raise RuntimeError(f'Missing compatibility marker {marker!r}: {log.read_bytes()[prior:][-3000:]!r}')
@@ -158,6 +160,47 @@ def main():
                                     call('human-monitor-command',{'command-line':'sendkey '+key});time.sleep(.16)
                                 return action('ret',marker,timeout)
                             action('f2',b'GUI_FILES_OPEN');action('ctrl-h',b'HI5FS_EXPLORER')
+                            if args.compat_phase in ('chrome','chrome-reopen'):
+                                import os
+                                expected=os.environ['CHROME_SHA256'].encode()
+                                size=int(os.environ['CHROME_SIZE'])
+                                if args.compat_phase=='chrome':
+                                    command('init',b'HI5FS_MOUNTED')
+                                    tail=command('getmedia chrome.msi; documents/chrome.msi',b'TRANSFER_IMPORTED',timeout=1200)
+                                    assert ('HW8_TRANSFER_BYTES=0x%016x'%size).encode() in tail
+                                else:
+                                    command('mount',b'HI5FS_MOUNTED')
+                                tail=command('pkginspect documents/chrome.msi',b'COMPAT10_CFB_PREFLIGHT_OK',timeout=900)
+                                assert b'COMPAT10_FILE_SHA256='+expected in tail
+                                assert ('COMPAT10_CFB_STREAMS=0x%016x'%int(os.environ['CHROME_STREAMS'])).encode() in tail
+                                assert ('COMPAT10_CFB_LARGEST=0x%016x'%int(os.environ['CHROME_LARGEST'])).encode() in tail
+                                if args.compat_phase=='chrome':
+                                    command('wininit chrome',b'COMPAT101_NAMESPACE_READY')
+                                    tail=command('msiapply chrome; documents/chrome.msi',b'COMPAT102_MSI_REJECTED')
+                                    time.sleep(.2)
+                                    assert b'Registry-only MSI must be at most 1 MiB' in log.read_bytes()
+                                command('msiplan chrome; documents/chrome.msi',b'WC5_PLAN_OK',timeout=900)
+                                if args.compat_phase=='chrome':
+                                    command('msiactions chrome; documents/chrome.msi',b'WC56_REJECTED|')
+                                    assert b'Not an approved declarative action profile' in log.read_bytes()
+                                    command('msiprepare chrome; documents/chrome.msi',b'WC6_STAGED',timeout=1200)
+                                    command('getmedia action.msi; documents/action.msi',b'TRANSFER_IMPORTED')
+                                    command('getmedia badact.msi; documents/badact.msi',b'TRANSFER_IMPORTED')
+                                    command('wininit action',b'COMPAT101_NAMESPACE_READY')
+                                    command('msiactions action; documents/badact.msi',b'WC56_REJECTED|')
+                                    command('msistatus action',b'COMPAT102_MSI_ABSENT')
+                                    command('msiactions action; documents/action.msi',b'WC6_ACTIONS_COMMITTED')
+                                command('msistatus chrome',b'COMPAT102_MSI_ABSENT')
+                                command('msistatus action',b'COMPAT102_MSI_PRESENT')
+                                tail=command('msiget action; hkcu/software/hi5fixture; version',b'COMPAT102_MSI_READ')
+                                assert b'COMPAT102_MSI_DWORD=0x000000000000002a' in tail
+                                command('msiregprobe action',b'WC6_LIVE_REGISTRY_OK')
+                                command('check',b'HI5FS_CHECK_OK',timeout=900)
+                                action('f8',b'GUI_BROWSER_OPEN')
+                                call('screendump',{'filename':str(ROOT/'dist'/f'chrome-{args.compat_phase}.ppm')})
+                                call('quit');proc.wait(timeout=10);assert proc.returncode==0
+                                print(f'PASS: Chrome package ingress/action inventory, staged payloads and restricted registry fixture ({args.compat_phase}); Chrome not executed',flush=True)
+                                return
                             if args.compat_phase=='create':
                                 command('init',b'HI5FS_MOUNTED')
                                 command('getmedia 7za.exe; documents/7za.exe',b'TRANSFER_IMPORTED')
@@ -465,7 +508,31 @@ def main():
                                 fresh_key('ret',marker,timeout)
                             fresh_key('2',b'GUI_FILES_OPEN')
                             fresh_key('ctrl-h',b'HI5FS_EXPLORER')
-                            if args.storage_phase=='create':
+                            if args.storage_phase=='archive-create':
+                                command('init',b'HI5FS_MOUNTED')
+                                command('write /users/local/documents/archive-test.txt; hello',b'HI5FS_TRANSACTION_OK')
+                                command('select /users/local/documents/archive-test.txt',b'DESKTOP2_FILE_SELECTED')
+                                fresh_key('ctrl-shift-a',b'NATIVE_APP_OPEN=Hi5Archive')
+                                fresh_key('ctrl-n',b'HI5ARCHIVE_ZIP_CREATED',timeout=120)
+                                fresh_key('ret',b'HI5ARCHIVE_OPEN_OK')
+                                call('screendump',{'filename':str(ROOT/'dist'/'hi5archive-zip.ppm')})
+                                fresh_key('ctrl-e',b'HI5ARCHIVE_EXTRACT_OK',timeout=120)
+                                fresh_key('ctrl-o',b'HI5FS_EXPLORER')
+                                command('select /users/local/documents/archive-test.txt',b'DESKTOP2_FILE_SELECTED')
+                                fresh_key('ctrl-shift-a',b'NATIVE_APP_OPEN=Hi5Archive')
+                                fresh_key('ctrl-t',b'HI5ARCHIVE_TAR_CREATED')
+                                fresh_key('ret',b'HI5ARCHIVE_OPEN_OK')
+                                fresh_key('ctrl-e',b'HI5ARCHIVE_EXTRACT_OK')
+                                fresh_key('ctrl-o',b'HI5FS_EXPLORER')
+                                command('check',b'HI5FS_CHECK_OK')
+                            elif args.storage_phase=='archive-reopen':
+                                command('check',b'HI5FS_CHECK_OK')
+                                command('open /users/local/documents/archive-test.txt.zip',b'HI5ARCHIVE_OPEN_OK')
+                                fresh_key('ctrl-o',b'HI5FS_EXPLORER')
+                                command('open /users/local/documents/archive-test.txt.tar',b'HI5ARCHIVE_OPEN_OK')
+                                fresh_key('ctrl-o',b'HI5FS_EXPLORER')
+                                command('check',b'HI5FS_CHECK_OK')
+                            elif args.storage_phase=='create':
                                 command('init',b'HI5FS_MOUNTED')
                                 command('volume',b'HI5FS_VOLUME_VERSION=0x0000000000000002')
                                 command('mkpattern documents/sample.bin; 33554449',b'HI5FS_TRANSACTION_OK')

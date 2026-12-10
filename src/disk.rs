@@ -13,10 +13,28 @@ static mut RF:Dma=Dma([0;4096]);
 static mut CT:Dma=Dma([0;4096]);
 #[repr(C,align(4096))]struct Bulk([u8;65536]);
 static mut DB:Bulk=Bulk([0;65536]);
+// An incomplete command may still own the shared DMA buffers. Never reuse them until reboot.
+static mut DATA_DMA_BLOCKED:bool=false;
 #[derive(Clone,Copy)]struct Port{base:usize}
 fn rd(a:usize)->u32{unsafe{ptr::read_volatile(a as *const u32)}}
 fn wr(a:usize,v:u32){unsafe{ptr::write_volatile(a as *mut u32,v)}}
 fn wait(a:usize,mask:u32,expected:u32)->bool{for _ in 0..2_000_000{if rd(a)&mask==expected{return true;}core::hint::spin_loop();}false}
+// Preserve the short fast path, then give a slow virtual SATA device a bounded
+// monotonic completion window. Before PIT setup or with IRQs masked, fail closed.
+fn wait_command(a:usize)->bool{
+    if wait(a+0x38,1,0){return true;}
+    if rd(a+0x10)&(1<<30)!=0||rd(a+0x20)&1!=0{return false;}
+    let flags:u64;unsafe{core::arch::asm!("pushfq","pop {}",out(reg)flags,options(preserves_flags));}
+    let start=p::ticks();if start==0||flags&(1<<9)==0{return false;}
+    serial::metric("H5K: AHCI_SLOW_COMPLETION_PORT=",a as u64);
+    // PIT is 100 Hz. Recheck after each timer interrupt; no resubmission of an in-flight command.
+    for _ in 0..600{
+        if rd(a+0x38)&1==0{return true;}
+        if rd(a+0x10)&(1<<30)!=0||rd(a+0x20)&1!=0||p::ticks().wrapping_sub(start)>=500{return false;}
+        p::wait_tick();
+    }
+    rd(a+0x38)&1==0
+}
 fn pci_read(b:u32,off:u32)->u32{p::out32(0xcf8,b|off);p::input32(0xcfc)}
 fn pci_write(b:u32,off:u32,v:u32){p::out32(0xcf8,b|off);p::out32(0xcfc,v);}
 fn header_ok(b:&[u8;512])->bool{&b[..HEADER.len()]==HEADER&&b[HEADER.len()..].iter().all(|v|*v==0)}
@@ -24,7 +42,7 @@ impl Port{
     fn stop(self)->bool{let a=self.base+0x18;wr(a,rd(a)&!1);if !wait(a,1<<15,0){return false;}wr(a,rd(a)&!(1<<4));wait(a,1<<14,0)}
     fn setup(self)->bool{
         let a=self.base;
-        if rd(a+0x38)!=0||rd(a+0x34)!=0||!self.stop(){return false;}
+        if unsafe{ptr::read_volatile(ptr::addr_of!(DATA_DMA_BLOCKED))}||rd(a+0x38)!=0||rd(a+0x34)!=0||!self.stop(){return false;}
         unsafe{
             let cl=ptr::addr_of_mut!(CL.0).cast::<u8>();let rf=ptr::addr_of_mut!(RF.0).cast::<u8>();
             if cl as usize>=0xffff_f000||rf as usize>=0xffff_f000{return false;}
@@ -40,6 +58,7 @@ impl Port{
     // Only the positively identified expansion volume may supply larger bounds.
     fn transfer_bounded(self,cmd:u8,lba:u32,buf:&mut [u8],write:bool,limit:u64)->bool{
         let a=self.base;
+        if unsafe{ptr::read_volatile(ptr::addr_of!(DATA_DMA_BLOCKED))}{serial::line("H5K: AHCI_DATA_DMA_BLOCKED");return false;}
         if (buf.is_empty()||buf.len()>65536||buf.len()%512!=0||lba as u64+buf.len()as u64/512>limit)||!wait(a+0x20,0x88,0)||rd(a+0x38)!=0{serial::metric("H5K: AHCI_NOT_READY_TFD=",rd(a+0x20)as u64);return false;}
         let flush=cmd==0xea;
         unsafe{
@@ -55,7 +74,7 @@ impl Port{
             if !flush{ct.add(12).write(if cmd==0xec{0}else{(buf.len()/512) as u8});ptr::write_unaligned(ct.add(128).cast::<u32>(),db as u32);ptr::write_unaligned(ct.add(140).cast::<u32>(),(buf.len()-1) as u32);}
             core::sync::atomic::fence(core::sync::atomic::Ordering::SeqCst);
             wr(a+0x10,u32::MAX);wr(a+0x38,1);
-            if !wait(a+0x38,1,0)||rd(a+0x10)&(1<<30)!=0||rd(a+0x20)&1!=0{serial::metric("H5K: AHCI_CMD_ERROR_IS=",rd(a+0x10)as u64);serial::metric("H5K: AHCI_CMD_ERROR_TFD=",rd(a+0x20)as u64);serial::metric("H5K: AHCI_CMD_ERROR_CI=",rd(a+0x38)as u64);return false;}
+            if !wait_command(a)||rd(a+0x10)&(1<<30)!=0||rd(a+0x20)&1!=0{if rd(a+0x38)!=0{ptr::write_volatile(ptr::addr_of_mut!(DATA_DMA_BLOCKED),true);}serial::metric("H5K: AHCI_CMD_ERROR_OP=",cmd as u64);serial::metric("H5K: AHCI_CMD_ERROR_LBA=",lba as u64);serial::metric("H5K: AHCI_CMD_ERROR_BYTES=",buf.len()as u64);serial::metric("H5K: AHCI_CMD_ERROR_PORT=",a as u64);serial::metric("H5K: AHCI_CMD_ERROR_IS=",rd(a+0x10)as u64);serial::metric("H5K: AHCI_CMD_ERROR_TFD=",rd(a+0x20)as u64);serial::metric("H5K: AHCI_CMD_ERROR_CI=",rd(a+0x38)as u64);return false;}
             core::sync::atomic::fence(core::sync::atomic::Ordering::SeqCst);
             if !write&&!flush{ptr::copy_nonoverlapping(db,buf.as_mut_ptr(),buf.len());}
         }true
@@ -427,7 +446,7 @@ impl crate::transfer_fat::ReadDisk for TransferPort{
             ct.write(0x27);ct.add(1).write(0x80);ct.add(2).write(0x25);ct.add(4).write(lba as u8);ct.add(5).write((lba>>8)as u8);ct.add(6).write((lba>>16)as u8);ct.add(7).write(0x40);ct.add(8).write((lba>>24)as u8);ct.add(12).write((buf.len()/512)as u8);
             ptr::write_unaligned(ct.add(128).cast::<u32>(),db as u32);ptr::write_unaligned(ct.add(140).cast::<u32>(),(buf.len()-1)as u32);
             core::sync::atomic::fence(core::sync::atomic::Ordering::SeqCst);wr(a+0x10,u32::MAX);wr(a+0x38,1);
-            if !wait(a+0x38,1,0)||rd(a+0x10)&(1<<30)!=0||rd(a+0x20)&1!=0{return false;}
+            if !wait_command(a)||rd(a+0x10)&(1<<30)!=0||rd(a+0x20)&1!=0{if rd(a+0x38)!=0{ptr::write_volatile(ptr::addr_of_mut!(TRANSFER_BLOCKED),true);}serial::metric("H5K: TRANSFER_DMA_ERROR_LBA=",lba as u64);serial::metric("H5K: TRANSFER_DMA_ERROR_BYTES=",buf.len()as u64);serial::metric("H5K: TRANSFER_DMA_ERROR_IS=",rd(a+0x10)as u64);serial::metric("H5K: TRANSFER_DMA_ERROR_TFD=",rd(a+0x20)as u64);serial::metric("H5K: TRANSFER_DMA_ERROR_CI=",rd(a+0x38)as u64);return false;}
             core::sync::atomic::fence(core::sync::atomic::Ordering::SeqCst);ptr::copy_nonoverlapping(db,buf.as_mut_ptr(),buf.len());
         }true
     }
@@ -453,9 +472,13 @@ impl Store{
     pub fn transfer_list(&self)->Result<alloc::vec::Vec<crate::transfer_fat::File>,&'static str>{self.with_transfer(|v,d|v.list(d))}
     pub fn transfer_read(&self,name:&str)->Result<alloc::vec::Vec<u8>,&'static str>{self.with_transfer(|v,d|v.read_file(d,name))}
     pub fn transfer_import(&self,fs:&mut crate::hi5fs::Fs,parent:u32,name:&str,source:&str,now:u64)->Result<usize,&'static str>{
+        serial::line("H5K: TRANSFER_TARGET_BEGIN");
         let mut target=self.hi5disk().ok_or("Data disk unavailable")?;
+        serial::line("H5K: TRANSFER_SOURCE_SCAN");
         self.with_transfer(|v,d|{let mut stream=v.stream(d,source)?;let len=stream.len();
-            fs.create_stream(&mut target,parent,name,len,now,|pos,out|stream.read(d,pos,out))?;Ok(len)})
+            serial::metric("H5K: TRANSFER_STREAM_LENGTH=",len as u64);
+            fs.create_stream(&mut target,parent,name,len,now,|pos,out|{if pos%(16*1024*1024)==0{serial::metric("H5K: TRANSFER_STREAM_OFFSET=",pos);}stream.read(d,pos,out)})?;
+            serial::line("H5K: TRANSFER_TARGET_COMMITTED");Ok(len)})
     }
     pub fn data_capacity_bytes(&self)->Option<u64>{self.port?.capacity().map(|v|v as u64*512)}
 }
