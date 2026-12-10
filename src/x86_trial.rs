@@ -385,13 +385,14 @@ unsafe fn thread_api(id:u32,frame:&mut[u64;12])->u32{
 }}
 pub fn thread_probe()->bool{unsafe{
     const EXE:&[u8]=include_bytes!("../target/hi5-fixture/pe32-threads.exe");
+    const GUARD:&[u8]=include_bytes!("../target/hi5-fixture/pe32-threads-guard.exe");
     if BASE==0||H5_X86_ACTIVE!=0{return false;}
     let result=(||->Result<(),&'static str>{
-        for _ in 0..2{
+        for guard in [false,true,false]{
             MODULE=None;TH=[EMPTY_THREAD;THREADS];CURRENT=0;SWITCHES=0;TH[0].state=READY;
             let image=core::slice::from_raw_parts_mut(BASE as *mut u8,WINDOW);image.fill(0);
             let base=BASE as u32;
-            let r=pe32::map_module(EXE,image,base,false,|dll,s|{let pe32::Symbol::Name(n)=s else{return None;};pe32::api(dll,n).map(|k|base+(pe32::SHIM+k*16)as u32)})?;
+            let r=pe32::map_module(if guard{GUARD}else{EXE},image,base,false,|dll,s|{let pe32::Symbol::Name(n)=s else{return None;};pe32::api(dll,n).map(|k|base+(pe32::SHIM+k*16)as u32)})?;
             ptr::write_bytes(ptr::addr_of_mut!(PT).cast::<u64>(),0,PAGE_COUNT);
             map_pages(&r);setup_env(image);
             for i in 1..THREADS{page(thread_teb(i),7|NX);let(lo,hi)=thread_stack(i);for p in(lo..hi).step_by(4096){page(p,7|NX);}}
@@ -401,6 +402,7 @@ pub fn thread_probe()->bool{unsafe{
             code[2..6].copy_from_slice(&target.to_le_bytes());image[TRAMP..TRAMP+code.len()].copy_from_slice(&code);
             H5_X86_THREADS_ACTIVE=1;let status=run(r.entry as u64,BASE+TOP as u64-16,200);H5_X86_THREADS_ACTIVE=0;
             serial::metric("H5K: PE32_THREADS_STATUS=",status);serial::metric("H5K: PE32_THREADS_EXIT=",EXIT as u64);serial::metric("H5K: PE32_THREAD_SWITCHES=",SWITCHES as u64);
+            if guard{if status!=2||H5_X86_FAULT!=BASE+thread_stack(1).0 as u64-4||CURRENT!=1||SWITCHES!=1{return Err("Native PE32 thread guard fault");}continue;}
             if status!=1||EXIT!=73||SWITCHES<4||CURRENT!=0||TH[1].state!=DONE||TH[2].state!=DONE||TH[1].exit!=41||TH[2].exit!=42||TH[1].handle||TH[2].handle||TLS_MASK!=0||CALLS[52..59].contains(&0){return Err("Native PE32 thread qualification");}
         }Ok(())
     })();
