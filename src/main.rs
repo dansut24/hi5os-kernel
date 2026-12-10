@@ -34,6 +34,7 @@ mod winmenu;
 mod wincontrols;
 mod winpanel;
 mod msi;
+mod msi_file;
 mod procman;
 mod runtime;
 mod native_elf;
