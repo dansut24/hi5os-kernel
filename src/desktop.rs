@@ -521,11 +521,49 @@ impl Ui{
         let mut b=alloc::vec![0u8;131072];for i in 0..4{for docx in [false,true]{let name=if docx{crate::office::DOCX_NAMES[i]}else{crate::office::NAMES[i]};if fs.child(folder,name).is_none(){if let Some(n)=self.store.load_office(i,docx,&mut b){fs.create(&mut disk,folder,name,&b[..n],now)?;}}}}
         self.fs_cwd=folder;self.fs_scroll=0;self.fs_selected=None;serial::line("H5K: HI5FS_LEGACY_IMPORTED");Ok(())
     }
+    fn compat_file(&mut self,cmd:&str,arg:&str){
+        if self.auth.stage!=0{return;}
+        if matches!(cmd,"pkginstall"|"pkgrepair"|"pkgremove")&&!self.admin_action(){return;}
+        self.fs_preview.clear();self.fs_scroll=0;
+        let result=(||->Result<&'static str,&'static str>{
+            if cmd=="pkgremove"{if !self.store.uninstall_7zip(){return Err("Package removal failed");}self.package_installed=false;serial::line("H5K: COMPAT10_REMOVED");return Ok("7-Zip disabled; user data retained");}
+            if cmd=="pkgstatus"{let buf=unsafe{&mut *ptr::addr_of_mut!(APP_BUFFER)};self.package_installed=self.store.load_7zip(buf).is_some();serial::line(if self.package_installed{"H5K: COMPAT10_INSTALLED"}else{"H5K: COMPAT10_NOT_INSTALLED"});return Ok(if self.package_installed{"7-Zip installed; SHA256 verified"}else{"No verified installed 7-Zip"});}
+            let fs=self.hi5fs.as_ref().ok_or("Mount Hi5FS first")?;
+            let id=fs.resolve(self.fs_cwd,arg).ok_or("Package file not found")?;let e=fs.entry(id).ok_or("Package entry missing")?;
+            if e.dir{return Err("Select a file, not a directory");}
+            let mut disk=self.store.hi5disk().ok_or("Data disk unavailable")?;
+            if matches!(cmd,"pkginstall"|"pkgrepair"){
+                if e.len as usize!=crate::trial::PACKAGE_SIZE{return Err("Only exact approved 7za.exe is installable");}
+                let data=fs.read(&mut disk,id)?;
+                if !crate::trial::verified(&data){return Err("Executable SHA256 does not match approved 7-Zip");}
+                if !self.store.install_7zip(&data){return Err("Verified package transaction failed");}
+                self.package_installed=true;serial::line(if cmd=="pkgrepair"{"H5K: COMPAT10_REPAIRED"}else{"H5K: COMPAT10_INSTALLED_FROM_FILE"});return Ok("Verified portable 7-Zip installed");
+            }
+            let mut magic=[0;8];if e.len<8{return Err("Package header truncated");}fs.read_at(&mut disk,id,0,&mut magic)?;
+            fs.verify_file(&mut disk,id)?;
+            let mut sha=crate::update_sha::Sha256::new();let mut buf=alloc::vec![0;65536];let mut pos=0u64;
+            while pos<e.len as u64{let n=buf.len().min((e.len as u64-pos)as usize);fs.read_at(&mut disk,id,pos,&mut buf[..n])?;sha.update(&buf[..n]);pos+=n as u64;}
+            use core::fmt::Write;let mut hash=alloc::string::String::new();for b in sha.finish(){let _=write!(hash,"{:02x}",b);}
+            if magic==[0xd0,0xcf,0x11,0xe0,0xa1,0xb1,0x1a,0xe1]{
+                struct Input<'a>{fs:&'a crate::hi5fs::Fs,disk:&'a mut crate::disk::Hi5Disk,id:u32,len:u64}
+                impl crate::msi_file::Source for Input<'_>{fn len(&self)->u64{self.len}fn read_at(&mut self,off:u64,out:&mut[u8])->Result<(),&'static str>{self.fs.read_at(self.disk,self.id,off,out)}}
+                let mut input=Input{fs,disk:&mut disk,id,len:e.len as u64};let report=crate::msi_file::inspect(&mut input)?;
+                self.fs_preview=alloc::format!("CFB v{} package inventory (not installation)\nStreams: {} | Small streams: {}\nLargest: {} bytes\nSHA256: {}",report.major,report.streams,report.mini_streams,report.largest,hash).into_bytes();
+                serial::metric("H5K: COMPAT10_CFB_STREAMS=",report.streams as u64);serial::metric("H5K: COMPAT10_CFB_LARGEST=",report.largest);serial::line(&alloc::format!("H5K: COMPAT10_FILE_SHA256={}",hash));serial::line("H5K: COMPAT10_CFB_PREFLIGHT_OK");Ok("Compound package chains verified; execution blocked")
+            }else if magic.starts_with(b"MZ"){
+                let data=fs.read(&mut disk,id)?;let r=crate::imports::inspect(&data,|_,_|{})?;
+                self.fs_preview=alloc::format!("PE64 import inventory\nDLLs: {} | Imports: {}\nDelay imports: {} | Relocations: {}\nSHA256: {}",r.dlls,r.functions,r.delayed,r.reloc,hash).into_bytes();
+                serial::metric("H5K: COMPAT10_PE_IMPORTS=",r.functions as u64);serial::line(&alloc::format!("H5K: COMPAT10_FILE_SHA256={}",hash));serial::line("H5K: COMPAT10_PE_PREFLIGHT_OK");Ok("PE64 inspected; only approved portable executable can run")
+            }else{Err("Not a supported Windows package")}
+        })();
+        self.fs_msg=match result{Ok(v)=>v,Err(e)=>{serial::line("H5K: COMPAT10_REJECTED");serial::line(e);e}};
+    }
     fn fs_run(&mut self,line:&str){
         let line=line.trim();let (cmd,arg)=line.split_once(' ').unwrap_or((line,""));let arg=arg.trim();
         if cmd!="confirm"{self.fs_confirm=None;}
+        if matches!(cmd,"pkginspect"|"pkginstall"|"pkgrepair"|"pkgstatus"|"pkgremove"){self.compat_file(cmd,arg);return;}
         match cmd{
-            "help"=>{self.fs_msg="mkdir/new/write/cd/open/copy/move/rename/delete/saveword/savesheet/check";self.fs_preview=b"mkdir path | new path | cd path | open path\nwrite path; text | copy path; destination\nmove path; destination | rename path; name\ndelete path then confirm | saveword path.h5doc\nsavesheet path.h5sheet | exportsheet path.xlsx\nimport | download name | run path | check | ls | up | home\nusbinfo | transfer | getmedia FILE.EXT; destination\ninit | mount | legacy | PgUp/PgDn\nvolume | mkpattern path; bytes (diagnostic file)\nselect path | clipcopy | clipcut | paste [destination]\nfind filename (all mounted entries)".to_vec();return;},
+            "help"=>{self.fs_msg="mkdir/new/write/cd/open/copy/move/rename/delete/saveword/savesheet/check";self.fs_preview=b"mkdir path | new path | cd path | open path\nwrite path; text | copy path; destination\nmove path; destination | rename path; name\ndelete path then confirm | saveword path.h5doc\nsavesheet path.h5sheet | exportsheet path.xlsx\nimport | download name | run path | check | ls | up | home\nusbinfo | transfer | getmedia FILE.EXT; destination\ninit | mount | legacy | PgUp/PgDn\nvolume | mkpattern path; bytes (diagnostic file)\nselect path | clipcopy | clipcut | paste [destination]\nfind filename (all mounted entries)\npkginspect path | pkginstall path | pkgrepair path\npkgstatus | pkgremove (approved 7-Zip only)".to_vec();return;},
             "usbinfo"=>{use core::fmt::Write;let controllers=crate::usb_inventory::scan();let mut report=alloc::string::String::from("USB host controllers (PCI inventory only)\n");for c in &controllers{let _=writeln!(report,"{} {:02x}:{:02x}.{} {:04x}:{:04x}",c.kind,c.bus,c.device,c.function,c.vendor,c.product);if c.kind=="xHCI"{serial::line("H5K: USB_XHCI_FOUND");}}self.fs_preview=report.into_bytes();self.fs_scroll=0;self.fs_msg=if controllers.is_empty(){"No USB controllers detected"}else{"Controllers detected; USB device driver not yet available"};return;},
             "transfer"=>{self.fs_preview.clear();match self.store.transfer_list(){Ok(files)=>{let mut lines=alloc::string::String::from("HI5TRANSFER (read-only SATA)\ngetmedia FILE.EXT; destination\n");for f in files.iter().take(256){use core::fmt::Write;let _=writeln!(lines,"{}  {} bytes",f.name,f.len);}self.fs_preview=lines.into_bytes();self.fs_msg="Transfer disk listed; use getmedia to copy a file";serial::line("H5K: TRANSFER_LIST_OK");},Err(e)=>self.fs_msg=e}self.fs_scroll=0;return;},
             "getmedia"=>{let result=(||->Result<(),&'static str>{let(src,dst)=arg.split_once(';').ok_or("Usage: getmedia FILE.EXT; destination")?;let fs=self.hi5fs.as_mut().ok_or("Mount Hi5FS first")?;let(p,n)=fs.split_path(self.fs_cwd,dst.trim())?;if fs.child(p,&n).is_some(){return Err("Destination exists; choose another name");}let len=self.store.transfer_import(fs,p,&n,src.trim(),crate::security::now().unwrap_or(0))?;serial::metric("H5K: HW8_TRANSFER_BYTES=",len as u64);serial::line("H5K: TRANSFER_IMPORTED");Ok(())})();self.fs_msg=match result{Ok(())=>"Transfer imported and verified",Err(e)=>e};self.fs_preview.clear();self.fs_scroll=0;return;},
@@ -1302,7 +1340,7 @@ impl Ui{
     fn terminal_key(&mut self,key:u8){
         match key{
             0x1c=>{
-                let cmd_copy=self.term.buf;let cmd=&cmd_copy[..self.term.len];if matches!(cmd,b"rmm"|b"rmmstatus"|b"rmmping"|b"rmmstop"){
+                let cmd_copy=self.term.buf;let cmd=&cmd_copy[..self.term.len];if matches!(cmd,b"install7zip"|b"uninstall7zip")&&!self.admin_action(){self.term.len=0;return;}if matches!(cmd,b"rmm"|b"rmmstatus"|b"rmmping"|b"rmmstop"){
                     self.term.last=self.term.buf;self.term.last_len=self.term.len;self.term.len=0;self.term.result=36;self.term.scroll=0;
                     match cmd{b"rmm"=>self.rmm.start(),b"rmmstop"=>self.rmm.stop(),b"rmmping"=>{self.rmm_ping(true);return;},_=>{}}
                     self.draw();return;
