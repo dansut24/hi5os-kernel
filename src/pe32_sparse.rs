@@ -349,3 +349,37 @@ pub unsafe fn vm_query(addr:u32,out:*mut u8,n:u32)->Result<u32,u32>{
     for (j,v) in words.iter().enumerate(){ptr::write_unaligned(out.add(j*4).cast::<u32>(),*v);}
     Ok(28)
 }
+
+pub unsafe fn chrome_readable(addr:u32,len:usize)->Option<*const u8>{
+    if !CHROME_ACTIVE||len==0||len>4096{return None;}
+    let a=addr as u64;let end=a.checked_add(len as u64)?;
+    let s=STATE.as_ref()?;
+    if a<BASE||end>BASE+s.image.plan.image as u64{return None;}
+    let first=((a-BASE)/PAGE as u64)as usize;let last=((end-1-BASE)/PAGE as u64)as usize;
+    for i in first..=last{
+        let original=s.image.access((i*PAGE)as u32).ok()?;
+        if effective(i,original)==1{return None;}
+    }
+    for i in first..=last{
+        let p=ptr::addr_of!(PT).cast::<u64>().add(i);
+        if p.read()==0&&!handle(BASE+(i*PAGE)as u64,4){return None;}
+        if p.read()&5!=5{return None;}
+    }
+    Some(a as *const u8)
+}
+pub unsafe fn full_resource_check()->R<()>{
+    if !CHROME_FULL{return Ok(());}
+    let s=STATE.as_ref().ok_or("Full installer state")?;
+    let r=s.image.plan.sections.iter().find(|v|v.name==".rsrc").ok_or("Full installer resource section")?;
+    if r.raw!=170415616{return Err("Full installer resource geometry");}
+    let mut a=[0u8;PAGE];let mut b=[0u8;PAGE];
+    // Check actual reconstructed first and final resource page against the
+    // verified original file source. No vendor code is executed here.
+    for off in [0,r.raw-PAGE as u32]{
+        s.image.page(r.rva+off,&mut a,file_read)?;
+        file_read((r.file+off)as u64,&mut b)?;
+        if a!=b{return Err("Full installer resource page mismatch");}
+    }
+    crate::serial::metric("H5K: CHROME_FULL_RESOURCE_BYTES=",r.raw as u64);
+    crate::serial::line("H5K: CHROME_FULL_RESOURCE_SOURCE_OK");Ok(())
+}
