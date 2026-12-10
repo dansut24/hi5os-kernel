@@ -19,7 +19,30 @@ pub fn api(dll:&str,name:&str)->Option<usize>{
     if !dll.eq_ignore_ascii_case("kernel32.dll"){return None;}Some(match name{
     "ExitProcess"|"_ExitProcess@4"=>0,"GetCurrentProcessId"|"_GetCurrentProcessId@0"=>1,
     "SetLastError"|"_SetLastError@4"=>2,"GetLastError"|"_GetLastError@0"=>3,
-    "GetCurrentThreadId"|"_GetCurrentThreadId@0"=>4,"TlsAlloc"|"_TlsAlloc@0"=>5,"TlsFree"|"_TlsFree@4"=>6,"TlsSetValue"|"_TlsSetValue@8"=>7,"TlsGetValue"|"_TlsGetValue@4"=>8,"GetModuleHandleA"|"_GetModuleHandleA@4"=>9,"GetProcAddress"|"_GetProcAddress@8"=>10,_=>return None})}
+    "GetCurrentThreadId"|"_GetCurrentThreadId@0"=>4,"TlsAlloc"|"_TlsAlloc@0"=>5,"TlsFree"|"_TlsFree@4"=>6,"TlsSetValue"|"_TlsSetValue@8"=>7,"TlsGetValue"|"_TlsGetValue@4"=>8,"GetModuleHandleA"|"_GetModuleHandleA@4"=>9,"GetProcAddress"|"_GetProcAddress@8"=>10,
+    "VirtualAlloc"|"_VirtualAlloc@16"=>29,
+    "VirtualFree"|"_VirtualFree@12"=>30,
+    "VirtualProtect"|"_VirtualProtect@16"=>31,
+    "VirtualQuery"|"_VirtualQuery@12"=>32,
+    "CreateFileA"|"_CreateFileA@28"=>33,
+    "CreateFileW"|"_CreateFileW@28"=>34,
+    "ReadFile"|"_ReadFile@20"=>35,
+    "WriteFile"|"_WriteFile@20"=>36,
+    "CloseHandle"|"_CloseHandle@4"=>37,
+    "GetFileSize"|"_GetFileSize@8"=>38,
+    "SetFilePointer"|"_SetFilePointer@16"=>39,
+    "SetEndOfFile"|"_SetEndOfFile@4"=>40,
+    "GetFileAttributesA"|"_GetFileAttributesA@4"=>41,
+    "GetFileAttributesW"|"_GetFileAttributesW@4"=>42,
+    "CreateDirectoryA"|"_CreateDirectoryA@8"=>43,
+    "CreateDirectoryW"|"_CreateDirectoryW@8"=>44,
+    "DeleteFileA"|"_DeleteFileA@4"=>45,
+    "DeleteFileW"|"_DeleteFileW@4"=>46,
+    "RemoveDirectoryA"|"_RemoveDirectoryA@4"=>47,
+    "RemoveDirectoryW"|"_RemoveDirectoryW@4"=>48,
+    "FlushFileBuffers"|"_FlushFileBuffers@4"=>49,
+    "GetTempPathA"|"_GetTempPathA@8"=>50,
+    "GetTempPathW"|"_GetTempPathW@8"=>51,_=>return None})}
 #[derive(Clone,Copy)]pub enum Symbol<'a>{Name(&'a str),Ordinal(u16)}
 pub fn declared_size(b:&[u8])->R<usize>{if b.get(..2)!=Some(b"MZ"){return Err("PE32 DOS header");}let p=u32at(b,60)?as usize;let n=u32at(b,p.checked_add(80).ok_or("PE32 offset")?)?as usize;if n==0||n>IMAGE_LIMIT||n%4096!=0{return Err("PE32 arena image size");}Ok(n)}
 pub fn map(b:&[u8],out:&mut[u8],base:u32)->R<Image>{
