@@ -46,6 +46,7 @@ mod msi;
 mod msi_file;
 mod msi_install;
 mod msi_actions;
+mod msi_native;
 mod procman;
 mod runtime;
 mod native_elf;
