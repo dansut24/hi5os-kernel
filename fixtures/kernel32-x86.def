@@ -91,3 +91,4 @@ _LoadLibraryW@4
 _LoadLibraryExA@12
 _LoadLibraryExW@12
 _FreeLibrary@4
+_FlsGetValue2@4
