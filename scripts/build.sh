@@ -6,6 +6,12 @@ for tool in cargo mkfs.vfat mmd mcopy clang lld-link curl; do command -v "$tool"
 /usr/bin/python3 scripts/hybrid_browser_fonts.py
 /usr/bin/python3 scripts/shell_art.py
 mkdir -p target/hi5-fixture
+# Optional CI diagnostic data; normal builds omit the pack.
+if [ -n "${HI5_CHROME_ENTRY_PACK:-}" ]; then
+    cp "$HI5_CHROME_ENTRY_PACK" target/hi5-fixture/chrome-entry.pack
+else
+    : > target/hi5-fixture/chrome-entry.pack
+fi
 # Independently compiled native user-mode ABI fixture, not linked into kernel text.
 clang --target=x86_64-unknown-none-elf -ffreestanding -fno-stack-protector -fpie -fvisibility=hidden -mno-red-zone -mcmodel=small -O2 -c fixtures/native-user.c -o target/hi5-fixture/native-user.o
 ld.lld -static -z max-page-size=4096 -T fixtures/native-user.ld -o target/hi5-fixture/native-user.elf target/hi5-fixture/native-user.o
