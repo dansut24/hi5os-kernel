@@ -73,3 +73,16 @@ _FlsAlloc@4
 _FlsFree@4
 _FlsGetValue@4
 _FlsSetValue@8
+_GetProcessHeap@0
+_HeapAlloc@12
+_HeapFree@12
+_HeapReAlloc@16
+_HeapSize@12
+_HeapValidate@12
+_GetCommandLineA@0
+_GetCommandLineW@0
+_GetModuleFileNameA@12
+_GetModuleFileNameW@12
+_GetModuleHandleW@4
+_GetEnvironmentStringsW@0
+_FreeEnvironmentStringsW@4
