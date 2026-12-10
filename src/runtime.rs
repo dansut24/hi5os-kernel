@@ -99,6 +99,8 @@ h5_native_timer_done:
     iretq
 .global h5_native_syscall
 h5_native_syscall:
+    cmp qword ptr [rip+H5_X86_ACTIVE],1
+    je h5_x86_fault_noerror
     cmp qword ptr [rip+H5_NATIVE_ACTIVE],1
     jne h5_bad
     cmp qword ptr [rsp+8],0x23
@@ -332,6 +334,7 @@ h5_arena_end:
 "#);
 extern "efiapi"{fn h5_native_enter(root:u64);fn h5_native_syscall();fn h5_counter_start();fn h5_counter_end();fn h5_fault_start();fn h5_fault_end();fn h5_exit_start();fn h5_exit_end();fn h5_send_start();fn h5_send_end();fn h5_recv_start();fn h5_recv_end();fn h5_file_start();fn h5_file_end();fn h5_sleep_start();fn h5_sleep_end();fn h5_service_start();fn h5_service_end();fn h5_arena_start();fn h5_arena_end();}
 pub unsafe fn install_gate(){platform::gate(130,h5_native_syscall as usize,0xee);}
+pub(crate) unsafe fn gate_ok()->bool{platform::gate_matches(130,h5_native_syscall as usize,0xee)}
 fn supported()->bool{unsafe{__cpuid(0x80000000).eax>=0x80000001&&__cpuid(0x80000001).edx&(1<<20)!=0&&__cpuid(1).edx&(1<<24)!=0}}
 unsafe fn msr(n:u32)->u64{let a:u32;let d:u32;asm!("rdmsr",in("ecx")n,out("eax")a,out("edx")d,options(nostack));(d as u64)<<32|a as u64}
 unsafe fn set_msr(n:u32,v:u64){asm!("wrmsr",in("ecx")n,in("eax")v as u32,in("edx")(v>>32)as u32,options(nostack));}

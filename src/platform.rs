@@ -26,7 +26,7 @@ const ENV_VA:u64=USER_VA+0x13000;
 struct Dtr {limit:u16,base:u64}
 #[repr(C,align(16))]
 struct Gdt([u64;9]);
-static mut GDT:Gdt=Gdt([0,0x00af9a000000ffff,0x00cf92000000ffff,0x00cff2000000ffff,0x00affa000000ffff,0,0,0x00cffa000000ffff,0]);
+static mut GDT:Gdt=Gdt([0,0x00af9a000000ffff,0x00cf92000000ffff,0x00cff2000000ffff,0x00affa000000ffff,0,0,0x00cffb000000ffff,0]);
 #[repr(C,align(16))]
 struct Tss([u8;104]);
 static mut TSS:Tss=Tss([0;104]);
@@ -290,6 +290,11 @@ pub(crate) unsafe fn gate(i:usize,handler:usize,attr:u8){
     let a=handler as u64;
     ptr::addr_of_mut!(IDT).cast::<Gate>().add(i).write(Gate{lo:a as u16,sel:8,ist:0,attr,mid:(a>>16)as u16,hi:(a>>32)as u32,zero:0});
 }
+pub(crate) unsafe fn gate_matches(i:usize,handler:usize,attr:u8)->bool{
+    let g=ptr::addr_of!(IDT).cast::<Gate>().add(i).read();
+    let address=g.lo as u64|((g.mid as u64)<<16)|((g.hi as u64)<<32);
+    address==handler as u64&&g.sel==8&&g.attr==attr&&g.ist==0
+}
 pub fn init(info:&BootInfo)->Result<(), &'static str>{
     if !cpu::four_level(){return Err("FIVE_LEVEL_UNSUPPORTED");}
     let guard=cpu::stack_base() as u64;
@@ -344,6 +349,7 @@ pub fn init(info:&BootInfo)->Result<(), &'static str>{
         crate::trial::install_gates();
         crate::x86_trial::install_gate();
         crate::runtime::install_gate();
+        if !crate::x86_trial::gate_ok()||!crate::runtime::gate_ok(){return Err("PE32_INTERRUPT_GATE_COLLISION");}
         gate(8,h5_double_fault as usize,0x8e);
         (*ptr::addr_of_mut!(IDT).cast::<Gate>().add(8)).ist=1;
         let id=Dtr{limit:4095,base:addr(ptr::addr_of!(IDT))};
@@ -378,7 +384,7 @@ pub(crate) unsafe fn x86_map(base:u64,pt:u64,teb:u32)->Option<[u64;3]>{
     // All other low PDEs stay supervisor-only. Hide the x64 guest region while
     // x86 is active, including from a user-mode far jump to the x64 selector.
     let g=ptr::addr_of_mut!(GDT.0).cast::<u64>();
-    *g.add(8)=0xfff|((teb as u64&0xffff)<<16)|(((teb as u64>>16)&255)<<32)|(0xf2<<40)|(4<<52)|(((teb as u64>>24)&255)<<56);
+    *g.add(8)=0xfff|((teb as u64&0xffff)<<16)|(((teb as u64>>16)&255)<<32)|(0xf3<<40)|(4<<52)|(((teb as u64>>24)&255)<<56);
     *p.add(4)=0;(*d).0[j]=pt|7;*p.add(i)=old[0]|4;
     let root=cpu::cr3();asm!("mov cr3,{}",in(reg)root,options(nostack,preserves_flags));Some(old)
 }

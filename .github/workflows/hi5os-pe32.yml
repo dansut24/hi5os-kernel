@@ -26,16 +26,16 @@ jobs:
         run: |
           rustc +stable --edition=2021 -O scripts/pe32_host.rs -o "$RUNNER_TEMP/pe32-host"
           "$RUNNER_TEMP/pe32-host" target/hi5-fixture/pe32-runtime.exe
-      - name: 512 MiB guest native x86 and existing x64 regressions
-        run: python3 scripts/smoke.py --memory 512 --timeout 120
-      - name: 2 GiB guest native x86 and existing x64 regressions
-        run: python3 scripts/smoke.py --memory 2048 --timeout 120
       - name: Independent genuine Chrome x86 installer dependency inventory
         run: |
           set -euo pipefail
           curl --fail --show-error --silent --location --proto '=https' --proto-redir '=https' --max-filesize 268435456 --retry 2 --max-time 300 'https://dl.google.com/dl/chrome/install/googlechromestandaloneenterprise64.msi' -o "$RUNNER_TEMP/chrome.msi"
           /usr/bin/python3 scripts/chrome_pe32_inventory.py "$RUNNER_TEMP/chrome.msi" dist/chrome-pe32-inventory.json
           rm "$RUNNER_TEMP/chrome.msi"
+      - name: 512 MiB guest native x86 and existing x64 regressions
+        run: python3 scripts/smoke.py --memory 512 --timeout 120 --cpu-trace
+      - name: 2 GiB guest native x86 and existing x64 regressions
+        run: python3 scripts/smoke.py --memory 2048 --timeout 120 --cpu-trace
       - name: Preserve diagnostic evidence
         if: always()
         uses: actions/upload-artifact@v4
@@ -43,6 +43,7 @@ jobs:
           name: Hi5OS-10.6a-PE32-Evidence
           path: |
             dist/boot-*.log
+            dist/boot-*.cpu-trace.txt
             dist/*.ppm
             dist/chrome-pe32-inventory.json
           if-no-files-found: warn

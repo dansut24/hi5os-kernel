@@ -151,7 +151,9 @@ h5_x86_sys:
     iretq
 "#);
 extern "efiapi"{fn h5_x86_enter(ip:u64,sp:u64);fn h5_x86_sys();}
-pub(crate) unsafe fn install_gate(){platform::gate(130,h5_x86_sys as usize,0xee);}
+pub(crate) const VECTOR:usize=131; // INT 83h, distinct from native INT 82h and x64 Win32 INT 81h
+pub(crate) unsafe fn install_gate(){platform::gate(VECTOR,h5_x86_sys as usize,0xee);}
+pub(crate) unsafe fn gate_ok()->bool{platform::gate_matches(VECTOR,h5_x86_sys as usize,0xee)}
 pub fn reserve(a:&mut memory::Allocator){unsafe{BASE=a.reserve_x86_window().unwrap_or(0);}}
 unsafe fn msr(n:u32)->u64{let a:u32;let d:u32;asm!("rdmsr",in("ecx")n,out("eax")a,out("edx")d,options(nostack));(d as u64)<<32|a as u64}
 unsafe fn wrmsr(n:u32,v:u64){asm!("wrmsr",in("ecx")n,in("eax")v as u32,in("edx")(v>>32)as u32,options(nostack));}
@@ -161,6 +163,7 @@ unsafe fn stack_arg(sp:u64,n:usize)->Option<u32>{let off=sp.checked_sub(BASE)? a
 #[no_mangle]extern "efiapi" fn h5_x86_dispatch(id:u32,sp:u64,rip:u64)->u32{unsafe{
     if id>=4||rip!=BASE+(pe32::SHIM+id as usize*16+7)as u64||stack_arg(sp,0).is_none(){H5_X86_STATUS=4;return 0;}
     CALLS[id as usize]+=1;
+    serial::metric("H5K: PE32_API_ID=",id as u64);
     match id{
         0=>{let Some(v)=stack_arg(sp,1)else{H5_X86_STATUS=4;return 0;};EXIT=v;H5_X86_STATUS=1;0},
         1=>1, // isolated trial process identifier
@@ -178,7 +181,7 @@ unsafe fn prepare()->Result<pe32::Image,&'static str>{
     for s in &r.sections{let flags=5|if s.attr&0x80000000!=0{2}else{0}|if s.attr&0x20000000==0{NX}else{0};for off in (s.va..s.va+s.size.div_ceil(4096)*4096).step_by(4096){page(off,flags);}}
     page(pe32::SHIM,5);for off in [TEB,PEB]{page(off,7|NX);}
     for off in (STACK..TOP).step_by(4096){page(off,7|NX);}
-    for i in 0..4{let p=pe32::SHIM+i*16;let stack=if i==0||i==2{4}else{0};let code=[0xb8,i as u8,0,0,0,0xcd,0x82,0xc2,stack,0];image[p..p+code.len()].copy_from_slice(&code);}
+    for i in 0..4{let p=pe32::SHIM+i*16;let stack=if i==0||i==2{4}else{0};let code=[0xb8,i as u8,0,0,0,0xcd,VECTOR as u8,0xc2,stack,0];image[p..p+code.len()].copy_from_slice(&code);}
     put(TEB+0x04,(BASE+TOP as u64)as u32);put(TEB+0x08,(BASE+STACK as u64)as u32);
     put(TEB+0x18,(BASE+TEB as u64)as u32);put(TEB+0x20,1);put(TEB+0x24,1);put(TEB+0x30,(BASE+PEB as u64)as u32);put(PEB+8,BASE as u32);
     Ok(r)
@@ -202,6 +205,8 @@ unsafe fn run(ip:u64,sp:u64,budget:u64)->u64{
 }
 unsafe fn probe(code:&[u8],status:u64)->bool{ptr::copy_nonoverlapping(code.as_ptr(),(BASE+TEST as u64)as *mut u8,code.len());run(BASE+TEST as u64,BASE+TOP as u64-16,10)==status}
 pub fn self_test()->bool{unsafe{
+    if !gate_ok()||!crate::runtime::gate_ok(){return false;}
+    serial::line("H5K: PE32_DISTINCT_GATES_OK");
     if BASE==0{serial::line("H5K: PE32_WINDOW_UNAVAILABLE");return true;}
     if __cpuid(0x80000000).eax<0x80000001||__cpuid(0x80000001).edx&(1<<20)==0||__cpuid(1).edx&(1<<24)==0{return false;}
     if !cpu::writable_identity(BASE)||!cpu::writable_identity(BASE+WINDOW as u64-4096){return false;}
@@ -220,7 +225,8 @@ pub fn self_test()->bool{unsafe{
     let dest=BASE+STACK as u64-4;let mut code=[0xa1,0,0,0,0,0x0f,0x0b];code[1..5].copy_from_slice(&(dest as u32).to_le_bytes());if !probe(&code,2)||H5_X86_RIP!=ip||H5_X86_FAULT!=dest{return false;} // stack guard
     if !probe(&[0xeb,0xfe],3){return false;} // watchdog
     if !probe(&[0xcd,0x80,0x0f,0x0b],2)||H5_X86_RIP!=ip+2||!probe(&[0xcd,0x81,0x0f,0x0b],2)||H5_X86_RIP!=ip+2{return false;}
-    if !probe(&[0x31,0xc0,0xcd,0x82],4){return false;} // reject unapproved syscall origin
+    if !probe(&[0xcd,0x82,0x0f,0x0b],2)||H5_X86_RIP!=ip+2{return false;} // native runtime gate is not accessible to PE32
+    if !probe(&[0x31,0xc0,0xcd,VECTOR as u8],4){return false;} // reject unapproved PE32 syscall origin
     serial::line("H5K: PE32_CONTAINMENT_OK");
     // Repeat full fixture after exception paths to prove teardown/reentry.
     let Ok(image)=prepare()else{return false;};if run(image.entry as u64,BASE+TOP as u64-16,50)!=1||EXIT!=42{return false;}
