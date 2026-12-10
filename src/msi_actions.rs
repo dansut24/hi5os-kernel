@@ -34,7 +34,7 @@ pub fn inventory(i:&Inventory)->R<Plan>{
     schema(t,&s,"Property",&["Property","Value"],&[2,2],&[true,true])?;
     schema(t,&s,"CustomAction",&["Action","Type","Source","Target","ExtendedType"],&[2,2,2,2,4],&[true,false,true,true,false])?;
     schema(t,&s,"InstallExecuteSequence",&["Action","Condition","Sequence"],&[2;3],&[true,true,false])?;
-    let b=get(t,"Property")?;let n=rows(b,4)?;let mut properties=Vec::new();
+    let b=get(t,"Property")?;let n=rows(b,4)?;let mut properties:Vec<(String,String)>=Vec::new();
     for r in 0..n{let k=s.s(cell(b,n,r,&[2;2],0))?;let v=s.s(cell(b,n,r,&[2;2],1))?;if !id(k)||properties.iter().any(|(a,_)|a==k)||v.len()>4096{return Err("Invalid MSI property");}properties.push((String::from(k),String::from(v)));}
     let b=get(t,"CustomAction")?;let w=[2,2,2,2,4];let n=rows(b,12)?;let mut actions:Vec<Action>=Vec::new();
     for r in 0..n{let name=s.s(cell(b,n,r,&w,0))?;let ty=cell(b,n,r,&w,1).checked_sub(0x8000).ok_or("Custom action type missing")?as u16;let source=s.s(cell(b,n,r,&w,2))?;let target=s.s(cell(b,n,r,&w,3))?;let ex=cell(b,n,r,&w,4);let extended=if ex==0{0}else{ex^0x80000000};
@@ -45,7 +45,7 @@ pub fn inventory(i:&Inventory)->R<Plan>{
         if !id(action)||steps.iter().any(|v|v.action==action)||condition.len()>4096{return Err("Invalid MSI sequence");}
         steps.push(Step{action:String::from(action),condition:String::from(condition),sequence});}
     steps.sort_by_key(|a|a.sequence);
-    let mut binary=Vec::new();
+    let mut binary:Vec<String>=Vec::new();
     if let Ok(b)=get(t,"Binary"){let n=rows(b,4)?;for r in 0..n{let k=s.s(cell(b,n,r,&[2;2],0))?;if !id(k)||binary.iter().any(|v|v==k){return Err("Invalid Binary table key");}
         let name=alloc::format!("Binary.{}",k);if !i.payloads.iter().any(|p|p.name==name){return Err("Binary payload missing");}binary.push(String::from(k));}}
     for a in &actions{if matches!(a.ty&63,1|2)&&!binary.contains(&a.source){return Err("Custom action binary not in Binary table");}}
