@@ -235,7 +235,30 @@ def main():
                                 assert b'COMPAT103_SHARED_FILES=0x0000000000000001' in tail
                                 assert b'COMPAT103_SHARED_BYTES=0x0000000000000005' in tail
                                 assert b'COMPAT103_SHARE_READBACK_OK' in tail
-                                action('ctrl-esc',b'GUI_HOME')
+                                # Exercise real list activation; navigation success is not assumed.
+                                # If the application terminates, the desktop must display the retained report.
+                                probe_start=len(log.read_bytes())
+                                stopped=False
+                                for key,marker in [('home',b'GUI_LIST_SELECTED'),('down',b'GUI_LIST_SELECTED'),('ret',b'GUI_LIST_ROWS')]:
+                                    prior=len(log.read_bytes())
+                                    call('human-monitor-command',{'command-line':'sendkey '+key})
+                                    deadline=time.monotonic()+30
+                                    while time.monotonic()<deadline:
+                                        tail=log.read_bytes()[prior:]
+                                        if b'COMPAT103_EXIT_REPORT_VISIBLE' in tail or marker in tail:break
+                                        if proc.poll() is not None:raise RuntimeError('Compatibility guest exited during GUI probe')
+                                        time.sleep(.05)
+                                    else:raise RuntimeError(f'No GUI evidence after {key}: {tail[-3000:]!r}')
+                                    time.sleep(.5)
+                                    stopped=b'COMPAT103_EXIT_REPORT_VISIBLE' in log.read_bytes()[probe_start:]
+                                    if stopped:break
+                                if stopped:
+                                    evidence=log.read_bytes()[probe_start:]
+                                    assert b'ORIGINAL_GUI_LIVE_END=' in evidence and b'COMPAT103_LIVE_ERROR=' in evidence and b'COMPAT103_LIVE_RIP=' in evidence
+                                    print('GUI navigation stopped; diagnostic captured (navigation not qualified)',flush=True)
+                                else:
+                                    action('ctrl-esc',b'GUI_HOME')
+                                    print('GUI navigation event survived; verify folder contents manually',flush=True)
                                 action('f2',b'GUI_FILES_OPEN')
                                 command('check',b'HI5FS_CHECK_OK')
                             call('screendump',{'filename':str(ROOT/'dist'/f'hi5compat10-{args.compat_phase}.ppm')})
