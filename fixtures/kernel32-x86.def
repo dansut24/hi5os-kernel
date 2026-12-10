@@ -69,3 +69,7 @@ _EnterCriticalSection@4
 _TryEnterCriticalSection@4
 _LeaveCriticalSection@4
 _DeleteCriticalSection@4
+_FlsAlloc@4
+_FlsFree@4
+_FlsGetValue@4
+_FlsSetValue@8
