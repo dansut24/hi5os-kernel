@@ -2,9 +2,17 @@
 //! Root short-name files only; bounded cluster walks, 512-byte sectors, 64 MiB media.
 use alloc::{vec::Vec,string::String};
 pub const LIMIT:u32=131072;
-pub const MAX_FILE:usize=256*1024;
+pub const MAX_FILE:usize=256*1024; // legacy buffered reader
+pub const STREAM_MAX:usize=32*1024*1024;
+const CHUNK:usize=64*1024;
 type R<T>=Result<T,&'static str>;
-pub trait ReadDisk {fn read_sector(&mut self,lba:u32,out:&mut[u8;512])->bool;}
+pub trait ReadDisk {
+    fn read_sector(&mut self,lba:u32,out:&mut[u8;512])->bool;
+    fn read_blocks(&mut self,lba:u32,out:&mut[u8])->bool{
+        if out.is_empty()||out.len()>CHUNK||out.len()%512!=0||lba as u64+out.len()as u64/512>LIMIT as u64{return false;}
+        for(i,b)in out.chunks_exact_mut(512).enumerate(){if !self.read_sector(lba+i as u32,b.try_into().unwrap()){return false;}}true
+    }
+}
 #[derive(Clone,Debug,PartialEq,Eq)]pub struct File{pub name:String,pub len:u32,cluster:u32}
 pub struct Volume{start:u32,end:u32,fat:u32,fat_len:u32,data:u32,spc:u32,count:u32,root:u32}
 fn u16at(b:&[u8],i:usize)->u32{u16::from_le_bytes([b[i],b[i+1]]) as u32}
@@ -36,8 +44,49 @@ impl Volume{
             if out.len()>=256||out.iter().any(|f:&File|f.name.eq_ignore_ascii_case(&name)){return Err("Transfer root too large or duplicate filename");}out.push(File{name,len,cluster});
         }}match self.next(d,c)?{Some(n)=>c=n,None=>return Ok(out)}
     }}
-    pub fn read_file(&self,d:&mut impl ReadDisk,name:&str)->R<Vec<u8>>{let f=self.list(d)?.into_iter().find(|f|f.name.eq_ignore_ascii_case(name)).ok_or("Transfer file not found (use short name)")?;if f.len as usize>MAX_FILE{return Err("Transfer file exceeds 256 KiB");}let mut out=Vec::new();if f.len==0{return Ok(out);}let mut c=f.cluster;let mut seen=Vec::new();
-        loop{if seen.contains(&c)||seen.len()>=512{return Err("Transfer file cluster cycle");}seen.push(c);let l=self.cluster_lba(c)?;for n in 0..self.spc{let b=sector(d,l+n)?;let take=(f.len as usize-out.len()).min(512);out.extend_from_slice(&b[..take]);if out.len()==f.len as usize{if self.next(d,c)?.is_some(){return Err("Transfer file chain longer than size");}return Ok(out);}}c=self.next(d,c)?.ok_or("Truncated transfer file")?;}
+    // Validate the full chain before exposing the stream to a destination
+    // transaction. Bounded bitmap and chain map, not file-sized allocation.
+    pub fn stream(&self,d:&mut impl ReadDisk,name:&str)->R<Stream>{
+        let f=self.list(d)?.into_iter().find(|f|f.name.eq_ignore_ascii_case(name)).ok_or("Transfer file not found (use short name)")?;
+        if f.len as usize>STREAM_MAX{return Err("Transfer file exceeds 32 MiB streaming limit");}
+        let needed=(f.len as usize+self.spc as usize*512-1)/(self.spc as usize*512);
+        if needed>self.count as usize{return Err("Transfer chain exceeds volume");}
+        let mut chain=Vec::with_capacity(needed);let mut seen=alloc::vec![0u8;(self.count as usize+7)/8];let mut c=f.cluster;
+        let mut fat_cache=[0u8;512];let mut cached=u32::MAX;
+        for i in 0..needed{
+            self.cluster_lba(c)?;let bit=(c-2)as usize;let mask=1u8<<(bit%8);
+            if seen[bit/8]&mask!=0{return Err("Transfer file cluster cycle");}seen[bit/8]|=mask;chain.push(c);
+            let l=c/128;if l>=self.fat_len{return Err("FAT entry outside table");}
+            if cached!=l{fat_cache=sector(d,self.fat+l)?;cached=l;}
+            let n=u32at(&fat_cache,(c%128)as usize*4)&0x0fff_ffff;
+            if i+1==needed{if n<0x0fff_fff8{return Err("Transfer chain longer than size or invalid");}}
+            else{if n<2||n>=self.count+2{return Err("Truncated or invalid transfer chain");}c=n;}
+        }
+        Ok(Stream{len:f.len as usize,pos:0,data:self.data,spc:self.spc,chain})
+    }
+    pub fn read_file(&self,d:&mut impl ReadDisk,name:&str)->R<Vec<u8>>{
+        let mut stream=self.stream(d,name)?;if stream.len()>MAX_FILE{return Err("Transfer file exceeds 256 KiB buffered limit");}
+        let mut out=alloc::vec![0;stream.len()];for (i,part) in out.chunks_mut(CHUNK).enumerate(){stream.read(d,(i*CHUNK)as u64,part)?;}Ok(out)
     }
 }
+pub struct Stream{len:usize,pos:usize,data:u32,spc:u32,chain:Vec<u32>}
+impl Stream{
+    pub fn len(&self)->usize{self.len}
+    fn lba(&self,sector:usize)->R<u32>{
+        let c=*self.chain.get(sector/self.spc as usize).ok_or("Transfer cluster missing")?;
+        Ok(self.data+(c-2)*self.spc+(sector%self.spc as usize)as u32)
+    }
+    pub fn read(&mut self,d:&mut impl ReadDisk,offset:u64,out:&mut[u8])->R<()>{
+        if offset!=self.pos as u64||self.pos%512!=0||out.len()>CHUNK||out.len()>self.len-self.pos||(out.len()%512!=0&&self.pos+out.len()!=self.len){return Err("Invalid sequential transfer range");}
+        let mut done=0;
+        while done<out.len(){
+            let index=(self.pos+done)/512;let lba=self.lba(index)?;
+            let max=(out.len()-done)/512;
+            if max==0{let b=sector(d,lba)?;let n=out.len()-done;out[done..].copy_from_slice(&b[..n]);done+=n;continue;}
+            let mut run=1;while run<max&&self.lba(index+run)?==lba+run as u32{run+=1;}
+            let n=run*512;if !d.read_blocks(lba,&mut out[done..done+n]){return Err("Transfer media bulk read failed");}done+=n;
+        }self.pos+=done;Ok(())
+    }
+}
+
 fn short_name(b:&[u8])->Option<String>{let stem=core::str::from_utf8(&b[..8]).ok()?.trim_end();let ext=core::str::from_utf8(&b[8..]).ok()?.trim_end();let valid=|s:&str|s.bytes().all(|c|c.is_ascii_alphanumeric()||b"_-$~!#%&'()@^`{}".contains(&c));if stem.is_empty()||!valid(stem)||!valid(ext){return None;}let mut name=String::from(stem);if !ext.is_empty(){name.push('.');name.push_str(ext);}Some(name)}
