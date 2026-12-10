@@ -80,20 +80,23 @@ def main():
     parser.add_argument('--account-phase', choices=['create','reopen'])
     parser.add_argument('--hardware-media', type=pathlib.Path)
     parser.add_argument('--hardware-nvme', type=pathlib.Path)
+    parser.add_argument('--compat-phase', choices=['create','reopen'])
+    parser.add_argument('--compat-media', type=pathlib.Path)
     parser.add_argument('--display-test', action='store_true')
     parser.add_argument('--preferred-gop', action='store_true')
     parser.add_argument('--cpu', default='qemu64')
     parser.add_argument('--security-test', choices=['available','unavailable'])
     args = parser.parse_args()
     if bool(args.hardware_media)!=bool(args.hardware_nvme): parser.error('hardware media and NVMe image required together')
-    phases=sum(bool(x) for x in (args.storage_phase,args.account_phase,args.hardware_media))
+    if bool(args.compat_media)!=(args.compat_phase=='create'):parser.error('Compatibility create requires media; reopen must not have media')
+    phases=sum(bool(x) for x in (args.storage_phase,args.account_phase,args.hardware_media,args.compat_phase))
     if phases!=int(bool(args.storage_image)): parser.error('storage image and exactly one phase required together')
     if args.memory < 128 or args.timeout < 1:
         parser.error('memory must be >=128 MiB and timeout positive')
     code, var = firmware()
     img = ROOT/'dist/hi5os-v0.3.4.img'
     if not img.is_file(): raise SystemExit('Run scripts/build.sh first')
-    log = ROOT / 'dist' / ('hi5hardware8.log' if args.hardware_media else f'hi5security2-{args.account_phase}.log' if args.account_phase else f'hi5fs2-{args.storage_phase}.log' if args.storage_phase else f'boot-{args.memory}m.log')
+    log = ROOT / 'dist' / (f'hi5compat10-{args.compat_phase}.log' if args.compat_phase else 'hi5hardware8.log' if args.hardware_media else f'hi5security2-{args.account_phase}.log' if args.account_phase else f'hi5fs2-{args.storage_phase}.log' if args.storage_phase else f'boot-{args.memory}m.log')
     log.unlink(missing_ok=True)
     with tempfile.TemporaryDirectory(prefix='hi5os-vm-') as tmp:
         variables = pathlib.Path(tmp)/'vars.fd'
@@ -101,6 +104,7 @@ def main():
         cmd = ['qemu-system-x86_64','-machine','q35,accel=tcg','-cpu',args.cpu,'-m',str(args.memory),'-smp',f'{args.smp},sockets=1,cores={args.smp},threads=1' if args.hardware_media else str(args.smp), '-drive',f'if=pflash,format=raw,readonly=on,file={code}', '-drive',f'if=pflash,format=raw,file={variables}', '-drive',f'if=none,id=os,format=raw,readonly=on,file={img}', '-device','qemu-xhci','-device','usb-storage,drive=os,bootindex=1','-vga','std','-nic','none','-monitor','none','-no-reboot','-serial',f'file:{log}']
         if args.storage_image: cmd += ['-drive',f'if=none,id=data,format=raw,file={args.storage_image.resolve()}','-device','ide-hd,bus=ide.1,drive=data,bootindex=2']
         if args.hardware_media: cmd += ['-drive',f'if=none,id=media,format=raw,file={args.hardware_media.resolve()}','-device','ide-hd,bus=ide.2,drive=media','-drive',f'if=none,id=nvme8,format=raw,file={args.hardware_nvme.resolve()}','-device','nvme,drive=nvme8,serial=HI5TEST8']
+        if args.compat_media:cmd += ['-drive',f'if=none,id=compatmedia,format=raw,file={args.compat_media.resolve()}','-device','ide-hd,bus=ide.2,drive=compatmedia']
         if args.security_test: cmd += ['-rtc','base=2026-01-02T03:04:05,clock=vm']
         if args.interactive:
             return subprocess.call(cmd)
@@ -137,6 +141,55 @@ def main():
                         call('qmp_capabilities')
                         shot=ROOT/'dist'/f'desktop-{args.memory}m.ppm'
                         call('screendump',{'filename':str(shot)})
+                        if args.compat_phase:
+                            def action(key,marker,timeout=90):
+                                prior=len(log.read_bytes())
+                                call('human-monitor-command',{'command-line':'sendkey '+key})
+                                deadline=time.monotonic()+timeout
+                                while time.monotonic()<deadline:
+                                    tail=log.read_bytes()[prior:]
+                                    if marker in tail:return tail
+                                    if proc.poll() is not None:raise RuntimeError('Compatibility guest exited')
+                                    time.sleep(.05)
+                                raise RuntimeError(f'Missing compatibility marker {marker!r}: {log.read_bytes()[prior:][-3000:]!r}')
+                            def command(cmd,marker,timeout=120):
+                                for ch in cmd:
+                                    key={' ':'spc',';':'semicolon','.':'dot','/':'slash','-':'minus'}.get(ch,ch)
+                                    call('human-monitor-command',{'command-line':'sendkey '+key});time.sleep(.16)
+                                return action('ret',marker,timeout)
+                            action('f2',b'GUI_FILES_OPEN');action('ctrl-h',b'HI5FS_EXPLORER')
+                            if args.compat_phase=='create':
+                                command('init',b'HI5FS_MOUNTED')
+                                command('getmedia 7za.exe; documents/7za.exe',b'TRANSFER_IMPORTED')
+                                command('getmedia bad.exe; documents/bad.exe',b'TRANSFER_IMPORTED')
+                                command('getmedia test.msi; documents/test.msi',b'TRANSFER_IMPORTED')
+                                command('pkginspect documents/test.msi',b'COMPAT10_CFB_PREFLIGHT_OK')
+                                assert b'COMPAT10_CFB_LARGEST=0x0000000000500011' in log.read_bytes()
+                                command('pkginspect documents/7za.exe',b'COMPAT10_PE_PREFLIGHT_OK')
+                                command('pkginstall documents/bad.exe',b'COMPAT10_REJECTED')
+                                command('pkgstatus',b'COMPAT10_NOT_INSTALLED')
+                                command('pkginstall documents/7za.exe',b'COMPAT10_INSTALLED_FROM_FILE')
+                            else:
+                                command('pkgstatus',b'COMPAT10_INSTALLED')
+                            action('f4',b'GUI_TERMINAL_OPEN')
+                            tail=command('7za -h',b'SHELL_7ZIP_RETURNED')
+                            assert b'SEVENZIP_HELP_OK' in tail and b'TRIAL_EXIT=0x0000000000000000' in tail
+                            if args.compat_phase=='reopen':
+                                action('f2',b'GUI_FILES_OPEN')
+                                command('pkgremove',b'COMPAT10_REMOVED')
+                                command('pkgstatus',b'COMPAT10_NOT_INSTALLED')
+                                action('f4',b'GUI_TERMINAL_OPEN')
+                                command('7za -h',b'SHELL_7ZIP_BLOCKED')
+                                action('f2',b'GUI_FILES_OPEN')
+                                command('pkgrepair documents/7za.exe',b'COMPAT10_REPAIRED')
+                                command('pkgstatus',b'COMPAT10_INSTALLED')
+                                action('f4',b'GUI_TERMINAL_OPEN')
+                                tail=command('7za -h',b'SHELL_7ZIP_RETURNED')
+                                assert b'SEVENZIP_HELP_OK' in tail and b'TRIAL_EXIT=0x0000000000000000' in tail
+                            call('screendump',{'filename':str(ROOT/'dist'/f'hi5compat10-{args.compat_phase}.ppm')})
+                            call('quit');proc.wait(timeout=10);assert proc.returncode==0
+                            print(f'PASS: actual pinned official 7-Zip install lifecycle {args.compat_phase}',flush=True)
+                            return
                         if args.hardware_media:
                             def metric(name):
                                 m=re.search(rb'H5K: '+name+rb'=0x([0-9a-fA-F]+)',data)
