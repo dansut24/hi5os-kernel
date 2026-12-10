@@ -39,6 +39,8 @@ mod procman;
 mod runtime;
 mod native_elf;
 mod pegraph;
+mod wingraph;
+mod wincompat;
 mod net;
 mod rmm_protocol;
 mod rmm_agent;
