@@ -11,6 +11,7 @@ impl Ui{
     }
     fn archive_open(&mut self,id:Option<u32>,folder:u32,inspect:bool){
         if self.auth.stage!=0{return;}if self.hi5fs.is_none(){self.fs_mount(false);}
+        let folder=self.hi5fs.as_ref().and_then(|f|id.and_then(|v|f.entry(v)).filter(|e|Self::archive_allowed(f,e.id)).map(|e|e.parent)).unwrap_or(folder);
         let folder=self.hi5fs.as_ref().filter(|f|Self::archive_allowed(f,folder)&&f.entry(folder).is_some_and(|e|e.dir)).map_or(crate::hi5fs::DOCUMENTS,|_|folder);
         let n=&mut self.native[11];n.archive_dir=folder;n.archive_selected=id;n.archive_page=0;n.archive_preview.clear();n.archive_member_page=0;n.msg=alloc::string::String::from("Select a file or folder to compress, or open an archive");
         let ids=self.archive_ids();if let Some(i)=ids.iter().position(|v|Some(*v)==id){self.native[11].archive_page=i/self.archive_rows();}
