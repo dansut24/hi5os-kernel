@@ -8,6 +8,7 @@ const TABLES:usize=128;
 const RESIDENT:usize=64;
 const NX:u64=1<<63;
 const FILE:&[u8]=include_bytes!("../target/hi5-fixture/pe32-sparse.exe");
+const VM_FILE:&[u8]=include_bytes!("../target/hi5-fixture/pe32-sparse-vm.exe");
 pub const DISK_FILE:&[u8]=include_bytes!("../target/hi5-fixture/pe32-sparse-disk.exe");
 struct DiskSource{fs:crate::hi5fs::Fs,disk:crate::disk::Hi5Disk,id:u32,len:u64}
 static mut SOURCE:Option<DiskSource>=None;
@@ -25,6 +26,7 @@ pub unsafe fn set_chrome_boot_data(p:*const u8,n:usize){
     CHROME=core::slice::from_raw_parts(p,n);
 }
 static mut CHROME_ACTIVE:bool=false;
+static mut VM_FIXTURE:bool=false;
 pub const CHROME_TRAP_COUNT:usize=512;
 pub fn chrome_available()->bool{unsafe{!CHROME.is_empty()}}
 fn pack_u32(p:usize)->R<u32>{let bytes=unsafe{CHROME};Ok(u32::from_le_bytes(bytes.get(p..p+4).ok_or("Chrome pack header")?.try_into().unwrap()))}
@@ -61,7 +63,8 @@ fn file_read(off:u64,b:&mut[u8])->R<()>{
     }}
 
     let off=usize::try_from(off).map_err(|_|"PE32 file offset")?;
-    b.copy_from_slice(FILE.get(off..off.checked_add(b.len()).ok_or("PE32 file overflow")?).ok_or("PE32 source range")?);Ok(())
+    let file=if unsafe{VM_FIXTURE}{VM_FILE}else{FILE};
+    b.copy_from_slice(file.get(off..off.checked_add(b.len()).ok_or("PE32 file overflow")?).ok_or("PE32 source range")?);Ok(())
 }
 // Only borrow an unused virtual hole; never replace RAM, firmware code or framebuffer.
 // Reserved/MMIO descriptors are not treated as usable memory; no MMIO in guest path.
@@ -93,7 +96,7 @@ fn read_rva(img:&Image,rva:u32,out:&mut[u8])->R<()>{
 }
 fn u32at(img:&Image,rva:u32)->R<u32>{let mut b=[0;4];read_rva(img,rva,&mut b)?;Ok(u32::from_le_bytes(b))}
 fn stage(base:u32,shim:u32)->R<Stage>{
-    let len=unsafe{if CHROME_ACTIVE{pack_u32(8)?as u64}else{SOURCE.as_ref().map_or(FILE.len()as u64,|s|s.len)}};
+    let len=unsafe{if CHROME_ACTIVE{pack_u32(8)?as u64}else if VM_FIXTURE{VM_FILE.len()as u64}else{SOURCE.as_ref().map_or(FILE.len()as u64,|s|s.len)}};
     let img=Image::open(len,file_read)?;
     let chrome=unsafe{CHROME_ACTIVE};
     if img.plan.dll||img.plan.image as u64>WINDOW||img.plan.entry==0||
@@ -129,14 +132,19 @@ fn stage(base:u32,shim:u32)->R<Stage>{
             if index>=CHROME_TRAP_COUNT{return Err("Chrome trap slot limit");}index
         }else{
             if i.symbol.starts_with('#'){return Err("PE32 sparse ordinal");}
-            crate::pe32::api(&i.dll,&i.symbol).filter(|v|matches!(*v,0|1)).ok_or("PE32 sparse unresolved import")?
+            crate::pe32::api(&i.dll,&i.symbol).filter(|v|matches!(*v,0|1)||unsafe{VM_FIXTURE}&&matches!(*v,3|31|32)).ok_or("PE32 sparse unresolved import")?
         };
         patches.push((i.slot,shim+(id*16)as u32));
     }
-    if !chrome&&img.plan.imports.len()!=2{return Err("PE32 sparse fixture imports");}
+    if !chrome&&img.plan.imports.len()!=if unsafe{VM_FIXTURE}{5}else{2}{return Err("PE32 sparse fixture imports");}
     patches.sort_unstable_by_key(|v|v.0);
     if patches.windows(2).any(|w|w[0].0+4>w[1].0){return Err("PE32 sparse overlapping patches");}
     Ok(Stage{image:img,patches})
+}
+pub unsafe fn prepare_vm_fixture(shim:u32)->R<u64>{
+    if STATE.is_some()||SOURCE.is_some()||CHROME_ACTIVE{return Err("Sparse VM fixture busy");}
+    VM_FIXTURE=true;
+    let r=prepare(shim);if r.is_err(){VM_FIXTURE=false;}r
 }
 pub unsafe fn prepare(shim:u32)->R<u64>{
     if BASE==0||STATE.is_some(){return Err("PE32 sparse VA unavailable");}
@@ -192,7 +200,7 @@ pub unsafe fn chrome_import(index:usize)->Option<(&'static str,&'static str)>{
     Some((i.dll.as_str(),i.symbol.as_str()))
 }
 pub unsafe fn chrome_executable(addr:u64)->bool{
-    CHROME_ACTIVE&&addr.checked_sub(BASE).and_then(|v|u32::try_from(v).ok()).is_some_and(|v|STATE.as_ref().is_some_and(|s|s.image.access(v&!4095)==Ok(Access::ReadExecute)))
+    CHROME_ACTIVE&&addr.checked_sub(BASE).and_then(|v|u32::try_from(v).ok()).is_some_and(|v|STATE.as_ref().is_some_and(|s|s.image.access(v&!4095)==Ok(Access::ReadExecute)&&effective(v as usize/PAGE,Access::ReadExecute)==0x20))
 }
 pub unsafe fn reset_io_counts(){DISK_READS=0;DISK_BYTES=0;}
 pub unsafe fn io_counts()->(usize,usize){(DISK_READS,DISK_BYTES)}
@@ -209,7 +217,7 @@ pub unsafe fn clear(){
         dealloc(DYNAMIC,Layout::from_size_align_unchecked(CAP*PAGE,PAGE));
         DYNAMIC=ptr::null_mut();
     }
-    SOURCE=None;CHROME_ACTIVE=false;CAP=RESIDENT;DISK_READS=0;DISK_BYTES=0;
+    SOURCE=None;CHROME_ACTIVE=false;VM_FIXTURE=false;CAP=RESIDENT;DISK_READS=0;DISK_BYTES=0;
     STATE=None;USED=0;FAULTS=0;
 }
 pub unsafe fn handle(addr:u64,error:u64)->bool{
@@ -242,14 +250,15 @@ pub unsafe fn handle(addr:u64,error:u64)->bool{
 // before materializing any missing page. Never expose supervisor-only backing.
 // This entry is restricted to the already mapped pinned Chrome session.
 pub unsafe fn chrome_writable(addr:u32,len:usize)->Option<*mut u8>{
-    if !CHROME_ACTIVE||len==0||len>4096{return None;}
+    if !(CHROME_ACTIVE||VM_FIXTURE)||len==0||len>4096{return None;}
     let a=addr as u64;let end=a.checked_add(len as u64)?;
     let s=STATE.as_ref()?;
     if a<BASE||end>BASE+s.image.plan.image as u64{return None;}
     let first=((a-BASE)/PAGE as u64)as usize;
     let last=((end-1-BASE)/PAGE as u64)as usize;
     for i in first..=last{
-        if s.image.access((i*PAGE)as u32).ok()!=Some(Access::ReadWrite){return None;}
+        let original=s.image.access((i*PAGE)as u32).ok()?;
+        if effective(i,original)!=4{return None;}
         let e=ptr::addr_of!(PT).cast::<u64>().add(i).read();
         if e!=0&&(e&7!=7||e&NX==0){return None;}
     }
@@ -260,4 +269,65 @@ pub unsafe fn chrome_writable(addr:u32,len:usize)->Option<*mut u8>{
         if e&7!=7||e&NX==0{return None;}
     }
     Some(a as *mut u8)
+}
+
+// The sparse image is one MEM_IMAGE allocation. Protection changes eagerly
+// materialize only the requested pages (bounded by the resident pool).
+// Page permissions, not guest-provided metadata, are authoritative.
+unsafe fn effective(i:usize,initial:Access)->u32{
+    let e=ptr::addr_of!(PT).cast::<u64>().add(i).read();
+    if e==0{return original_protection(initial);}
+    if e&5!=5{1}else if e&2!=0{4}else if e&NX==0{0x20}else{2}
+}
+fn original_protection(a:Access)->u32{match a{Access::Read=>2,Access::ReadWrite=>4,Access::ReadExecute=>0x20}}
+fn protection_flags(p:u32)->u64{match p{1=>1|NX,2=>5|NX,4=>7|NX,0x20=>5,_=>0}}
+fn permits(initial:Access,p:u32)->bool{
+    match p{1|2=>true,4=>initial!=Access::ReadExecute,0x20=>initial==Access::ReadExecute,_=>false}
+}
+pub unsafe fn vm_protect(addr:u32,n:u32,p:u32,out:*mut u8)->Result<u32,u32>{
+    if !(CHROME_ACTIVE||VM_FIXTURE)||n==0||!matches!(p,1|2|4|0x20){return Err(87);}
+    let s=STATE.as_ref().ok_or(487u32)?;
+    let lo=(addr as u64).checked_sub(BASE).ok_or(487u32)?;
+    let hi=lo.checked_add(n as u64).filter(|&e|e<=s.image.plan.image as u64).ok_or(487u32)?;
+    let first=lo as usize/PAGE;let last=(hi as usize-1)/PAGE;
+    if last-first+1>CAP{return Err(8);}
+    let mut missing=0;
+    for i in first..=last{
+        let rva=(i*PAGE)as u32;
+        let original=s.image.access(rva).map_err(|_|487u32)?;
+        // Omitted resources are not available in the Chrome startup pack.
+        if CHROME_ACTIVE&&s.image.plan.sections.iter().any(|v|v.name==".rsrc"&&rva>=v.rva&&rva<v.rva+v.mapped){return Err(487);}
+        if !permits(original,p){return Err(87);}
+        if ptr::addr_of!(PT).cast::<u64>().add(i).read()==0{missing+=1;}
+    }
+    if missing>CAP-USED{return Err(8);}
+    let old=effective(first,s.image.access((first*PAGE)as u32).map_err(|_|487u32)?);
+    // All range and access checks precede changes. A failed backing read
+    // can leave newly resident pages with ORIGINAL protection only.
+    for i in first..=last{
+        if ptr::addr_of!(PT).cast::<u64>().add(i).read()==0&&!handle(BASE+(i*PAGE)as u64,4){return Err(8);}
+    }
+    ptr::write_unaligned(out.cast::<u32>(),old);
+    for i in first..=last{
+        let e=ptr::addr_of_mut!(PT).cast::<u64>().add(i);
+        let phys=e.read()&0x000f_ffff_ffff_f000;
+        e.write(phys|protection_flags(p));
+        asm!("invlpg [{}]",in(reg)(BASE+(i*PAGE)as u64),options(nostack,preserves_flags));
+    }
+    Ok(1)
+}
+pub unsafe fn vm_query(addr:u32,out:*mut u8,n:u32)->Result<u32,u32>{
+    if !(CHROME_ACTIVE||VM_FIXTURE)||n<28{return Err(87);}
+    let s=STATE.as_ref().ok_or(487u32)?;
+    let off=(addr as u64).checked_sub(BASE).filter(|&v|v<s.image.plan.image as u64).ok_or(487u32)?;
+    let i=off as usize/PAGE;
+    let initial=s.image.access((i*PAGE)as u32).map_err(|_|487u32)?;
+    let p=effective(i,initial);
+    let same=|j:usize|s.image.access((j*PAGE)as u32).ok().is_some_and(|a|a==initial&&effective(j,a)==p);
+    let mut lo=i;let mut hi=i+1;
+    while lo>0&&same(lo-1){lo-=1;}
+    while hi<s.image.plan.image as usize/PAGE&&same(hi){hi+=1;}
+    let words=[(BASE+(lo*PAGE)as u64)as u32,BASE as u32,original_protection(initial),((hi-lo)*PAGE)as u32,0x1000,p,0x1000000];
+    for (j,v) in words.iter().enumerate(){ptr::write_unaligned(out.add(j*4).cast::<u32>(),*v);}
+    Ok(28)
 }
