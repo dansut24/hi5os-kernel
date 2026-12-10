@@ -23,7 +23,8 @@ static mut PT:[platform::Table;8]=[const {platform::Table([0;512])};8];
 #[no_mangle]static mut H5_X86_FAULT:u64=0;
 #[no_mangle]static mut H5_X86_RIP:u64=0;
 static mut EXIT:u32=0;
-const API_COUNT:usize=64;
+const API_COUNT:usize=75;
+const SYNC_STACK_BYTES:[u8;11]=[16,16,4,4,12,12,4,16,16,12,16];
 const PROCESS_STACK_BYTES:[u8;5]=[40,40,0,8,4];
 #[no_mangle]static mut H5_X86_PROCESS_ACTIVE:u64=0;
 const THREAD_STACK_BYTES:[u8;7]=[24,4,8,8,4,0,4];
@@ -347,6 +348,7 @@ unsafe fn thread_api(id:u32,frame:&mut[u64;12])->u32{
         },
         53=>{
             TH[CURRENT].state=DONE;TH[CURRENT].exit=a[0];
+            if SYNC_ACTIVE{SYNC.abandon((CURRENT+1)as u8);sync_wake();}
             for i in 0..THREADS{if TH[i].state==WAITING&&TH[i].wait==CURRENT{TH[i].state=READY;TH[i].regs[6]=0;}}
             if let Some(next)=th_next(){th_switch(frame,next);return frame[6]as u32;}
             // All threads completed or no runnable thread remains. Do not fake process success.
@@ -382,7 +384,9 @@ unsafe fn thread_api(id:u32,frame:&mut[u64;12])->u32{
 #[no_mangle]extern "efiapi" fn h5_x86_thread_dispatch(frame:*mut [u64;12]){unsafe{
     let f=&mut *frame;let id=f[6]as u32;
     if id>=API_COUNT as u32||f[7]!=BASE+(pe32::SHIM+id as usize*16+7)as u64||stack_arg(f[10],0).is_none(){H5_X86_STATUS=4;return;}
-    let value=if H5_X86_PROCESS_ACTIVE==1&&matches!(id,0|37|54|55|59..=63){
+    let value=if SYNC_ACTIVE&&H5_X86_THREADS_ACTIVE==1&&(id>=64||matches!(id,37|54)&&stack_arg(f[10],1).is_some_and(crate::pe32_sync::Table::is_handle)){
+        CALLS[id as usize]+=1;serial::metric("H5K: PE32_API_ID=",id as u64);sync_api(id,f)
+    }else if H5_X86_PROCESS_ACTIVE==1&&matches!(id,0|37|54|55|59..=63){
         CALLS[id as usize]+=1;serial::metric("H5K: PE32_API_ID=",id as u64);process_api(id,f)
     }else if H5_X86_THREADS_ACTIVE==1&&(id==37||(52..59).contains(&id)){
         CALLS[id as usize]+=1;serial::metric("H5K: PE32_API_ID=",id as u64);thread_api(id,f)
@@ -415,6 +419,99 @@ pub fn thread_probe()->bool{unsafe{
     H5_X86_THREADS_ACTIVE=0;TH=[EMPTY_THREAD;THREADS];CURRENT=0;SWITCHES=0;
     ptr::write_bytes(BASE as *mut u8,0,WINDOW);ptr::write_bytes(ptr::addr_of_mut!(PT).cast::<u64>(),0,PAGE_COUNT);
     match result{Ok(())=>{serial::line("H5K: PE32_COOPERATIVE_THREADS_OK");true},Err(e)=>{serial::line(e);false}}
+}}
+// Process-local synchronization objects, explicitly enabled only for the pinned
+// threaded fixture. No shared namespace or cross-process object inheritance.
+use crate::pe32_sync::{self as sync,Table as SyncTable};
+static mut SYNC_ACTIVE:bool=false;
+static mut SYNC:SyncTable=SyncTable::new();
+#[derive(Clone,Copy)]struct SyncWait{handles:[u32;sync::MAX_WAIT],len:usize,all:bool}
+const NO_WAIT:SyncWait=SyncWait{handles:[0;sync::MAX_WAIT],len:0,all:false};
+static mut SYNC_WAIT:[SyncWait;THREADS]=[NO_WAIT;THREADS];
+static mut SYNC_WAKE_COUNT:usize=0;
+unsafe fn sync_reset(){SYNC=SyncTable::new();SYNC_WAIT=[NO_WAIT;THREADS];SYNC_WAKE_COUNT=0;}
+unsafe fn sync_wake(){
+    for i in 0..THREADS{
+        let w=SYNC_WAIT[i];
+        if w.len==0||TH[i].state!=WAITING{continue;}
+        match SYNC.wait(&w.handles[..w.len],w.all,(i+1)as u8){
+            Ok(Some(v))=>{TH[i].state=READY;TH[i].regs[6]=v as u64;SYNC_WAIT[i]=NO_WAIT;SYNC_WAKE_COUNT+=1;},
+            Ok(None)=>{},
+            Err(e)=>{put(thread_teb(i)+0x34,e);TH[i].state=READY;TH[i].regs[6]=u32::MAX as u64;SYNC_WAIT[i]=NO_WAIT;}
+        }
+    }
+}
+unsafe fn sync_wait(frame:&mut[u64;12],w:SyncWait,timeout:u32)->u32{
+    match SYNC.wait(&w.handles[..w.len],w.all,(CURRENT+1)as u8){
+        Err(e)=>return th_error(e,u32::MAX),
+        Ok(Some(v))=>return v,
+        Ok(None)=>{}
+    }
+    if timeout==0{return sync::TIMEOUT;}
+    if timeout!=u32::MAX{return th_error(50,u32::MAX);}
+    let Some(next)=th_next()else{return th_error(1131,u32::MAX);};
+    TH[CURRENT].state=WAITING;TH[CURRENT].wait=THREADS;SYNC_WAIT[CURRENT]=w;frame[6]=0;
+    th_switch(frame,next);frame[6]as u32
+}
+unsafe fn sync_api(id:u32,frame:&mut[u64;12])->u32{
+    let mut a=[0u32;4];
+    let count=match id{37=>1,54=>2,64..=74=>SYNC_STACK_BYTES[(id-64)as usize]as usize/4,_=>0};
+    for i in 0..count{let Some(v)=stack_arg(frame[10],i+1)else{H5_X86_STATUS=4;return 0;};a[i]=v;}
+    let r=match id{
+        37=>{
+            if SYNC_WAIT.iter().any(|w|w.handles[..w.len].contains(&a[0])){return th_error(170,0);}
+            SYNC.close(a[0]).map(|_|1)
+        },
+        54=>{let mut w=NO_WAIT;w.len=1;w.handles[0]=a[0];return sync_wait(frame,w,a[1]);},
+        64|65=>{if a[0]!=0||a[3]!=0{return th_error(50,0);}SYNC.event(a[1]!=0,a[2]!=0)},
+        66|67=>SYNC.set(a[0],id==66).map(|_|1),
+        68|69=>{if a[0]!=0||a[2]!=0{return th_error(50,0);}SYNC.mutex(if a[1]!=0{(CURRENT+1)as u8}else{0})},
+        70=>SYNC.release_mutex(a[0],(CURRENT+1)as u8).map(|_|1),
+        71|72=>{if a[0]!=0||a[3]!=0{return th_error(50,0);}SYNC.semaphore(a[1],a[2])},
+        73=>{
+            let out=if a[2]==0{None}else{let Some(p)=guest_ptr(a[2],4,true)else{return th_error(87,0);};Some(p)};
+            SYNC.release_semaphore(a[0],a[1]).map(|old|{if let Some(p)=out{ptr::write_unaligned(p.cast::<u32>(),old);}1})
+        },
+        74=>{
+            let len=a[0]as usize;
+            if len==0||len>sync::MAX_WAIT{return th_error(87,u32::MAX);}
+            let Some(p)=guest_ptr(a[1],len*4,false)else{return th_error(87,u32::MAX);};
+            let mut w=NO_WAIT;w.len=len;w.all=a[2]!=0;
+            for i in 0..len{w.handles[i]=ptr::read_unaligned(p.add(i*4).cast::<u32>());}
+            return sync_wait(frame,w,a[3]);
+        },
+        _=>Err(120)
+    };
+    match r{Ok(v)=>{if matches!(id,66|70|73){sync_wake();}v},Err(e)=>th_error(e,0)}
+}
+pub fn sync_probe()->bool{unsafe{
+    const EXE:&[u8]=include_bytes!("../target/hi5-fixture/pe32-sync.exe");
+    if BASE==0||H5_X86_ACTIVE!=0{return false;}
+    let result=(||->Result<(),&'static str>{
+        for _ in 0..2{
+            MODULE=None;TH=[EMPTY_THREAD;THREADS];CURRENT=0;SWITCHES=0;TH[0].state=READY;sync_reset();
+            let image=core::slice::from_raw_parts_mut(BASE as *mut u8,WINDOW);image.fill(0);
+            let base=BASE as u32;
+            let r=pe32::map_module(EXE,image,base,false,|dll,s|{let pe32::Symbol::Name(n)=s else{return None;};pe32::api(dll,n).map(|k|base+(pe32::SHIM+k*16)as u32)})?;
+            ptr::write_bytes(ptr::addr_of_mut!(PT).cast::<u64>(),0,PAGE_COUNT);
+            map_pages(&r);setup_env(image);
+            for i in 1..THREADS{page(thread_teb(i),7|NX);let(lo,hi)=thread_stack(i);for p in(lo..hi).step_by(4096){page(p,7|NX);}}
+            let target=base+(pe32::SHIM+53*16)as u32;
+            let mut code=[0x50,0xb8,0,0,0,0,0xff,0xd0,0x0f,0x0b];
+            code[2..6].copy_from_slice(&target.to_le_bytes());image[TRAMP..TRAMP+code.len()].copy_from_slice(&code);
+            SYNC_ACTIVE=true;H5_X86_THREADS_ACTIVE=1;
+            let status=run(r.entry as u64,BASE+TOP as u64-16,300);
+            H5_X86_THREADS_ACTIVE=0;SYNC_ACTIVE=false;
+            serial::metric("H5K: PE32_SYNC_STATUS=",status);serial::metric("H5K: PE32_SYNC_EXIT=",EXIT as u64);
+            serial::metric("H5K: PE32_SYNC_WAKE_COUNT=",SYNC_WAKE_COUNT as u64);
+            if status!=1||EXIT!=73||CURRENT!=0||TH[1].state!=DONE||TH[2].state!=DONE||TH[1].exit!=41||TH[2].exit!=42||
+                TH[1].handle||TH[2].handle||!SYNC.closed()||SYNC_WAIT.iter().any(|w|w.len!=0)||SYNC_WAKE_COUNT<3||
+                CALLS[64..75].contains(&0){return Err("PE32 synchronization qualification");}
+        }Ok(())
+    })();
+    SYNC_ACTIVE=false;H5_X86_THREADS_ACTIVE=0;sync_reset();TH=[EMPTY_THREAD;THREADS];CURRENT=0;SWITCHES=0;
+    ptr::write_bytes(BASE as *mut u8,0,WINDOW);ptr::write_bytes(ptr::addr_of_mut!(PT).cast::<u64>(),0,PAGE_COUNT);
+    match result{Ok(())=>{serial::line("H5K: PE32_SYNC_OBJECTS_OK");true},Err(e)=>{serial::line(e);false}}
 }}
 // Two independently loaded PE32 instances at the same guest virtual address.
 // The parent identity window is replaced by a distinct 2 MiB child backing
@@ -757,7 +854,7 @@ unsafe fn map_pages(r:&pe32::Image){
 unsafe fn setup_env(image:&mut[u8]){
     page(pe32::SHIM,5);for off in [TEB,PEB]{page(off,7|NX);}
     for off in (STACK..TOP).step_by(4096){page(off,7|NX);}
-    for i in 0..API_COUNT{let p=pe32::SHIM+i*16;let stack=if i<11{[4,0,4,0,0,0,4,8,4,4,8][i]}else{if i<29{let k=i-11;let op=if k<16{k/2}else{k-8};(crate::live_registry::argc(op)*4)as u8}else if i<52{crate::x86_io::STACK_BYTES[i-29]}else if i<59{THREAD_STACK_BYTES[i-52]}else{PROCESS_STACK_BYTES[i-59]}};let code=[0xb8,i as u8,0,0,0,0xcd,VECTOR as u8,0xc2,stack,0];image[p..p+code.len()].copy_from_slice(&code);}
+    for i in 0..API_COUNT{let p=pe32::SHIM+i*16;let stack=if i<11{[4,0,4,0,0,0,4,8,4,4,8][i]}else{if i<29{let k=i-11;let op=if k<16{k/2}else{k-8};(crate::live_registry::argc(op)*4)as u8}else if i<52{crate::x86_io::STACK_BYTES[i-29]}else if i<59{THREAD_STACK_BYTES[i-52]}else if i<64{PROCESS_STACK_BYTES[i-59]}else{SYNC_STACK_BYTES[i-64]}};let code=[0xb8,i as u8,0,0,0,0xcd,VECTOR as u8,0xc2,stack,0];image[p..p+code.len()].copy_from_slice(&code);}
     put(TEB+0x04,(BASE+TOP as u64)as u32);put(TEB+0x08,(BASE+STACK as u64)as u32);
     put(TEB+0x18,(BASE+TEB as u64)as u32);put(TEB+0x20,1);put(TEB+0x24,1);put(TEB+0x30,(BASE+PEB as u64)as u32);put(PEB+8,BASE as u32);
 }
