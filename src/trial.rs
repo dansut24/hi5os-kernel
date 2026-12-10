@@ -59,6 +59,114 @@ static mut LIVE_MODIFIERS:u8=0;
 static mut LIVE_KEY:u32=0;
 // One guest thread, scoped apartment bookkeeping only. No COM activation or marshaling.
 static mut COM_MODE:u32=0;
+#[derive(Clone,Copy)]struct MessageBox{title:crate::winpanel::Text,body:[u16;1024],len:usize,buttons:[u32;3],count:usize,selected:usize,result:u32,flags:u32}
+static mut MSG_BOX:Option<MessageBox>=None;
+static mut MODAL_VIEW:(usize,usize)=(800,560);
+#[derive(Clone,Copy)]struct DialogItem{h:u64,id:u32,kind:u16,style:u32,rect:[i32;4],text:crate::winpanel::Text}
+struct ModalDialog{h:u64,proc:u64,owner:u64,focus:u64,sp:u64,rip:u64,cb:u64,title:crate::winpanel::Text,items:alloc::vec::Vec<DialogItem>,width:usize,height:usize,choice:u32,result:Option<u64>,waiting:bool}
+static mut DIALOG:Option<ModalDialog>=None;
+unsafe fn modal_replay(f:&mut Frame){
+    f.rip-=2;f.rax=if LAST_API<208{LAST_API as u64}else{1024+LAST_API as u64};H5_TRIAL_STATUS=5;
+}
+fn message_buttons(flags:u32)->Option<([u32;3],usize,usize)>{
+    // Modal buttons and standard informational icon types; unsupported flags fail explicitly.
+    if flags&!0x0000037f!=0||!matches!(flags&0xf0,0|0x10|0x20|0x30|0x40){return None;}
+    let (b,n)=match flags&15{0=>([1,0,0],1),1=>([1,2,0],2),2=>([3,4,5],3),3=>([6,7,2],3),4=>([6,7,0],2),5=>([4,2,0],2),6=>([2,10,11],3),_=>return None};
+    let d=((flags>>8)&3)as usize;if d>=n{return None;}Some((b,n,d))
+}
+fn button_name(id:u32)->&'static str{match id{1=>"OK",2=>"Cancel",3=>"Abort",4=>"Retry",5=>"Ignore",6=>"Yes",7=>"No",10=>"Try again",11=>"Continue",_=>"Close"}}
+unsafe fn message_box(f:&mut Frame,owner:u64,text:u64,title:u64,flags:u32){
+    if let Some(m)=MSG_BOX{if m.result!=0{MSG_BOX=None;f.rax=m.result as u64;serial::metric("H5K: COMPAT1041_MESSAGE_RESULT=",f.rax);}else{modal_replay(f);}return;}
+    if !GUI_ACTIVE||!LIVE_REQUEST{LAST=120;return;}if owner!=0&&GUI.rect(owner).is_none(){LAST=1400;return;}
+    let Some((buttons,count,selected))=message_buttons(flags)else{LAST=50;serial::metric("H5K: COMPAT1041_MESSAGE_FLAGS_REJECTED=",flags as u64);return;};
+    let Some(title)=panel_text(title)else{LAST=87;return;};
+    let mut body=[0u16;1024];let len=if text==0{0}else{let Some(n)=c_len(text,true)else{LAST=87;return;};if n>=body.len(){LAST=122;return;}let Some(p)=phys(text,(n+1)*2,false)else{LAST=87;return;};for i in 0..n{body[i]=ptr::read_unaligned(p.add(i*2).cast::<u16>());}n};
+    MSG_BOX=Some(MessageBox{title,body,len,buttons,count,selected,result:0,flags});
+    serial::line("H5K: COMPAT1041_MESSAGE_VISIBLE");modal_replay(f);
+}
+// Bounded reader for standard and extended Win32 RT_DIALOG templates.
+struct DialogReader<'a>{b:&'a[u8],at:usize}
+impl DialogReader<'_>{
+    fn word(&mut self)->Option<u16>{let v=u16at(self.b,self.at)?;self.at+=2;Some(v)}
+    fn dword(&mut self)->Option<u32>{let v=u32at(self.b,self.at)?;self.at+=4;Some(v)}
+    fn align(&mut self)->Option<()>{self.at=self.at.checked_add(3)?&!3;if self.at<=self.b.len(){Some(())}else{None}}
+    fn field(&mut self)->Option<(u16,crate::winpanel::Text)>{let mut t=crate::winpanel::TEXT;let first=self.word()?;if first==0{return Some((0,t));}if first==0xffff{return Some((self.word()?,t));}let mut v=first;while v!=0{if t.len>=t.buf.len()-1{return None;}t.buf[t.len]=v;t.len+=1;v=self.word()?;}Some((0,t))}
+    fn rect(&mut self)->Option<[i32;4]>{Some([self.word()? as i16 as i32,self.word()? as i16 as i32,self.word()? as i16 as i32,self.word()? as i16 as i32])}
+}
+struct DialogSpec{title:crate::winpanel::Text,width:usize,height:usize,items:alloc::vec::Vec<DialogItem>}
+fn parse_dialog(b:&[u8])->Option<DialogSpec>{
+    let mut r=DialogReader{b,at:0};let ex=u16at(b,0)==Some(1)&&u16at(b,2)==Some(0xffff);
+    let style=if ex{r.at=4;r.dword()?;r.dword()?;r.dword()?}else{let s=r.dword()?;r.dword()?;s};
+    let n=r.word()? as usize;let rect=r.rect()?;if n>24||rect[2]<=0||rect[3]<=0||rect[2]>400||rect[3]>300{return None;}
+    let (menu,mt)=r.field()?;let (class,ct)=r.field()?;let (ord,title)=r.field()?;if menu!=0||mt.len!=0||class!=0||ct.len!=0||ord!=0{return None;}
+    if style&0x40!=0{r.word()?;if ex{r.word()?;r.word()?;}let (font,_)=r.field()?;if font!=0{return None;}}
+    let mut items=alloc::vec::Vec::new();
+    for _ in 0..n{r.align()?;let style=if ex{r.dword()?;r.dword()?;r.dword()?}else{let v=r.dword()?;r.dword()?;v};let q=r.rect()?;let id=if ex{r.dword()?}else{r.word()? as u32};let (mut kind,cl)=r.field()?;let (ord,text)=r.field()?;
+        if kind==0{let name=&cl.buf[..cl.len];for (s,k) in [("Button",0x80),("Edit",0x81),("Static",0x82)]{if s.encode_utf16().eq(name.iter().copied()){kind=k;break;}}}
+        // Actual push buttons, single-line edits and ordinary static text only.
+        if ord!=0||!matches!(kind,0x80|0x81|0x82)||kind==0x80&&!matches!(style&15,0|1)||kind==0x81&&style&0x24!=0||kind==0x82&&!matches!(style&31,0|1|2|0x0b|0x0c)||q[0]<0||q[1]<0||q[2]<0||q[3]<0||q[0]+q[2]>rect[2]+8||q[1]+q[3]>rect[3]+8{return None;}
+        if r.word()?!=0{return None;}
+        items.push(DialogItem{h:0,id,kind,style,rect:[q[0]*3/2,q[1]*3/2,q[2]*3/2,q[3]*3/2],text});
+    }
+    if !items.iter().any(|i|i.kind==0x80){return None;}
+    Some(DialogSpec{title,width:(rect[2]*3/2)as usize,height:(rect[3]*3/2)as usize,items})
+}
+unsafe fn dialog_box(f:&mut Frame,module:u64,resource:u64,owner:u64,proc:u64){
+    f.rax=u64::MAX;
+    if !GUI_ACTIVE||!LIVE_REQUEST||DIALOG.is_some()||MSG_BOX.is_some(){LAST=120;return;}
+    if module!=BASE||resource==0||resource>0xffff||!executable(proc)||owner!=0&&GUI.rect(owner).is_none()||f.rsp<STACK+256||f.rsp>TOP{LAST=87;return;}
+    let Some(param)=arg(f,40)else{LAST=87;return;};
+    serial::metric("H5K: COMPAT1041_DIALOG_RESOURCE=",resource);
+    let image=core::slice::from_raw_parts(ptr::addr_of!(IMAGE.0).cast::<u8>(),IMAGE_SIZE);
+    let Some((off,len))=image_resource(image,5,resource as u16)else{LAST=1814;return;};
+    let Some(mut spec)=parse_dialog(&image[off..off+len])else{LAST=50;serial::line("H5K: COMPAT1041_DIALOG_TEMPLATE_UNSUPPORTED");return;};
+    let atom=match GUI.atom(b"Hi5Modal").or_else(||GUI.register(b"Hi5Modal",proc)){Some(v)=>v,None=>{LAST=8;return;}};
+    let control=match GUI.atom(b"Hi5ModalControl").or_else(||GUI.register(b"Hi5ModalControl",u64::MAX-16)){Some(v)=>v,None=>{LAST=8;return;}};
+    let Some(h)=GUI.create_sync(atom,0,[0,0,spec.width as i32,spec.height as i32])else{LAST=8;return;};GUI.set_proc(h,proc);GUI.configure(h,0x10000000,0,0);
+    for i in &mut spec.items{let Some(child)=GUI.create_sync(control,h,i.rect)else{GUI.discard_tree(h);LAST=8;return;};i.h=child;GUI.configure(child,i.style,0,i.id as u64);}
+    let focus=GUI.focus();let first=spec.items.iter().find(|i|i.kind==0x81||i.kind==0x80).map_or(0,|i|i.h);GUI.set_focus(first);
+    let cb=(f.rsp-96&!15)-8;if !write64(cb,AUX+0xea0){GUI.discard_tree(h);GUI.set_focus(focus);LAST=87;return;}
+    DIALOG=Some(ModalDialog{h,proc,owner,focus,sp:f.rsp,rip:f.rip,cb,title:spec.title,items:spec.items,width:spec.width,height:spec.height,choice:0,result:None,waiting:false});
+    f.rsp=cb;f.rip=proc;f.rcx=h;f.rdx=0x110;f.r8=first;f.r9=param;serial::line("H5K: COMPAT1041_DIALOG_INIT");
+}
+unsafe fn dialog_end(f:&mut Frame,h:u64,result:u64){if let Some(d)=DIALOG.as_mut(){if d.h==h{d.result=Some(result);f.rax=1;return;}}LAST=1400;}
+unsafe fn dialog_return(f:&mut Frame){
+    let Some(d)=DIALOG.as_mut()else{H5_TRIAL_STATUS=4;return;};
+    if f.rip!=AUX+0xeaa||f.rsp!=d.cb+8{H5_TRIAL_STATUS=4;return;}
+    if let Some(result)=d.result{let d=DIALOG.take().unwrap();GUI.discard_tree(d.h);GUI.set_focus(d.focus);f.rsp=d.sp;f.rip=d.rip;f.rax=result;serial::metric("H5K: COMPAT1041_DIALOG_RESULT=",result);return;}
+    if d.choice!=0{let choice=d.choice;d.choice=0;d.waiting=false;let child=d.items.iter().find(|i|i.id==choice).map_or(0,|i|i.h);
+        if !write64(d.cb,AUX+0xea0){H5_TRIAL_STATUS=4;return;}f.rsp=d.cb;f.rip=d.proc;f.rcx=d.h;f.rdx=0x111;f.r8=choice as u64;f.r9=child;return;}
+    d.waiting=true;f.rip-=2;f.rax=261;H5_TRIAL_STATUS=5;serial::line("H5K: COMPAT1041_DIALOG_VISIBLE");
+}
+unsafe fn dialog_control(f:&mut Frame,h:u64,msg:u32,wp:u64,lp:u64)->bool{
+    let Some(d)=DIALOG.as_mut()else{return false;};let Some(i)=d.items.iter_mut().find(|i|i.h==h)else{return false;};
+    match msg{0xc=>{if let Some(t)=panel_text(lp){i.text=t;f.rax=1;}else{LAST=87;}},0xd=>{if let Some(n)=panel_text_out(i.text,lp,wp as usize){f.rax=n as u64;}else{LAST=87;}},0xe=>f.rax=i.text.len as u64,0x7|0x8|0xf|0x18=>{},_=>{LAST=50;serial::metric("H5K: COMPAT1041_DIALOG_CONTROL_UNSUPPORTED=",msg as u64);}}true
+}
+fn modal_origin(width:usize,height:usize,boxw:usize,boxh:usize)->(usize,usize){(width.saturating_sub(boxw)/2,height.saturating_sub(boxh)/2)}
+unsafe fn modal_draw(c:&crate::ui::Canvas,x:usize,y:usize,width:usize,height:usize){
+    MODAL_VIEW=(width,height);
+    if let Some(m)=MSG_BOX{let bw=width.min(520);let bh=height.min(230);let (ox,oy)=modal_origin(width,height,bw,bh);let (ox,oy)=(x+ox,y+oy);c.rect(ox,oy,bw,bh,[240,240,240]);c.rect(ox,oy,bw,26,[22,63,106]);
+        let title=alloc::string::String::from_utf16_lossy(&m.title.buf[..m.title.len]);c.text_limit(ox+8,oy+2,if title.is_empty(){"Windows application"}else{&title},[255,255,255],false,ox+bw);
+        let body=alloc::string::String::from_utf16_lossy(&m.body[..m.len]);let cap=bw.saturating_sub(24).div_euclid(8).max(1);let mut line=alloc::string::String::new();let mut row=0;for ch in body.chars(){if ch=='\r'{continue;}if ch=='\n'||line.chars().count()>=cap{if row*20+70>=bh{break;}c.text_limit(ox+12,oy+38+row*20,&line,[0,0,0],false,ox+bw-8);row+=1;line.clear();if ch=='\n'{continue;}}line.push(ch);}if row*20+70<bh{c.text_limit(ox+12,oy+38+row*20,&line,[0,0,0],false,ox+bw-8);}
+        let step=bw/m.count;for i in 0..m.count{let bx=ox+i*step+4;let by=oy+bh.saturating_sub(38);c.rect(bx,by,step.saturating_sub(8),30,if i==m.selected{[185,215,244]}else{[210,210,210]});c.text_limit(bx+6,by+4,button_name(m.buttons[i]),[0,0,0],false,bx+step.saturating_sub(8));}return;
+    }
+    if let Some(d)=DIALOG.as_ref(){let bw=d.width+20;let bh=d.height+46;let (ox,oy)=modal_origin(width,height,bw,bh);let (ox,oy)=(x+ox,y+oy);c.rect(ox,oy,bw.min(width),bh.min(height),[240,240,240]);c.rect(ox,oy,bw.min(width),26,[22,63,106]);let title=alloc::string::String::from_utf16_lossy(&d.title.buf[..d.title.len]);c.text_limit(ox+8,oy+2,&title,[255,255,255],false,(ox+bw).min(x+width));for i in &d.items{if i.style&0x10000000==0{continue;}let bx=ox+10+i.rect[0] as usize;let by=oy+30+i.rect[1] as usize;let w=(i.rect[2]as usize).min((x+width).saturating_sub(bx));let h=(i.rect[3]as usize).min((y+height).saturating_sub(by));if w==0||h==0{continue;}if i.kind!=0x82{c.rect(bx,by,w,h,if GUI.focus()==i.h{[185,215,244]}else if i.kind==0x81{[255,255,255]}else{[210,210,210]});}let t=alloc::string::String::from_utf16_lossy(&i.text.buf[..i.text.len]);c.text_limit(bx+2,by,&t,[0,0,0],false,bx+w);}}
+}
+unsafe fn modal_key(vk:u32,ch:Option<u8>)->bool{
+    if let Some(mut m)=MSG_BOX{match vk{37=>m.selected=m.selected.saturating_sub(1),39=>m.selected=(m.selected+1).min(m.count-1),9=>m.selected=(m.selected+1)%m.count,13=>m.result=m.buttons[m.selected],27=>{if m.buttons[..m.count].contains(&2){m.result=2;}else if m.count==1{m.result=1;}},_=>{}}MSG_BOX=Some(m);if m.result!=0{live_pump();}return true;}
+    if let Some(d)=DIALOG.as_mut(){if !d.waiting{return true;}let focus=GUI.focus();
+        if vk==9{let v:alloc::vec::Vec<u64>=d.items.iter().filter(|i|i.kind!=0x82&&i.style&0x10000000!=0&&i.style&0x08000000==0).map(|i|i.h).collect();if !v.is_empty(){let next=v.iter().position(|h|*h==focus).map_or(0,|i|(i+1)%v.len());GUI.set_focus(v[next]);}return true;}
+        let choice=if vk==27&&d.items.iter().any(|i|i.kind==0x80&&i.id==2){2}else if vk==13{d.items.iter().find(|i|i.kind==0x80&&i.h==focus).or_else(||d.items.iter().find(|i|i.kind==0x80&&i.style&15==1)).map_or(0,|i|i.id)}else{0};
+        if choice!=0{d.choice=choice;live_pump();return true;}
+        if let Some(i)=d.items.iter_mut().find(|i|i.h==focus&&i.kind==0x81){if vk==8{i.text.len=i.text.len.saturating_sub(1);}else if let Some(c)=ch.filter(|c|(32..127).contains(c)){if i.text.len<127{i.text.buf[i.text.len]=c as u16;i.text.len+=1;}}}return true;
+    }false
+}
+unsafe fn modal_click(x:usize,y:usize)->bool{
+    let (width,height)=MODAL_VIEW;
+    if let Some(mut m)=MSG_BOX{let bw=width.min(520);let bh=height.min(230);let (ox,oy)=modal_origin(width,height,bw,bh);if x>=ox&&x<ox+bw&&y>=oy+bh.saturating_sub(38)&&y<oy+bh&&bw>=m.count{let i=((x-ox)/(bw/m.count)).min(m.count-1);m.result=m.buttons[i];MSG_BOX=Some(m);live_pump();}return true;}
+    if let Some(d)=DIALOG.as_mut(){if !d.waiting{return true;}let (ox,oy)=modal_origin(width,height,d.width+20,d.height+46);if let Some(i)=d.items.iter().find(|i|{let bx=ox+10+i.rect[0]as usize;let by=oy+30+i.rect[1]as usize;i.style&0x10000000!=0&&i.style&0x08000000==0&&x>=bx&&x<bx+i.rect[2]as usize&&y>=by&&y<by+i.rect[3]as usize}){if i.kind==0x80{d.choice=i.id;live_pump();}else if i.kind==0x81{GUI.set_focus(i.h);}}return true;}false
+}
+
 static mut COM_REFS:u32=0;
 unsafe fn com_init(reserved:u64,mode:u32)->u32{
     if reserved!=0||mode&!0xe!=0{return 0x80070057;}
@@ -1165,6 +1273,7 @@ unsafe fn panel_text(v:u64)->Option<crate::winpanel::Text>{
 }
 unsafe fn panel_text_out(t:crate::winpanel::Text,v:u64,cap:usize)->Option<usize>{if cap==0{return None;}let n=t.len.min(cap-1);let p=phys(v,(n+1)*2,true)?;for i in 0..n{ptr::write_unaligned(p.add(i*2).cast::<u16>(),t.buf[i]);}ptr::write_unaligned(p.add(n*2).cast::<u16>(),0);Some(n)}
 unsafe fn dispatch_window(f:&mut Frame,h:u64,msg:u32,wp:u64,lp:u64){
+    if dialog_control(f,h,msg,wp,lp){return;}
     let Some(proc)=GUI.procedure(h)else{LAST=6;return;};
     if proc==crate::wincontrols::TOOLBAR_PROC&&CONTROLS.is_bar(h){toolbar_message(f,h,msg,wp,lp);}
     else if PANELS.kind(h)==Some(proc){panel_message(f,h,msg,wp,lp);}
@@ -1617,8 +1726,8 @@ fn original_gui_start(live:bool,width:usize,height:usize)->bool{unsafe{
 }}
 pub fn original_gui_calls()->u64{unsafe{GUI_STARTUP_RESULT}}
 pub fn live_active()->bool{unsafe{LIVE}}
-pub fn live_tick(){unsafe{if !LIVE{return;}let now=platform::ticks();let mut sent=false;for t in &mut *ptr::addr_of_mut!(GUI_TIMERS){if t.h!=0&&now.wrapping_sub(t.due)<(1u64<<63){t.due=now.wrapping_add(t.period);if GUI.rect(t.h).is_some(){sent|=GUI.post(crate::winwindow::Message{hwnd:t.h,id:0x113,wparam:t.id,lparam:0});}else{*t=GUI_TIMER;}}}if sent{live_pump();}}}
-pub fn live_close(){unsafe{if LIVE{LIVE=false;LIVE_REQUEST=false;ORIGINAL_GUI=false;GUI_ACTIVE=false;H5_RESUME=0;fs().reset();serial::line("H5K: ORIGINAL_GUI_SESSION_DISCARDED");}}}
+pub fn live_tick(){unsafe{if !LIVE||MSG_BOX.is_some()||DIALOG.is_some(){return;}let now=platform::ticks();let mut sent=false;for t in &mut *ptr::addr_of_mut!(GUI_TIMERS){if t.h!=0&&now.wrapping_sub(t.due)<(1u64<<63){t.due=now.wrapping_add(t.period);if GUI.rect(t.h).is_some(){sent|=GUI.post(crate::winwindow::Message{hwnd:t.h,id:0x113,wparam:t.id,lparam:0});}else{*t=GUI_TIMER;}}}if sent{live_pump();}}}
+pub fn live_close(){unsafe{if LIVE{LIVE=false;LIVE_REQUEST=false;ORIGINAL_GUI=false;GUI_ACTIVE=false;H5_RESUME=0;MSG_BOX=None;DIALOG=None;COM_REFS=0;COM_MODE=0;fs().reset();serial::line("H5K: ORIGINAL_GUI_SESSION_DISCARDED");}}}
 // Copy only explicitly selected native files into the existing isolated RAM namespace.
 // Changes made by Windows APIs are session-local; there is no native disk write-back.
 pub fn live_attach_native(native:crate::hi5fs::Fs,disk:crate::disk::Hi5Disk,folder:u32)->Result<usize,u32>{unsafe{
@@ -1666,7 +1775,7 @@ fn live_pump(){unsafe{
 }}
 pub fn live_list_evidence(){unsafe{if let Some(h)=live_list(){serial::metric("H5K: GUI_LIST_ROWS=",PANELS.count(h)as u64);for i in 0..PANELS.count(h){if let Some(r)=PANELS.row(h,i){let mut b=[0;128];let n=label_ascii(&r.cells[0].buf[..r.cells[0].len],&mut b);serial::write("H5K: GUI_LIST_ROW|");serial::line(core::str::from_utf8(&b[..n]).unwrap_or("?"));}}}}}
 pub fn live_key(vk:u32,ch:Option<u8>){unsafe{if !LIVE{return;}LIVE_KEY=vk;live_key_inner(vk,ch);LIVE_KEY=0;}}
-unsafe fn live_key_inner(vk:u32,ch:Option<u8>){if !LIVE{return;}if let Some(h)=live_list(){let n=PANELS.count(h);if n>0&&matches!(vk,13|35|36|38|40){let old=PANELS.selected(h);if vk==13{if let Some(i)=old{list_notify(h,i,-114,3,3);if LIVE{live_list_evidence();}}}else{let i=match vk{35=>n-1,36=>0,38=>old.unwrap_or(0).saturating_sub(1),_=>old.map_or(0,|v|(v+1).min(n-1))};list_select(h,i);if LIVE{list_key_notify(h,vk as u16);}}return;}}let h=if GUI.focus()!=0{GUI.focus()}else{LIVE_ROOT};GUI.post(crate::winwindow::Message{hwnd:h,id:0x100,wparam:vk as u64,lparam:1});if let Some(ch)=ch{GUI.post(crate::winwindow::Message{hwnd:h,id:0x102,wparam:ch as u64,lparam:1});}GUI.post(crate::winwindow::Message{hwnd:h,id:0x101,wparam:vk as u64,lparam:0xc0000001});live_pump();}
+unsafe fn live_key_inner(vk:u32,ch:Option<u8>){if !LIVE{return;}if modal_key(vk,ch){return;}if let Some(h)=live_list(){let n=PANELS.count(h);if n>0&&matches!(vk,13|35|36|38|40){let old=PANELS.selected(h);if vk==13{if let Some(i)=old{list_notify(h,i,-114,3,3);if LIVE{live_list_evidence();}}}else{let i=match vk{35=>n-1,36=>0,38=>old.unwrap_or(0).saturating_sub(1),_=>old.map_or(0,|v|(v+1).min(n-1))};list_select(h,i);if LIVE{list_key_notify(h,vk as u16);}}return;}}let h=if GUI.focus()!=0{GUI.focus()}else{LIVE_ROOT};GUI.post(crate::winwindow::Message{hwnd:h,id:0x100,wparam:vk as u64,lparam:1});if let Some(ch)=ch{GUI.post(crate::winwindow::Message{hwnd:h,id:0x102,wparam:ch as u64,lparam:1});}GUI.post(crate::winwindow::Message{hwnd:h,id:0x101,wparam:vk as u64,lparam:0xc0000001});live_pump();}
 unsafe fn live_list()->Option<u64>{(0..32).filter_map(|i|GUI.handle_at(i)).find(|h|GUI.visible(*h)&&PANELS.kind(*h)==Some(crate::winpanel::LIST))}
 // A real NMHDR/NMLISTVIEW or NMITEMACTIVATE, in guest-owned scratch, delivered through the existing message pump.
 unsafe fn list_notify(h:u64,i:usize,code:i32,old:u32,new:u32){if !LIVE{return;}let Some(row)=PANELS.row(h,i)else{return;};let Some(parent)=GUI.parent(h)else{return;};let id=GUI.id(h).unwrap_or(0);let addr=allocate(80);if addr==0{return;}let Some(p)=phys(addr,80,true)else{return;};ptr::write_bytes(p,0,80);ptr::write_unaligned(p.cast::<u64>(),h);ptr::write_unaligned(p.add(8).cast::<u64>(),id);ptr::write_unaligned(p.add(16).cast::<i32>(),code);ptr::write_unaligned(p.add(24).cast::<i32>(),i as i32);ptr::write_unaligned(p.add(32).cast::<u32>(),new);ptr::write_unaligned(p.add(36).cast::<u32>(),old);ptr::write_unaligned(p.add(40).cast::<u32>(),8);ptr::write_unaligned(p.add(56).cast::<u64>(),row.data);if GUI.post(crate::winwindow::Message{hwnd:parent,id:0x4e,wparam:id,lparam:addr}){serial::metric("H5K: GUI_LIST_NOTIFY=",code as u32 as u64);live_pump();}if LIVE{release(addr);}}
@@ -1689,9 +1798,10 @@ pub fn live_draw(c:&crate::ui::Canvas,x:usize,y:usize,width:usize,height:usize){
     }
     for i in 0..32{let Some(h)=GUI.handle_at(i)else{continue;};if !GUI.visible(h){continue;}let Some(k)=PANELS.kind(h)else{continue;};if !matches!(k,crate::winpanel::COMBO|crate::winpanel::STATUS){continue;}let Some(r)=GUI.screen_rect(h)else{continue;};let Some(root)=GUI.screen_rect(LIVE_ROOT)else{continue;};let (px,py,rr)=if k==crate::winpanel::STATUS{(x,bottom.saturating_sub(24),right)}else if list_count==1{(x,y+98,right)}else{let px=x+(r[0]-root[0]).max(0)as usize;(px,(y+(r[1]-root[1]).max(0)as usize).max(y+96),px.saturating_add((r[2]-r[0]).max(0)as usize).min(right))};if rr<=px||py+24>bottom{continue;}c.rect(px,py,rr-px,24,[232,232,232]);let mut cx=px;if k==crate::winpanel::COMBO{if let Some(t)=PANELS.text(h,None){let mut b=[0;128];let n=label_ascii(&t.buf[..t.len],&mut b);if let Ok(v)=core::str::from_utf8(&b[..n]){c.text_limit(px+2,py,v,[0,0,0],false,rr);}}}else{for j in 0..8{let Some(t)=PANELS.part(h,j,None)else{break;};let edge=PANELS.part_edge(h,j).unwrap_or(-1);let end=if edge<0{rr}else{px.saturating_add(edge as usize).min(rr)};if end<=cx{continue;}let mut b=[0;128];let n=label_ascii(&t.buf[..t.len],&mut b);if let Ok(v)=core::str::from_utf8(&b[..n]){c.text_limit(cx+2,py,v,[0,0,0],false,end);}cx=end;if cx>=rr{break;}}}}
     if LIVE_MENU!=0{let n=MENUS.count(LIVE_MENU).unwrap_or(0).min(height.saturating_sub(30)/25);let mw=width.min(320);c.rect(x,y+30,mw,n*25,[255,255,255]);for i in 0..n{if let Some(v)=MENUS.get(LIVE_MENU,i as u32,true){let mut b=[0;128];let len=label_ascii(&v.text[..v.len],&mut b);if let Ok(t)=core::str::from_utf8(&b[..len]){c.text_limit(x+5,y+30+i*25,t,if v.state&3!=0{[130,130,130]}else{[0,0,0]},false,x+mw);}}}}
+    modal_draw(c,x,y,width,height);
 }}
 pub fn live_click(x:usize,y:usize){unsafe{
-    if !LIVE{return;}let root=LIVE_ROOT;
+    if !LIVE{return;}if modal_click(x,y){return;}let root=LIVE_ROOT;
     if y<30{LIVE_MENU=MENUS.get(GUI.menu(root).unwrap_or(0),(x/100)as u32,true).map_or(0,|v|v.sub);return;}
     if LIVE_MENU!=0{let menu=LIVE_MENU;LIVE_MENU=0;if x<320{if let Some(v)=MENUS.get(menu,((y-30)/25)as u32,true){if v.sub!=0{LIVE_MENU=v.sub;return;}if v.typ&0x800==0&&v.state&3==0{GUI.post(crate::winwindow::Message{hwnd:root,id:0x111,wparam:v.id as u64,lparam:0});live_pump();}}}return;}
     if (30..96).contains(&y){if let Some(h)=CONTROLS.bar_at(0){if let Some((v,_))=CONTROLS.button(h,x/64){if v.state&4!=0{GUI.post(crate::winwindow::Message{hwnd:root,id:0x111,wparam:v.command as u16 as u64,lparam:0});live_pump();}return;}}}
@@ -1776,6 +1886,7 @@ unsafe fn capture(v:u64,n:usize)->bool{
     if raw==258{let value=f.rcx;creation_return(f,value);return;}
     if raw==259{let value=f.rcx;codec_return(f,value);return;}
     if raw==260{let value=f.rcx;panel_return(f,value);return;}
+    if raw==261{dialog_return(f);return;}
     if raw==257{if !CLEANUP_ACTIVE||ONEXIT_LEN!=0{H5_TRIAL_STATUS=4;return;}CLEANUP_ACTIVE=false;if f.rdx==1{EXIT=f.rcx as u32;H5_TRIAL_STATUS=1;}else{f.rax=0;}return;}if id>=N||raw>=208&&raw<256||raw>=258&&raw<1232{H5_TRIAL_STATUS=4;return;}
     CALLS+=1;LAST_API=id;
     let a=ptr::addr_of!(APIS).cast::<Api>().add(id).read();
@@ -2097,6 +2208,7 @@ unsafe fn enter(ip:u64,budget:u64)->u64{
     ptr::copy_nonoverlapping(callback.as_ptr(),d.add(0xe40),callback.len());
     let codec_return=[0x48u8,0x89,0xc1,0xb8,0x03,0x01,0,0,0xcd,0x81,0x0f,0x0b];ptr::copy_nonoverlapping(codec_return.as_ptr(),d.add(0xe60),codec_return.len());
     let panel_return=[0x48u8,0x89,0xc1,0xb8,0x04,0x01,0,0,0xcd,0x81,0x0f,0x0b];ptr::copy_nonoverlapping(panel_return.as_ptr(),d.add(0xe80),panel_return.len());
+    let dialog_ret=[0x48u8,0x89,0xc1,0xb8,0x05,0x01,0,0,0xcd,0x81,0x0f,0x0b];ptr::copy_nonoverlapping(dialog_ret.as_ptr(),d.add(0xea0),dialog_ret.len());
     H5_TRIAL_STATUS=0;H5_TRIAL_BUDGET=budget;H5_TRIAL_ACTIVE=1;h5_trial_enter(ip,sp);H5_TRIAL_ACTIVE=0;
     pd.write(a);pd.add(1).write(b);pd.add(18).write(codec_old);for i in 0..16{pd.add(i+2).write(old[i]);}flush();set_msr(0xc0000101,oldgs);set_msr(0xc0000100,oldfs);set_msr(0xc0000080,efer);
     asm!("mov cr4,{}",in(reg)cr4,options(nostack));
