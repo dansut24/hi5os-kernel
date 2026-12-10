@@ -1,7 +1,7 @@
-name: Hi5OS 10.6d4 persistent app-private Win32 filesystem
+name: Hi5OS 10.6e native cooperative Win32 threads
 on:
   push:
-    branches: ['lab/hi5os-10.6d4-stage']
+    branches: ['lab/hi5os-10.6e-stage']
   workflow_dispatch:
 permissions:
   contents: read
@@ -38,9 +38,9 @@ jobs:
           "$RUNNER_TEMP/pe32-modules-host" target/hi5-fixture/pe32-modules.exe target/hi5-fixture/h5x86.dll "$RUNNER_TEMP/chrome.msi" > dist/chrome-native-pe32-plan.txt
           python3 scripts/pe32_plan_compare.py dist/chrome-pe32-inventory.json dist/chrome-native-pe32-plan.txt
           rm "$RUNNER_TEMP/chrome.msi"
-      - name: 512 MiB guest native sparse PE32 execution and existing regressions
+      - name: 512 MiB guest native cooperative Win32 threads and existing regressions
         run: python3 scripts/smoke.py --memory 512 --timeout 120 --cpu-trace
-      - name: 2 GiB guest PE32 filesystem/VM and existing x64 regressions
+      - name: 2 GiB guest native cooperative Win32 threads and existing regressions
         run: python3 scripts/smoke.py --memory 2048 --timeout 120 --cpu-trace
       - name: Native Hi5FS persistent installer writes, demand execution and cold boot persistence
         run: |
@@ -58,7 +58,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5OS-10.6d4-Persistent-Filesystem-Evidence
+          name: Hi5OS-10.6e-Native-Threads-Evidence
           path: |
             dist/boot-*.log
             dist/boot-*.cpu-trace.txt
