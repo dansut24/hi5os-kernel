@@ -535,11 +535,14 @@ def main():
                                 command('mkdir documents/hi5share',b'HI5FS_TRANSACTION_OK')
                                 command('mkpattern documents/hi5share/large.bin; 8388625',b'HI5FS_TRANSACTION_OK',timeout=180)
                                 command('pe32nativefile',b'PE32_NATIVE_LARGE_FILE_OK',timeout=180)
+                                command('pe32diskprobe prepare',b'PE32_DISK_FIXTURE_COMMITTED',timeout=180)
+                                command('pe32diskprobe run',b'PE32_DISK_DEMAND_EXECUTION_OK',timeout=180)
                                 command('regliveprobe regprobe; read',b'LIVE_REGISTRY_REOPEN_OK')
                                 command('check',b'HI5FS_CHECK_OK')
                             elif args.storage_phase=='registry-reopen':
                                 command('check',b'HI5FS_CHECK_OK')
                                 command('pe32nativefile',b'PE32_NATIVE_LARGE_FILE_OK',timeout=180)
+                                command('pe32diskprobe run',b'PE32_DISK_DEMAND_EXECUTION_OK',timeout=180)
                                 command('regliveprobe regprobe; read',b'LIVE_REGISTRY_REOPEN_OK')
                                 command('check',b'HI5FS_CHECK_OK')
                             elif args.storage_phase=='archive-reopen':
