@@ -1,4 +1,4 @@
-name: Chrome native MSI compatibility resume
+name: Chrome WC5 WC6 native MSI action and payload qualification
 on:
   push:
     branches: [lab/windows-browser-compat-resume]
@@ -59,7 +59,9 @@ jobs:
               msiinfo export "$CHROME_MSI" "$t" > "dist/chrome-table-$t.txt"
             fi
           done
-      - name: Import and preflight actual Chrome MSI in 2 GiB native guest
+          /usr/bin/python3 scripts/wc56_verify.py host "$CHROME_MSI" dist
+          python3 scripts/wc56_fixture.py "$RUNNER_TEMP/wc56-fixture"
+      - name: Native MSI plan, Chrome payload staging and restricted action execution in 2 GiB guest
         shell: bash
         run: |
           set -euo pipefail
@@ -69,11 +71,15 @@ jobs:
           truncate -s 512M "$media"
           mkfs.fat -F 32 -s 4 -n HI5TRANSFER "$media"
           mcopy -i "$media" "$RUNNER_TEMP/chrome.msi" ::CHROME.MSI
+          mcopy -i "$media" "$RUNNER_TEMP/wc56-fixture/ACTION.MSI" ::ACTION.MSI
+          mcopy -i "$media" "$RUNNER_TEMP/wc56-fixture/BADACT.MSI" ::BADACT.MSI
           sha256sum "$media" > "$RUNNER_TEMP/chrome-media.sha256"
           head -c 16777216 "$disk" | sha256sum > "$RUNNER_TEMP/chrome-legacy.sha256"
           python3 scripts/smoke.py --memory 2048 --timeout 180 --storage-image "$disk" --compat-phase chrome --compat-media "$media"
+          /usr/bin/python3 scripts/wc56_verify.py disk "$disk" dist chrome
           sha256sum -c "$RUNNER_TEMP/chrome-media.sha256"
           python3 scripts/smoke.py --memory 2048 --timeout 180 --storage-image "$disk" --compat-phase chrome-reopen
+          /usr/bin/python3 scripts/wc56_verify.py disk "$disk" dist chrome-reopen
           head -c 16777216 "$disk" | sha256sum | diff - "$RUNNER_TEMP/chrome-legacy.sha256"
           rm -f "$disk" "$media" "$RUNNER_TEMP/chrome.msi"
       - name: Publish diagnostics only (no vendor binaries or disks)
@@ -84,6 +90,7 @@ jobs:
           path: |
             dist/chrome-host-inventory.txt
             dist/chrome-msi-tables.txt
+            dist/wc56-expected.json
             dist/chrome-table-*.txt
             dist/hi5compat10-chrome*.log
             dist/chrome-*.ppm
