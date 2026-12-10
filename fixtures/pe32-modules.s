@@ -15,12 +15,14 @@ _hi5_entry:
     call dword ptr [__imp_Hi5Ordinal@0]
     cmp eax,17
     jne failed
-    push offset dllname
+    lea eax,[dllname]
+    push eax
     call dword ptr [__imp__GetModuleHandleA@4]
     test eax,eax
     jz failed
     mov ebx,eax
-    push offset exportname
+    lea eax,[exportname]
+    push eax
     push ebx
     call dword ptr [__imp__GetProcAddress@8]
     test eax,eax

@@ -218,6 +218,10 @@ unsafe fn setup_env(image:&mut[u8]){
 unsafe fn prepare_modules()->Result<pe32::Image,&'static str>{
     MODULE=None;let image=core::slice::from_raw_parts_mut(BASE as *mut u8,WINDOW);image.fill(0);
     let main_size=pe32::declared_size(MULTI)?;let dll_size=pe32::declared_size(DLL)?;
+    let a=crate::pe32_plan::inspect(MULTI.len()as u64,|o,b|{let s=MULTI.get(o as usize..o as usize+b.len()).ok_or("fixture range")?;b.copy_from_slice(s);Ok(())})?;
+    let b=crate::pe32_plan::inspect(DLL.len()as u64,|o,b|{let s=DLL.get(o as usize..o as usize+b.len()).ok_or("fixture range")?;b.copy_from_slice(s);Ok(())})?;
+    if a.image as usize!=main_size||b.image as usize!=dll_size||a.dll||!b.dll||a.imports.len()!=11||!b.imports.is_empty(){return Err("PE32 module preflight mismatch");}
+    serial::line("H5K: PE32_MODULE_PREFLIGHT_OK");
     // First-fit placement after main image with an unmapped guard page.
     let dll_off=main_size.checked_add(4096).ok_or("PE32 module offset")?;
     if dll_off.checked_add(dll_size).is_none_or(|end|end>pe32::IMAGE_LIMIT){return Err("PE32 module arena exhausted");}

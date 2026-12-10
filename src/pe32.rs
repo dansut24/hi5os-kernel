@@ -56,7 +56,7 @@ pub fn map_module(b:&[u8],out:&mut[u8],base:u32,dll:bool,mut resolve:impl FnMut(
         if out[d..d+20].iter().all(|v|*v==0){terminated=true;break;}
         if lookup==0||iat==0||name==0||u32at(out,d+4)?!=0||u32at(out,d+8)?!=0{return Err("PE32 import descriptor");}
         let dll=str_at(out,name,&sections,headers)?;
-        let mut end=false;for j in 0..64{let l=lookup+j*4;let s=iat+j*4;if !span(&sections,headers,l,4)||!span(&sections,headers,s,4){return Err("PE32 thunk unmapped");}
+        let mut end=false;for j in 0..512{let l=lookup+j*4;let s=iat+j*4;if !span(&sections,headers,l,4)||!span(&sections,headers,s,4){return Err("PE32 thunk unmapped");}
             let v=u32at(out,l)? as usize;if v==0{end=true;break;}
             let sym=if v&0x80000000!=0{if v&0x7fff0000!=0{return Err("PE32 invalid ordinal");}Symbol::Ordinal(v as u16)}else{if !span(&sections,headers,v,2){return Err("PE32 import hint unmapped");}Symbol::Name(str_at(out,v+2,&sections,headers)?)};
             let addr=resolve(dll,sym).filter(|a|*a!=0&&*a<0x80000000).ok_or("PE32 unresolved import")?;
