@@ -1574,12 +1574,19 @@ pub fn live_attach_native(native:crate::hi5fs::Fs,disk:crate::disk::Hi5Disk,fold
     if !LIVE||!ORIGINAL_GUI{return Err(5);}
     let count=fs().attach_native(native,disk,folder)?;
     // Exercise the exact backend reached by FindFirstFileW/CreateFileW/ReadFile.
-    let mut cursor=0;let entry=fs().matching(b"C:\\Documents\\*",&mut cursor).ok_or(2u32)?;
+    let mut cursor=0;let mut entry=fs().matching(b"C:\\Documents\\*",&mut cursor).ok_or(2u32)?;
+    while let Some(e)=fs().matching(b"C:\\Documents\\*",&mut cursor){if e.size>entry.size{entry=e;}}
     let p=entry.path;let (h,_)=fs().open(p,0x80000000,1,3)?;
     let mut bytes=[0u8;64];let result=(||{
         let n=fs().read(h,&mut bytes)?;
         if n!=bytes.len().min(entry.size as usize)||fs().size(h)!=Ok(entry.size)||fs().write(h,b"x")!=Err(5)||fs().seek(h,0,0)!=Ok(0)||fs().open(p,0x40000000,1,3)!=Err(5){return Err(23);}
         let mut check=[0u8;64];if fs().read(h,&mut check)!=Ok(n)||bytes[..n]!=check[..n]{return Err(23);}
+        if entry.size!=0{
+            let mut tail=[0u8;1];
+            if fs().seek(h,-1,2)!=Ok(entry.size-1)||fs().read(h,&mut tail)!=Ok(1)||fs().read(h,&mut tail)!=Ok(0){return Err(23);}
+            tail.fill(0);
+        }
+        serial::metric("H5K: COMPAT104_NATIVE_SIZE=",entry.size as u64);
         serial::metric("H5K: COMPAT104_NATIVE_READ_BYTES=",n as u64);
         serial::line("H5K: COMPAT104_NATIVE_HANDLE_OK");Ok(())
     })();
