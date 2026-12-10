@@ -62,3 +62,10 @@ _QueryPerformanceCounter@4
 _QueryPerformanceFrequency@4
 _GetTickCount@0
 _IsProcessorFeaturePresent@4
+_InitializeCriticalSection@4
+_InitializeCriticalSectionAndSpinCount@8
+_InitializeCriticalSectionEx@12
+_EnterCriticalSection@4
+_TryEnterCriticalSection@4
+_LeaveCriticalSection@4
+_DeleteCriticalSection@4
