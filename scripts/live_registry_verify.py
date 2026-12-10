@@ -39,7 +39,7 @@ with pathlib.Path(sys.argv[1]).open("rb") as f:
     assert size==8388625
     f.seek((32803+start)*512)
     pos=0;checksum=0
-    pattern=bytes(range(251))*262
+    pattern=bytes(range(251))*263
     while pos<size:
         n=min(65536,size-pos)
         data=f.read(n);assert len(data)==n
