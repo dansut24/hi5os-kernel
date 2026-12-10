@@ -774,7 +774,7 @@ impl Ui{
                 c.text_limit(x,y+192,self.store_msg,q.muted,false,right);
                 c.text_limit(x,y+220,"I: install   U: uninstall   G: File Manager",q.muted,false,right);
                 if let Some(report)=crate::trial::live_exit_report(){for(i,line)in report.iter().enumerate(){c.text_limit(x,y+246+i*22,line,q.ink,false,right);}}
-                else{c.text_limit(x,y+246,"H: open with Documents/hi5share copies (8 small files max)",q.muted,false,right);c.text_limit(x,y+268,"Session copies only - native files are not modified",q.muted,false,right);}
+                else{c.text_limit(x,y+246,"H: open with Documents/hi5share copies (8 small files max)",q.muted,false,right);c.text_limit(x,y+268,"J: open live read-only Hi5FS share (4 MiB/file)",q.muted,false,right);c.text_limit(x,y+290,"Native files are not modified",q.muted,false,right);}
             }
             App::System=>{
                 if self.settings_sidebar(){c.round(r.x+12,y,158,r.h.saturating_sub(70),10,q.sub);for(i,label)in ["Display","Personalisation","Network","Account","Security","Updates","Devices"].iter().enumerate(){self.button(Rect{x:r.x+18,y:y+8+i*37,w:146,h:32},label,if i==self.settings_tab{BLUE}else{q.sub},if i==self.settings_tab{WHITE}else{q.ink});}}
@@ -1979,7 +1979,7 @@ impl Ui{
         // Preserve F6 as the existing Notepad save shortcut. GUI fixture is Ctrl+F6.
         if key==0x40&&self.ctrl{self.select(App::WinDemo);return;}
         if key==0x58{self.select(App::Store);return;}
-        if self.app==Some(App::Store)&&!self.menu&&!self.minimized{match key{0x17=>self.package_action(true),0x16=>self.package_action(false),0x22=>self.launch_registered(),0x23=>self.launch_registered_shared(true),0x3c=>self.select(App::Files),0x1c=>self.select(App::Terminal),_=>{}}return;}
+        if self.app==Some(App::Store)&&!self.menu&&!self.minimized{match key{0x17=>self.package_action(true),0x16=>self.package_action(false),0x22=>self.launch_registered(),0x23=>self.launch_registered_shared(true),0x24=>self.launch_registered_native(),0x3c=>self.select(App::Files),0x1c=>self.select(App::Terminal),_=>{}}return;}
         if self.ctrl&&self.term.shift&&key==0x11{self.select(App::Word);return;}
         if self.app==Some(App::Word)&&!self.menu&&!self.minimized{self.word_key(key);return;}
         if self.app==Some(App::Office)&&!self.menu&&!self.minimized{match key{2=>self.select(App::Word),3=>self.select(App::Sheet),4=>self.select(App::Slides),5=>self.select(App::Pdf),_=>{}}return;}
@@ -2026,6 +2026,24 @@ impl Ui{
         if shared{serial::metric("H5K: COMPAT103_SHARED_FILES=",files.len()as u64);serial::metric("H5K: COMPAT103_SHARED_BYTES=",bytes as u64);serial::line("H5K: COMPAT103_SHARE_READBACK_OK");}
         self.store_msg=if shared{"Opened with temporary shared copies"}else{"Opened isolated File Manager"};
         self.select(App::WinLive);serial::line("H5K: STORE_GUI_LAUNCHED");
+    }
+    fn launch_registered_native(&mut self){
+        let buf=unsafe{&mut *ptr::addr_of_mut!(APP_BUFFER)};
+        if self.store.load_7zip(buf).is_none(){self.store_msg="Install the verified package first";self.draw();return;}
+        let native=(||->Result<(crate::hi5fs::Fs,crate::disk::Hi5Disk,u32),&'static str>{
+            let mut disk=self.store.hi5disk().ok_or("Data disk unavailable")?;
+            let fs=crate::hi5fs::Fs::mount(&mut disk)?.ok_or("Mount Hi5FS first")?;
+            let user=self.auth.account.as_ref().map_or("Local",|a|a.username());
+            if !fs.entry(crate::hi5fs::HOME).is_some_and(|e|e.name()==user){return Err("Volume belongs to another workspace");}
+            let folder=fs.child(crate::hi5fs::DOCUMENTS,"hi5share").ok_or("Create Documents/hi5share first")?;
+            Ok((fs,disk,folder))
+        })();
+        let (fs,disk,folder)=match native{Ok(v)=>v,Err(e)=>{self.store_msg=e;self.draw();return;}};
+        if !crate::trial::original_gui_live(self.c.fb.width.saturating_sub(48),self.bar_y().saturating_sub(78)){self.store_msg="Original GUI startup blocked";self.draw();return;}
+        match crate::trial::live_attach_native(fs,disk,folder){
+            Ok(count)=>{serial::metric("H5K: COMPAT104_NATIVE_FILES=",count as u64);self.store_msg="Opened live read-only Hi5FS share";self.select(App::WinLive);serial::line("H5K: STORE_GUI_LAUNCHED");},
+            Err(e)=>{serial::metric("H5K: COMPAT104_NATIVE_ATTACH_ERROR=",e as u64);crate::trial::live_close();self.store_msg="Native share rejected - use flat user files <=4 MiB";self.draw();}
+        }
     }
     fn winlive_finished(&mut self){
         self.close();
