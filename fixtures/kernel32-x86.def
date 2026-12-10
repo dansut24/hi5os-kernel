@@ -4,3 +4,10 @@ _ExitProcess@4
 _GetCurrentProcessId@0
 _GetLastError@0
 _SetLastError@4
+_GetCurrentThreadId@0
+_TlsAlloc@0
+_TlsFree@4
+_TlsSetValue@8
+_TlsGetValue@4
+_GetModuleHandleA@4
+_GetProcAddress@8

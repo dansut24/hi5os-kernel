@@ -30,6 +30,7 @@ mod imports;
 mod relocate;
 mod trial;
 mod pe32;
+mod pe32_plan;
 mod x86_trial;
 mod trialfs;
 mod winwindow;

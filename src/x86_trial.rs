@@ -3,10 +3,10 @@
 use crate::{cpu,memory,pe32,platform,serial};
 use core::{arch::{asm,global_asm,x86_64::__cpuid},ptr};
 const WINDOW:usize=0x200000;
-const TEB:usize=0x101000;
-const PEB:usize=0x102000;
-const STACK:usize=0x110000;
-const TOP:usize=0x120000;
+const TEB:usize=0x1c1000;
+const PEB:usize=0x1c2000;
+const STACK:usize=0x1d0000;
+const TOP:usize=0x1e0000;
 const TEST:usize=pe32::SHIM+0x100;
 const NX:u64=1<<63;
 const FIXTURE:&[u8]=include_bytes!("../target/hi5-fixture/pe32-runtime.exe");
@@ -22,7 +22,13 @@ static mut PT:platform::Table=platform::Table([0;512]);
 #[no_mangle]static mut H5_X86_FAULT:u64=0;
 #[no_mangle]static mut H5_X86_RIP:u64=0;
 static mut EXIT:u32=0;
-static mut CALLS:[u32;4]=[0;4];
+const API_COUNT:usize=11;
+static mut CALLS:[u32;API_COUNT]=[0;API_COUNT];
+static mut TLS_MASK:u32=0;
+static mut MODULE:Option<pe32::Image>=None;
+const DLL:&[u8]=include_bytes!("../target/hi5-fixture/h5x86.dll");
+const MULTI:&[u8]=include_bytes!("../target/hi5-fixture/pe32-modules.exe");
+const TLS_SLOTS:usize=TEB+0xe10;
 global_asm!(r#"
 .text
 .global h5_x86_enter
@@ -161,7 +167,7 @@ unsafe fn put(off:usize,v:u32){ptr::write_unaligned((BASE+off as u64)as *mut u32
 unsafe fn read(off:usize)->u32{ptr::read_unaligned((BASE+off as u64)as *const u32)}
 unsafe fn stack_arg(sp:u64,n:usize)->Option<u32>{let off=sp.checked_sub(BASE)? as usize;let p=off.checked_add(n*4)?;if off<STACK||p.checked_add(4)?>TOP{return None;}Some(read(p))}
 #[no_mangle]extern "efiapi" fn h5_x86_dispatch(id:u32,sp:u64,rip:u64)->u32{unsafe{
-    if id>=4||rip!=BASE+(pe32::SHIM+id as usize*16+7)as u64||stack_arg(sp,0).is_none(){H5_X86_STATUS=4;return 0;}
+    if id>=API_COUNT as u32||rip!=BASE+(pe32::SHIM+id as usize*16+7)as u64||stack_arg(sp,0).is_none(){H5_X86_STATUS=4;return 0;}
     CALLS[id as usize]+=1;
     serial::metric("H5K: PE32_API_ID=",id as u64);
     match id{
@@ -169,22 +175,60 @@ unsafe fn stack_arg(sp:u64,n:usize)->Option<u32>{let off=sp.checked_sub(BASE)? a
         1=>1, // isolated trial process identifier
         2=>{let Some(v)=stack_arg(sp,1)else{H5_X86_STATUS=4;return 0;};put(TEB+0x34,v);0},
         3=>read(TEB+0x34),
+        4=>1,
+        5=>{if TLS_MASK==u32::MAX{put(TEB+0x34,8);u32::MAX}else{let i=(!TLS_MASK).trailing_zeros();TLS_MASK|=1<<i;put(TLS_SLOTS+i as usize*4,0);i}},
+        6=>{let Some(i)=stack_arg(sp,1)else{H5_X86_STATUS=4;return 0;};if i>=32||TLS_MASK&(1<<i)==0{put(TEB+0x34,87);0}else{TLS_MASK&=!(1<<i);put(TLS_SLOTS+i as usize*4,0);1}},
+        7=>{let (Some(i),Some(v))=(stack_arg(sp,1),stack_arg(sp,2))else{H5_X86_STATUS=4;return 0;};if i>=32||TLS_MASK&(1<<i)==0{put(TEB+0x34,87);0}else{put(TLS_SLOTS+i as usize*4,v);1}},
+        8=>{let Some(i)=stack_arg(sp,1)else{H5_X86_STATUS=4;return 0;};if i>=32||TLS_MASK&(1<<i)==0{put(TEB+0x34,87);0}else{put(TEB+0x34,0);read(TLS_SLOTS+i as usize*4)}},
+        9=>{let Some(p)=stack_arg(sp,1)else{H5_X86_STATUS=4;return 0;};if p==0{return BASE as u32;}
+            let mut b=[0u8;128];let Some(n)=guest_name(p,&mut b)else{put(TEB+0x34,87);return 0;};
+            if b[..n].eq_ignore_ascii_case(b"h5x86.dll"){if let Some(m)=MODULE.as_ref(){return m.base;}}put(TEB+0x34,126);0},
+        10=>{let (Some(h),Some(p))=(stack_arg(sp,1),stack_arg(sp,2))else{H5_X86_STATUS=4;return 0;};let Some(m)=MODULE.as_ref().filter(|m|m.base==h)else{put(TEB+0x34,6);return 0;};
+            let mut b=[0u8;128];let sym=if p<=0xffff{pe32::Symbol::Ordinal(p as u16)}else{let Some(n)=guest_name(p,&mut b)else{put(TEB+0x34,87);return 0;};let Ok(name)=core::str::from_utf8(&b[..n])else{put(TEB+0x34,87);return 0;};pe32::Symbol::Name(name)};
+            let bytes=core::slice::from_raw_parts(m.base as *const u8,m.size);
+            match pe32::export(m,bytes,sym){Ok(v)=>v,Err(_)=>{put(TEB+0x34,127);0}}},
         _=>0
     }
 }}
+unsafe fn guest_name(p:u32,b:&mut[u8])->Option<usize>{
+    let off=(p as u64).checked_sub(BASE)?as usize;
+    for i in 0..b.len(){let pos=off.checked_add(i)?;if pos>=WINDOW||(*ptr::addr_of!(PT.0))[pos/4096]&5!=5{return None;}let v=*((BASE+pos as u64)as*const u8);if v==0{return Some(i);}if !v.is_ascii(){return None;}b[i]=v;}None
+}
 unsafe fn page(off:usize,flags:u64){(*ptr::addr_of_mut!(PT.0))[off/4096]=(BASE+off as u64)|flags;}
 unsafe fn prepare()->Result<pe32::Image,&'static str>{
+    MODULE=None;
     let image=core::slice::from_raw_parts_mut(BASE as *mut u8,WINDOW);image.fill(0);
     let r=pe32::map(FIXTURE,image,BASE as u32)?;
     ptr::write_bytes(ptr::addr_of_mut!(PT.0).cast::<u64>(),0,512);
-    for off in (0..r.headers.div_ceil(4096)*4096).step_by(4096){page(off,5|NX);}
-    for s in &r.sections{let flags=5|if s.attr&0x80000000!=0{2}else{0}|if s.attr&0x20000000==0{NX}else{0};for off in (s.va..s.va+s.size.div_ceil(4096)*4096).step_by(4096){page(off,flags);}}
+    map_pages(&r);setup_env(image);
+    Ok(r)
+}
+unsafe fn map_pages(r:&pe32::Image){
+    let start=(r.base as u64-BASE)as usize;
+    for off in (0..r.headers.div_ceil(4096)*4096).step_by(4096){page(start+off,5|NX);}
+    for s in &r.sections{let flags=5|if s.attr&0x80000000!=0{2}else{0}|if s.attr&0x20000000==0{NX}else{0};for off in (s.va..s.va+s.size.div_ceil(4096)*4096).step_by(4096){page(start+off,flags);}}
+}
+unsafe fn setup_env(image:&mut[u8]){
     page(pe32::SHIM,5);for off in [TEB,PEB]{page(off,7|NX);}
     for off in (STACK..TOP).step_by(4096){page(off,7|NX);}
-    for i in 0..4{let p=pe32::SHIM+i*16;let stack=if i==0||i==2{4}else{0};let code=[0xb8,i as u8,0,0,0,0xcd,VECTOR as u8,0xc2,stack,0];image[p..p+code.len()].copy_from_slice(&code);}
+    for i in 0..API_COUNT{let p=pe32::SHIM+i*16;let stack=[4,0,4,0,0,0,4,8,4,4,8][i];let code=[0xb8,i as u8,0,0,0,0xcd,VECTOR as u8,0xc2,stack,0];image[p..p+code.len()].copy_from_slice(&code);}
     put(TEB+0x04,(BASE+TOP as u64)as u32);put(TEB+0x08,(BASE+STACK as u64)as u32);
     put(TEB+0x18,(BASE+TEB as u64)as u32);put(TEB+0x20,1);put(TEB+0x24,1);put(TEB+0x30,(BASE+PEB as u64)as u32);put(PEB+8,BASE as u32);
-    Ok(r)
+}
+unsafe fn prepare_modules()->Result<pe32::Image,&'static str>{
+    MODULE=None;let image=core::slice::from_raw_parts_mut(BASE as *mut u8,WINDOW);image.fill(0);
+    let main_size=pe32::declared_size(MULTI)?;let dll_size=pe32::declared_size(DLL)?;
+    // First-fit placement after main image with an unmapped guard page.
+    let dll_off=main_size.checked_add(4096).ok_or("PE32 module offset")?;
+    if dll_off.checked_add(dll_size).is_none_or(|end|end>pe32::IMAGE_LIMIT){return Err("PE32 module arena exhausted");}
+    let (main,rest)=image.split_at_mut(dll_off);let module=&mut rest[..dll_size];
+    let base=BASE as u32;let host=|dll:&str,s:pe32::Symbol<'_>|{let pe32::Symbol::Name(n)=s else{return None;};pe32::api(dll,n).map(|k|base+(pe32::SHIM+k*16)as u32)};
+    let d=pe32::map_module(DLL,module,base+dll_off as u32,true,host)?;
+    if d.entry!=0||d.relocs==0{return Err("PE32 DLL requires initializer or relocations");}
+    let r=pe32::map_module(MULTI,main,base,false,|name,s|if name.eq_ignore_ascii_case("h5x86.dll"){pe32::export(&d,module,s).ok()}else{host(name,s)})?;
+    ptr::write_bytes(ptr::addr_of_mut!(PT.0).cast::<u64>(),0,512);map_pages(&r);map_pages(&d);
+    serial::metric("H5K: PE32_DLL_BASE=",d.base as u64);serial::metric("H5K: PE32_DLL_RELOCS=",d.relocs as u64);
+    MODULE=Some(d);setup_env(image);Ok(r)
 }
 unsafe fn run(ip:u64,sp:u64,budget:u64)->u64{
     let flags:u64;asm!("pushfq","pop {}",out(reg)flags);asm!("cli",options(nomem,nostack));
@@ -195,7 +239,7 @@ unsafe fn run(ip:u64,sp:u64,budget:u64)->u64{
         wrmsr(0xc0000080,efer);asm!("mov cr4,{}",in(reg)cr4,options(nostack));asm!("push {}","popfq",in(reg)flags);return 9;
     };
     let fx=ptr::addr_of_mut!(H5_X86_GUEST_FX.0).cast::<u8>();ptr::write_bytes(fx,0,512);ptr::write_unaligned(fx.cast::<u16>(),0x037f);ptr::write_unaligned(fx.add(24).cast::<u32>(),0x1f80);
-    H5_X86_STATUS=0;H5_X86_BUDGET=budget;H5_X86_RIP=0;H5_X86_FAULT=0;EXIT=0;CALLS=[0;4];
+    H5_X86_STATUS=0;H5_X86_BUDGET=budget;H5_X86_RIP=0;H5_X86_FAULT=0;EXIT=0;CALLS=[0;API_COUNT];TLS_MASK=0;for i in 0..32{put(TLS_SLOTS+i*4,0);}
     // Prevent legacy SYSENTER from entering any firmware-configured ring-zero target.
     let sep=__cpuid(1).edx&(1<<11)!=0;let sysenter=if sep{let v=msr(0x174);wrmsr(0x174,0);v}else{0};
     H5_X86_ACTIVE=1;h5_x86_enter(ip,sp);H5_X86_ACTIVE=0;
@@ -215,7 +259,7 @@ pub fn self_test()->bool{unsafe{
     if image.relocs==0||image.imports!=4||BASE==0x400000{return false;}
     let status=run(image.entry as u64,BASE+TOP as u64-16,50);
     serial::metric("H5K: PE32_STATUS=",status);serial::metric("H5K: PE32_EXIT=",EXIT as u64);serial::metric("H5K: PE32_FAULT=",H5_X86_FAULT);serial::metric("H5K: PE32_RIP=",H5_X86_RIP);
-    if status!=1||EXIT!=42||CALLS!=[1,1,1,1]{return false;}
+    if status!=1||EXIT!=42||CALLS[..4]!=[1,1,1,1]||CALLS[4..].iter().any(|v|*v!=0){return false;}
     serial::line("H5K: PE32_CPL3_STDCALL_TEB_OK");
     let ip=BASE+TEST as u64;
     if !probe(&[0xfa,0x0f,0x0b],2)||H5_X86_RIP!=ip{return false;} // CLI prohibited
@@ -230,6 +274,13 @@ pub fn self_test()->bool{unsafe{
     serial::line("H5K: PE32_CONTAINMENT_OK");
     // Repeat full fixture after exception paths to prove teardown/reentry.
     let Ok(image)=prepare()else{return false;};if run(image.entry as u64,BASE+TOP as u64-16,50)!=1||EXIT!=42{return false;}
-    ptr::write_bytes(BASE as *mut u8,0,WINDOW);ptr::write_bytes(ptr::addr_of_mut!(PT.0).cast::<u64>(),0,512);
+    let multi=match prepare_modules(){Ok(i)=>i,Err(e)=>{serial::write("H5K: PE32_MODULE_ERROR|");serial::line(e);return false;}};
+    let status=run(multi.entry as u64,BASE+TOP as u64-16,50);
+    serial::metric("H5K: PE32_MODULE_STATUS=",status);serial::metric("H5K: PE32_MODULE_EXIT=",EXIT as u64);
+    if status!=1||EXIT!=73||CALLS[4..].iter().any(|v|*v==0)||TLS_MASK!=0{return false;}
+    serial::line("H5K: PE32_DLL_EXPORT_TLS_OK");
+    // Rebuild the same module graph from scratch and prove no TLS or module handles leak.
+    let Ok(multi)=prepare_modules()else{return false;};if run(multi.entry as u64,BASE+TOP as u64-16,50)!=1||EXIT!=73{return false;}
+    MODULE=None;ptr::write_bytes(BASE as *mut u8,0,WINDOW);ptr::write_bytes(ptr::addr_of_mut!(PT.0).cast::<u64>(),0,512);
     if !cpu::writable_identity(BASE){return false;}serial::line("H5K: PE32_RUNTIME_OK");true
 }}

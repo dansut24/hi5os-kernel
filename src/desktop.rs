@@ -524,6 +524,24 @@ impl Ui{
         let mut b=alloc::vec![0u8;131072];for i in 0..4{for docx in [false,true]{let name=if docx{crate::office::DOCX_NAMES[i]}else{crate::office::NAMES[i]};if fs.child(folder,name).is_none(){if let Some(n)=self.store.load_office(i,docx,&mut b){fs.create(&mut disk,folder,name,&b[..n],now)?;}}}}
         self.fs_cwd=folder;self.fs_scroll=0;self.fs_selected=None;serial::line("H5K: HI5FS_LEGACY_IMPORTED");Ok(())
     }
+    // Read-only PE32 preflight on a CRC-verified native file. Does not map or execute it.
+    fn pe32_plan_action(&mut self,arg:&str){
+        if self.auth.stage!=0{return;}self.fs_preview.clear();self.fs_scroll=0;
+        let result=(||->Result<&'static str,&'static str>{
+            let fs=self.hi5fs.as_ref().ok_or("Mount Hi5FS first")?;
+            let id=fs.resolve(self.fs_cwd,arg.trim()).ok_or("PE32 file not found")?;
+            let e=fs.entry(id).ok_or("PE32 file missing")?;if e.dir||e.owner!=1{return Err("Select a user PE32 file");}
+            let mut disk=self.store.hi5disk().ok_or("Data disk unavailable")?;fs.verify_file(&mut disk,id)?;
+            let p=crate::pe32_plan::inspect(e.len as u64,|off,b|fs.read_at(&mut disk,id,off,b))?;
+            let supported=p.imports.iter().filter(|i|!i.delayed&&crate::pe32::api(&i.dll,&i.symbol).is_some()).count();
+            use core::fmt::Write;
+            let mut preview=alloc::format!("PE32 read-only plan | {}\nImage {} bytes | {} imports ({} bridge matches)\nResources {} bytes | proposed eager {} bytes\nNot mapped or executable\n",e.name(),p.image,p.imports.len(),supported,p.resource_bytes,p.eager_bytes);
+            for i in p.imports.iter().take(64){let _=writeln!(preview,"{}!{}{}",i.dll,i.symbol,if i.delayed{" (delay)"}else{""});}
+            serial::metric("H5K: PE32_PLAN_IMAGE=",p.image as u64);serial::metric("H5K: PE32_PLAN_IMPORTS=",p.imports.len()as u64);serial::metric("H5K: PE32_PLAN_RESOURCE=",p.resource_bytes as u64);
+            serial::line("H5K: PE32_PLAN_OK");self.fs_preview=preview.into_bytes();Ok("PE32 plan inspected; execution not authorised")
+        })();
+        self.fs_msg=match result{Ok(v)=>v,Err(e)=>{serial::write("H5K: PE32_PLAN_REJECTED|");serial::line(e);e}};
+    }
     fn wc56_action(&mut self,cmd:&str,arg:&str){
         if self.auth.stage!=0{return;}
         if matches!(cmd,"msiprepare"|"msiactions")&&!self.admin_action(){return;}
@@ -751,6 +769,7 @@ impl Ui{
     fn fs_run(&mut self,line:&str){
         let line=line.trim();let (cmd,arg)=line.split_once(' ').unwrap_or((line,""));let arg=arg.trim();
         if cmd!="confirm"{self.fs_confirm=None;}
+        if cmd=="pe32plan"{self.pe32_plan_action(arg);return;}
         if matches!(cmd,"msiplan"|"msiprepare"|"msiactions"|"msiregprobe"){self.wc56_action(cmd,arg);return;}
         if matches!(cmd,"msiapply"|"msistatus"|"msiget"|"msiremove"){self.msi_action(cmd,arg);return;}
         if matches!(cmd,"wininit"|"winwrite"|"winread"|"winpath"|"regset"|"regget"){self.win_namespace(cmd,arg);return;}

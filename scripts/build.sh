@@ -25,6 +25,10 @@ python3 scripts/native_quickjs_host.py
 clang --target=i686-pc-windows-msvc -c fixtures/pe32-runtime.s -o target/hi5-fixture/pe32-runtime.obj
 lld-link /lib /def:fixtures/kernel32-x86.def /machine:x86 /out:target/hi5-fixture/kernel32-x86.lib
 lld-link /entry:hi5_entry /subsystem:console /nodefaultlib /dynamicbase /base:0x400000 /machine:x86 /safeseh:no /timestamp:0 /out:target/hi5-fixture/pe32-runtime.exe target/hi5-fixture/pe32-runtime.obj target/hi5-fixture/kernel32-x86.lib
+clang --target=i686-pc-windows-msvc -c fixtures/pe32-dll.s -o target/hi5-fixture/pe32-dll.obj
+lld-link /dll /noentry /nodefaultlib /dynamicbase /base:0x10000000 /machine:x86 /safeseh:no /timestamp:0 '/export:Hi5Add@4=_Hi5Add@4' '/export:Hi5Ordinal@0=_Hi5Ordinal@0,@7,NONAME' /out:target/hi5-fixture/h5x86.dll /implib:target/hi5-fixture/h5x86.lib target/hi5-fixture/pe32-dll.obj
+clang --target=i686-pc-windows-msvc -c fixtures/pe32-modules.s -o target/hi5-fixture/pe32-modules.obj
+lld-link /entry:hi5_entry /subsystem:console /nodefaultlib /dynamicbase /base:0x400000 /machine:x86 /safeseh:no /timestamp:0 /out:target/hi5-fixture/pe32-modules.exe target/hi5-fixture/pe32-modules.obj target/hi5-fixture/kernel32-x86.lib target/hi5-fixture/h5x86.lib
 clang --target=x86_64-pc-windows-msvc -c fixtures/hello.s -o target/hi5-fixture/hello.obj
 lld-link /lib /def:fixtures/kernel32.def /machine:x64 /out:target/hi5-fixture/kernel32.lib
 lld-link /entry:hi5_entry /subsystem:console /nodefaultlib /fixed /base:0x100000000 /filealign:512 /timestamp:0 /out:target/hi5-fixture/hello.exe target/hi5-fixture/hello.obj target/hi5-fixture/kernel32.lib
