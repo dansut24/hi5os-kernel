@@ -1,7 +1,7 @@
-name: Hi5OS 10.6d2 native demand-paged sparse PE32 execution
+name: Hi5OS 10.6d3 native Hi5FS demand-paged PE32 execution
 on:
   push:
-    branches: ['lab/hi5os-10.6d2-stage']
+    branches: ['lab/hi5os-10.6d3-stage']
   workflow_dispatch:
 permissions:
   contents: read
@@ -28,7 +28,7 @@ jobs:
           "$RUNNER_TEMP/pe32-host" target/hi5-fixture/pe32-runtime.exe
           rustc +stable --edition=2021 -O scripts/live_registry_host.rs -o "$RUNNER_TEMP/live-registry-host"
           "$RUNNER_TEMP/live-registry-host"
-          /usr/bin/python3 scripts/pe32_sparse_verify.py target/hi5-fixture/pe32-sparse.exe
+          /usr/bin/python3 scripts/pe32_sparse_verify.py target/hi5-fixture/pe32-sparse.exe target/hi5-fixture/pe32-sparse-disk.exe
       - name: Independent genuine Chrome x86 installer dependency inventory
         run: |
           set -euo pipefail
@@ -42,23 +42,23 @@ jobs:
         run: python3 scripts/smoke.py --memory 512 --timeout 120 --cpu-trace
       - name: 2 GiB guest PE32 filesystem/VM and existing x64 regressions
         run: python3 scripts/smoke.py --memory 2048 --timeout 120 --cpu-trace
-      - name: Native Hi5FS registry and large file read, cold boot persistence
+      - name: Native Hi5FS demand execution, registry and large file cold boot persistence
         run: |
           set -euo pipefail
           disk="$RUNNER_TEMP/live-registry.img"
           python3 scripts/data_image.py "$disk" --large
           before=$(head -c 16777216 "$disk" | sha256sum)
           python3 scripts/smoke.py --memory 512 --timeout 120 --storage-image "$disk" --storage-phase registry-create --cpu-trace
-          python3 scripts/live_registry_verify.py "$disk"
-          python3 scripts/smoke.py --memory 512 --timeout 120 --storage-image "$disk" --storage-phase registry-reopen --cpu-trace
-          python3 scripts/live_registry_verify.py "$disk"
+          python3 scripts/live_registry_verify.py "$disk" target/hi5-fixture/pe32-sparse-disk.exe
+          python3 scripts/smoke.py --memory 2048 --timeout 120 --storage-image "$disk" --storage-phase registry-reopen --cpu-trace
+          python3 scripts/live_registry_verify.py "$disk" target/hi5-fixture/pe32-sparse-disk.exe
           test "$before" = "$(head -c 16777216 "$disk" | sha256sum)"
           rm "$disk"
       - name: Preserve diagnostic evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5OS-10.6d2-Sparse-Execution-Evidence
+          name: Hi5OS-10.6d3-Disk-Sparse-Execution-Evidence
           path: |
             dist/boot-*.log
             dist/boot-*.cpu-trace.txt
