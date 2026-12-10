@@ -23,11 +23,13 @@ static mut PT:[platform::Table;8]=[const {platform::Table([0;512])};8];
 #[no_mangle]static mut H5_X86_FAULT:u64=0;
 #[no_mangle]static mut H5_X86_RIP:u64=0;
 static mut EXIT:u32=0;
-const API_COUNT:usize=114; // 113 public entries plus private action-return gate
+const API_COUNT:usize=116; // 115 public entries plus private action-return gate
 const MSI_RETURN:usize=79;
 const CHROME_TRAPS:usize=0x1c6000;
 const CHROME_ID:u32=0x1000;
 static mut CHROME_ENTRY_ACTIVE:bool=false;
+static mut MANUAL_INSTALL:bool=false;
+static mut CHROME_REPORT:Option<alloc::string::String>=None;
 static mut STARTUP_FIXTURE:bool=false;
 static mut PROCESS_HEAP:crate::pe32_heap::Heap=crate::pe32_heap::Heap::new();
 static mut ENV_BLOCKS:[u32;8]=[0;8];
@@ -35,8 +37,8 @@ static mut BUILTIN_MODULES:crate::pe32_modules::Modules=crate::pe32_modules::Mod
 static mut DYNAMIC_API:[bool;API_COUNT]=[false;API_COUNT];
 static mut DYNAMIC_BLOCK:Option<usize>=None;
 const PROCESS_DATA:usize=0x1c8000;
-const PROCESS_PATH:&[u8]=b"C:\\Hi5Compat\\Installer.exe";
-const PROCESS_COMMAND:&[u8]=b"\"C:\\Hi5Compat\\Installer.exe\"";
+const PROCESS_PATH:&[u8]=b"C:\\Installer.exe";
+const PROCESS_COMMAND:&[u8]=b"\"C:\\Installer.exe\"";
 const PROCESS_ENV:&[u8]=b"SystemRoot=C:\\Windows\0TEMP=C:\\Temp\0TMP=C:\\Temp\0\0";
 static mut SPARSE_VM_FIXTURE:bool=false;
 static mut CHROME_BLOCK:usize=usize::MAX;
@@ -339,6 +341,7 @@ unsafe fn fls_call(id:usize,sp:u64)->Result<u32,u32>{
         },
         93=>FLS.free(a).map(|_|1),
         94=>{let v=FLS.get(a,context)?;put(current_teb()+0x34,0);Ok(v)},
+        114=>Ok(FLS.get(a,context).unwrap_or(0)), // no last-error modification
         95=>{let v=stack_arg(sp,2).ok_or(87u32)?;FLS.set(a,context,v).map(|_|1)},
         _=>Err(120)
     }
@@ -501,6 +504,42 @@ unsafe fn loader_error(id:usize,e:u32)->Option<u32>{
         put(current_teb()+0x34,e);Some(0)
     }else{None}
 }
+unsafe fn startup_io_ptr(a:u32,n:usize,w:bool)->Option<*mut u8>{
+    if w{startup_writable(a,n)}else{startup_read(a,n).map(|p|p as *mut u8)}
+}
+struct StartupRegistryMem;
+impl crate::live_registry::Memory for StartupRegistryMem{
+    fn ptr(&self,a:u64,n:usize,w:bool)->Option<*mut u8>{unsafe{startup_io_ptr(u32::try_from(a).ok()?,n,w)}}
+}
+unsafe fn startup_file_call(id:usize,sp:u64)->Result<u32,u32>{
+    if !CHROME_ENTRY_ACTIVE{return Err(50);}
+    let mut a=[0u32;7];for i in 0..crate::x86_io::STACK_BYTES[id-29]as usize/4{a[i]=stack_arg(sp,i+1).ok_or(87u32)?;}
+    // VM APIs are intentionally not admitted here: the startup heap owns that arena.
+    let v=crate::x86_io::dispatch(id as u32,&a,BASE as u32,startup_io_ptr,vm_page,|e|put(current_teb()+0x34,e));
+    serial::metric("H5K: CHROME_FILE_API_ID=",id as u64);serial::metric("H5K: CHROME_FILE_API_RETURN=",v as u64);
+    Ok(v)
+}
+unsafe fn startup_registry_call(id:usize,sp:u64)->Result<u32,u32>{
+    if !CHROME_ENTRY_ACTIVE{return Err(50);}
+    let k=id-11;let op=if k<16{k/2}else{k-8};let wide=k<16&&k%2==1;
+    let mut args=[0u64;9];for i in 0..crate::live_registry::argc(op){args[i]=stack_arg(sp,i+1).ok_or(87u32)? as u64;}
+    let s=REG.as_mut().ok_or(50u32)?;
+    let v=crate::live_registry::call(s,&StartupRegistryMem,op,wide,4,&args);
+    serial::metric("H5K: CHROME_REGISTRY_API_ID=",id as u64);serial::metric("H5K: CHROME_REGISTRY_API_RETURN=",v as u64);
+    Ok(v)
+}
+unsafe fn process_prng(sp:u64)->Result<u32,u32>{
+    if !startup_enabled(){return Err(50);}
+    let a=stack_arg(sp,1).ok_or(87u32)?;
+    let n=stack_arg(sp,2).ok_or(87u32)? as usize;
+    if n==0{return Ok(1);}
+    if n>1024*1024{return Err(87);}
+    let p=startup_writable(a,n).ok_or(87u32)?;
+    // Use the existing qualified hardware-backed entropy service; no weak fallback.
+    if !crate::security::random(core::slice::from_raw_parts_mut(p,n)){return Err(50);}
+    if CHROME_ENTRY_ACTIVE{serial::metric("H5K: CHROME_PRNG_BYTES=",n as u64);}
+    Ok(1)
+}
 unsafe fn startup_call(id:usize,sp:u64)->Result<u32,u32>{
     match id{
         1=>Ok(process_id()),
@@ -531,7 +570,10 @@ unsafe fn startup_call(id:usize,sp:u64)->Result<u32,u32>{
         83=>Ok(crate::pe32_startup::tick_count(platform::ticks())),
         84=>{let feature=stack_arg(sp,1).ok_or(87u32)?;let result=processor_feature(feature);if CHROME_ENTRY_ACTIVE{serial::metric("H5K: CHROME_PROCESSOR_FEATURE_ID=",feature as u64);serial::metric("H5K: CHROME_PROCESSOR_FEATURE_RESULT=",result as u64);}Ok(result as u32)},
         85..=91=>critical_call(id,sp),
-        92..=95=>fls_call(id,sp),
+        92..=95|114=>fls_call(id,sp),
+        115=>process_prng(sp),
+        11..=28=>startup_registry_call(id,sp),
+        33..=51=>startup_file_call(id,sp),
         _=>Err(120)
     }
 }
@@ -579,7 +621,7 @@ unsafe fn startup_call(id:usize,sp:u64)->Result<u32,u32>{
     match id{
         31|32 if SPARSE_VM_FIXTURE=>match sparse_vm_call(id as usize,sp){Ok(v)=>v,Err(e)=>{put(current_teb()+0x34,e);0}},
         9|10 if STARTUP_FIXTURE=>match startup_call(id as usize,sp){Ok(v)=>v,Err(e)=>{put(current_teb()+0x34,e);0}},
-        96..=113=>match startup_call(id as usize,sp){Ok(v)=>v,Err(e)=>{put(current_teb()+0x34,e);if id==100{u32::MAX}else{0}}},
+        96..=115=>match startup_call(id as usize,sp){Ok(v)=>v,Err(e)=>{put(current_teb()+0x34,e);if id==100{u32::MAX}else{0}}},
         80..=95=>match startup_call(id as usize,sp){Ok(v)=>v,Err(e)=>{put(current_teb()+0x34,e);if matches!(id,80|85|88|90|91){H5_X86_STATUS=4;}if id==92{u32::MAX}else{0}}},
         0=>{let Some(v)=stack_arg(sp,1)else{H5_X86_STATUS=4;return 0;};if !FLS.can_exit(){serial::line("H5K: PE32_FLS_CALLBACK_CLEANUP_REQUIRED");H5_X86_STATUS=4;return 0;}EXIT=v;H5_X86_STATUS=1;0},
         1=>process_id(), // isolated trial process identifier
@@ -1282,12 +1324,12 @@ pub fn installer_startup_probe()->bool{unsafe{
             ptr::write_bytes(ptr::addr_of_mut!(PT).cast::<u64>(),0,PAGE_COUNT);map_pages(&r);setup_env(image);setup_startup_data(image);
             STARTUP_FIXTURE=true;let status=run(r.entry as u64,BASE+TOP as u64-16,300);STARTUP_FIXTURE=false;
             serial::metric("H5K: PE32_INSTALLER_STARTUP_EXIT=",EXIT as u64);
-            if status!=1||EXIT!=73||CALLS[96..114].contains(&0)||CALLS[9]==0||CALLS[10]==0||!PROCESS_HEAP.empty()||ENV_BLOCKS.iter().any(|&a|a!=0){return Err("PE32 heap/environment fixture");}
+            if status!=1||EXIT!=73||CALLS[96..114].contains(&0)||CALLS[9]==0||CALLS[10]==0||CALLS[114]==0||CALLS[115]==0||!PROCESS_HEAP.empty()||ENV_BLOCKS.iter().any(|&a|a!=0){return Err("PE32 heap/environment fixture");}
         }Ok(())
     })();
     STARTUP_FIXTURE=false;PROCESS_HEAP=crate::pe32_heap::Heap::new();ENV_BLOCKS=[0;8];
     ptr::write_bytes(BASE as *mut u8,0,WINDOW);ptr::write_bytes(ptr::addr_of_mut!(PT).cast::<u64>(),0,PAGE_COUNT);
-    match result{Ok(())=>{serial::line("H5K: PE32_INSTALLER_STARTUP_APIS_OK");serial::line("H5K: PE32_DYNAMIC_MODULE_APIS_OK");true},Err(e)=>{serial::line(e);false}}
+    match result{Ok(())=>{serial::line("H5K: PE32_INSTALLER_STARTUP_APIS_OK");serial::line("H5K: PE32_DYNAMIC_MODULE_APIS_OK");serial::line("H5K: PE32_INSTALLER_CRYPTO_APIS_OK");true},Err(e)=>{serial::line(e);false}}
 }}
 // Optional CI-only raw entry test of actual Google code, not an installer run.
 pub fn chrome_entry_probe()->bool{unsafe{
@@ -1295,6 +1337,8 @@ pub fn chrome_entry_probe()->bool{unsafe{
     if !sparse::chrome_available(){serial::line("H5K: CHROME_ENTRY_DIAGNOSTIC_DISABLED");return true;}
     let high=sparse::base();
     if BASE==0||high==0||H5_X86_ACTIVE!=0{return false;}
+    CHROME_REPORT=None;
+    if !MANUAL_INSTALL{crate::x86_io::reset();REG=Some(crate::live_registry::Session::new(crate::live_registry::Hive::new()));}
     let result=(||->Result<(),&'static str>{
         MODULE=None;
         let image=core::slice::from_raw_parts_mut(BASE as *mut u8,WINDOW);image.fill(0);
@@ -1324,19 +1368,23 @@ pub fn chrome_entry_probe()->bool{unsafe{
         platform::sparse_unmap(high,old);
         asm!("push {}","popfq",in(reg)flags);
         let resident=sparse::resident();
+        let completions=CHROME_SERVICED.iter().map(|&v|v as u64).sum::<u64>();
         serial::metric("H5K: CHROME_RAW_STATUS=",status);serial::metric("H5K: CHROME_RAW_RIP=",H5_X86_RIP);
         serial::metric("H5K: CHROME_RAW_FAULT=",H5_X86_FAULT);serial::metric("H5K: CHROME_RAW_RESIDENT=",resident as u64);
         if resident==0||resident!=sparse::faults(){return Err("No genuine Chrome code page mapped");}
         if status==5{
             if let Some(api)=DYNAMIC_BLOCK{
+                CHROME_REPORT=Some(alloc::format!("Installer stopped at dynamic API {} ({} completed calls). Not installed.",api,completions));
                 serial::metric("H5K: CHROME_DYNAMIC_BLOCK_API=",api as u64);
             }else{
                 let (dll,symbol)=sparse::chrome_import(CHROME_BLOCK).ok_or("Chrome import diagnostic missing")?;
+                CHROME_REPORT=Some(alloc::format!("Installer stopped at {}!{} ({} completed calls). Not installed.",dll,symbol,completions));
                 serial::line(&alloc::format!("H5K: CHROME_FIRST_IMPORT|{}|{}",dll,symbol));
             }
             serial::metric("H5K: CHROME_IMPORT_CALLER_RVA=",CHROME_CALLER as u64-high);
             serial::line("H5K: CHROME_NATIVE_CODE_REACHED_IMPORT");
         }else if status==2&&sparse::chrome_executable(H5_X86_RIP){
+            CHROME_REPORT=Some(alloc::format!("Installer native fault RVA {:#x} ({} completed calls). Not installed.",H5_X86_RIP-high,completions));
             if H5_X86_RIP!=entry{serial::line("H5K: CHROME_NATIVE_CODE_REACHED_FAULT");}
             else{serial::line("H5K: CHROME_RAW_ENTRY_FAULT");}
         }else{return Err("Chrome entry did not reach a classified stop");}
@@ -1349,9 +1397,28 @@ pub fn chrome_entry_probe()->bool{unsafe{
     CHROME_ENTRY_ACTIVE=false;H5_X86_SPARSE_ACTIVE=0;
     CRITICAL=crate::pe32_critical::Table::new();CRITICAL_WAIT=[0;THREADS];
     FLS=crate::pe32_fls::Table::new();PROCESS_HEAP=crate::pe32_heap::Heap::new();ENV_BLOCKS=[0;8];BUILTIN_MODULES=crate::pe32_modules::Modules::new();DYNAMIC_API=[false;API_COUNT];DYNAMIC_BLOCK=None;
-    sparse::clear();ptr::write_bytes(BASE as *mut u8,0,WINDOW);
+    sparse::clear();crate::x86_io::reset();if !MANUAL_INSTALL{REG=None;}
+    ptr::write_bytes(BASE as *mut u8,0,WINDOW);
     ptr::write_bytes(ptr::addr_of_mut!(PT).cast::<u64>(),0,PAGE_COUNT);
     match result{Ok(())=>{serial::line("H5K: PE32_CHROME_ENTRY_DIAGNOSTIC_OK");true},Err(e)=>{serial::line(e);false}}
+}}
+// Explicit user-approved, hash-pinned staged installer attempt with private C:.
+// Partial filesystem operations remain in the lab namespace. This is NOT an
+// MSI transaction and cannot declare the product installed.
+pub fn manual_chrome_attempt(pack:&[u8],fs:crate::hi5fs::Fs,disk:crate::disk::Hi5Disk,root:u32,hive:crate::live_registry::Hive)->Result<(alloc::string::String,crate::live_registry::Hive),&'static str>{unsafe{
+    if BASE==0||H5_X86_ACTIVE!=0||MANUAL_INSTALL{return Err("Installer runtime unavailable");}
+    if crate::security::entropy_status()==0{return Err("Installer requires hardware entropy; enable RDRAND or RDSEED");}
+    if !disk.paging_aperture_safe(crate::pe32_sparse::base(),256*1024*1024){return Err("Installer aperture overlaps disk MMIO");}
+    crate::x86_io::reset();
+    crate::x86_io::attach_persistent(fs,disk,root,true).map_err(|_|"Private installer C drive rejected")?;
+    REG=Some(crate::live_registry::Session::new(hive));MANUAL_INSTALL=true;
+    let result=crate::pe32_sparse::with_full_pack(pack,||chrome_entry_probe());
+    MANUAL_INSTALL=false;crate::x86_io::reset();
+    let session=REG.take().ok_or("Installer registry session lost")?;
+    let ok=result?;
+    let report=CHROME_REPORT.take().unwrap_or_else(||alloc::string::String::from("Installer stopped before a classified result. Not installed."));
+    serial::line(if ok{"H5K: CHROME_MANUAL_ATTEMPT_OK"}else{"H5K: CHROME_MANUAL_ATTEMPT_STOPPED"});
+    Ok((report,session.hive))
 }}
 // Disk-backed native execution of the pinned diagnostic only.
 pub fn sparse_disk_probe(fs:crate::hi5fs::Fs,disk:crate::disk::Hi5Disk,id:u32)->Result<(),&'static str>{unsafe{
@@ -1458,7 +1525,7 @@ unsafe fn map_pages(r:&pe32::Image){
 unsafe fn setup_env(image:&mut[u8]){
     page(pe32::SHIM,5);for off in [TEB,PEB]{page(off,7|NX);}
     for off in (STACK..TOP).step_by(4096){page(off,7|NX);}
-    for i in 0..API_COUNT{let p=pe32::SHIM+i*16;let stack=if i<11{[4,0,4,0,0,0,4,8,4,4,8][i]}else{if i<29{let k=i-11;let op=if k<16{k/2}else{k-8};(crate::live_registry::argc(op)*4)as u8}else if i<52{crate::x86_io::STACK_BYTES[i-29]}else if i<59{THREAD_STACK_BYTES[i-52]}else if i<64{PROCESS_STACK_BYTES[i-59]}else if i<75{SYNC_STACK_BYTES[i-64]}else if i<79{crate::msi_native::STACK_BYTES[i-75]}else if i==79{4}else if i<85{crate::pe32_startup::STACK_BYTES[i-80]}else if i<92{crate::pe32_critical::STACK_BYTES[i-85]}else if i<96{crate::pe32_fls::STACK_BYTES[i-92]}else if i<102{crate::pe32_heap::STACK_BYTES[i-96]}else if i<109{crate::pe32_startup::PROCESS_STACK[i-102]}else{crate::pe32_modules::STACK_BYTES[i-109]}};let code=[0xb8,i as u8,0,0,0,0xcd,VECTOR as u8,0xc2,stack,0];image[p..p+code.len()].copy_from_slice(&code);}
+    for i in 0..API_COUNT{let p=pe32::SHIM+i*16;let stack=if i<11{[4,0,4,0,0,0,4,8,4,4,8][i]}else{if i<29{let k=i-11;let op=if k<16{k/2}else{k-8};(crate::live_registry::argc(op)*4)as u8}else if i<52{crate::x86_io::STACK_BYTES[i-29]}else if i<59{THREAD_STACK_BYTES[i-52]}else if i<64{PROCESS_STACK_BYTES[i-59]}else if i<75{SYNC_STACK_BYTES[i-64]}else if i<79{crate::msi_native::STACK_BYTES[i-75]}else if i==79{4}else if i<85{crate::pe32_startup::STACK_BYTES[i-80]}else if i<92{crate::pe32_critical::STACK_BYTES[i-85]}else if i<96{crate::pe32_fls::STACK_BYTES[i-92]}else if i<102{crate::pe32_heap::STACK_BYTES[i-96]}else if i<109{crate::pe32_startup::PROCESS_STACK[i-102]}else if i<114{crate::pe32_modules::STACK_BYTES[i-109]}else{[4,8][i-114]}};let code=[0xb8,i as u8,0,0,0,0xcd,VECTOR as u8,0xc2,stack,0];image[p..p+code.len()].copy_from_slice(&code);}
     put(TEB+0x04,(BASE+TOP as u64)as u32);put(TEB+0x08,(BASE+STACK as u64)as u32);
     put(TEB+0x18,(BASE+TEB as u64)as u32);put(TEB+0x20,1);put(TEB+0x24,1);put(TEB+0x30,(BASE+PEB as u64)as u32);put(PEB+8,BASE as u32);
 }
