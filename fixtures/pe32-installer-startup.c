@@ -16,6 +16,9 @@ API U GetModuleHandleW(W*);
 API W* GetEnvironmentStringsW(void);
 API int FreeEnvironmentStringsW(W*);
 API U GetLastError(void);
+API void SetLastError(U);
+API int FlsSetValue(U,void*);
+API void* FlsGetValue2(U);
 API U GetModuleHandleA(const char*);
 API U LoadLibraryA(const char*);
 API U LoadLibraryW(const W*);
@@ -73,11 +76,28 @@ void hi5_entry(void){
     CHECK(idx!=0xffffffffU,31);
     typedef int (__stdcall *FreeFn)(U);
     FreeFn ff=(FreeFn)GetProcAddress(fl,"FlsFree");
-    CHECK(ff&&ff(idx)&&FreeLibrary(fl),32);
+    CHECK(ff&&FlsSetValue(idx,(void*)0x1234),32);
+    SetLastError(321);
+    CHECK(FlsGetValue2(idx)==(void*)0x1234&&GetLastError()==321,38);
+    U fl2=LoadLibraryA("api-ms-win-core-fibers-l1-1-2");
+    typedef void* (__stdcall *GetFlsFn)(U);
+    GetFlsFn fg=(GetFlsFn)GetProcAddress(fl2,"FlsGetValue2");
+    CHECK(fl2&&fg&&fg(idx)==(void*)0x1234&&GetLastError()==321,39);
+    CHECK(ff(idx)&&!fg(idx)&&GetLastError()==321&&FreeLibrary(fl2)&&FreeLibrary(fl),40);
     CHECK(!GetModuleHandleW((W*)fibers)&&GetLastError()==126,33);
     CHECK(!GetProcAddress(fl,"FlsAlloc")&&GetLastError()==6,34);
     CHECK(FreeLibrary(k)&&FreeLibrary(k)&&FreeLibrary(k)&&FreeLibrary(k),35);
     CHECK(GetModuleHandleA("kernel32.dll")==k,36);
     CHECK(!FreeLibrary(0)&&GetLastError()==6,37);
+    U crypto=LoadLibraryA("bcryptprimitives.dll");
+    typedef int (__stdcall *RandomFn)(void*,U);
+    RandomFn rng=(RandomFn)GetProcAddress(crypto,"ProcessPrng");
+    CHECK(crypto&&rng&&!GetProcAddress(crypto,"GetProcessHeap"),41);
+    unsigned char a1[32],a2[32];for(U j=0;j<32;j++){a1[j]=0;a2[j]=0;}
+    int r1=rng(a1,32),r2=rng(a2,32);
+    if(r1&&r2){U d=0,z=0;for(U j=0;j<32;j++){d|=a1[j]^a2[j];z|=a1[j];}CHECK(d&&z,42);}
+    else CHECK(!r1&&!r2&&GetLastError()==50,43);
+    CHECK(!rng((void*)1,8)&&GetLastError()==87,44);
+    CHECK(rng(0,0)&&FreeLibrary(crypto),45);
     ExitProcess(73);
 }
