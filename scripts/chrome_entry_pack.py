@@ -37,3 +37,12 @@ for o,n in ranges:buf+=struct.pack('<II',o,n)+data[o:o+n]
 out.write_bytes(buf)
 report.write_text(json.dumps({"original_sha256":digest,"original_bytes":len(data),"image_bytes":pe.OPTIONAL_HEADER.SizeOfImage,"entry_rva":pe.OPTIONAL_HEADER.AddressOfEntryPoint,"packed_bytes":len(buf),"packed_sha256":hashlib.sha256(buf).hexdigest(),"ranges":ranges,"resource":"omitted; access faults, never zero synthesized","purpose":"raw entry diagnostic only, no Windows loader initialization or vendor installation"},indent=2))
 print("Pinned genuine Chrome startup section bytes:",len(buf),"of",len(data),"SHA256",digest)
+
+# Optional full PE image backing for a dedicated larger-memory VM.
+if len(sys.argv)>4:
+    full=pathlib.Path(sys.argv[4])
+    full.write_bytes(b'H5CHENT1'+struct.pack('<IIII',len(data),1,0,len(data))+data)
+    manifest=json.loads(report.read_text())
+    manifest["full_pack_bytes"]=full.stat().st_size
+    manifest["full_pack_sha256"]=hashlib.sha256(full.read_bytes()).hexdigest()
+    report.write_text(json.dumps(manifest,indent=2))
