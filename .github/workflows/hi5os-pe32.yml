@@ -1,7 +1,7 @@
-name: Hi5OS 10.6g.8 dynamic installer module resolution
+name: Hi5OS 10.6g.9 native Chrome manual installer attempt
 on:
   push:
-    branches: ['lab/hi5os-10.6g8-loader']
+    branches: ['lab/hi5os-10.6g9-install-test']
   workflow_dispatch:
 permissions:
   contents: read
@@ -11,13 +11,13 @@ concurrency:
 jobs:
   pe32:
     runs-on: ubuntu-24.04
-    timeout-minutes: 35
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
       - name: Install build and VM tools
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends qemu-system-x86 ovmf mtools dosfstools python3-pil fonts-dejavu-core clang lld p7zip-full python3-pefile python3-olefile python3-cryptography ca-certificates curl msitools
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils ovmf mtools dosfstools python3-pil fonts-dejavu-core clang lld p7zip-full python3-pefile python3-olefile python3-cryptography ca-certificates curl msitools
       - name: Prepare Rust target
         run: rustup target add x86_64-unknown-uefi
       - name: Prepare hash-pinned Google installer diagnostic data
@@ -47,10 +47,20 @@ jobs:
           rustc +stable --edition=2021 -O scripts/pe32_modules_host.rs -o "$RUNNER_TEMP/pe32-modules-host"
           "$RUNNER_TEMP/pe32-modules-host" target/hi5-fixture/pe32-modules.exe target/hi5-fixture/h5x86.dll "$RUNNER_TEMP/chrome.msi" > dist/chrome-native-pe32-plan.txt
           python3 scripts/pe32_plan_compare.py dist/chrome-pe32-inventory.json dist/chrome-native-pe32-plan.txt
-          rm "$RUNNER_TEMP/chrome.msi"
+          /usr/bin/python3 - "$RUNNER_TEMP/chrome-full.pack" "$RUNNER_TEMP/prior-fault-text.bin" <<'PY'
+          import pathlib, sys, pefile
+          data=pathlib.Path(sys.argv[1]).read_bytes()[24:]
+          pe=pefile.PE(data=data,fast_load=True)
+          text=next(s for s in pe.sections if s.Name.rstrip(b'\x00')==b'.text')
+          assert text.VirtualAddress==0x1000
+          pathlib.Path(sys.argv[2]).write_bytes(text.get_data())
+          PY
+          objdump -D -b binary -m i386 -M intel --adjust-vma=0x1000 --start-address=0x18cfd0 --stop-address=0x18d080 "$RUNNER_TEMP/prior-fault-text.bin" > dist/chrome-prior-fault-disassembly.txt
+          cat dist/chrome-prior-fault-disassembly.txt
+          rm "$RUNNER_TEMP/prior-fault-text.bin"
       - name: 512 MiB guest Chrome entry diagnostic and existing regressions
         run: |
-          python3 scripts/smoke.py --memory 512 --timeout 120 --cpu-trace
+          python3 scripts/smoke.py --cpu qemu64,+rdrand --memory 512 --timeout 120 --cpu-trace
           grep -F 'H5K: CHROME_EXTERNAL_PACK_VERIFIED' dist/boot-512m.log
           grep -F 'H5K: PE32_STARTUP_CLOCK_APIS_OK' dist/boot-512m.log
           grep -F 'H5K: CHROME_STARTUP_TIME_API_OK' dist/boot-512m.log
@@ -64,6 +74,13 @@ jobs:
           grep -F 'H5K: CHROME_STARTUP_VM_API_OK' dist/boot-512m.log
           grep -F 'H5K: PE32_INSTALLER_STARTUP_APIS_OK' dist/boot-512m.log
           grep -F 'H5K: PE32_DYNAMIC_MODULE_APIS_OK' dist/boot-512m.log
+          grep -F 'H5K: PE32_INSTALLER_CRYPTO_APIS_OK' dist/boot-512m.log
+          grep -F 'H5K: CHROME_DLL_REQUEST|api-ms-win-core-fibers-l1-1-2|0x800|0' dist/boot-512m.log
+          grep -F 'H5K: CHROME_DYNAMIC_EXPORT|FlsGetValue2|0' dist/boot-512m.log
+          grep -F 'H5K: CHROME_DLL_REQUEST|bcryptprimitives.dll|0x0|0' dist/boot-512m.log
+          grep -F 'H5K: CHROME_DYNAMIC_EXPORT|ProcessPrng|0' dist/boot-512m.log
+          grep -F 'H5K: CHROME_PRNG_BYTES=' dist/boot-512m.log
+          ! grep -F 'H5K: CHROME_NATIVE_FAULT_RVA=0x000000000018d04b' dist/boot-512m.log
           grep -E 'H5K: CHROME_API_(COMPLETED|RETURNED_ERROR)\|KERNEL32.dll\|LoadLibraryExW(\||$)' dist/boot-512m.log
           grep -F 'H5K: CHROME_DLL_REQUEST|' dist/boot-512m.log
           grep -F 'H5K: CHROME_STARTUP_HEAP_API_OK' dist/boot-512m.log
@@ -75,7 +92,7 @@ jobs:
           grep -F 'H5K: CHROME_API_COMPLETED|KERNEL32.dll|IsProcessorFeaturePresent' dist/boot-512m.log
           grep -F 'H5K: CHROME_API_COMPLETED|KERNEL32.dll|GetSystemTimeAsFileTime' dist/boot-512m.log
           grep -F 'H5K: PE32_CHROME_ENTRY_DIAGNOSTIC_OK' dist/boot-512m.log
-          grep -E 'H5K: CHROME_(RAW_|FIRST_IMPORT|NATIVE_CODE_REACHED|API_COMPLETED|STARTUP_API_COMPLETIONS|PROCESSOR_FEATURE_|FLS_|VM_|DLL_REQUEST|DYNAMIC_|API_RETURNED_ERROR|API_UNSUPPORTED_ERROR)' dist/boot-512m.log
+          grep -E 'H5K: CHROME_(RAW_|FIRST_IMPORT|NATIVE_CODE_REACHED|API_COMPLETED|STARTUP_API_COMPLETIONS|PROCESSOR_FEATURE_|FLS_|VM_|DLL_REQUEST|DYNAMIC_|API_RETURNED_ERROR|API_UNSUPPORTED_ERROR|PRNG_BYTES|FILE_API_|REGISTRY_API_|NATIVE_FAULT_RVA|BOOTSTRAP_EXIT)' dist/boot-512m.log
       - name: 2 GiB complete original Chrome installer source execution attempt
         run: |
           set -euo pipefail
@@ -89,7 +106,7 @@ jobs:
           mcopy -i dist/hi5os-v0.3.4.img "$RUNNER_TEMP/chrome-full.pack" ::/EFI/BOOT/CHROME.FUL
           mcopy -s -i dist/hi5os-v0.3.4.img dist/7zip-notices ::/7ZIP-NOTICES
           mcopy -s -i dist/hi5os-v0.3.4.img dist/hi5-js-notices ::/HI5-JS-NOTICES
-          python3 scripts/smoke.py --memory 2048 --timeout 300 --cpu-trace
+          python3 scripts/smoke.py --cpu qemu64,+rdrand --memory 2048 --timeout 300 --cpu-trace
           grep -F 'H5K: CHROME_FULL_PACK_VERIFIED' dist/boot-2048m.log
           grep -F 'H5K: CHROME_FULL_RESOURCE_SOURCE_OK' dist/boot-2048m.log
           grep -F 'H5K: CHROME_FULL_INSTALLER_EXECUTION_ATTEMPT_OK' dist/boot-2048m.log
@@ -106,6 +123,13 @@ jobs:
           grep -F 'H5K: CHROME_STARTUP_VM_API_OK' dist/boot-2048m.log
           grep -F 'H5K: PE32_INSTALLER_STARTUP_APIS_OK' dist/boot-2048m.log
           grep -F 'H5K: PE32_DYNAMIC_MODULE_APIS_OK' dist/boot-2048m.log
+          grep -F 'H5K: PE32_INSTALLER_CRYPTO_APIS_OK' dist/boot-2048m.log
+          grep -F 'H5K: CHROME_DLL_REQUEST|api-ms-win-core-fibers-l1-1-2|0x800|0' dist/boot-2048m.log
+          grep -F 'H5K: CHROME_DYNAMIC_EXPORT|FlsGetValue2|0' dist/boot-2048m.log
+          grep -F 'H5K: CHROME_DLL_REQUEST|bcryptprimitives.dll|0x0|0' dist/boot-2048m.log
+          grep -F 'H5K: CHROME_DYNAMIC_EXPORT|ProcessPrng|0' dist/boot-2048m.log
+          grep -F 'H5K: CHROME_PRNG_BYTES=' dist/boot-2048m.log
+          ! grep -F 'H5K: CHROME_NATIVE_FAULT_RVA=0x000000000018d04b' dist/boot-2048m.log
           grep -E 'H5K: CHROME_API_(COMPLETED|RETURNED_ERROR)\|KERNEL32.dll\|LoadLibraryExW(\||$)' dist/boot-2048m.log
           grep -F 'H5K: CHROME_DLL_REQUEST|' dist/boot-2048m.log
           grep -F 'H5K: CHROME_STARTUP_HEAP_API_OK' dist/boot-2048m.log
@@ -117,24 +141,70 @@ jobs:
           grep -F 'H5K: CHROME_API_COMPLETED|KERNEL32.dll|IsProcessorFeaturePresent' dist/boot-2048m.log
           grep -F 'H5K: CHROME_API_COMPLETED|KERNEL32.dll|GetSystemTimeAsFileTime' dist/boot-2048m.log
           grep -F 'H5K: PE32_CHROME_ENTRY_DIAGNOSTIC_OK' dist/boot-2048m.log
-          grep -E 'H5K: CHROME_(RAW_|FIRST_IMPORT|NATIVE_CODE_REACHED|API_COMPLETED|STARTUP_API_COMPLETIONS|PROCESSOR_FEATURE_|FLS_|VM_|DLL_REQUEST|DYNAMIC_|API_RETURNED_ERROR|API_UNSUPPORTED_ERROR)' dist/boot-2048m.log
+          grep -E 'H5K: CHROME_(RAW_|FIRST_IMPORT|NATIVE_CODE_REACHED|API_COMPLETED|STARTUP_API_COMPLETIONS|PROCESSOR_FEATURE_|FLS_|VM_|DLL_REQUEST|DYNAMIC_|API_RETURNED_ERROR|API_UNSUPPORTED_ERROR|PRNG_BYTES|FILE_API_|REGISTRY_API_|NATIVE_FAULT_RVA|BOOTSTRAP_EXIT)' dist/boot-2048m.log
       - name: Native Hi5FS persistent installer writes, demand execution and cold boot persistence
         run: |
           set -euo pipefail
           disk="$RUNNER_TEMP/live-registry.img"
           python3 scripts/data_image.py "$disk" --large
           before=$(head -c 16777216 "$disk" | sha256sum)
-          python3 scripts/smoke.py --memory 512 --timeout 120 --storage-image "$disk" --storage-phase registry-create --cpu-trace
+          python3 scripts/smoke.py --cpu qemu64,+rdrand --memory 512 --timeout 120 --storage-image "$disk" --storage-phase registry-create --cpu-trace
           python3 scripts/live_registry_verify.py "$disk" target/hi5-fixture/pe32-sparse-disk.exe
-          python3 scripts/smoke.py --memory 2048 --timeout 120 --storage-image "$disk" --storage-phase registry-reopen --cpu-trace
+          python3 scripts/smoke.py --cpu qemu64,+rdrand --memory 2048 --timeout 120 --storage-image "$disk" --storage-phase registry-reopen --cpu-trace
           python3 scripts/live_registry_verify.py "$disk" target/hi5-fixture/pe32-sparse-disk.exe
           test "$before" = "$(head -c 16777216 "$disk" | sha256sum)"
           rm "$disk"
+      - name: Build vendor-free manual boot media and automate Hi5Explorer installation attempt
+        run: |
+          set -euo pipefail
+          mkdir -p dist/manual
+          truncate -s 64M dist/manual/hi5os-manual.img
+          mkfs.vfat -F 32 -n HI5OS dist/manual/hi5os-manual.img
+          mmd -i dist/manual/hi5os-manual.img ::/EFI ::/EFI/BOOT
+          mcopy -i dist/manual/hi5os-manual.img dist/BOOTX64.EFI ::/EFI/BOOT/BOOTX64.EFI
+          mcopy -i dist/manual/hi5os-manual.img dist/BASE.EFI ::/EFI/BOOT/BASE.EFI
+          mcopy -s -i dist/manual/hi5os-manual.img dist/7zip-notices ::/7ZIP-NOTICES
+          mcopy -s -i dist/manual/hi5os-manual.img dist/hi5-js-notices ::/HI5-JS-NOTICES
+          mv dist/hi5os-v0.3.4.img "$RUNNER_TEMP/hi5os-compact.img"
+          trap 'mv -f "$RUNNER_TEMP/hi5os-compact.img" dist/hi5os-v0.3.4.img' EXIT
+          cp dist/manual/hi5os-manual.img dist/hi5os-v0.3.4.img
+          disk="$RUNNER_TEMP/installer-data.img"
+          transfer="$RUNNER_TEMP/installer-transfer.img"
+          python3 scripts/data_image.py "$disk" --large
+          before=$(head -c 16777216 "$disk" | sha256sum)
+          truncate -s 512M "$transfer"
+          mkfs.vfat -F 32 -s 8 -n HI5TRANSFER "$transfer"
+          mcopy -i "$transfer" "$RUNNER_TEMP/chrome.msi" ::/CHROME.MSI
+          python3 scripts/smoke.py --cpu qemu64,+rdrand --memory 2048 --timeout 180 --storage-image "$disk" --compat-phase installer --compat-media "$transfer" --cpu-trace
+          grep -F 'H5K: CHROME_BOOT_PACK_ABSENT_MANUAL_MODE' dist/hi5compat10-installer.log
+          grep -F 'H5K: CHROME_MANUAL_SOURCE_VERIFIED' dist/hi5compat10-installer.log
+          grep -F 'H5K: CHROME_PRNG_BYTES=' dist/hi5compat10-installer.log
+          grep -F 'H5K: CHROME_MANUAL_REPORT_SAVED' dist/hi5compat10-installer.log
+          python3 scripts/smoke.py --cpu qemu64,+rdrand --memory 2048 --timeout 180 --storage-image "$disk" --compat-phase installer-reopen --cpu-trace
+          grep -F 'H5K: HI5FS_FILE_READ' dist/hi5compat10-installer-reopen.log
+          test "$before" = "$(head -c 16777216 "$disk" | sha256sum)"
+          rm "$disk" "$transfer" "$RUNNER_TEMP/chrome.msi" "$RUNNER_TEMP/chrome-entry.pack" "$RUNNER_TEMP/chrome-full.pack"
+          blank="$RUNNER_TEMP/manual-blank.img"
+          python3 scripts/data_image.py "$blank" --large
+          qemu-img convert -f raw -O qcow2 "$blank" dist/manual/hi5os-data-large.qcow2
+          qemu-img convert -f raw -O vmdk -o subformat=monolithicSparse "$blank" dist/manual/hi5os-data-large.vmdk
+          qemu-img convert -f raw -O vmdk -o subformat=monolithicSparse dist/manual/hi5os-manual.img dist/manual/hi5os-manual.vmdk
+          rm "$blank"
+          cp docs/CHROME-MANUAL-TEST.md scripts/prepare-chrome-media.sh scripts/data_image.py dist/manual/
+          cp dist/chrome-entry-manifest.json dist/manual/
+          (cd dist/manual && sha256sum *.img *.vmdk *.qcow2 > SHA256SUMS)
+      - name: Publish qualified manual test candidate (no Google installer bytes)
+        uses: actions/upload-artifact@v4
+        with:
+          name: Hi5OS-10.6g9-Manual-UTM-VMware
+          path: dist/manual/
+          if-no-files-found: error
+          retention-days: 14
       - name: Preserve diagnostic evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5OS-10.6g8-Dynamic-Loader-Evidence
+          name: Hi5OS-10.6g9-Installer-Evidence
           path: |
             dist/boot-*.log
             dist/boot-*.cpu-trace.txt
@@ -144,5 +214,8 @@ jobs:
             dist/chrome-pe32-inventory.json
             dist/chrome-native-pe32-plan.txt
             dist/chrome-entry-manifest.json
+            dist/chrome-prior-fault-disassembly.txt
+            dist/hi5compat10-installer*.log
+            dist/hi5compat10-installer*.cpu-trace.txt
           if-no-files-found: warn
           retention-days: 14
