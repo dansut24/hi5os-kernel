@@ -374,7 +374,7 @@ pub(crate) unsafe fn x86_map(base:u64,pt:u64,teb:u32)->Option<[u64;3]>{
     let p=ptr::addr_of_mut!(PDPT.0).cast::<u64>();
     let d=ptr::addr_of_mut!(PD).cast::<Table>().add(i);
     let old=[*p.add(i),(*d).0[j],*p.add(4)];
-    if old[1]&0x000f_ffff_ffe0_0087!=base|0x83||old[0]&7!=3{return None;}
+    if (old[1]&0x000f_ffff_ffe0_0087)!=(base|0x83)||old[0]&7!=3||!cpu::writable_identity(pt){return None;}
     // All other low PDEs stay supervisor-only. Hide the x64 guest region while
     // x86 is active, including from a user-mode far jump to the x64 selector.
     let g=ptr::addr_of_mut!(GDT.0).cast::<u64>();

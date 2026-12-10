@@ -133,7 +133,7 @@ h5_x86_timer_resume:
 .global h5_x86_sys
 h5_x86_sys:
     cmp qword ptr [rip+H5_X86_ACTIVE],1
-    jne h5_bad
+    jne h5_trial_fault_noerror
     cmp qword ptr [rsp+8],0x3b
     jne h5_x86_fault_noerror
     cld
@@ -193,7 +193,10 @@ unsafe fn run(ip:u64,sp:u64,budget:u64)->u64{
     };
     let fx=ptr::addr_of_mut!(H5_X86_GUEST_FX.0).cast::<u8>();ptr::write_bytes(fx,0,512);ptr::write_unaligned(fx.cast::<u16>(),0x037f);ptr::write_unaligned(fx.add(24).cast::<u32>(),0x1f80);
     H5_X86_STATUS=0;H5_X86_BUDGET=budget;H5_X86_RIP=0;H5_X86_FAULT=0;EXIT=0;CALLS=[0;4];
+    // Prevent legacy SYSENTER from entering any firmware-configured ring-zero target.
+    let sep=__cpuid(1).edx&(1<<11)!=0;let sysenter=if sep{let v=msr(0x174);wrmsr(0x174,0);v}else{0};
     H5_X86_ACTIVE=1;h5_x86_enter(ip,sp);H5_X86_ACTIVE=0;
+    if sep{wrmsr(0x174,sysenter);}
     platform::x86_unmap(BASE,old);wrmsr(0xc0000100,old_fs);wrmsr(0xc0000101,old_gs);wrmsr(0xc0000080,efer);asm!("mov cr4,{}",in(reg)cr4,options(nostack));
     asm!("push {}","popfq",in(reg)flags);H5_X86_STATUS
 }
@@ -209,12 +212,15 @@ pub fn self_test()->bool{unsafe{
     serial::metric("H5K: PE32_STATUS=",status);serial::metric("H5K: PE32_EXIT=",EXIT as u64);serial::metric("H5K: PE32_FAULT=",H5_X86_FAULT);serial::metric("H5K: PE32_RIP=",H5_X86_RIP);
     if status!=1||EXIT!=42||CALLS!=[1,1,1,1]{return false;}
     serial::line("H5K: PE32_CPL3_STDCALL_TEB_OK");
-    if !probe(&[0xfa,0x0f,0x0b],2){return false;} // CLI prohibited
-    let mut code=[0xa1,0,0,0,0,0x0f,0x0b];code[1..5].copy_from_slice(&0x1000u32.to_le_bytes());if !probe(&code,2){return false;} // supervisor-only low memory
-    let mut code=[0xc6,0x05,0,0,0,0,0,0x0f,0x0b];code[2..6].copy_from_slice(&(BASE as u32+pe32::SHIM as u32).to_le_bytes());if !probe(&code,2){return false;} // read-only executable
-    let mut code=[0xb8,0,0,0,0,0xff,0xe0];code[1..5].copy_from_slice(&(BASE as u32+STACK as u32).to_le_bytes());if !probe(&code,2){return false;} // NX stack
+    let ip=BASE+TEST as u64;
+    if !probe(&[0xfa,0x0f,0x0b],2)||H5_X86_RIP!=ip{return false;} // CLI prohibited
+    let mut code=[0xa1,0,0,0,0,0x0f,0x0b];code[1..5].copy_from_slice(&0x1000u32.to_le_bytes());if !probe(&code,2)||H5_X86_RIP!=ip||H5_X86_FAULT!=0x1000{return false;} // supervisor-only low memory
+    let dest=BASE+pe32::SHIM as u64;let mut code=[0xc6,0x05,0,0,0,0,0,0x0f,0x0b];code[2..6].copy_from_slice(&(dest as u32).to_le_bytes());if !probe(&code,2)||H5_X86_RIP!=ip||H5_X86_FAULT!=dest{return false;} // read-only executable
+    let dest=BASE+STACK as u64;let mut code=[0xb8,0,0,0,0,0xff,0xe0];code[1..5].copy_from_slice(&(dest as u32).to_le_bytes());if !probe(&code,2)||H5_X86_RIP!=dest||H5_X86_FAULT!=dest{return false;} // NX stack
+    let dest=BASE+STACK as u64-4;let mut code=[0xa1,0,0,0,0,0x0f,0x0b];code[1..5].copy_from_slice(&(dest as u32).to_le_bytes());if !probe(&code,2)||H5_X86_RIP!=ip||H5_X86_FAULT!=dest{return false;} // stack guard
     if !probe(&[0xeb,0xfe],3){return false;} // watchdog
-    if !probe(&[0xcd,0x80,0x0f,0x0b],2)||!probe(&[0xcd,0x81,0x0f,0x0b],2){return false;}
+    if !probe(&[0xcd,0x80,0x0f,0x0b],2)||H5_X86_RIP!=ip+2||!probe(&[0xcd,0x81,0x0f,0x0b],2)||H5_X86_RIP!=ip+2{return false;}
+    if !probe(&[0x31,0xc0,0xcd,0x82],4){return false;} // reject unapproved syscall origin
     serial::line("H5K: PE32_CONTAINMENT_OK");
     // Repeat full fixture after exception paths to prove teardown/reentry.
     let Ok(image)=prepare()else{return false;};if run(image.entry as u64,BASE+TOP as u64-16,50)!=1||EXIT!=42{return false;}

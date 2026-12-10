@@ -1,0 +1,32 @@
+"""Read-only inventory of the genuine embedded installer and DLL. No execution."""
+import hashlib,json,pathlib,sys,olefile,pefile
+msi=pathlib.Path(sys.argv[1]);output=pathlib.Path(sys.argv[2])
+alphabet="0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz._"
+def decode(s):
+    result=""
+    for c in s:
+        v=ord(c)
+        if 0x3800<=v<0x4800:result+=alphabet[(v-0x3800)&63]+alphabet[(v-0x3800)>>6]
+        elif 0x4800<=v<0x4840:result+=alphabet[v-0x4800]
+        else:result+=c
+    return result
+wanted={"Binary.GoogleChromeInstaller","Binary.MsiInstallerCustomActionDll"}
+inventory={}
+with olefile.OleFileIO(str(msi)) as o:
+    for n in o.listdir(streams=True,storages=False):
+        name=decode(n[-1])
+        if name not in wanted:continue
+        with o.openstream(n) as f:data=f.read()
+        assert len(data)==o.get_size(n)
+        pe=pefile.PE(data=data,fast_load=True)
+        assert pe.FILE_HEADER.Machine==0x14c and pe.OPTIONAL_HEADER.Magic==0x10b
+        pe.parse_data_directories(directories=[1,5,9,10,13])
+        imports={}
+        for attr in ("DIRECTORY_ENTRY_IMPORT","DIRECTORY_ENTRY_DELAY_IMPORT"):
+            imports[attr]=[{"dll":d.dll.decode("ascii",errors="replace"),"symbols":[(i.name.decode("ascii",errors="replace") if i.name else f"#{i.ordinal}") for i in d.imports]} for d in getattr(pe,attr,[])]
+        inventory[name]={"bytes":len(data),"sha256":hashlib.sha256(data).hexdigest(),"machine":hex(pe.FILE_HEADER.Machine),"image_bytes":pe.OPTIONAL_HEADER.SizeOfImage,"image_base":hex(pe.OPTIONAL_HEADER.ImageBase),"entry_rva":hex(pe.OPTIONAL_HEADER.AddressOfEntryPoint),"sections":[{"name":s.Name.rstrip(b"\0").decode("ascii",errors="replace"),"rva":hex(s.VirtualAddress),"virtual_bytes":s.Misc_VirtualSize,"raw_bytes":s.SizeOfRawData,"flags":hex(s.Characteristics)} for s in pe.sections],"directories":{d.name:{"rva":hex(d.VirtualAddress),"size":d.Size} for d in pe.OPTIONAL_HEADER.DATA_DIRECTORY if d.VirtualAddress or d.Size},"imports":imports}
+        print(name,"PE32",len(data),"bytes; image",pe.OPTIONAL_HEADER.SizeOfImage,"bytes; imports",sum(len(d["symbols"]) for a in imports.values() for d in a))
+        pe.close()
+assert set(inventory)==wanted
+output.write_text(json.dumps(inventory,indent=2))
+print("PASS: genuine Chrome PE32 import, image and directory inventory; no execution")

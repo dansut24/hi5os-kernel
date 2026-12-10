@@ -21,6 +21,10 @@ python3 scripts/browser_worker_check.py target/hi5-fixture/browser-worker.elf
 python3 scripts/native_quickjs_host.py
 /usr/bin/python3 scripts/prepare7zip.py
 /usr/bin/python3 scripts/prepare_gui.py
+# Independently assembled native PE32/Win32 ABI fixture (not a vendor program).
+clang --target=i686-pc-windows-msvc -c fixtures/pe32-runtime.s -o target/hi5-fixture/pe32-runtime.obj
+lld-link /lib /def:fixtures/kernel32-x86.def /machine:x86 /out:target/hi5-fixture/kernel32-x86.lib
+lld-link /entry:hi5_entry /subsystem:console /nodefaultlib /dynamicbase /base:0x400000 /machine:x86 /safeseh:no /timestamp:0 /out:target/hi5-fixture/pe32-runtime.exe target/hi5-fixture/pe32-runtime.obj target/hi5-fixture/kernel32-x86.lib
 clang --target=x86_64-pc-windows-msvc -c fixtures/hello.s -o target/hi5-fixture/hello.obj
 lld-link /lib /def:fixtures/kernel32.def /machine:x64 /out:target/hi5-fixture/kernel32.lib
 lld-link /entry:hi5_entry /subsystem:console /nodefaultlib /fixed /base:0x100000000 /filealign:512 /timestamp:0 /out:target/hi5-fixture/hello.exe target/hi5-fixture/hello.obj target/hi5-fixture/kernel32.lib
