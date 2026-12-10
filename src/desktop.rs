@@ -540,6 +540,9 @@ impl Ui{
                 self.package_installed=true;serial::line(if cmd=="pkgrepair"{"H5K: COMPAT10_REPAIRED"}else{"H5K: COMPAT10_INSTALLED_FROM_FILE"});return Ok("Verified portable 7-Zip installed");
             }
             let mut magic=[0;8];if e.len<8{return Err("Package header truncated");}fs.read_at(&mut disk,id,0,&mut magic)?;
+            let cfb=magic==[0xd0,0xcf,0x11,0xe0,0xa1,0xb1,0x1a,0xe1];
+            if cfb&&e.len as u64>crate::msi_file::MAX_FILE{return Err("CFB exceeds 256 MiB preflight limit");}
+            if !cfb&&(!magic.starts_with(b"MZ")||e.len as usize>crate::hi5fs::BUFFERED_MAX){return Err("Unsupported package or PE exceeds 4 MiB inventory limit");}
             fs.verify_file(&mut disk,id)?;
             let mut sha=crate::update_sha::Sha256::new();let mut buf=alloc::vec![0;65536];let mut pos=0u64;
             while pos<e.len as u64{let n=buf.len().min((e.len as u64-pos)as usize);fs.read_at(&mut disk,id,pos,&mut buf[..n])?;sha.update(&buf[..n]);pos+=n as u64;}
