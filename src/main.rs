@@ -31,6 +31,7 @@ mod relocate;
 mod trial;
 mod pe32;
 mod pe32_plan;
+mod pe32_pages;
 mod x86_trial;
 mod x86_io;
 mod trialfs;
