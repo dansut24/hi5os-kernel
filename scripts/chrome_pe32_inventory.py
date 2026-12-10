@@ -10,6 +10,14 @@ def decode(s):
         elif 0x4800<=v<0x4840:result+=alphabet[v-0x4800]
         else:result+=c
     return result
+def import_identity(i):
+    # pefile may populate .name from its ordinal lookup database even when the
+    # original thunk encodes an ordinal. Preserve the on-disk identity.
+    if i.import_by_ordinal:
+        assert i.ordinal is not None and 0 <= i.ordinal <= 65535
+        return f"#{i.ordinal}"
+    assert i.name is not None
+    return i.name.decode("ascii")
 wanted={"Binary.GoogleChromeInstaller","Binary.MsiInstallerCustomActionDll"}
 inventory={}
 with olefile.OleFileIO(str(msi)) as o:
@@ -23,7 +31,7 @@ with olefile.OleFileIO(str(msi)) as o:
         pe.parse_data_directories(directories=[1,5,9,10,13])
         imports={}
         for attr in ("DIRECTORY_ENTRY_IMPORT","DIRECTORY_ENTRY_DELAY_IMPORT"):
-            imports[attr]=[{"dll":d.dll.decode("ascii",errors="replace"),"symbols":[(i.name.decode("ascii",errors="replace") if i.name else f"#{i.ordinal}") for i in d.imports]} for d in getattr(pe,attr,[])]
+            imports[attr]=[{"dll":d.dll.decode("ascii",errors="replace"),"symbols":[import_identity(i) for i in d.imports]} for d in getattr(pe,attr,[])]
         inventory[name]={"bytes":len(data),"sha256":hashlib.sha256(data).hexdigest(),"machine":hex(pe.FILE_HEADER.Machine),"image_bytes":pe.OPTIONAL_HEADER.SizeOfImage,"image_base":hex(pe.OPTIONAL_HEADER.ImageBase),"entry_rva":hex(pe.OPTIONAL_HEADER.AddressOfEntryPoint),"sections":[{"name":s.Name.rstrip(b"\0").decode("ascii",errors="replace"),"rva":hex(s.VirtualAddress),"virtual_bytes":s.Misc_VirtualSize,"raw_bytes":s.SizeOfRawData,"flags":hex(s.Characteristics)} for s in pe.sections],"directories":{d.name:{"rva":hex(d.VirtualAddress),"size":d.Size} for d in pe.OPTIONAL_HEADER.DATA_DIRECTORY if d.VirtualAddress or d.Size},"imports":imports}
         print(name,"PE32",len(data),"bytes; image",pe.OPTIONAL_HEADER.SizeOfImage,"bytes; imports",sum(len(d["symbols"]) for a in imports.values() for d in a))
         pe.close()

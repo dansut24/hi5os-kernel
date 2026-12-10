@@ -15,7 +15,11 @@ for name,v in inv.items():
     expected=[(row["dll"].lower(),symbol,key=="DIRECTORY_ENTRY_DELAY_IMPORT") for key,rows in v["imports"].items() for row in rows for symbol in row["symbols"]]
     image,res,eager,count=plans[name]
     assert image==v["image_bytes"] and count==len(expected)
-    assert collections.Counter(imports[name])==collections.Counter(expected)
+    actual=collections.Counter(imports[name]);reference=collections.Counter(expected)
+    if actual!=reference:
+        raise AssertionError(f"{name}: missing imports {dict(reference-actual)}; unexpected imports {dict(actual-reference)}")
+    ordinals=sum(symbol.startswith("#") for _,symbol,_ in expected)
+    print(f"PASS: {name}: {ordinals} ordinal imports compared by original ordinal identity")
     assert res==max((max(s["virtual_bytes"],s["raw_bytes"]) for s in v["sections"] if s["name"]==".rsrc"),default=0)
     assert 0<eager<=image
     print(f"PASS: {name}: {count} exact imports; {image} image bytes; {res} resource bytes; {eager} proposed eager bytes")
