@@ -186,7 +186,7 @@ jobs:
         run: sudo -n unshare --net bash -c 'ip link set lo up; exec runuser -u "$1" -- python3 scripts/network.py browse' bash "$USER"
       - name: Record focused qualification and package manual images
         run: |
-          printf 'Hi5OS unified development\nRun: %s\nCommit: %s\nBuild 10 from qualified Unified Build 8; file-backed bounded CFB preflight, real MSI fixture and large v4 metadata host tests, native imported MSI/PE SHA256 and pinned official 7-Zip file install/cold boot/run/disable/repair; earlier hardware, security, desktop, runtime, Hi5FS2, 512/2048/4096 MiB boot, HTTPS and browser gates passed. No generic MSI installation/custom actions or arbitrary EXE execution. Manual UTM/VMware qualification pending. Not full release qualification.\n' "$GITHUB_RUN_NUMBER" "$GITHUB_SHA" > dist/CI-QUALIFICATION.txt
+          printf 'Hi5OS unified development\nRun: %s\nCommit: %s\nBuild 10.1 from qualified Build 10; inert PE64 dependency graph, approved on-disk GUI EXE and DLL execution, private virtual C: path and registry persistence and independent verification, prior MSI/7-Zip lifecycle and all earlier gates passed. No general executable activation, live Win32 registry or filesystem redirection, generic MSI or arbitrary DLL execution. Manual UTM/VMware qualification pending. Not full release qualification.\n' "$GITHUB_RUN_NUMBER" "$GITHUB_SHA" > dist/CI-QUALIFICATION.txt
           python3 scripts/vmware_package.py dist/hi5os-v0.3.4.img target/vmware-upgrade
           cp scripts/Upgrade-Hi5OS.ps1 dist/CI-QUALIFICATION.txt dist/FONT-NOTICE.txt dist/BEARSSL-LICENSE.txt dist/STB-LICENSE.txt target/vmware-upgrade/
           cp -r dist/hi5-js-notices dist/7zip-notices target/vmware-upgrade/
