@@ -17,7 +17,7 @@ impl Ui{
         self.select(App::Native(11));if inspect&&id.is_some(){self.archive_action(1);}else{self.draw();}
     }
     fn archive_toolbar(&self,i:usize)->Rect{let r=self.win;let w=r.w.saturating_sub(44)/6;Rect{x:r.x+22+i*w,y:r.y+92,w:w.saturating_sub(5),h:32}}
-    fn archive_area(&self)->Rect{let r=self.win;Rect{x:r.x+22,y:r.y+155,w:r.w.saturating_sub(44),h:r.h.saturating_sub(237)}}
+    fn archive_area(&self)->Rect{let r=self.win;Rect{x:r.x+22,y:r.y+155,w:r.w.saturating_sub(44),h:r.h.saturating_sub(272)}}
     fn archive_rows(&self)->usize{self.archive_area().h.saturating_sub(36).checked_div(27).unwrap_or(0).max(1)}
     fn archive_page_button(&self,i:usize)->Rect{let r=self.win;let w=74;Rect{x:r.x+22+i*(w+5),y:r.y+r.h-75,w,h:29}}
     fn archive_draw(&self,q:Palette){
@@ -72,7 +72,7 @@ impl Ui{
                 let fs=self.hi5fs.as_mut().ok_or("Mount Hi5FS first")?;let stem=e.name().rsplit_once('.').map_or(e.name(),|(s,_)|s);let name=Self::archive_output(fs,dir,stem,"-extracted")?;let views:alloc::vec::Vec<_>=members.iter().map(|m|(m.name.as_str(),m.dir,m.data.as_slice())).collect();let mut disk=self.store.hi5disk().ok_or("Data disk unavailable")?;
                 fs.create_tree(&mut disk,dir,&name,&views,crate::security::now().unwrap_or(0))?;serial::line("H5K: HI5ARCHIVE_EXTRACT_OK");return Ok(alloc::format!("Extracted {} entries to {}",members.len(),name));
             }
-            if j==3||j==4{let mut d=self.store.hi5disk().ok_or("Data disk unavailable")?;let mut members=alloc::vec::Vec::new();Self::archive_collect(fs,&mut d,id,alloc::string::String::from(e.name()),1,&mut 0usize,&mut members)?;
+            if j==3||j==4{let mut d=self.store.hi5disk().ok_or("Data disk unavailable")?;let mut members=alloc::vec::Vec::new();let mut total=0usize;Self::archive_collect(fs,&mut d,id,alloc::string::String::from(e.name()),1,&mut total,&mut members)?;
                 let bytes=if j==3{crate::hi5archive::make_zip(&members)?}else{crate::hi5archive::make_tar(&members)?};let ext=if j==3{".zip"}else{".tar"};let name=Self::archive_output(fs,dir,e.name(),ext)?;let fs=self.hi5fs.as_mut().ok_or("Mount Hi5FS first")?;let new=fs.create(&mut d,dir,&name,&bytes,crate::security::now().unwrap_or(0))?;
                 self.native[11].archive_selected=Some(new);self.native[11].archive_preview=members.iter().map(|m|(m.name.clone(),m.dir,m.data.len())).collect();self.native[11].archive_member_page=0;
                 serial::line(if j==3{"H5K: HI5ARCHIVE_ZIP_CREATED"}else{"H5K: HI5ARCHIVE_TAR_CREATED"});return Ok(alloc::format!("Created {} ({} bytes)",name,bytes.len()));
