@@ -773,7 +773,8 @@ impl Ui{
                 self.button(Rect{x,y:y+144,w:230,h:34},"Open terminal",q.sub,q.ink);self.button(Rect{x:x+240,y:y+144,w:215,h:34},"Open File Manager",if self.package_installed{BLUE}else{q.sub},if self.package_installed{WHITE}else{q.muted});
                 c.text_limit(x,y+192,self.store_msg,q.muted,false,right);
                 c.text_limit(x,y+220,"I: install   U: uninstall   G: File Manager",q.muted,false,right);
-                c.text_limit(x,y+246,"Original EXE/MSI installer not yet supported",q.muted,false,right);
+                if let Some(report)=crate::trial::live_exit_report(){for(i,line)in report.iter().enumerate(){c.text_limit(x,y+246+i*22,line,q.ink,false,right);}}
+                else{c.text_limit(x,y+246,"H: open with Documents/hi5share copies (8 small files max)",q.muted,false,right);c.text_limit(x,y+268,"Session copies only - native files are not modified",q.muted,false,right);}
             }
             App::System=>{
                 if self.settings_sidebar(){c.round(r.x+12,y,158,r.h.saturating_sub(70),10,q.sub);for(i,label)in ["Display","Personalisation","Network","Account","Security","Updates","Devices"].iter().enumerate(){self.button(Rect{x:r.x+18,y:y+8+i*37,w:146,h:32},label,if i==self.settings_tab{BLUE}else{q.sub},if i==self.settings_tab{WHITE}else{q.ink});}}
@@ -1966,7 +1967,7 @@ impl Ui{
         if self.ctrl&&self.term.shift&&key==0x26{if self.auth.account.is_some(){self.lock_account();}else if self.app==Some(App::System)&&self.store.attached(){self.auth.stage=1;self.auth.dark=true;self.auth.msg="Choose regional preferences";self.draw();}return;}
         if self.app==Some(App::System)&&self.settings_tab==5&&!self.minimized&&!self.menu&&key!=1&&key<0x3b&&!(self.ctrl&&(0x02..=0x07).contains(&key)){self.update_key(key);return;}
         if self.app==Some(App::System)&&self.ctrl&&(0x02..=0x07).contains(&key){self.settings_tab=0;if self.term.shift{if key<=6{self.apply_scale([100,125,150,175,200][(key-2)as usize]);}}else{self.apply_display((key-2)as usize);}return;}
-        if self.app==Some(App::WinLive){if key==1&&self.ctrl{self.close();return;}let ch=ascii(key,self.term.shift);let vk=match key{0x01=>27,0x0e=>8,0x0f=>9,0x1c=>13,0x3b..=0x44=>112+(key-0x3b)as u32,_=>ch.map_or(0,|v|v.to_ascii_uppercase()as u32)};if vk!=0{crate::trial::live_key(vk,ch);if !crate::trial::live_active(){self.close();}else{self.draw();}}return;}
+        if self.app==Some(App::WinLive){if key==1&&self.ctrl{self.close();return;}let ch=ascii(key,self.term.shift);let vk=match key{0x01=>27,0x0e=>8,0x0f=>9,0x1c=>13,0x3b..=0x44=>112+(key-0x3b)as u32,_=>ch.map_or(0,|v|v.to_ascii_uppercase()as u32)};if vk!=0{crate::trial::live_key(vk,ch);if !crate::trial::live_active(){self.winlive_finished();}else{self.draw();}}return;}
         if self.app==Some(App::Slides)&&self.slides_present&&!self.minimized&&!self.menu&&matches!(key,1|0x39|0x1c){self.pages_key(key,false);return;}
         if self.app==Some(App::Slides)&&!self.minimized&&!self.menu&&key==0x3f{self.pages_key(key,false);return;}
         if key==0x01&&self.office_menu.is_some(){self.office_menu=None;self.draw();return;}
@@ -1978,7 +1979,7 @@ impl Ui{
         // Preserve F6 as the existing Notepad save shortcut. GUI fixture is Ctrl+F6.
         if key==0x40&&self.ctrl{self.select(App::WinDemo);return;}
         if key==0x58{self.select(App::Store);return;}
-        if self.app==Some(App::Store)&&!self.menu&&!self.minimized{match key{0x17=>self.package_action(true),0x16=>self.package_action(false),0x22=>self.launch_registered(),0x1c=>self.select(App::Terminal),_=>{}}return;}
+        if self.app==Some(App::Store)&&!self.menu&&!self.minimized{match key{0x17=>self.package_action(true),0x16=>self.package_action(false),0x22=>self.launch_registered(),0x23=>self.launch_registered_shared(true),0x1c=>self.select(App::Terminal),_=>{}}return;}
         if self.ctrl&&self.term.shift&&key==0x11{self.select(App::Word);return;}
         if self.app==Some(App::Word)&&!self.menu&&!self.minimized{self.word_key(key);return;}
         if self.app==Some(App::Office)&&!self.menu&&!self.minimized{match key{2=>self.select(App::Word),3=>self.select(App::Sheet),4=>self.select(App::Slides),5=>self.select(App::Pdf),_=>{}}return;}
@@ -1996,7 +1997,42 @@ impl Ui{
             0x12 if self.app==Some(App::Files)=>self.select(App::Notepad),0x31 if self.app==Some(App::Files)=>self.new_file(),0x20 if self.app==Some(App::Files)=>self.delete_file(),_=>{}
         }
     }
-    fn launch_registered(&mut self){let buf=unsafe{&mut *ptr::addr_of_mut!(APP_BUFFER)};if self.store.load_7zip(buf).is_none(){self.store_msg="Install the verified package first";self.draw();return;}if crate::trial::original_gui_live(self.c.fb.width.saturating_sub(48),self.bar_y().saturating_sub(78)){self.select(App::WinLive);serial::line("H5K: STORE_GUI_LAUNCHED");}else{self.store_msg="Original GUI startup blocked";self.draw();}}
+    fn launch_registered(&mut self){self.launch_registered_shared(false);}
+    fn shared_7zip_files(&mut self)->Result<alloc::vec::Vec<(alloc::string::String,alloc::vec::Vec<u8>)>,&'static str>{
+        self.picker_mount(false)?;
+        let fs=self.hi5fs.as_ref().ok_or("Mount Hi5FS first")?;
+        let user=self.auth.account.as_ref().map_or("Local",|a|a.username());
+        if !fs.entry(crate::hi5fs::HOME).is_some_and(|e|e.name()==user){return Err("Volume belongs to another workspace");}
+        let folder=fs.child(crate::hi5fs::DOCUMENTS,"hi5share").ok_or("Create Documents/hi5share and copy test files into it first")?;
+        if !fs.entry(folder).is_some_and(|e|e.dir&&e.owner==1){return Err("Shared folder is not a user directory");}
+        let mut disk=self.store.hi5disk().ok_or("Data disk unavailable")?;
+        let mut files=alloc::vec::Vec::new();
+        for e in fs.entries().iter().filter(|e|e.parent==folder){
+            if e.dir||e.owner!=1||e.len as usize>256*1024||files.len()>=8{return Err("Share accepts at most 8 regular user files, 256 KiB each");}
+            let data=fs.read(&mut disk,e.id)?;
+            files.push((alloc::string::String::from(e.name()),data));
+        }
+        if files.is_empty(){return Err("Copy at least one file to Documents/hi5share first");}
+        Ok(files)
+    }
+    fn launch_registered_shared(&mut self,shared:bool){
+        let buf=unsafe{&mut *ptr::addr_of_mut!(APP_BUFFER)};
+        if self.store.load_7zip(buf).is_none(){self.store_msg="Install the verified package first";self.draw();return;}
+        let mut files=if shared{match self.shared_7zip_files(){Ok(v)=>v,Err(e)=>{self.store_msg=e;self.draw();return;}}}else{alloc::vec::Vec::new()};
+        if !crate::trial::original_gui_live(self.c.fb.width.saturating_sub(48),self.bar_y().saturating_sub(78)){self.store_msg="Original GUI startup blocked";self.draw();return;}
+        let mut ok=true;let mut bytes=0usize;
+        for(name,data)in &mut files{if ok{ok=crate::trial::live_share_file(name,data);bytes+=data.len();}data.fill(0);}
+        if !ok{crate::trial::live_close();self.store_msg="Shared file import rejected; native files unchanged";self.draw();return;}
+        if shared{serial::metric("H5K: COMPAT103_SHARED_FILES=",files.len()as u64);serial::metric("H5K: COMPAT103_SHARED_BYTES=",bytes as u64);serial::line("H5K: COMPAT103_SHARE_READBACK_OK");}
+        self.store_msg=if shared{"Opened with temporary shared copies"}else{"Opened isolated File Manager"};
+        self.select(App::WinLive);serial::line("H5K: STORE_GUI_LAUNCHED");
+    }
+    fn winlive_finished(&mut self){
+        self.close();
+        self.store_msg="Windows application stopped - diagnostic below";
+        self.select(App::Store);
+        serial::line("H5K: COMPAT103_EXIT_REPORT_VISIBLE");
+    }
     fn package_action(&mut self,install:bool){if !self.admin_action(){return;}let ok=if install{self.store.install_7zip(crate::trial::BUNDLED)}else{self.store.uninstall_7zip()};if ok{self.package_installed=install;}self.store_msg=if ok{if install{"Portable package installed"}else{"Package disabled; user files retained"}}else{"Package transaction failed"};serial::line(if ok{if install{"H5K: STORE_INSTALL_OK"}else{"H5K: STORE_UNINSTALL_OK"}}else{"H5K: STORE_ACTION_FAILED"});self.draw();}
     fn click(&mut self){
         let x=self.mx;let y=self.my;if self.picker.is_some(){self.picker_click(x,y);return;}if self.power_menu{self.power_click(x,y);return;}if self.auth.stage!=0{let ox=(self.c.fb.width-520)/2;let oy=(self.c.fb.height-400)/2;if x>=ox+368&&x<ox+496&&y>=oy+364&&y<oy+392{self.open_power();return;}if x>=ox+29&&x<ox+491&&y>=oy+157&&y<oy+199&&matches!(self.auth.stage,1|6){let second=x>=ox+263;if self.auth.stage==1{self.auth.region=second as u8;serial::metric("H5K: SETUP_REGION_SELECTED=",second as u64);}else{self.auth.dark=second;serial::metric("H5K: SETUP_THEME_SELECTED=",second as u64);}self.draw();}else if x>=ox+24&&x<ox+496&&y>=oy+308&&y<oy+356{self.auth_enter();}return;}let by=self.bar_y();let dock=self.dock_x();
@@ -2017,7 +2053,7 @@ impl Ui{
             if !self.maximized&&a!=App::WinLive{let edges=(if x<r.x+5{LEFT}else{0})|(if x>=r.x+r.w-5{RIGHT}else{0})|(if y<r.y+4{TOP}else{0})|(if y>=r.y+r.h-5{BOTTOM}else{0});if edges!=0{self.resize=Some(Resize{old:r,x,y,edges});self.resize_preview();return;}}
             if y<r.y+42{if x>=r.x+r.w-38{self.close();}else if x>=r.x+r.w-73{self.maximize();}else if x>=r.x+r.w-108{self.minimize_window();}else if !self.maximized{self.begin_drag(x-r.x,y-r.y);}return;}
             let bx=self.content_x(a);let yy=r.y+58;
-            if a==App::WinLive{if x>=bx&&y>=yy{crate::trial::live_click(x-bx,y-yy);if !crate::trial::live_active(){self.close();}else{self.draw();}}return;}
+            if a==App::WinLive{if x>=bx&&y>=yy{crate::trial::live_click(x-bx,y-yy);if !crate::trial::live_active(){self.winlive_finished();}else{self.draw();}}return;}
             if a==App::Store&&x>=bx+240&&x<bx+455&&y>=yy+144&&y<yy+178{self.launch_registered();return;}
             if a==App::Store&&x>=bx&&x<bx+230{if y>=yy+98&&y<yy+132{self.package_action(x<bx+120);return;}if y>=yy+144&&y<yy+178{self.select(App::Terminal);return;}}
             if let App::Native(i)=a{self.native_click(i as usize,x,y);return;}
@@ -2205,7 +2241,7 @@ pub fn run(fb:Framebuffer,ram:u64,nics:u32,files:Files,tasks:Tasks,mut store:Sto
     loop{if ui.auth.stage==0&&ui.auth.account.is_some()&&ui.auth.guard.idle(p::ticks()){ui.lock_account_for(crate::account::Event::IdleLocked);}match ui.tasks.dispatch(){
         0=>{for _ in 0..32{let st=p::input(0x64);if st&1==0{break;}let b=p::input(0x60);if st&0x20!=0{
             if let Some((dx,dy,pressed,was,right,right_was))=mouse_byte(b){ui.move_pointer(dx,dy,pressed,was,right,right_was);}
-        }else if b==0xe0{ext=true;}else{if !ext{ui.key(b);}else if ui.picker.is_some(){if b&0x80==0{ui.picker_extended(b);}}else if b==0x53&&ui.ctrl&&ui.alt&&ui.app!=Some(App::WinLive){ui.open_power();}else if ui.power_menu||ui.auth.stage!=0{ }else if ui.app==Some(App::WinLive)&&b&0x80==0{let vk=match b{0x48=>38,0x50=>40,0x4b=>37,0x4d=>39,0x47=>36,0x4f=>35,0x49=>33,0x51=>34,0x53=>46,_=>0};if vk!=0{crate::trial::live_key(vk,None);if !crate::trial::live_active(){ui.close();}else{ui.draw();}}}else if ui.app==Some(App::System)&&ui.settings_tab==6&&b&0x80==0{ui.auth.guard.touch(p::ticks());if b==0x49||b==0x48{ui.hardware_scroll=ui.hardware_scroll.saturating_sub(if b==0x49{ui.hardware_rows()}else{1});ui.draw();}else if b==0x51||b==0x50{ui.hardware_scroll=(ui.hardware_scroll+if b==0x51{ui.hardware_rows()}else{1}).min(ui.hardware.devices.len().saturating_sub(ui.hardware_rows()));ui.draw();}}else if ui.app==Some(App::TaskManager)&&b&0x80==0{if b==0x49||b==0x48{ui.rt_scroll=ui.rt_scroll.saturating_sub(if b==0x49{ui.runtime_rows()}else{1});ui.draw();}else if b==0x51||b==0x50{ui.rt_scroll=(ui.rt_scroll+if b==0x51{ui.runtime_rows()}else{1}).min(ui.runtime.info().len().saturating_sub(ui.runtime_rows()));ui.draw();}}else if ui.app==Some(App::Files)&&ui.fs_view&&b&0x80==0{if b==0x49||b==0x48{ui.fs_scroll=ui.fs_scroll.saturating_sub(if b==0x49{ui.fs_rows()}else{1});ui.draw();}else if b==0x51||b==0x50{ui.fs_scroll=(ui.fs_scroll+if b==0x51{ui.fs_rows()}else{1}).min(ui.fs_ids().len().saturating_sub(ui.fs_rows()));ui.draw();}}else if ui.app==Some(App::Word)&&b&0x80==0&&!ui.word_find{ui.word_extended(b);}else if ui.app==Some(App::Sheet)&&b&0x80==0&&!ui.minimized&&!ui.menu{ui.sheet_extended(b);}else if matches!(ui.app,Some(App::Slides|App::Pdf))&&b&0x80==0&&!ui.minimized&&!ui.menu{if matches!(b,0x48|0x4b|0x49|0x50|0x4d|0x51){let pdf=ui.app==Some(App::Pdf);let later=matches!(b,0x50|0x4d|0x51);if ui.ctrl&&!ui.slides_present&&matches!(b,0x48|0x50){ui.pages_action(if pdf{if later{9}else{8}}else if later{10}else{9},pdf);}else{ui.pages_model_mut(pdf).step(later);ui.draw();}}}else if ui.app==Some(App::Browser)&&ui.web_text&&b&0x80==0{if b==0x49||b==0x48{ui.web_scroll=ui.web_scroll.saturating_sub(if b==0x49{5}else{1});ui.draw();}else if b==0x51||b==0x50{let before=ui.web_scroll;ui.web_scroll=(ui.web_scroll+if b==0x51{5}else{1}).min(ui.page.rows(ui.win.w.saturating_sub(57)).saturating_sub(1));if ui.pending_js.is_some()&&ui.web_scroll!=before{serial::line("H5K: BROWSER_JS_QUEUE_SCROLL_OK");}if ui.pending_images.is_some()&&ui.web_scroll!=before{serial::line("H5K: BROWSER_IMAGE_QUEUE_SCROLL_OK");}ui.draw();}}else if ui.app==Some(App::Terminal)&&ui.term.result==24{if b==0x49{ui.term.scroll=ui.term.scroll.saturating_sub(5);ui.draw();}else if b==0x51{let n=crate::trial::output_bytes().iter().filter(|c|**c==10).count();ui.term.scroll=(ui.term.scroll+5).min(n.saturating_sub(1));ui.draw();}}ext=false;}}}
+        }else if b==0xe0{ext=true;}else{if !ext{ui.key(b);}else if ui.picker.is_some(){if b&0x80==0{ui.picker_extended(b);}}else if b==0x53&&ui.ctrl&&ui.alt&&ui.app!=Some(App::WinLive){ui.open_power();}else if ui.power_menu||ui.auth.stage!=0{ }else if ui.app==Some(App::WinLive)&&b&0x80==0{let vk=match b{0x48=>38,0x50=>40,0x4b=>37,0x4d=>39,0x47=>36,0x4f=>35,0x49=>33,0x51=>34,0x53=>46,_=>0};if vk!=0{crate::trial::live_key(vk,None);if !crate::trial::live_active(){ui.winlive_finished();}else{ui.draw();}}}else if ui.app==Some(App::System)&&ui.settings_tab==6&&b&0x80==0{ui.auth.guard.touch(p::ticks());if b==0x49||b==0x48{ui.hardware_scroll=ui.hardware_scroll.saturating_sub(if b==0x49{ui.hardware_rows()}else{1});ui.draw();}else if b==0x51||b==0x50{ui.hardware_scroll=(ui.hardware_scroll+if b==0x51{ui.hardware_rows()}else{1}).min(ui.hardware.devices.len().saturating_sub(ui.hardware_rows()));ui.draw();}}else if ui.app==Some(App::TaskManager)&&b&0x80==0{if b==0x49||b==0x48{ui.rt_scroll=ui.rt_scroll.saturating_sub(if b==0x49{ui.runtime_rows()}else{1});ui.draw();}else if b==0x51||b==0x50{ui.rt_scroll=(ui.rt_scroll+if b==0x51{ui.runtime_rows()}else{1}).min(ui.runtime.info().len().saturating_sub(ui.runtime_rows()));ui.draw();}}else if ui.app==Some(App::Files)&&ui.fs_view&&b&0x80==0{if b==0x49||b==0x48{ui.fs_scroll=ui.fs_scroll.saturating_sub(if b==0x49{ui.fs_rows()}else{1});ui.draw();}else if b==0x51||b==0x50{ui.fs_scroll=(ui.fs_scroll+if b==0x51{ui.fs_rows()}else{1}).min(ui.fs_ids().len().saturating_sub(ui.fs_rows()));ui.draw();}}else if ui.app==Some(App::Word)&&b&0x80==0&&!ui.word_find{ui.word_extended(b);}else if ui.app==Some(App::Sheet)&&b&0x80==0&&!ui.minimized&&!ui.menu{ui.sheet_extended(b);}else if matches!(ui.app,Some(App::Slides|App::Pdf))&&b&0x80==0&&!ui.minimized&&!ui.menu{if matches!(b,0x48|0x4b|0x49|0x50|0x4d|0x51){let pdf=ui.app==Some(App::Pdf);let later=matches!(b,0x50|0x4d|0x51);if ui.ctrl&&!ui.slides_present&&matches!(b,0x48|0x50){ui.pages_action(if pdf{if later{9}else{8}}else if later{10}else{9},pdf);}else{ui.pages_model_mut(pdf).step(later);ui.draw();}}}else if ui.app==Some(App::Browser)&&ui.web_text&&b&0x80==0{if b==0x49||b==0x48{ui.web_scroll=ui.web_scroll.saturating_sub(if b==0x49{5}else{1});ui.draw();}else if b==0x51||b==0x50{let before=ui.web_scroll;ui.web_scroll=(ui.web_scroll+if b==0x51{5}else{1}).min(ui.page.rows(ui.win.w.saturating_sub(57)).saturating_sub(1));if ui.pending_js.is_some()&&ui.web_scroll!=before{serial::line("H5K: BROWSER_JS_QUEUE_SCROLL_OK");}if ui.pending_images.is_some()&&ui.web_scroll!=before{serial::line("H5K: BROWSER_IMAGE_QUEUE_SCROLL_OK");}ui.draw();}}else if ui.app==Some(App::Terminal)&&ui.term.result==24{if b==0x49{ui.term.scroll=ui.term.scroll.saturating_sub(5);ui.draw();}else if b==0x51{let n=crate::trial::output_bytes().iter().filter(|c|**c==10).count();ui.term.scroll=(ui.term.scroll+5).min(n.saturating_sub(1));ui.draw();}}ext=false;}}}
         1=>{if ui.mode_preview.is_some_and(|v|p::ticks()>=v.2){ui.finish_mode(false);}
             if ui.drag.is_some(){ui.drag_frame(false);}else if ui.resize.is_none(){ui.motion_tick();}
             for _ in 0..32{let Some(e)=crate::pointer::next()else{break;};ui.pointer_event(e);}
@@ -2218,6 +2254,6 @@ pub fn run(fb:Framebuffer,ram:u64,nics:u32,files:Files,tasks:Tasks,mut store:Sto
             if ui.auth.stage==0&&!ui.power_menu&&!ui.rmm.entering&&ui.rmm.credentials.is_some()&&p::ticks()>=ui.rmm.next&&ui.drag.is_none()&&ui.resize.is_none()&&ui.mode_preview.is_none()&&ui.app!=Some(App::WinLive){ui.rmm_ping(false);}
             if ui.auth.stage==0&&!ui.power_menu{ui.runtime.run_turn();if ui.app==Some(App::TaskManager)&&!ui.minimized&&ui.drag.is_none()&&ui.resize.is_none()&&ui.mode_preview.is_none()&&ui.context.is_none()&&!ui.menu&&!ui.notifications&&!ui.task_switch&&p::ticks().saturating_sub(ui.rt_refresh)>=50{ui.rt_refresh=p::ticks();ui.draw();}}
             ui.isolated_browser_tick();ui.browser_js_tick();ui.browser_timer_tick();ui.browser_image_tick();
-            if ui.auth.stage==0&&!ui.power_menu&&ui.app==Some(App::WinLive){crate::trial::live_tick();if !crate::trial::live_active(){ui.close();}}else{core::hint::spin_loop();}},_=>p::wait_tick(),
+            if ui.auth.stage==0&&!ui.power_menu&&ui.app==Some(App::WinLive){crate::trial::live_tick();if !crate::trial::live_active(){ui.winlive_finished();}}else{core::hint::spin_loop();}},_=>p::wait_tick(),
     }}
 }
