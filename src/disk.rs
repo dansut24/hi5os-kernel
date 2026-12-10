@@ -340,6 +340,13 @@ impl Store{
 // Hi5FS can address ONLY the proven unused gap 6466..8191. All legacy banks stay unchanged.
 pub struct Hi5Disk{p:Port,end:u32,physical:u32,sectors:u32}
 impl Hi5Disk{
+    // The active AHCI port must remain mapped in the supervisor identity region.
+    // Conservatively exclude the containing 64 KiB MMIO block.
+    pub fn paging_aperture_safe(&self,base:u64,len:u64)->bool{
+        let lo=(self.p.base as u64)&!0xffff;
+        let hi=lo+0x10000;
+        base.checked_add(len).is_some_and(|end|end<=lo||base>=hi)
+    }
     fn address(&self,lba:u32,len:usize)->Option<u32>{
         if len==0||len>65536||len%512!=0||lba<crate::hi5fs::FIRST||lba as u64+len as u64/512>self.end as u64{return None;}
         let actual=self.physical.checked_add(lba-crate::hi5fs::FIRST)?;
