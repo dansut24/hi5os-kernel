@@ -42,7 +42,14 @@ pub fn api(dll:&str,name:&str)->Option<usize>{
     "RemoveDirectoryW"|"_RemoveDirectoryW@4"=>48,
     "FlushFileBuffers"|"_FlushFileBuffers@4"=>49,
     "GetTempPathA"|"_GetTempPathA@8"=>50,
-    "GetTempPathW"|"_GetTempPathW@8"=>51,_=>return None})}
+    "GetTempPathW"|"_GetTempPathW@8"=>51,
+    "CreateThread"|"_CreateThread@24"=>52,
+    "ExitThread"|"_ExitThread@4"=>53,
+    "WaitForSingleObject"|"_WaitForSingleObject@8"=>54,
+    "GetExitCodeThread"|"_GetExitCodeThread@8"=>55,
+    "Sleep"|"_Sleep@4"=>56,
+    "GetCurrentThread"|"_GetCurrentThread@0"=>57,
+    "ResumeThread"|"_ResumeThread@4"=>58,_=>return None})}
 #[derive(Clone,Copy)]pub enum Symbol<'a>{Name(&'a str),Ordinal(u16)}
 pub fn declared_size(b:&[u8])->R<usize>{if b.get(..2)!=Some(b"MZ"){return Err("PE32 DOS header");}let p=u32at(b,60)?as usize;let n=u32at(b,p.checked_add(80).ok_or("PE32 offset")?)?as usize;if n==0||n>IMAGE_LIMIT||n%4096!=0{return Err("PE32 arena image size");}Ok(n)}
 pub fn map(b:&[u8],out:&mut[u8],base:u32)->R<Image>{
