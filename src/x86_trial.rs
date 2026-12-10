@@ -23,7 +23,10 @@ static mut PT:[platform::Table;8]=[const {platform::Table([0;512])};8];
 #[no_mangle]static mut H5_X86_FAULT:u64=0;
 #[no_mangle]static mut H5_X86_RIP:u64=0;
 static mut EXIT:u32=0;
-const API_COUNT:usize=75;
+const API_COUNT:usize=80; // 79 public entries plus private action-return gate
+const MSI_RETURN:usize=79;
+static mut MSI_SESSION:Option<crate::msi_native::Session>=None;
+static mut MSI_RETURNED:bool=false;
 const SYNC_STACK_BYTES:[u8;11]=[16,16,4,4,12,12,4,16,16,12,16];
 const PROCESS_STACK_BYTES:[u8;5]=[40,40,0,8,4];
 #[no_mangle]static mut H5_X86_PROCESS_ACTIVE:u64=0;
@@ -275,6 +278,15 @@ unsafe fn stack_arg(sp:u64,n:usize)->Option<u32>{let off=sp.checked_sub(BASE)? a
         },
         29..=51=>{if !IO_ACTIVE{put(current_teb()+0x34,120);return 0;}let mut a=[0u32;7];for i in 0..crate::x86_io::STACK_BYTES[(id-29)as usize]as usize/4{let Some(v)=stack_arg(sp,i+1)else{H5_X86_STATUS=4;return 0;};a[i]=v;}
             crate::x86_io::dispatch(id,&a,BASE as u32,guest_ptr,vm_page,|e|put(current_teb()+0x34,e))},
+        75..=78=>{
+            let mut a=[0u32;4];
+            for i in 0..crate::msi_native::STACK_BYTES[(id-75)as usize]as usize/4{let Some(v)=stack_arg(sp,i+1)else{H5_X86_STATUS=4;return 0;};a[i]=v;}
+            let Some(session)=MSI_SESSION.as_mut()else{return 6;};crate::msi_native::call(session,id,&a,guest_ptr)
+        },
+        79=>{
+            if MSI_SESSION.is_none()||sp!=BASE+TOP as u64-8||stack_arg(sp,0)!=Some((BASE+TRAMP as u64+8)as u32){H5_X86_STATUS=4;return 0;}
+            let Some(v)=stack_arg(sp,1)else{H5_X86_STATUS=4;return 0;};EXIT=v;MSI_RETURNED=true;H5_X86_STATUS=1;0
+        },
         _=>{put(current_teb()+0x34,120);if matches!(id,54|58){u32::MAX}else{0}}
     }
 }}
@@ -653,6 +665,64 @@ pub fn process_probe()->bool{unsafe{
     ptr::write_bytes(BASE as *mut u8,0,WINDOW);ptr::write_bytes(ptr::addr_of_mut!(PT).cast::<u64>(),0,PAGE_COUNT);
     match result{Ok(())=>{serial::line("H5K: PE32_CHILD_PROCESS_OK");true},Err(e)=>{serial::line(e);false}}
 }}
+// Execute the extracted, byte-pinned immediate MSI Type 1 DLL action.
+// No arbitrary custom-action code or persistent effects are authorized.
+unsafe fn msi_run(plan:crate::msi_native::NativePlan)->Result<crate::msi_native::Properties,&'static str>{
+    MODULE=None;
+    let image=core::slice::from_raw_parts_mut(BASE as *mut u8,WINDOW);image.fill(0);
+    let base=BASE as u32;
+    let dll=pe32::map_module(&plan.dll,image,base,true,|dll,s|{
+        let pe32::Symbol::Name(n)=s else{return None;};
+        let k=pe32::api(dll,n)?;
+        if k!=0&&!(75..79).contains(&k){return None;}Some(base+(pe32::SHIM+k*16)as u32)
+    })?;
+    if dll.entry!=0{return Err("MSI DLL initializer unsupported");}
+    let entry=pe32::export(&dll,image,pe32::Symbol::Name(&plan.target))?;
+    ptr::write_bytes(ptr::addr_of_mut!(PT).cast::<u64>(),0,PAGE_COUNT);map_pages(&dll);setup_env(image);
+    // stdcall action returns EAX=UINT; only this return trampoline marks completion.
+    let target=base+(pe32::SHIM+MSI_RETURN*16)as u32;
+    let mut code=[0x50,0xb8,0,0,0,0,0xff,0xd0,0x0f,0x0b];
+    code[2..6].copy_from_slice(&target.to_le_bytes());image[TRAMP..TRAMP+code.len()].copy_from_slice(&code);
+    put(TOP-8,base+TRAMP as u32);put(TOP-4,crate::msi_native::HANDLE);
+    MSI_SESSION=Some(crate::msi_native::Session::new(plan.props));MSI_RETURNED=false;
+    let status=run(entry as u64,BASE+TOP as u64-8,100);
+    let session=MSI_SESSION.take().ok_or("MSI session lost")?;
+    serial::metric("H5K: PE32_MSI_STATUS=",status);serial::metric("H5K: PE32_MSI_RETURN=",EXIT as u64);
+    if status!=1||!MSI_RETURNED||CALLS[75..79].contains(&0){return Err("MSI action did not return normally");}
+    if EXIT!=0{return Err("MSI action returned failure");}
+    Ok(session.finish())
+}
+pub fn msi_native_probe()->bool{unsafe{
+    const DLL:&[u8]=include_bytes!("../target/hi5-fixture/pe32-msi-action.dll");
+    const GOOD:&[u8]=include_bytes!("../target/hi5-fixture/pe32-msi-success.msi");
+    const FAIL:&[u8]=include_bytes!("../target/hi5-fixture/pe32-msi-fail.msi");
+    const EXIT0:&[u8]=include_bytes!("../target/hi5-fixture/pe32-msi-exit.msi");
+    const FAULT:&[u8]=include_bytes!("../target/hi5-fixture/pe32-msi-xfault.msi");
+    const INVALID:&[u8]=include_bytes!("../target/hi5-fixture/pe32-msi-invalid.msi");
+    const TAMPERED:&[u8]=include_bytes!("../target/hi5-fixture/pe32-msi-tampered.msi");
+    if BASE==0||H5_X86_ACTIVE!=0{return false;}
+    let result=(||->Result<(),&'static str>{
+        use crate::msi_native::{Bytes,plan};
+        if plan(&mut Bytes(INVALID),DLL).is_ok()||plan(&mut Bytes(TAMPERED),DLL).is_ok(){return Err("Unsupported MSI action accepted");}
+        for (pkg,expected) in [(GOOD,0u32),(FAIL,1603),(EXIT0,0),(FAULT,0),(GOOD,0)]{
+            let p=plan(&mut Bytes(pkg),DLL)?;
+            if p.props.iter().any(|(k,_)|k=="RESULT"){return Err("MSI fixture initial state");}
+            let r=msi_run(p);
+            if core::ptr::eq(pkg,GOOD){
+                let props=r?;
+                if !props.iter().any(|(k,v)|k=="RESULT"&&v=="native-ok")||EXIT!=0||!MSI_RETURNED{return Err("MSI property commit");}
+            }else{
+                if r.is_ok()||MSI_SESSION.is_some(){return Err("Failed action committed properties");}
+                if core::ptr::eq(pkg,FAIL){if EXIT!=expected||!MSI_RETURNED||H5_X86_STATUS!=1{return Err("MSI failure return");}}
+                else if core::ptr::eq(pkg,EXIT0){if EXIT!=0||MSI_RETURNED||H5_X86_STATUS!=1{return Err("MSI direct exit accepted");}}
+                else if H5_X86_STATUS!=2||MSI_RETURNED{return Err("MSI fault handling");}
+            }
+        }Ok(())
+    })();
+    MSI_SESSION=None;MSI_RETURNED=false;MODULE=None;
+    ptr::write_bytes(BASE as *mut u8,0,WINDOW);ptr::write_bytes(ptr::addr_of_mut!(PT).cast::<u64>(),0,PAGE_COUNT);
+    match result{Ok(())=>{serial::line("H5K: PE32_MSI_NATIVE_ACTION_OK");true},Err(e)=>{serial::line(e);false}}
+}}
 unsafe fn guest_ptr(a:u32,n:usize,w:bool)->Option<*mut u8>{
     <RegistryMem32 as crate::live_registry::Memory>::ptr(&RegistryMem32,a as u64,n,w)
 }
@@ -854,7 +924,7 @@ unsafe fn map_pages(r:&pe32::Image){
 unsafe fn setup_env(image:&mut[u8]){
     page(pe32::SHIM,5);for off in [TEB,PEB]{page(off,7|NX);}
     for off in (STACK..TOP).step_by(4096){page(off,7|NX);}
-    for i in 0..API_COUNT{let p=pe32::SHIM+i*16;let stack=if i<11{[4,0,4,0,0,0,4,8,4,4,8][i]}else{if i<29{let k=i-11;let op=if k<16{k/2}else{k-8};(crate::live_registry::argc(op)*4)as u8}else if i<52{crate::x86_io::STACK_BYTES[i-29]}else if i<59{THREAD_STACK_BYTES[i-52]}else if i<64{PROCESS_STACK_BYTES[i-59]}else{SYNC_STACK_BYTES[i-64]}};let code=[0xb8,i as u8,0,0,0,0xcd,VECTOR as u8,0xc2,stack,0];image[p..p+code.len()].copy_from_slice(&code);}
+    for i in 0..API_COUNT{let p=pe32::SHIM+i*16;let stack=if i<11{[4,0,4,0,0,0,4,8,4,4,8][i]}else{if i<29{let k=i-11;let op=if k<16{k/2}else{k-8};(crate::live_registry::argc(op)*4)as u8}else if i<52{crate::x86_io::STACK_BYTES[i-29]}else if i<59{THREAD_STACK_BYTES[i-52]}else if i<64{PROCESS_STACK_BYTES[i-59]}else if i<75{SYNC_STACK_BYTES[i-64]}else if i<79{crate::msi_native::STACK_BYTES[i-75]}else{4}};let code=[0xb8,i as u8,0,0,0,0xcd,VECTOR as u8,0xc2,stack,0];image[p..p+code.len()].copy_from_slice(&code);}
     put(TEB+0x04,(BASE+TOP as u64)as u32);put(TEB+0x08,(BASE+STACK as u64)as u32);
     put(TEB+0x18,(BASE+TEB as u64)as u32);put(TEB+0x20,1);put(TEB+0x24,1);put(TEB+0x30,(BASE+PEB as u64)as u32);put(PEB+8,BASE as u32);
 }
