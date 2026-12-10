@@ -12,6 +12,9 @@ pub fn tick_count(ticks:u64)->u32{ticks.wrapping_mul(10)as u32}
 pub fn import(dll:&str,symbol:&str)->Option<(usize,u8)>{
     if !dll.eq_ignore_ascii_case("kernel32.dll"){return None;}
     if let Some(i)=NAMES.iter().position(|&n|n==symbol){return Some((FIRST+i,STACK_BYTES[i]));}
+    if let Some(i)=crate::pe32_critical::NAMES.iter().position(|&n|n==symbol){
+        return Some((crate::pe32_critical::FIRST+i,crate::pe32_critical::STACK_BYTES[i]));
+    }
     match symbol{
         "GetCurrentProcessId"=>Some((1,0)),
         "GetCurrentThreadId"=>Some((4,0)),
