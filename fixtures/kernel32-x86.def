@@ -46,3 +46,14 @@ _CreateProcessW@40
 _GetCurrentProcess@0
 _GetExitCodeProcess@8
 _GetProcessId@4
+_CreateEventA@16
+_CreateEventW@16
+_SetEvent@4
+_ResetEvent@4
+_CreateMutexA@12
+_CreateMutexW@12
+_ReleaseMutex@4
+_CreateSemaphoreA@16
+_CreateSemaphoreW@16
+_ReleaseSemaphore@12
+_WaitForMultipleObjects@16
