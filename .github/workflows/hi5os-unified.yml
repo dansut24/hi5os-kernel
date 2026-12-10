@@ -127,13 +127,57 @@ jobs:
           test "$before" = "$(head -c 16777216 "$disk" | sha256sum)"
           echo "PASS: transfer source, NVMe fixture and original 16 MiB byte-exact"
           rm "$disk" "$media" "$nvme" "$payload"
+      - name: Hi5Compat2 file-backed MSI preflight and verified portable application lifecycle
+        shell: bash
+        run: |
+          set -euo pipefail
+          disk="$RUNNER_TEMP/compat10-data.img"
+          media="$RUNNER_TEMP/compat10-media.img"
+          payload="$RUNNER_TEMP/compat10-payload.bin"
+          msi="$RUNNER_TEMP/TEST.MSI"
+          exe=target/hi5-fixture/7za.exe
+          bad="$RUNNER_TEMP/BAD.EXE"
+          python3 - "$payload" "$exe" "$bad" <<'PY'
+          import pathlib, sys
+          payload, exe, bad=map(pathlib.Path, sys.argv[1:])
+          length=5*1024*1024+17
+          payload.write_bytes((bytes(range(251))*((length+250)//251))[:length])
+          b=bytearray(exe.read_bytes())
+          b[-1]^=1
+          bad.write_bytes(b)
+          PY
+          msibuild "$msi" -s "Hi5OS preflight fixture" "Hi5OS CI" "x64;1033" "{E6BC92F7-BDA9-41EB-996F-B62C87978400}" -a Hi5Payload "$payload"
+          /usr/bin/python3 - "$msi" <<'PY'
+          import olefile, sys
+          with olefile.OleFileIO(sys.argv[1]) as f:
+              streams=f.listdir(streams=True,storages=False)
+              sizes=[f.get_size(s) for s in streams]
+              assert len(sizes)>1 and max(sizes)==5*1024*1024+17
+              print("PASS: independent MSI fixture stream inventory",sizes)
+          PY
+          rustc +stable --edition=2021 -O --test scripts/compat10_msi_test.rs -o "$RUNNER_TEMP/compat10-msi-test"
+          COMPAT10_MSI="$msi" "$RUNNER_TEMP/compat10-msi-test" --nocapture
+          python3 scripts/data_image.py "$disk" --large
+          truncate -s 64M "$media"
+          mkfs.fat -F 32 -s 1 -n HI5TRANSFER "$media"
+          mcopy -i "$media" "$exe" ::7ZA.EXE
+          mcopy -i "$media" "$bad" ::BAD.EXE
+          mcopy -i "$media" "$msi" ::TEST.MSI
+          sha256sum "$media" > "$RUNNER_TEMP/compat10-media.sha256"
+          python3 scripts/smoke.py --memory 512 --timeout 120 --storage-image "$disk" --compat-phase create --compat-media "$media"
+          grep -F "H5K: COMPAT10_FILE_SHA256=$(sha256sum "$msi" | cut -d' ' -f1)" dist/hi5compat10-create.log
+          grep -F "H5K: COMPAT10_FILE_SHA256=$(sha256sum "$exe" | cut -d' ' -f1)" dist/hi5compat10-create.log
+          sha256sum -c "$RUNNER_TEMP/compat10-media.sha256"
+          python3 scripts/smoke.py --memory 512 --timeout 120 --storage-image "$disk" --compat-phase reopen
+          echo "PASS: native imported MSI/PE preflight, original media unchanged, verified 7-Zip cold-boot lifecycle"
+          rm "$disk" "$media" "$payload" "$msi" "$bad"
       - name: Native HTTPS regression
         run: /usr/bin/python3 scripts/tls_qualify.py
       - name: Browser interaction regression
         run: sudo -n unshare --net bash -c 'ip link set lo up; exec runuser -u "$1" -- python3 scripts/network.py browse' bash "$USER"
       - name: Record focused qualification and package manual images
         run: |
-          printf 'Hi5OS unified development\nRun: %s\nCommit: %s\nBuild 8 from qualified Unified Build 9; read-only PCI inventory, CPU package topology hint, Device Manager, native FAT32-to-Hi5FS streaming, source and legacy region verification, malformed FAT chain tests and locked shortcut regression; all earlier security, desktop, runtime, Hi5FS2, 512/2048/4096 MiB boot, HTTPS and browser gates passed. USB/NVMe detection only; one active CPU, no AP startup. Manual UTM/VMware qualification pending. Not full release qualification.\n' "$GITHUB_RUN_NUMBER" "$GITHUB_SHA" > dist/CI-QUALIFICATION.txt
+          printf 'Hi5OS unified development\nRun: %s\nCommit: %s\nBuild 10 from qualified Unified Build 8; file-backed bounded CFB preflight, real MSI fixture and large v4 metadata host tests, native imported MSI/PE SHA256 and pinned official 7-Zip file install/cold boot/run/disable/repair; earlier hardware, security, desktop, runtime, Hi5FS2, 512/2048/4096 MiB boot, HTTPS and browser gates passed. No generic MSI installation/custom actions or arbitrary EXE execution. Manual UTM/VMware qualification pending. Not full release qualification.\n' "$GITHUB_RUN_NUMBER" "$GITHUB_SHA" > dist/CI-QUALIFICATION.txt
           python3 scripts/vmware_package.py dist/hi5os-v0.3.4.img target/vmware-upgrade
           cp scripts/Upgrade-Hi5OS.ps1 dist/CI-QUALIFICATION.txt dist/FONT-NOTICE.txt dist/BEARSSL-LICENSE.txt dist/STB-LICENSE.txt target/vmware-upgrade/
           cp -r dist/hi5-js-notices dist/7zip-notices target/vmware-upgrade/
