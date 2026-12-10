@@ -80,7 +80,7 @@ def main():
     parser.add_argument('--account-phase', choices=['create','reopen'])
     parser.add_argument('--hardware-media', type=pathlib.Path)
     parser.add_argument('--hardware-nvme', type=pathlib.Path)
-    parser.add_argument('--compat-phase', choices=['create','reopen'])
+    parser.add_argument('--compat-phase', choices=['create','reopen','chrome','chrome-reopen'])
     parser.add_argument('--compat-media', type=pathlib.Path)
     parser.add_argument('--display-test', action='store_true')
     parser.add_argument('--preferred-gop', action='store_true')
@@ -88,7 +88,7 @@ def main():
     parser.add_argument('--security-test', choices=['available','unavailable'])
     args = parser.parse_args()
     if bool(args.hardware_media)!=bool(args.hardware_nvme): parser.error('hardware media and NVMe image required together')
-    if bool(args.compat_media)!=(args.compat_phase=='create'):parser.error('Compatibility create requires media; reopen must not have media')
+    if bool(args.compat_media)!=(args.compat_phase in ('create','chrome')):parser.error('Compatibility create/chrome requires media; reopen must not have media')
     phases=sum(bool(x) for x in (args.storage_phase,args.account_phase,args.hardware_media,args.compat_phase))
     if phases!=int(bool(args.storage_image)): parser.error('storage image and exactly one phase required together')
     if args.memory < 128 or args.timeout < 1:
@@ -158,6 +158,31 @@ def main():
                                     call('human-monitor-command',{'command-line':'sendkey '+key});time.sleep(.16)
                                 return action('ret',marker,timeout)
                             action('f2',b'GUI_FILES_OPEN');action('ctrl-h',b'HI5FS_EXPLORER')
+                            if args.compat_phase in ('chrome','chrome-reopen'):
+                                import os
+                                expected=os.environ['CHROME_SHA256'].encode()
+                                size=int(os.environ['CHROME_SIZE'])
+                                if args.compat_phase=='chrome':
+                                    command('init',b'HI5FS_MOUNTED')
+                                    tail=command('getmedia chrome.msi; documents/chrome.msi',b'TRANSFER_IMPORTED',timeout=1200)
+                                    assert ('HW8_TRANSFER_BYTES=0x%016x'%size).encode() in tail
+                                else:
+                                    command('mount',b'HI5FS_MOUNTED')
+                                tail=command('pkginspect documents/chrome.msi',b'COMPAT10_CFB_PREFLIGHT_OK',timeout=900)
+                                assert b'COMPAT10_FILE_SHA256='+expected in tail
+                                assert ('COMPAT10_CFB_STREAMS=0x%016x'%int(os.environ['CHROME_STREAMS'])).encode() in tail
+                                assert ('COMPAT10_CFB_LARGEST=0x%016x'%int(os.environ['CHROME_LARGEST'])).encode() in tail
+                                if args.compat_phase=='chrome':
+                                    command('wininit chrome',b'COMPAT101_NAMESPACE_READY')
+                                    tail=command('msiapply chrome; documents/chrome.msi',b'COMPAT102_MSI_REJECTED')
+                                    assert b'Registry-only MSI must be at most 1 MiB' in tail
+                                command('msistatus chrome',b'COMPAT102_MSI_ABSENT')
+                                command('check',b'HI5FS_CHECK_OK',timeout=900)
+                                action('f8',b'GUI_BROWSER_OPEN')
+                                call('screendump',{'filename':str(ROOT/'dist'/f'chrome-{args.compat_phase}.ppm')})
+                                call('quit');proc.wait(timeout=10);assert proc.returncode==0
+                                print(f'PASS: genuine Chrome package ingress/preflight and safe installation rejection ({args.compat_phase}); Chrome not executed',flush=True)
+                                return
                             if args.compat_phase=='create':
                                 command('init',b'HI5FS_MOUNTED')
                                 command('getmedia 7za.exe; documents/7za.exe',b'TRANSFER_IMPORTED')
