@@ -1,0 +1,91 @@
+/* Independently compiled Win32 fixture; calls real imported ABI entry points. */
+typedef unsigned int U;
+typedef int I;
+typedef void *H;
+typedef unsigned short W;
+#define API __declspec(dllimport) __stdcall
+API void ExitProcess(U);
+API U GetLastError(void);
+API void *VirtualAlloc(void *,U,U,U);
+API I VirtualFree(void *,U,U);
+API I VirtualProtect(void *,U,U,U *);
+typedef struct { U base,allocation,allocation_protect,size,state,protect,type; } MBI;
+API U VirtualQuery(const void *,MBI *,U);
+API H CreateFileA(const char *,U,U,void *,U,U,H);
+API H CreateFileW(const W *,U,U,void *,U,U,H);
+API I ReadFile(H,void *,U,U *,void *);
+API I WriteFile(H,const void *,U,U *,void *);
+API I CloseHandle(H);
+API U GetFileSize(H,U *);
+API U SetFilePointer(H,I,I *,U);
+API I SetEndOfFile(H);
+API U GetFileAttributesA(const char *);
+API U GetFileAttributesW(const W *);
+API I CreateDirectoryA(const char *,void *);
+API I CreateDirectoryW(const W *,void *);
+API I DeleteFileA(const char *);
+API I DeleteFileW(const W *);
+API I RemoveDirectoryA(const char *);
+API I RemoveDirectoryW(const W *);
+API I FlushFileBuffers(H);
+API U GetTempPathA(U,char *);
+API U GetTempPathW(U,W *);
+#define OK(x,n) do { if (!(x)) { ExitProcess(n); return; } } while (0)
+#define BAD ((H)(~0U))
+static const char dir[]="C:\\Temp\\Probe";
+static const char *volatile dirptr=dir;
+void hi5_entry(void){
+    U old=0,count=0,high=0;MBI m;char tmp[32];W wtmp[32];
+    volatile unsigned char *p=VirtualAlloc(0,8U*1024*1024,0x2000,4);
+    OK(p!=0&&((U)p&0xffff)==0,10);
+    OK(VirtualQuery((const void *)p,&m,sizeof(m))==28&&m.state==0x2000&&m.size==8U*1024*1024&&m.allocation==(U)p,11);
+    volatile unsigned char *b=p+0x1ff000;
+    OK(VirtualAlloc((void *)b,8192,0x1000,4)==(void *)b,12);
+    OK(b[0]==0&&b[4096]==0&&b[8191]==0,13);
+    b[0]=0x51;b[4096]=0x73;b[8191]=0x29;
+    OK(b[0]==0x51&&b[4096]==0x73&&b[8191]==0x29,14);
+    OK(VirtualQuery((const void *)b,&m,sizeof(m))==28&&m.state==0x1000&&m.protect==4&&m.size==8192,15);
+    OK(VirtualProtect((void *)b,4096,2,&old)&&old==4&&b[0]==0x51,16);
+    OK(VirtualQuery((const void *)b,&m,sizeof(m))==28&&m.protect==2&&m.size==4096,17);
+    OK(!VirtualProtect((void *)b,4096,0x40,&old)&&GetLastError()==87,18);
+    OK(VirtualProtect((void *)b,4096,4,&old)&&old==2,19);
+    OK(VirtualFree((void *)b,8192,0x4000),20);
+    OK(VirtualQuery((const void *)b,&m,sizeof(m))==28&&m.state==0x2000,21);
+    OK(VirtualAlloc((void *)b,8192,0x1000,4)==(void *)b&&b[0]==0&&b[4096]==0&&b[8191]==0,22);
+    OK(!VirtualFree((void *)p,4096,0x8000),23);
+    OK(!VirtualAlloc(0,16U*1024*1024,0x3000,4),24);
+    OK(GetTempPathA(32,tmp)==8&&tmp[0]=='C'&&tmp[7]=='\\'&&tmp[8]==0,25);
+    OK(GetTempPathW(32,wtmp)==8&&wtmp[0]=='C'&&wtmp[7]=='\\'&&wtmp[8]==0,26);
+    OK(CreateDirectoryA(dirptr,0),27);
+    OK(CreateDirectoryW(L"C:\\Temp\\Probe2",0),28);
+    OK(GetFileAttributesA(dirptr)==16&&GetFileAttributesW(L"C:\\Temp\\Probe2")==16,29);
+    H h=CreateFileA("C:\\Temp\\Probe\\data.bin",0xc0000000,0,(void *)1,2,0x80,0);
+    /* Correct CreateFile argument order: security, disposition, attributes, template. */
+    if(h!=BAD) { CloseHandle(h); ExitProcess(30); return; }
+    h=CreateFileA("C:\\Temp\\Probe\\data.bin",0xc0000000,0,0,2,0x80,0);
+    OK(h!=BAD,31);
+    b[0]=11;b[1]=22;b[2]=33;b[3]=44;
+    OK(WriteFile(h,(const void *)b,4,&count,0)&&count==4,32);
+    OK(FlushFileBuffers(h)&&GetFileSize(h,&high)==4&&high==0,33);
+    OK(SetFilePointer(h,0,0,0)==0,34);
+    OK(VirtualProtect((void *)b,4096,2,&old),35);
+    OK(!ReadFile(h,(void *)b,4,&count,0)&&count==0&&GetLastError()==87,36);
+    OK(VirtualProtect((void *)b,4096,4,&old),37);
+    b[0]=0;b[1]=0;b[2]=0;b[3]=0;
+    OK(ReadFile(h,(void *)b,4,&count,0)&&count==4&&b[0]==11&&b[3]==44,38);
+    OK(SetFilePointer(h,2,0,0)==2&&SetEndOfFile(h)&&GetFileSize(h,0)==2,39);
+    OK(CloseHandle(h)&&!CloseHandle(h)&&GetLastError()==6,40);
+    h=CreateFileW(L"C:\\Temp\\Probe\\data.bin",0x80000000,1,0,3,0x80,0);
+    OK(h!=BAD&&GetFileSize(h,0)==2,41);
+    OK(!WriteFile(h,(const void *)b,1,&count,0)&&GetLastError()==5,42);
+    OK(CloseHandle(h)&&DeleteFileW(L"C:\\Temp\\Probe\\data.bin"),43);
+    h=CreateFileW(L"C:\\Temp\\Probe2\\other.bin",0x40000000,0,0,2,0x80,0);
+    OK(h!=BAD&&CloseHandle(h)&&DeleteFileA("C:\\Temp\\Probe2\\other.bin"),44);
+    OK(RemoveDirectoryA(dirptr)&&RemoveDirectoryW(L"C:\\Temp\\Probe2"),45);
+    OK(VirtualFree((void *)p,0,0x8000),46);
+    OK(VirtualQuery((const void *)p,&m,sizeof(m))==28&&m.state==0x10000,47);
+    volatile unsigned char *again=VirtualAlloc((void *)p,8192,0x3000,4);
+    OK(again==p&&again[0]==0&&again[4096]==0,48);
+    OK(VirtualFree((void *)again,0,0x8000),49);
+    ExitProcess(73);
+}
