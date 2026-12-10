@@ -1577,7 +1577,7 @@ pub fn live_attach_native(native:crate::hi5fs::Fs,disk:crate::disk::Hi5Disk,fold
     let mut cursor=0;let mut entry=fs().matching(b"C:\\Documents\\*",&mut cursor).ok_or(2u32)?;
     while let Some(e)=fs().matching(b"C:\\Documents\\*",&mut cursor){if e.size>entry.size{entry=e;}}
     let p=entry.path;let (h,_)=fs().open(p,0x80000000,1,3)?;
-    let mut bytes=[0u8;64];let result=(||{
+    let mut bytes=[0u8;64];let result=(||->Result<(),u32>{
         let n=fs().read(h,&mut bytes)?;
         if n!=bytes.len().min(entry.size as usize)||fs().size(h)!=Ok(entry.size)||fs().write(h,b"x")!=Err(5)||fs().seek(h,0,0)!=Ok(0)||fs().open(p,0x40000000,1,3)!=Err(5){return Err(23);}
         let mut check=[0u8;64];if fs().read(h,&mut check)!=Ok(n)||bytes[..n]!=check[..n]{return Err(23);}
