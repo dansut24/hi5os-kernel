@@ -10,6 +10,13 @@ pub fn filetime(epoch:u64,ticks:u64)->Option<u64>{
 }
 pub fn tick_count(ticks:u64)->u32{ticks.wrapping_mul(10)as u32}
 pub fn import(dll:&str,symbol:&str)->Option<(usize,u8)>{
+    if dll.eq_ignore_ascii_case("bcryptprimitives.dll"){return (symbol=="ProcessPrng").then_some((115,8));}
+    if dll.eq_ignore_ascii_case("advapi32.dll"){
+        let id=crate::pe32::api(dll,symbol)?;
+        if !(11..=28).contains(&id){return None;}
+        let k=id-11;let op=if k<16{k/2}else{k-8};
+        return Some((id,(crate::live_registry::argc(op)*4)as u8));
+    }
     if !dll.eq_ignore_ascii_case("kernel32.dll"){return None;}
     if let Some(i)=NAMES.iter().position(|&n|n==symbol){return Some((FIRST+i,STACK_BYTES[i]));}
     if let Some(i)=crate::pe32_critical::NAMES.iter().position(|&n|n==symbol){
@@ -22,6 +29,7 @@ pub fn import(dll:&str,symbol:&str)->Option<(usize,u8)>{
     if let Some(i)=PROCESS_NAMES.iter().position(|&n|n==symbol){return Some((102+i,PROCESS_STACK[i]));}
     if let Some(i)=crate::pe32_modules::NAMES.iter().position(|&n|n==symbol){return Some((crate::pe32_modules::FIRST+i,crate::pe32_modules::STACK_BYTES[i]));}
     match symbol{
+        "FlsGetValue2"=>Some((114,4)),
         "GetProcAddress"=>Some((10,8)),
         "TlsAlloc"=>Some((5,0)),
         "TlsFree"=>Some((6,4)),
@@ -36,7 +44,7 @@ pub fn import(dll:&str,symbol:&str)->Option<(usize,u8)>{
         "SetLastError"=>Some((2,4)),
         "GetCurrentThread"=>Some((57,0)),
         "GetCurrentProcess"=>Some((61,0)),
-        _=>None
+        _=>crate::pe32::api(dll,symbol).filter(|id|(33..=51).contains(id)).map(|id|(id,crate::x86_io::STACK_BYTES[id-29]))
     }
 }
 pub fn self_test()->bool{
