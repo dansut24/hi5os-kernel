@@ -149,7 +149,7 @@ def main():
                                 while time.monotonic()<deadline:
                                     tail=log.read_bytes()[prior:]
                                     if marker in tail:return tail
-                                    if args.compat_phase in ('chrome','chrome-reopen') and any(err in tail for err in (b'TRANSFER_ERROR|',b'AHCI_DATA_DMA_BLOCKED',b'COMPAT10_REJECTED',b'COMPAT101_NAMESPACE_REJECTED')):
+                                    if args.compat_phase in ('chrome','chrome-reopen') and any(err in tail for err in (b'TRANSFER_ERROR|',b'AHCI_DATA_DMA_BLOCKED',b'COMPAT10_REJECTED',b'COMPAT101_NAMESPACE_REJECTED',b'WC56_REJECTED|')):
                                         raise RuntimeError(f'Chrome guest command rejected: {tail[-5000:]!r}')
                                     if proc.poll() is not None:raise RuntimeError('Compatibility guest exited')
                                     time.sleep(.05)
@@ -179,12 +179,27 @@ def main():
                                     tail=command('msiapply chrome; documents/chrome.msi',b'COMPAT102_MSI_REJECTED')
                                     time.sleep(.2)
                                     assert b'Registry-only MSI must be at most 1 MiB' in log.read_bytes()
+                                command('msiplan chrome; documents/chrome.msi',b'WC5_PLAN_OK',timeout=900)
+                                if args.compat_phase=='chrome':
+                                    command('msiactions chrome; documents/chrome.msi',b'WC56_REJECTED|')
+                                    assert b'Not an approved declarative action profile' in log.read_bytes()
+                                    command('msiprepare chrome; documents/chrome.msi',b'WC6_STAGED',timeout=1200)
+                                    command('getmedia action.msi; documents/action.msi',b'TRANSFER_IMPORTED')
+                                    command('getmedia badact.msi; documents/badact.msi',b'TRANSFER_IMPORTED')
+                                    command('wininit action',b'COMPAT101_NAMESPACE_READY')
+                                    command('msiactions action; documents/badact.msi',b'WC56_REJECTED|')
+                                    command('msistatus action',b'COMPAT102_MSI_ABSENT')
+                                    command('msiactions action; documents/action.msi',b'WC6_ACTIONS_COMMITTED')
                                 command('msistatus chrome',b'COMPAT102_MSI_ABSENT')
+                                command('msistatus action',b'COMPAT102_MSI_PRESENT')
+                                tail=command('msiget action; hkcu/software/hi5fixture; version',b'COMPAT102_MSI_READ')
+                                assert b'COMPAT102_MSI_DWORD=0x000000000000002a' in tail
+                                command('msiregprobe action',b'WC6_LIVE_REGISTRY_OK')
                                 command('check',b'HI5FS_CHECK_OK',timeout=900)
                                 action('f8',b'GUI_BROWSER_OPEN')
                                 call('screendump',{'filename':str(ROOT/'dist'/f'chrome-{args.compat_phase}.ppm')})
                                 call('quit');proc.wait(timeout=10);assert proc.returncode==0
-                                print(f'PASS: genuine Chrome package ingress/preflight and safe installation rejection ({args.compat_phase}); Chrome not executed',flush=True)
+                                print(f'PASS: Chrome package ingress/action inventory, staged payloads and restricted registry fixture ({args.compat_phase}); Chrome not executed',flush=True)
                                 return
                             if args.compat_phase=='create':
                                 command('init',b'HI5FS_MOUNTED')
