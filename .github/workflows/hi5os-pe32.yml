@@ -1,7 +1,7 @@
-name: Hi5OS 10.6d3 native Hi5FS demand-paged PE32 execution
+name: Hi5OS 10.6d4 persistent app-private Win32 filesystem
 on:
   push:
-    branches: ['lab/hi5os-10.6d3-stage']
+    branches: ['lab/hi5os-10.6d4-stage']
   workflow_dispatch:
 permissions:
   contents: read
@@ -42,7 +42,7 @@ jobs:
         run: python3 scripts/smoke.py --memory 512 --timeout 120 --cpu-trace
       - name: 2 GiB guest PE32 filesystem/VM and existing x64 regressions
         run: python3 scripts/smoke.py --memory 2048 --timeout 120 --cpu-trace
-      - name: Native Hi5FS demand execution, registry and large file cold boot persistence
+      - name: Native Hi5FS persistent installer writes, demand execution and cold boot persistence
         run: |
           set -euo pipefail
           disk="$RUNNER_TEMP/live-registry.img"
@@ -58,7 +58,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5OS-10.6d3-Disk-Sparse-Execution-Evidence
+          name: Hi5OS-10.6d4-Persistent-Filesystem-Evidence
           path: |
             dist/boot-*.log
             dist/boot-*.cpu-trace.txt
