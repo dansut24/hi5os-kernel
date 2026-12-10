@@ -537,12 +537,16 @@ def main():
                                 command('pe32nativefile',b'PE32_NATIVE_LARGE_FILE_OK',timeout=180)
                                 command('pe32diskprobe prepare',b'PE32_DISK_FIXTURE_COMMITTED',timeout=180)
                                 command('pe32diskprobe run',b'PE32_DISK_DEMAND_EXECUTION_OK',timeout=180)
+                                command('wininit fileprobe',b'COMPAT101_NAMESPACE_READY')
+                                command('pe32persist write',b'PE32_PERSIST_REMOUNT_OK',timeout=180)
+                                command('pe32persist read',b'PE32_PERSIST_REMOUNT_OK',timeout=180)
                                 command('regliveprobe regprobe; read',b'LIVE_REGISTRY_REOPEN_OK')
                                 command('check',b'HI5FS_CHECK_OK')
                             elif args.storage_phase=='registry-reopen':
                                 command('check',b'HI5FS_CHECK_OK')
                                 command('pe32nativefile',b'PE32_NATIVE_LARGE_FILE_OK',timeout=180)
                                 command('pe32diskprobe run',b'PE32_DISK_DEMAND_EXECUTION_OK',timeout=180)
+                                command('pe32persist read',b'PE32_PERSIST_REMOUNT_OK',timeout=180)
                                 command('regliveprobe regprobe; read',b'LIVE_REGISTRY_REOPEN_OK')
                                 command('check',b'HI5FS_CHECK_OK')
                             elif args.storage_phase=='archive-reopen':
