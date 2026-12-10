@@ -5,10 +5,10 @@ pub const FIRST:usize=109;
 pub const NAMES:[&str;5]=["LoadLibraryA","LoadLibraryW","LoadLibraryExA","LoadLibraryExW","FreeLibrary"];
 pub const STACK_BYTES:[u8;5]=[4,4,12,12,4];
 const BASE:u32=0x67000;
-const LIBS:[&[u8];5]=[b"kernel32.dll",b"kernelbase.dll",b"api-ms-win-core-synch-l1-2-0.dll",b"api-ms-win-core-fibers-l1-1-1.dll",b"api-ms-win-core-heap-l1-1-0.dll"];
+const LIBS:[&[u8];7]=[b"kernel32.dll",b"kernelbase.dll",b"api-ms-win-core-synch-l1-2-0.dll",b"api-ms-win-core-fibers-l1-1-1.dll",b"api-ms-win-core-heap-l1-1-0.dll",b"api-ms-win-core-fibers-l1-1-2.dll",b"bcryptprimitives.dll"];
 pub struct Modules{refs:[u16;LIBS.len()]}
 impl Modules{
-    pub const fn new()->Self{Self{refs:[1,1,0,0,0]}}
+    pub const fn new()->Self{Self{refs:[1,1,0,0,0,0,0]}}
     fn index(h:u32)->Result<usize,u32>{h.checked_sub(BASE).map(|v|v as usize).filter(|&i|i<LIBS.len()).ok_or(6)}
     fn find(name:&[u8])->Option<usize>{
         let name=if name.len()>=20&&name[..20].eq_ignore_ascii_case(b"C:\\Windows\\System32\\"){&name[20..]}else{name};
@@ -36,8 +36,8 @@ impl Modules{
     }
     pub fn export(&self,h:u32,name:&str)->Result<(usize,u8),u32>{
         let i=Self::index(h)?;if self.refs[i]==0{return Err(6);}
-        let (api,stack)=crate::pe32_startup::import("kernel32.dll",name).ok_or(127u32)?;
-        let allowed=match i{0|1=>true,2=>matches!(api,85..=91),3=>matches!(api,92..=95),4=>matches!(api,96..=101),_=>false};
+        let (api,stack)=crate::pe32_startup::import(if i==6{"bcryptprimitives.dll"}else{"kernel32.dll"},name).ok_or(127u32)?;
+        let allowed=match i{0|1=>true,2=>matches!(api,85..=91),3=>matches!(api,92..=95),4=>matches!(api,96..=101),5=>matches!(api,92..=95|114),6=>api==115,_=>false};
         if !allowed{return Err(127);}Ok((api,stack))
     }
 }
