@@ -378,6 +378,30 @@ pub fn sparse_disk_probe(fs:crate::hi5fs::Fs,disk:crate::disk::Hi5Disk,id:u32)->
     if result.is_ok(){serial::line("H5K: PE32_DISK_DEMAND_EXECUTION_OK");}
     result
 }}
+// Persistent file writes are available only to the pinned diagnostic fixture.
+pub fn persistent_file_probe(fs:crate::hi5fs::Fs,disk:crate::disk::Hi5Disk,root:u32,write:bool)->Result<(),&'static str>{unsafe{
+    const WRITE:&[u8]=include_bytes!("../target/hi5-fixture/pe32-persist-write.exe");
+    const READ:&[u8]=include_bytes!("../target/hi5-fixture/pe32-persist-read.exe");
+    if BASE==0||H5_X86_ACTIVE!=0{return Err("Persistent file runtime unavailable");}
+    let result=(||->Result<(),&'static str>{
+        MODULE=None;
+        let image=core::slice::from_raw_parts_mut(BASE as *mut u8,WINDOW);image.fill(0);
+        let base=BASE as u32;
+        let r=pe32::map_module(if write{WRITE}else{READ},image,base,false,|dll,s|{let pe32::Symbol::Name(n)=s else{return None;};pe32::api(dll,n).map(|k|base+(pe32::SHIM+k*16)as u32)})?;
+        ptr::write_bytes(ptr::addr_of_mut!(PT).cast::<u64>(),0,PAGE_COUNT);map_pages(&r);setup_env(image);
+        crate::x86_io::reset();for off in (0x200000..WINDOW).step_by(4096){page(off,3|NX);}
+        crate::x86_io::attach_persistent(fs,disk,root,write).map_err(|_|"Persistent workspace rejected")?;
+        IO_ACTIVE=true;let status=run(r.entry as u64,BASE+TOP as u64-16,500);IO_ACTIVE=false;
+        serial::metric("H5K: PE32_PERSIST_STATUS=",status);serial::metric("H5K: PE32_PERSIST_EXIT=",EXIT as u64);
+        if status!=1||EXIT!=73||!crate::x86_io::persistent_closed(){return Err("Persistent file fixture failed");}
+        if CALLS[35]==0||CALLS[36]==0||write&&(CALLS[49]==0||CALLS[40]==0){return Err("Persistent file ABI coverage");}
+        Ok(())
+    })();
+    IO_ACTIVE=false;crate::x86_io::reset();ptr::write_bytes(BASE as *mut u8,0,WINDOW);
+    ptr::write_bytes(ptr::addr_of_mut!(PT).cast::<u64>(),0,PAGE_COUNT);
+    if result.is_ok(){serial::line(if write{"H5K: PE32_PERSIST_WRITE_OK"}else{"H5K: PE32_PERSIST_READ_OK"});}
+    result
+}}
 struct RegistryMem32;
 impl crate::live_registry::Memory for RegistryMem32{fn ptr(&self,a:u64,n:usize,w:bool)->Option<*mut u8>{unsafe{
     let off=a.checked_sub(BASE)?as usize;let end=off.checked_add(n)?;
