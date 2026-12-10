@@ -558,6 +558,19 @@ impl Ui{
         })();
         self.fs_msg=match result{Ok(v)=>v,Err(e)=>{serial::write("H5K: LIVE_REGISTRY_REJECTED|");serial::line(e);e}};
     }
+    fn pe32_native_file_action(&mut self){
+        if self.auth.stage!=0{return;}
+        let result=(||->Result<&'static str,&'static str>{
+            let user=self.auth.account.as_ref().map_or("Local",|a|a.username());
+            let mut disk=self.store.hi5disk().ok_or("Data disk unavailable")?;
+            let fs=crate::hi5fs::Fs::mount(&mut disk)?.ok_or("Mount Hi5FS first")?;
+            if !fs.entry(crate::hi5fs::HOME).is_some_and(|e|e.name()==user){return Err("Volume belongs to another workspace");}
+            let folder=fs.child(crate::hi5fs::DOCUMENTS,"hi5share").ok_or("Create Documents/hi5share first")?;
+            crate::x86_trial::native_file_probe(fs,disk,folder)?;
+            Ok("Native x86 streamed file fixture passed")
+        })();
+        self.fs_msg=match result{Ok(v)=>v,Err(e)=>{serial::write("H5K: PE32_NATIVE_FILE_REJECTED|");serial::line(e);e}};
+    }
     fn pe32_plan_action(&mut self,arg:&str){
         if self.auth.stage!=0{return;}self.fs_preview.clear();self.fs_scroll=0;
         let result=(||->Result<&'static str,&'static str>{
@@ -804,6 +817,7 @@ impl Ui{
         if cmd!="confirm"{self.fs_confirm=None;}
         if cmd=="regliveprobe"{self.live_registry_action(arg);return;}
         if cmd=="pe32plan"{self.pe32_plan_action(arg);return;}
+        if cmd=="pe32nativefile"{self.pe32_native_file_action();return;}
         if matches!(cmd,"msiplan"|"msiprepare"|"msiactions"|"msiregprobe"){self.wc56_action(cmd,arg);return;}
         if matches!(cmd,"msiapply"|"msistatus"|"msiget"|"msiremove"){self.msi_action(cmd,arg);return;}
         if matches!(cmd,"wininit"|"winwrite"|"winread"|"winpath"|"regset"|"regget"){self.win_namespace(cmd,arg);return;}
@@ -2376,6 +2390,8 @@ pub fn run(fb:Framebuffer,ram:u64,nics:u32,files:Files,tasks:Tasks,mut store:Sto
     serial::line("H5K: TIMER_IRQ_OK");if !crate::x86_trial::self_test(){serial::line("H5K: FAIL PE32_RUNTIME_TEST");crate::kernel::halt();}
     if !crate::live_registry::self_test()||crate::x86_trial::shared_registry_probe(crate::live_registry::Hive::new(),true).and_then(crate::trial::shared_registry_probe).and_then(|h|crate::x86_trial::shared_registry_probe(h,false)).is_err(){serial::line("H5K: FAIL LIVE_REGISTRY_TEST");crate::kernel::halt();}
     serial::line("H5K: SHARED_REGISTRY_ABI_OK");
+    if !crate::pe32_pages::self_test(){serial::line("H5K: FAIL PE32_PAGES_TEST");crate::kernel::halt();}
+    serial::line("H5K: PE32_SPARSE_PAGES_OK");
     if !crate::x86_trial::io_probe(){serial::line("H5K: FAIL PE32_FILES_VM_TEST");crate::kernel::halt();}
     if !crate::runtime::self_test(){serial::line("H5K: FAIL NATIVE_RUNTIME_TEST");crate::kernel::halt();}serial::line("H5K: NATIVE_RUNTIME_OK");if !crate::net::self_test()||!crate::http::navigation_test()||!crate::account::self_test()||!crate::account::session_test()||!crate::webpage::self_test(){serial::line("H5K: FAIL NETWORK_FORMAT_TEST");crate::kernel::halt();}serial::line("H5K: SECURITY2_SESSION_POLICY_OK");serial::line("H5K: NET_FORMAT_TEST_OK");serial::line("H5K: HI5SCRIPT_NATIVE_PAGE_OK");serial::line("H5K: BROWSER_LAYOUT_SELFTEST_OK");if crate::heap::capacity()>=512*1024*1024{serial::line("H5K: WEB_CORE_JS_HIGH_MEMORY_BEGIN");if !crate::webjs::self_test(){serial::line("H5K: FAIL WEB_CORE_JS_HIGH_MEMORY_TEST");crate::kernel::halt();}serial::line("H5K: WEB_CORE_JS_HIGH_MEMORY_OK");}if !crate::rmm_protocol::self_test(){serial::line("H5K: FAIL RMM_PROTOCOL");crate::kernel::halt();}serial::line("H5K: RMM_PROTOCOL_OK");serial::line("H5K: KERNEL_READY");
     let mut ext=false;
