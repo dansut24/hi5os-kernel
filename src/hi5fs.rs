@@ -179,6 +179,11 @@ impl Fs{
         let mut e=Entry::new(id,parent,false,1,name,now);self.stage(d,&mut e,length,expected,fill)?;
         c.entries.push(e);self.commit(d,c)?;Ok(id)
     }
+    // Derived file from an immutable, CRC-verified source on the same disk.
+    pub fn create_derived<D:Device>(&mut self,d:&mut D,source:u32,parent:u32,name:&str,length:usize,now:u64,mut fill:impl FnMut(u64,&mut[u8],&mut dyn FnMut(u64,&mut[u8])->R<()>)->R<()>)->R<u32>{
+        let e=*self.entry(source).ok_or("Source missing")?;if e.dir||e.owner!=1{return Err("Invalid source");}self.verify_file(d,source)?;
+        self.create_from(d,parent,name,length,now,None,|disk,pos,out|{let mut reader=|off,b:&mut[u8]|read_range(disk,&e,off,b);fill(pos,out,&mut reader)})
+    }
     pub fn create_stream(&mut self,d:&mut impl Device,parent:u32,name:&str,length:usize,now:u64,mut fill:impl FnMut(u64,&mut[u8])->R<()>)->R<u32>{
         self.create_from(d,parent,name,length,now,None,|_,pos,b|fill(pos,b))
     }
