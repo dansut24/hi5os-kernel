@@ -469,7 +469,7 @@ impl Ui{
     fn fs_mount(&mut self,format:bool){self.file_clip=None;
         if self.auth.stage!=0{return;}
         let Some(mut disk)=self.store.hi5disk()else{self.fs_msg="Recognised data disk required";return;};
-        if self.native.iter().any(|n|n.dirty&&n.file.is_some())||self.word_native.is_some()&&self.word.dirty||self.sheet_native.is_some()&&self.sheet_changed||self.slides_native.is_some()&&self.slides.dirty||self.pdf_native.is_some()&&self.pdf.dirty{self.fs_msg="Save native Office changes before remount";return;}for n in self.native.iter_mut(){n.file=None;}self.sheet_native=None;self.slides_native=None;self.pdf_native=None;if self.word_native.take().is_some(){self.word_loaded=false;}self.hi5fs=None;self.fs_selected=None;self.fs_confirm=None;self.fs_preview.clear();self.fs_scroll=0;self.fs_cwd=crate::hi5fs::HOME;
+        if self.native.iter().any(|n|n.dirty&&n.file.is_some())||self.word_native.is_some()&&self.word.dirty||self.sheet_native.is_some()&&self.sheet_changed||self.slides_native.is_some()&&self.slides.dirty||self.pdf_native.is_some()&&self.pdf.dirty{self.fs_msg="Save native Office changes before remount";return;}for n in self.native.iter_mut(){n.file=None;}self.native[11].archive_dir=crate::hi5fs::DOCUMENTS;self.native[11].archive_selected=None;self.native[11].archive_preview.clear();self.native[11].archive_page=0;self.native[11].archive_member_page=0;self.sheet_native=None;self.slides_native=None;self.pdf_native=None;if self.word_native.take().is_some(){self.word_loaded=false;}self.hi5fs=None;self.fs_selected=None;self.fs_confirm=None;self.fs_preview.clear();self.fs_scroll=0;self.fs_cwd=crate::hi5fs::HOME;
         let result=if format{crate::hi5fs::Fs::format(&mut disk,self.auth.account.as_ref().map_or("Local",|a|a.username()),crate::security::now().unwrap_or(0)).map(Some)}else{crate::hi5fs::Fs::mount(&mut disk)};
         match result{Ok(Some(fs))=>{let user=self.auth.account.as_ref().map_or("Local",|a|a.username());if !fs.entry(crate::hi5fs::HOME).is_some_and(|e|e.name()==user){self.fs_msg="Volume belongs to a different local workspace";return;}self.fs_msg=if fs.recovered{"Recovered previous valid generation"}else{"Hi5FS mounted - type help for commands"};serial::line(if fs.recovered{"H5K: HI5FS_RECOVERED"}else{"H5K: HI5FS_MOUNTED"});serial::metric("H5K: HI5FS_GENERATION=",fs.generation()as u64);serial::metric("H5K: HI5FS_VOLUME_VERSION=",fs.version()as u64);self.hi5fs=Some(fs);},Ok(None)=>self.fs_msg="Blank Hi5FS area - type init to create",Err(e)=>self.fs_msg=e}
     }
@@ -734,6 +734,7 @@ impl Ui{
         })();self.fs_msg=match result{Ok(s)=>s,Err(s)=>s};self.fs_preview.clear();self.fs_scroll=0;
     }
     fn fs_key(&mut self,key:u8){
+        if self.ctrl&&self.term.shift&&key==0x1e{self.archive_open(self.fs_selected,self.fs_cwd,false);return;}
         if self.ctrl&&matches!(key,0x2e|0x2d|0x2f){let cmd=match key{0x2e=>"clipcopy",0x2d=>"clipcut",_=>"paste"};self.fs_run(cmd);self.draw();return;}
         if key==1{if self.fs_len>0||self.fs_confirm.is_some()||!self.fs_preview.is_empty(){self.fs_len=0;self.fs_confirm=None;self.fs_preview.clear();}else{self.fs_view=false;}self.draw();return;}
         if key==0x1c{let line=alloc::string::String::from(core::str::from_utf8(&self.fs_line[..self.fs_len]).unwrap_or(""));self.fs_len=0;self.fs_line.fill(0);self.fs_run(&line);self.draw();return;}
