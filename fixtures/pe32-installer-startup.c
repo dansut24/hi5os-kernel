@@ -16,6 +16,17 @@ API U GetModuleHandleW(W*);
 API W* GetEnvironmentStringsW(void);
 API int FreeEnvironmentStringsW(W*);
 API U GetLastError(void);
+API U GetModuleHandleA(const char*);
+API U LoadLibraryA(const char*);
+API U LoadLibraryW(const W*);
+API U LoadLibraryExA(const char*,U,U);
+API U LoadLibraryExW(const W*,U,U);
+API int FreeLibrary(U);
+API void* GetProcAddress(U,const char*);
+typedef U (__stdcall *HeapFn)(void);
+typedef U (__stdcall *FlsFn)(void*);
+static const W kernel[]={ 'k','e','r','n','e','l','3','2','.','d','l','l',0 };
+static const W fibers[]={ 'a','p','i','-','m','s','-','w','i','n','-','c','o','r','e','-','f','i','b','e','r','s','-','l','1','-','1','-','1','.','d','l','l',0 };
 #define CHECK(x,n) do{if(!(x)){ExitProcess(n);return;}}while(0)
 void hi5_entry(void){
     U h=GetProcessHeap();
@@ -44,5 +55,29 @@ void hi5_entry(void){
     CHECK(env&&env2&&env!=env2&&env[0]=='S',18);
     CHECK(!HeapFree(h,0,env)&&FreeEnvironmentStringsW(env)&&FreeEnvironmentStringsW(env2),19);
     CHECK(!FreeEnvironmentStringsW(env)&&GetLastError()==87,20);
+    U k=LoadLibraryExW(kernel,0,0x800);
+    CHECK(k&&GetModuleHandleA("KERNEL32")==k&&GetModuleHandleW((W*)kernel)==k,21);
+    CHECK(LoadLibraryA("kernel32.dll")==k&&LoadLibraryW(kernel)==k,22);
+    CHECK(LoadLibraryExA("C:\\Windows\\System32\\kernel32.dll",0,0x800)==k,23);
+    HeapFn hp=(HeapFn)GetProcAddress(k,"GetProcessHeap");
+    CHECK(hp&&hp()==h,24);
+    CHECK(!GetProcAddress(k,"MissingExport")&&GetLastError()==127,25);
+    CHECK(!GetProcAddress(k,(const char*)1)&&GetLastError()==127,26);
+    CHECK(!LoadLibraryA("missing.dll")&&GetLastError()==126,27);
+    CHECK(!LoadLibraryExW(kernel,0,2)&&GetLastError()==87,28);
+    U fl=LoadLibraryW(fibers);
+    CHECK(fl&&fl!=k,29);
+    FlsFn fa=(FlsFn)GetProcAddress(fl,"FlsAlloc");
+    CHECK(fa&&!GetProcAddress(fl,"HeapAlloc")&&GetLastError()==127,30);
+    U idx=fa(0);
+    CHECK(idx!=0xffffffffU,31);
+    typedef int (__stdcall *FreeFn)(U);
+    FreeFn ff=(FreeFn)GetProcAddress(fl,"FlsFree");
+    CHECK(ff&&ff(idx)&&FreeLibrary(fl),32);
+    CHECK(!GetModuleHandleW((W*)fibers)&&GetLastError()==126,33);
+    CHECK(!GetProcAddress(fl,"FlsAlloc")&&GetLastError()==6,34);
+    CHECK(FreeLibrary(k)&&FreeLibrary(k)&&FreeLibrary(k)&&FreeLibrary(k),35);
+    CHECK(GetModuleHandleA("kernel32.dll")==k,36);
+    CHECK(!FreeLibrary(0)&&GetLastError()==6,37);
     ExitProcess(73);
 }
