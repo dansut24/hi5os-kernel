@@ -35,6 +35,7 @@ mod pe32_pages;
 mod pe32_sparse;
 mod x86_trial;
 mod x86_io;
+mod persistfs;
 mod trialfs;
 mod winwindow;
 mod winmenu;
