@@ -36,6 +36,7 @@ mod pe32_sparse;
 mod pe32_startup;
 mod pe32_critical;
 mod pe32_fls;
+mod pe32_heap;
 mod x86_trial;
 mod x86_io;
 mod pe32_sync;
