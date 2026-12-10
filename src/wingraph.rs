@@ -30,7 +30,7 @@ fn load(name:String,raw:&[u8],index:usize,dll:bool,remaining:usize)->R<Module>{
 }
 pub fn inspect(exe:&[u8],mut fetch:impl FnMut(&str)->R<Vec<u8>>)->R<Report>{
     let mut modules=vec![load(String::from("<exe>"),exe,0,false,LIMIT)?];let mut total=modules[0].image.len();
-    let mut links=0;let mut systems=0;let mut i=0;
+    let mut links=0;let mut systems=0;let mut i=0;let mut patches=Vec::new();
     while i<modules.len(){
         let list=core::mem::take(&mut modules[i].imports);
         for imp in list{
@@ -45,7 +45,7 @@ pub fn inspect(exe:&[u8],mut fetch:impl FnMut(&str)->R<Vec<u8>>)->R<Report>{
             };
             let m=&modules[target];let rva=pegraph::export(&m.image,imp.symbol.borrowed()).ok_or("DLL export missing or unsupported forwarder")?;
             let addr=m.base+rva as u64;
-            modules[i].image[imp.slot..imp.slot+8].copy_from_slice(&addr.to_le_bytes());links+=1;
+            patches.push((i,imp.slot,addr));links+=1;
         }i+=1;
-    }Ok(Report{modules:modules.len(),local_links:links,system_links:systems,image_bytes:total})
+    }for (m,slot,addr) in patches{modules[m].image[slot..slot+8].copy_from_slice(&addr.to_le_bytes());}Ok(Report{modules:modules.len(),local_links:links,system_links:systems,image_bytes:total})
 }
