@@ -1,7 +1,7 @@
-name: Hi5OS 10.6c shared private Windows registry
+name: Hi5OS 10.6d native PE32 filesystem and virtual memory
 on:
   push:
-    branches: ['lab/hi5os-10.6c-stage']
+    branches: ['lab/hi5os-10.6d-stage']
   workflow_dispatch:
 permissions:
   contents: read
@@ -37,9 +37,9 @@ jobs:
           "$RUNNER_TEMP/pe32-modules-host" target/hi5-fixture/pe32-modules.exe target/hi5-fixture/h5x86.dll "$RUNNER_TEMP/chrome.msi" > dist/chrome-native-pe32-plan.txt
           python3 scripts/pe32_plan_compare.py dist/chrome-pe32-inventory.json dist/chrome-native-pe32-plan.txt
           rm "$RUNNER_TEMP/chrome.msi"
-      - name: 512 MiB guest native x86 and existing x64 regressions
+      - name: 512 MiB guest PE32 filesystem/VM and existing x64 regressions
         run: python3 scripts/smoke.py --memory 512 --timeout 120 --cpu-trace
-      - name: 2 GiB guest native x86 and existing x64 regressions
+      - name: 2 GiB guest PE32 filesystem/VM and existing x64 regressions
         run: python3 scripts/smoke.py --memory 2048 --timeout 120 --cpu-trace
       - name: Native Hi5FS registry write, read and cold boot persistence
         run: |
@@ -57,7 +57,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5OS-10.6c-Registry-Evidence
+          name: Hi5OS-10.6d-Files-VM-Evidence
           path: |
             dist/boot-*.log
             dist/boot-*.cpu-trace.txt
