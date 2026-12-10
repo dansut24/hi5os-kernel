@@ -54,7 +54,18 @@ pub fn api(dll:&str,name:&str)->Option<usize>{
     "CreateProcessW"|"_CreateProcessW@40"=>60,
     "GetCurrentProcess"|"_GetCurrentProcess@0"=>61,
     "GetExitCodeProcess"|"_GetExitCodeProcess@8"=>62,
-    "GetProcessId"|"_GetProcessId@4"=>63,_=>return None})}
+    "GetProcessId"|"_GetProcessId@4"=>63,
+    "CreateEventA"|"_CreateEventA@16"=>64,
+    "CreateEventW"|"_CreateEventW@16"=>65,
+    "SetEvent"|"_SetEvent@4"=>66,
+    "ResetEvent"|"_ResetEvent@4"=>67,
+    "CreateMutexA"|"_CreateMutexA@12"=>68,
+    "CreateMutexW"|"_CreateMutexW@12"=>69,
+    "ReleaseMutex"|"_ReleaseMutex@4"=>70,
+    "CreateSemaphoreA"|"_CreateSemaphoreA@16"=>71,
+    "CreateSemaphoreW"|"_CreateSemaphoreW@16"=>72,
+    "ReleaseSemaphore"|"_ReleaseSemaphore@12"=>73,
+    "WaitForMultipleObjects"|"_WaitForMultipleObjects@16"=>74,_=>return None})}
 #[derive(Clone,Copy)]pub enum Symbol<'a>{Name(&'a str),Ordinal(u16)}
 pub fn declared_size(b:&[u8])->R<usize>{if b.get(..2)!=Some(b"MZ"){return Err("PE32 DOS header");}let p=u32at(b,60)?as usize;let n=u32at(b,p.checked_add(80).ok_or("PE32 offset")?)?as usize;if n==0||n>IMAGE_LIMIT||n%4096!=0{return Err("PE32 arena image size");}Ok(n)}
 pub fn map(b:&[u8],out:&mut[u8],base:u32)->R<Image>{
