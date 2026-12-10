@@ -1,7 +1,7 @@
-name: Hi5OS 10.6b PE32 module graph and file-backed planner
+name: Hi5OS 10.6c shared private Windows registry
 on:
   push:
-    branches: ['lab/hi5os-10.6b-stage']
+    branches: ['lab/hi5os-10.6c-stage']
   workflow_dispatch:
 permissions:
   contents: read
@@ -39,14 +39,28 @@ jobs:
         run: python3 scripts/smoke.py --memory 512 --timeout 120 --cpu-trace
       - name: 2 GiB guest native x86 and existing x64 regressions
         run: python3 scripts/smoke.py --memory 2048 --timeout 120 --cpu-trace
+      - name: Native Hi5FS registry write, read and cold boot persistence
+        run: |
+          set -euo pipefail
+          disk="$RUNNER_TEMP/live-registry.img"
+          python3 scripts/data_image.py "$disk" --large
+          before=$(head -c 16777216 "$disk" | sha256sum)
+          python3 scripts/smoke.py --memory 512 --timeout 120 --storage-image "$disk" --storage-phase registry-create --cpu-trace
+          python3 scripts/live_registry_verify.py "$disk"
+          python3 scripts/smoke.py --memory 512 --timeout 120 --storage-image "$disk" --storage-phase registry-reopen --cpu-trace
+          python3 scripts/live_registry_verify.py "$disk"
+          test "$before" = "$(head -c 16777216 "$disk" | sha256sum)"
+          rm "$disk"
       - name: Preserve diagnostic evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5OS-10.6b-PE32-Evidence
+          name: Hi5OS-10.6c-Registry-Evidence
           path: |
             dist/boot-*.log
             dist/boot-*.cpu-trace.txt
+            dist/hi5fs2-registry-*.log
+            dist/hi5fs2-registry-*.cpu-trace.txt
             dist/*.ppm
             dist/chrome-pe32-inventory.json
             dist/chrome-native-pe32-plan.txt

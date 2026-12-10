@@ -38,7 +38,7 @@ impl Hive{
         for k in &self.keys{b.push(k.len()as u8);b.extend_from_slice(k.as_bytes());}
         for v in &self.values{b.push(v.key.len()as u8);b.push(v.name.len()as u8);b.extend_from_slice(&v.ty.to_le_bytes());b.extend_from_slice(&(v.data.len()as u16).to_le_bytes());b.extend_from_slice(v.key.as_bytes());b.extend_from_slice(v.name.as_bytes());b.extend_from_slice(&v.data);}b
     }
-    pub fn decode(b:&[u8])->R<Self>{if b.len()<12||b.len()>100000||&b[..8]!=b"H5LIVE01"{return Err(BAD);}
+    pub fn decode(b:&[u8])->R<Self>{if b.len()<12||b.len()>110000||&b[..8]!=b"H5LIVE01"{return Err(BAD);}
         let nk=u16::from_le_bytes([b[8],b[9]])as usize;let nv=u16::from_le_bytes([b[10],b[11]])as usize;if !(4..=KEYS).contains(&nk)||nv>VALUES{return Err(BAD);}
         let mut at=12;let mut h=Self{keys:Vec::new(),values:Vec::new()};
         fn take<'a>(b:&'a[u8],at:&mut usize,n:usize)->R<&'a[u8]>{let end=at.checked_add(n).ok_or(BAD)?;let v=b.get(*at..end).ok_or(BAD)?;*at=end;Ok(v)}

@@ -525,6 +525,39 @@ impl Ui{
         self.fs_cwd=folder;self.fs_scroll=0;self.fs_selected=None;serial::line("H5K: HI5FS_LEGACY_IMPORTED");Ok(())
     }
     // Read-only PE32 preflight on a CRC-verified native file. Does not map or execute it.
+    // Run approved guest registry fixtures in a private app namespace. Commit only
+    // after the full x86/x64 round-trip succeeds, never from inside an interrupt.
+    fn live_registry_action(&mut self,arg:&str){
+        if self.auth.stage!=0{return;}
+        self.fs_preview.clear();self.fs_scroll=0;
+        let result=(||->Result<&'static str,&'static str>{
+            let (app,mode)=arg.split_once(';').ok_or("Usage: regliveprobe app; write/read")?;
+            let app=crate::wincompat::app_id(app.trim())?;let mode=mode.trim();
+            if !matches!(mode,"write"|"read"){return Err("Use write or read");}
+            if mode=="write"&&!self.admin_action(){return Err("Reauthenticate first");}
+            let fs=self.hi5fs.as_mut().ok_or("Mount Hi5FS first")?;let mut disk=self.store.hi5disk().ok_or("Data disk unavailable")?;
+            let root=fs.child(crate::hi5fs::HOME,"WinCompat").ok_or("Run wininit first")?;
+            let folder=fs.child(root,&app).filter(|id|fs.entry(*id).is_some_and(|e|e.dir&&e.owner==1)).ok_or("Run wininit app first")?;
+            let existing=fs.child(folder,"live-registry.h5r");
+            let hive=if let Some(id)=existing{if !fs.entry(id).is_some_and(|e|!e.dir&&e.owner==1&&e.len<=110000){return Err("Invalid live registry file");}
+                crate::live_registry::Hive::decode(&fs.read(&mut disk,id)?).map_err(|_|"Invalid live registry record")?
+            }else{crate::live_registry::Hive::new()};
+            if mode=="write"&&existing.is_some(){return Err("Registry already exists; use read or a fresh test app");}
+            if mode=="read"&&existing.is_none(){return Err("No live registry installed");}
+            let before=hive.encode();
+            let hive=crate::x86_trial::shared_registry_probe(hive,mode=="write")?;
+            let hive=crate::trial::shared_registry_probe(hive)?;
+            let hive=crate::x86_trial::shared_registry_probe(hive,false)?;
+            let bytes=hive.encode();
+            if mode=="write"{
+                let id=fs.create(&mut disk,folder,"live-registry.h5r",&bytes,crate::security::now().unwrap_or(0))?;
+                if fs.read(&mut disk,id)?!=bytes{return Err("Live registry readback mismatch");}
+                serial::line("H5K: LIVE_REGISTRY_COMMITTED");Ok("x86/x64 private registry committed")
+            }else{if bytes!=before{return Err("Read probe changed the hive");}
+                serial::line("H5K: LIVE_REGISTRY_REOPEN_OK");Ok("x86/x64 private registry verified; no persistent changes")}
+        })();
+        self.fs_msg=match result{Ok(v)=>v,Err(e)=>{serial::write("H5K: LIVE_REGISTRY_REJECTED|");serial::line(e);e}};
+    }
     fn pe32_plan_action(&mut self,arg:&str){
         if self.auth.stage!=0{return;}self.fs_preview.clear();self.fs_scroll=0;
         let result=(||->Result<&'static str,&'static str>{
@@ -769,6 +802,7 @@ impl Ui{
     fn fs_run(&mut self,line:&str){
         let line=line.trim();let (cmd,arg)=line.split_once(' ').unwrap_or((line,""));let arg=arg.trim();
         if cmd!="confirm"{self.fs_confirm=None;}
+        if cmd=="regliveprobe"{self.live_registry_action(arg);return;}
         if cmd=="pe32plan"{self.pe32_plan_action(arg);return;}
         if matches!(cmd,"msiplan"|"msiprepare"|"msiactions"|"msiregprobe"){self.wc56_action(cmd,arg);return;}
         if matches!(cmd,"msiapply"|"msistatus"|"msiget"|"msiremove"){self.msi_action(cmd,arg);return;}
