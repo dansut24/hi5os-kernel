@@ -31,6 +31,8 @@ clang --target=i686-pc-windows-msvc -c fixtures/pe32-modules.s -o target/hi5-fix
 lld-link /entry:hi5_entry /subsystem:console /nodefaultlib /dynamicbase /base:0x400000 /machine:x86 /safeseh:no /timestamp:0 /out:target/hi5-fixture/pe32-modules.exe target/hi5-fixture/pe32-modules.obj target/hi5-fixture/kernel32-x86.lib target/hi5-fixture/h5x86.lib
 clang --target=i686-pc-windows-msvc -ffreestanding -fno-stack-protector -fno-builtin -O1 -c fixtures/pe32-io.c -o target/hi5-fixture/pe32-io.obj
 lld-link /entry:hi5_entry /subsystem:console /nodefaultlib /dynamicbase /base:0x400000 /machine:x86 /safeseh:no /timestamp:0 /out:target/hi5-fixture/pe32-io.exe target/hi5-fixture/pe32-io.obj target/hi5-fixture/kernel32-x86.lib
+clang --target=i686-pc-windows-msvc -ffreestanding -fno-stack-protector -fno-builtin -O1 -c fixtures/pe32-native-file.c -o target/hi5-fixture/pe32-native-file.obj
+lld-link /entry:hi5_entry /subsystem:console /nodefaultlib /dynamicbase /base:0x400000 /machine:x86 /safeseh:no /timestamp:0 /out:target/hi5-fixture/pe32-native-file.exe target/hi5-fixture/pe32-native-file.obj target/hi5-fixture/kernel32-x86.lib
 lld-link /lib /def:fixtures/advapi32-x86.def /machine:x86 /out:target/hi5-fixture/advapi32-x86.lib
 lld-link /lib /def:fixtures/advapi32-x64.def /machine:x64 /out:target/hi5-fixture/advapi32-x64.lib
 lld-link /lib /def:fixtures/registry-kernel64.def /machine:x64 /out:target/hi5-fixture/registry-kernel64.lib
