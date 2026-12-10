@@ -50,4 +50,15 @@ with disk.open('rb') as f:
         values[key,name]=(t,v)
     assert at==len(b)
     assert values=={(b'hkcu/software/test',b'version'):(4,struct.pack('<I',42)),(b'hklm/software/test',b'label'):(1,b'private')}
+    b=read(root+'/alpha/msi-registry.h5r')
+    assert b[:8]==b'H5REG001' and struct.unpack_from('<H',b,8)[0]==4
+    at=10;values={}
+    for _ in range(4):
+        k,n,t,l=struct.unpack_from('<BBBH',b,at);at+=5
+        key=b[at:at+k];at+=k;name=b[at:at+n];at+=n;v=b[at:at+l];at+=l
+        values[key,name]=(t,v)
+    assert at==len(b)
+    assert values=={(b'hkcu/software/hi5fixture',b'version'):(4,struct.pack('<I',42)),(b'hkcu/software/hi5fixture',b'label'):(1,b'manual-test'),(b'hkcu/software/hi5compatinstall',b'productname'):(1,b'Hi5 Registry Test'),(b'hkcu/software/hi5compatinstall',b'productcode'):(1,b'{4E189412-492B-4DB1-8891-F0D050A17F10}')}
+    assert root+'/beta/msi-registry.h5r' not in paths
+    print('PASS: independent MSI applied registry record and private workspace persistence, generation',gen)
     print('PASS: independent Hi5FS2 private virtual drive and registry payload verification, generation',gen)
