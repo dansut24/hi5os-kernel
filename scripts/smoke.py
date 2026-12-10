@@ -177,7 +177,7 @@ def main():
                                 else:
                                     command('mount',b'HI5FS_MOUNTED')
                                 command('msistatus chrome',b'COMPAT102_MSI_ABSENT')
-                                command('open wincompat/chrome/installer-attempt.txt',b'HI5FS_FILE_OPEN')
+                                command('open wincompat/chrome/installer-attempt.txt',b'HI5FS_FILE_READ')
                                 command('check',b'HI5FS_CHECK_OK',timeout=900)
                                 call('screendump',{'filename':str(ROOT/'dist'/f'chrome-{args.compat_phase}.ppm')})
                                 call('quit');proc.wait(timeout=10);assert proc.returncode==0
