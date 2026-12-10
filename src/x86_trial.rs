@@ -25,6 +25,7 @@ static mut PT:[platform::Table;8]=[const {platform::Table([0;512])};8];
 static mut EXIT:u32=0;
 const API_COUNT:usize=52;
 static mut IO_ACTIVE:bool=false;
+#[no_mangle]static mut H5_X86_SPARSE_ACTIVE:u64=0;
 static mut REG:Option<crate::live_registry::Session>=None;
 static mut CALLS:[u32;API_COUNT]=[0;API_COUNT];
 static mut TLS_MASK:u32=0;
@@ -115,6 +116,8 @@ h5_x86_return:
     ret
 .global h5_x86_page_fault
 h5_x86_page_fault:
+    cmp qword ptr [rip+H5_X86_SPARSE_ACTIVE],1
+    jne h5_x86_fault_error
     cmp qword ptr [rsp+16],0x3b
     jne h5_x86_fault_error
     cld
@@ -297,7 +300,7 @@ pub fn sparse_probe()->bool{unsafe{
     if high==0{serial::line("H5K: PE32_SPARSE_VA_UNAVAILABLE");return true;}
     let result=(||->Result<(),&'static str>{
         // Recreate the image for every test, including after deliberate faults.
-        for mode in [0u32,1,2,3,0]{
+        for mode in [0u32,1,2,3,4,0]{
             MODULE=None;
             let image=core::slice::from_raw_parts_mut(BASE as *mut u8,WINDOW);image.fill(0);
             ptr::write_bytes(ptr::addr_of_mut!(PT).cast::<u64>(),0,PAGE_COUNT);
@@ -307,7 +310,9 @@ pub fn sparse_probe()->bool{unsafe{
             let Some(old)=platform::sparse_map(high,crate::pe32_sparse::table())else{
                 asm!("push {}","popfq",in(reg)flags);return Err("PE32 sparse mapping unavailable");
             };
+            H5_X86_SPARSE_ACTIVE=1;
             let status=run(entry,BASE+TOP as u64-16,100);
+            H5_X86_SPARSE_ACTIVE=0;
             platform::sparse_unmap(high,old);
             asm!("push {}","popfq",in(reg)flags);
             let pages=crate::pe32_sparse::resident();let faults=crate::pe32_sparse::faults();
@@ -317,13 +322,14 @@ pub fn sparse_probe()->bool{unsafe{
             serial::metric("H5K: PE32_SPARSE_FAULT_ADDR=",H5_X86_FAULT);
             serial::metric("H5K: PE32_SPARSE_RESIDENT_BYTES=",(pages*4096)as u64);
             crate::pe32_sparse::clear();
-            if pages!=faults||pages==0||pages>16{return Err("PE32 sparse resident accounting");}
+            if pages!=faults||pages==0||pages>if mode==4{64}else{16}{return Err("PE32 sparse resident accounting");}
             if mode==0{
                 if status!=1||EXIT!=73||pages<6||CALLS[0]!=1||CALLS[1]!=1{return Err("PE32 sparse guest exit");}
             }else{
                 if status!=2||H5_X86_FAULT<high||H5_X86_FAULT>=high+0x10000000{return Err("PE32 sparse containment");}
                 if mode==1&&H5_X86_FAULT!=entry{return Err("PE32 sparse code write fault");}
                 if mode==3&&H5_X86_FAULT!=high+0xff00000{return Err("PE32 sparse out of image fault");}
+                if mode==4&&pages!=64{return Err("PE32 sparse pool bound");}
             }
         }Ok(())
     })();
