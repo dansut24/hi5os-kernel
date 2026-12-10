@@ -151,6 +151,13 @@ impl Fs{
     pub fn read(&self,d:&mut impl Device,id:u32)->R<Vec<u8>>{self.disk_ok(d)?;read_data(d,self.entry(id).ok_or("File missing")?)}
     // Raw range access: no whole-file CRC claim; use check for integrity.
     pub fn read_at(&self,d:&mut impl Device,id:u32,offset:u64,out:&mut[u8])->R<()>{self.disk_ok(d)?;read_range(d,self.entry(id).ok_or("File missing")?,offset,out)}
+    pub fn verify_file(&self,d:&mut impl Device,id:u32)->R<()>{self.disk_ok(d)?;verify_data(d,self.entry(id).ok_or("File missing")?)}
+    pub fn sha256_file(&self,d:&mut impl Device,id:u32)->R<[u8;32]>{
+        self.disk_ok(d)?;let e=self.entry(id).ok_or("File missing")?;if e.dir{return Err("Directory is not a file");}
+        let mut buf=vec![0;CHUNK.min(e.len as usize)];let mut pos=0u64;let mut sum=0xffffffff;let mut sha=crate::update_sha::Sha256::new();
+        while pos<e.len as u64{let n=buf.len().min((e.len as u64-pos)as usize);read_range(d,e,pos,&mut buf[..n])?;sum=crc_step(sum,&buf[..n]);sha.update(&buf[..n]);pos+=n as u64;}
+        if !sum!=e.sum{return Err("File checksum failed");}Ok(sha.finish())
+    }
     pub fn mkdir(&mut self,d:&mut impl Device,parent:u32,name:&str,now:u64)->R<u32>{self.add(d,parent,name,true,&[],now)}
     pub fn create(&mut self,d:&mut impl Device,parent:u32,name:&str,data:&[u8],now:u64)->R<u32>{self.add(d,parent,name,false,data,now)}
     fn add(&mut self,d:&mut impl Device,parent:u32,name:&str,dir:bool,data:&[u8],now:u64)->R<u32>{if !self.cat.writable_parent(parent){return Err("Protected directory");}if !name_ok(name)||self.child(parent,name).is_some(){return Err("Invalid or duplicate name");}if self.cat.entries.len()>=COUNT{return Err("Catalogue full (64 entries)");}let mut c=self.cat.clone();let id=c.next;c.next=c.next.checked_add(1).ok_or("ID exhausted")?;let mut e=Entry::new(id,parent,dir,1,name,now);if !dir{self.payload(d,&mut e,data)?;}c.entries.push(e);self.commit(d,c)?;Ok(id)}
