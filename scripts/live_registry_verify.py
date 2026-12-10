@@ -48,3 +48,12 @@ with pathlib.Path(sys.argv[1]).open("rb") as f:
         checksum=zlib.crc32(data,checksum);pos+=n
     assert checksum==crc
     print("PASS: independent 8 MiB + 17 byte native share content and checksum")
+
+    if len(sys.argv)>2:
+        expected=pathlib.Path(sys.argv[2]).read_bytes()
+        size,start,crc=files["/users/local/documents/pe32-disk-probe.exe"][3:]
+        assert size==len(expected) and size>1024*1024
+        f.seek((32803+start)*512)
+        actual=f.read(size)
+        assert actual==expected and zlib.crc32(actual)==crc
+        print("PASS: raw Hi5FS sparse executable unchanged and checksum verified")
