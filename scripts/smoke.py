@@ -245,24 +245,27 @@ def main():
                                     deadline=time.monotonic()+30
                                     while time.monotonic()<deadline:
                                         tail=log.read_bytes()[prior:]
-                                        if b'COMPAT103_EXIT_REPORT_VISIBLE' in tail or marker in tail:break
+                                        if any(k in tail for k in (b'COMPAT103_EXIT_REPORT_VISIBLE',b'COMPAT1041_MESSAGE_VISIBLE',b'COMPAT1041_DIALOG_VISIBLE',marker)):break
                                         if proc.poll() is not None:raise RuntimeError('Compatibility guest exited during GUI probe')
                                         time.sleep(.05)
                                     else:raise RuntimeError(f'No GUI evidence after {key}: {tail[-3000:]!r}')
                                     time.sleep(.5)
                                     stopped=b'COMPAT103_EXIT_REPORT_VISIBLE' in log.read_bytes()[probe_start:]
-                                    if stopped:break
+                                    if stopped or any(m in log.read_bytes()[probe_start:] for m in (b'COMPAT1041_MESSAGE_VISIBLE',b'COMPAT1041_DIALOG_VISIBLE')):break
                                 evidence=log.read_bytes()[probe_start:]
                                 assert b'COMPAT103_KEYSTATE=' in evidence, 'GetKeyState path not exercised'
                                 assert b'TRIAL_UNSUPPORTED|USER32.dll|GetKeyState' not in evidence, 'GetKeyState remains unsupported'
                                 assert b'COMPAT104_WATCH_OPEN' in evidence, 'Directory watch did not open'
                                 assert b'TRIAL_UNSUPPORTED|KERNEL32.dll|FindFirstChangeNotificationW' not in evidence
+                                assert b'COMPAT1041_COLUMN_READ' in evidence, 'Previously failing LVM_GETCOLUMNW must complete'
+                                assert b'TRIAL_UNSUPPORTED_NATIVE_CONTROL_MESSAGE=0x000000000000105f' not in evidence
                                 if stopped:
                                     assert b'ORIGINAL_GUI_LIVE_END=' in evidence and b'COMPAT103_LIVE_ERROR=' in evidence and b'COMPAT103_LIVE_RIP=' in evidence
                                     print('GUI navigation stopped; diagnostic captured (navigation not qualified)',flush=True)
                                 else:
                                     action('ctrl-esc',b'GUI_HOME')
-                                    print('GUI navigation event survived; verify folder contents manually',flush=True)
+                                    print('GUI navigation did not terminate; listing/modal evidence:',flush=True)
+                                    print('\n'.join(line.decode(errors='replace') for line in evidence.splitlines() if b'GUI_LIST_ROW|' in line or b'COMPAT1041_' in line),flush=True)
                                 action('f2',b'GUI_FILES_OPEN')
                                 command('check',b'HI5FS_CHECK_OK')
                                 # Direct native handles must exceed the old 256 KiB RAM-file limit.
@@ -281,24 +284,71 @@ def main():
                                     deadline=time.monotonic()+30
                                     while time.monotonic()<deadline:
                                         tail=log.read_bytes()[prior:]
-                                        if b'COMPAT103_EXIT_REPORT_VISIBLE' in tail or marker in tail:break
+                                        if any(k in tail for k in (b'COMPAT103_EXIT_REPORT_VISIBLE',b'COMPAT1041_MESSAGE_VISIBLE',b'COMPAT1041_DIALOG_VISIBLE',marker)):break
                                         if proc.poll() is not None:raise RuntimeError('Compatibility guest exited during native GUI probe')
                                         time.sleep(.05)
                                     else:raise RuntimeError(f'No native GUI evidence after {key}: {tail[-3000:]!r}')
                                     time.sleep(.5)
                                     stopped=b'COMPAT103_EXIT_REPORT_VISIBLE' in log.read_bytes()[probe_start:]
-                                    if stopped:break
+                                    if stopped or any(m in log.read_bytes()[probe_start:] for m in (b'COMPAT1041_MESSAGE_VISIBLE',b'COMPAT1041_DIALOG_VISIBLE')):break
                                 evidence=log.read_bytes()[probe_start:]
                                 assert b'COMPAT104_WATCH_OPEN' in evidence
+                                assert b'COMPAT1041_COLUMN_READ' in evidence
                                 if stopped:
                                     assert b'ORIGINAL_GUI_LIVE_END=' in evidence and b'COMPAT103_LIVE_ERROR=' in evidence and b'COMPAT103_LIVE_RIP=' in evidence
                                     print('Native GUI navigation stopped; diagnostic captured (navigation not qualified)',flush=True)
                                 else:
-                                    print('Native GUI navigation survived; listing evidence:', flush=True)
+                                    print('Native GUI navigation did not terminate; listing evidence:', flush=True)
                                     print('\n'.join(line.decode(errors='replace') for line in evidence.splitlines() if b'GUI_LIST_ROW|' in line),flush=True)
                                     action('ctrl-esc',b'GUI_HOME')
                                 action('f2',b'GUI_FILES_OPEN')
                                 command('check',b'HI5FS_CHECK_OK')
+                                # Reproduce Computer activation and both toolbar operations on fresh
+                                # isolated sessions; keep actual screenshots and classify outcomes.
+                                def metric_pair(name):
+                                    m=re.findall(rb'H5K: '+name+rb'=0x([0-9a-fA-F]+)',log.read_bytes())
+                                    assert m, name
+                                    v=int(m[-1],16)
+                                    return v>>32,v&0xffffffff
+                                def move_to(x,y):
+                                    for _ in range(40):
+                                        px,py=metric_pair(b'COMPAT1041_POINTER')
+                                        if abs(px-x)<=3 and abs(py-y)<=3:return
+                                        dx=max(-80,min(80,x-px));dy=max(-80,min(80,y-py))
+                                        call('human-monitor-command',{'command-line':f'mouse_move {dx} {dy}'})
+                                        time.sleep(.18)
+                                    raise RuntimeError(f'Pointer did not reach target {(x,y)}: {metric_pair(b"COMPAT1041_POINTER")}')
+                                for name in ('computer','add','extract'):
+                                    action('f12',b'GUI_STORE_OPEN')
+                                    action('g',b'STORE_GUI_LAUNCHED',timeout=120)
+                                    start=len(log.read_bytes())
+                                    if name=='computer':
+                                        action('home',b'GUI_LIST_SELECTED')
+                                        call('human-monitor-command',{'command-line':'sendkey ret'})
+                                    else:
+                                        # Actual toolbar hit-test; do not substitute API calls.
+                                        ox,oy=metric_pair(b'COMPAT1041_GUI_ORIGIN')
+                                        move_to(ox+(32 if name=='add' else 96),oy+50)
+                                        call('human-monitor-command',{'command-line':'mouse_button 1'})
+                                        time.sleep(.2)
+                                        call('human-monitor-command',{'command-line':'mouse_button 0'})
+                                    time.sleep(2)
+                                    evidence=log.read_bytes()[start:]
+                                    if name!='computer':
+                                        assert any(k in evidence for k in (b'COMPAT1041_TOOLBAR_COMMAND=',b'COMPAT1041_TOOLBAR_DISABLED=')), f'Toolbar not reached: {name}'
+                                    else:
+                                        assert b'GUI_LIST_NOTIFY=' in evidence, 'Computer activation did not dispatch'
+                                    if b'COMPAT103_EXIT_REPORT_VISIBLE' in evidence:outcome='runtime stopped'
+                                    elif b'COMPAT1041_DIALOG_VISIBLE' in evidence:outcome='modal dialog displayed'
+                                    elif b'COMPAT1041_MESSAGE_VISIBLE' in evidence:outcome='message box displayed'
+                                    elif b'COMPAT1041_TOOLBAR_DISABLED=' in evidence:outcome='button disabled'
+                                    else:outcome='action dispatched, functional result unqualified'
+                                    print(f'COMPAT1041 {name}: {outcome}',flush=True)
+                                    call('screendump',{'filename':str(ROOT/'dist'/f'hi5compat1041-{name}.ppm')})
+                                    if b'COMPAT103_EXIT_REPORT_VISIBLE' not in evidence:
+                                        action('ctrl-esc',b'GUI_HOME')
+                                    action('f2',b'GUI_FILES_OPEN')
+                                    command('check',b'HI5FS_CHECK_OK')
                             call('screendump',{'filename':str(ROOT/'dist'/f'hi5compat10-{args.compat_phase}.ppm')})
                             call('quit');proc.wait(timeout=10);assert proc.returncode==0
                             print(f'PASS: actual pinned official 7-Zip install lifecycle {args.compat_phase}',flush=True)
