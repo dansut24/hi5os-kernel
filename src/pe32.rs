@@ -10,7 +10,13 @@ fn u32at(b:&[u8],i:usize)->R<u32>{Ok(u32::from_le_bytes(b.get(i..i.checked_add(4
 fn put(b:&mut[u8],i:usize,v:u32)->R<()>{b.get_mut(i..i.checked_add(4).ok_or("offset")?).ok_or("PE32 write range")?.copy_from_slice(&v.to_le_bytes());Ok(())}
 fn span(sections:&[Section],headers:usize,off:usize,n:usize)->bool{off.checked_add(n).is_some_and(|z|z<=headers||sections.iter().any(|s|off>=s.va&&z<=s.va+s.size))}
 fn str_at<'a>(b:&'a[u8],off:usize,sections:&[Section],headers:usize)->R<&'a str>{let mut end=off;for _ in 0..128{if !span(sections,headers,end,1){return Err("PE32 string unmapped");}if *b.get(end).ok_or("PE32 string range")?==0{return core::str::from_utf8(&b[off..end]).map_err(|_|"PE32 string encoding");}end+=1;}Err("PE32 string limit")}
-pub fn api(dll:&str,name:&str)->Option<usize>{if !dll.eq_ignore_ascii_case("kernel32.dll"){return None;}Some(match name{
+pub fn api(dll:&str,name:&str)->Option<usize>{
+    if dll.eq_ignore_ascii_case("advapi32.dll"){
+        let n=name.strip_prefix('_').unwrap_or(name);let n=n.split('@').next()?;
+        const NAMES:[&str;18]=["RegOpenKeyExA","RegOpenKeyExW","RegCreateKeyExA","RegCreateKeyExW","RegSetValueExA","RegSetValueExW","RegQueryValueExA","RegQueryValueExW","RegDeleteValueA","RegDeleteValueW","RegDeleteKeyA","RegDeleteKeyW","RegEnumKeyExA","RegEnumKeyExW","RegEnumValueA","RegEnumValueW","RegCloseKey","RegFlushKey"];
+        return NAMES.iter().position(|v|*v==n).map(|i|11+i);
+    }
+    if !dll.eq_ignore_ascii_case("kernel32.dll"){return None;}Some(match name{
     "ExitProcess"|"_ExitProcess@4"=>0,"GetCurrentProcessId"|"_GetCurrentProcessId@0"=>1,
     "SetLastError"|"_SetLastError@4"=>2,"GetLastError"|"_GetLastError@0"=>3,
     "GetCurrentThreadId"|"_GetCurrentThreadId@0"=>4,"TlsAlloc"|"_TlsAlloc@0"=>5,"TlsFree"|"_TlsFree@4"=>6,"TlsSetValue"|"_TlsSetValue@8"=>7,"TlsGetValue"|"_TlsGetValue@4"=>8,"GetModuleHandleA"|"_GetModuleHandleA@4"=>9,"GetProcAddress"|"_GetProcAddress@8"=>10,_=>return None})}

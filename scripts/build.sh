@@ -29,6 +29,16 @@ clang --target=i686-pc-windows-msvc -c fixtures/pe32-dll.s -o target/hi5-fixture
 lld-link /dll /noentry /nodefaultlib /dynamicbase /base:0x10000000 /machine:x86 /safeseh:no /timestamp:0 '/export:Hi5Add@4=_Hi5Add@4' '/export:Hi5Ordinal@0=_Hi5Ordinal@0,@7,NONAME' /out:target/hi5-fixture/h5x86.dll /implib:target/hi5-fixture/h5x86.lib target/hi5-fixture/pe32-dll.obj
 clang --target=i686-pc-windows-msvc -c fixtures/pe32-modules.s -o target/hi5-fixture/pe32-modules.obj
 lld-link /entry:hi5_entry /subsystem:console /nodefaultlib /dynamicbase /base:0x400000 /machine:x86 /safeseh:no /timestamp:0 /out:target/hi5-fixture/pe32-modules.exe target/hi5-fixture/pe32-modules.obj target/hi5-fixture/kernel32-x86.lib target/hi5-fixture/h5x86.lib
+lld-link /lib /def:fixtures/advapi32-x86.def /machine:x86 /out:target/hi5-fixture/advapi32-x86.lib
+lld-link /lib /def:fixtures/advapi32-x64.def /machine:x64 /out:target/hi5-fixture/advapi32-x64.lib
+lld-link /lib /def:fixtures/registry-kernel64.def /machine:x64 /out:target/hi5-fixture/registry-kernel64.lib
+for mode in write read; do
+    flags=(); if [ "$mode" = write ]; then flags+=(-DH5_WRITE); fi
+    clang --target=i686-pc-windows-msvc -ffreestanding -fno-stack-protector -fno-builtin -O1 "${flags[@]}" -c fixtures/registry-probe.c -o "target/hi5-fixture/registry32-$mode.obj"
+    lld-link /entry:hi5_entry /subsystem:console /nodefaultlib /dynamicbase /base:0x400000 /machine:x86 /safeseh:no /timestamp:0 "/out:target/hi5-fixture/registry32-$mode.exe" "target/hi5-fixture/registry32-$mode.obj" target/hi5-fixture/kernel32-x86.lib target/hi5-fixture/advapi32-x86.lib
+done
+clang --target=x86_64-pc-windows-msvc -ffreestanding -fno-stack-protector -fno-builtin -O1 -DH5_WIDE -c fixtures/registry-probe.c -o target/hi5-fixture/registry64-read.obj
+lld-link /entry:hi5_entry /subsystem:console /nodefaultlib /dynamicbase /base:0x140000000 /machine:x64 /timestamp:0 /out:target/hi5-fixture/registry64-read.exe target/hi5-fixture/registry64-read.obj target/hi5-fixture/registry-kernel64.lib target/hi5-fixture/advapi32-x64.lib
 clang --target=x86_64-pc-windows-msvc -c fixtures/hello.s -o target/hi5-fixture/hello.obj
 lld-link /lib /def:fixtures/kernel32.def /machine:x64 /out:target/hi5-fixture/kernel32.lib
 lld-link /entry:hi5_entry /subsystem:console /nodefaultlib /fixed /base:0x100000000 /filealign:512 /timestamp:0 /out:target/hi5-fixture/hello.exe target/hi5-fixture/hello.obj target/hi5-fixture/kernel32.lib

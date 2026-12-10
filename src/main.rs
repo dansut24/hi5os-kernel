@@ -47,6 +47,7 @@ mod native_elf;
 mod pegraph;
 mod wingraph;
 mod wincompat;
+mod live_registry;
 mod net;
 mod rmm_protocol;
 mod rmm_agent;

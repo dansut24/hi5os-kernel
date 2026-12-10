@@ -1,0 +1,121 @@
+//! Private Windows registry service shared by PE32 and PE32+. No host registry.
+use alloc::{string::String,vec::Vec};
+const KEYS:usize=64;const VALUES:usize=96;const MAX_DATA:usize=4096;const MAX_TOTAL:usize=65536;
+type R<T>=Result<T,u32>;
+const BAD:u32=87;const MISSING:u32=2;const DENIED:u32=5;const HANDLE:u32=6;const FULL:u32=8;
+#[derive(Clone,Debug,PartialEq,Eq)]struct Value{key:String,name:String,ty:u32,data:Vec<u8>}
+#[derive(Clone,Debug,PartialEq,Eq)]pub struct Hive{keys:Vec<String>,values:Vec<Value>}
+fn normalize(s:&str)->R<String>{
+    let p=s.replace('\\',"/").to_ascii_lowercase();
+    if p.len()>192||p.split('/').any(|v|v.is_empty()||v=="."||v==".."||v.len()>64||v.trim()!=v||!v.bytes().all(|c|(32..127).contains(&c)&&!b"\\/:".contains(&c))){return Err(BAD);}
+    if !matches!(p.as_str(),"hkcu"|"hklm"|"hkcu/software"|"hklm/software")&&!p.starts_with("hkcu/software/")&&!p.starts_with("hklm/software/"){return Err(DENIED);}Ok(p)
+}
+fn value_name(s:&str)->R<String>{if s.len()>64||!s.bytes().all(|c|(32..127).contains(&c)){return Err(BAD);}Ok(s.to_ascii_lowercase())}
+fn data_ok(ty:u32,b:&[u8])->bool{
+    if b.len()>MAX_DATA{return false;}
+    match ty{0|3=>true,4=>b.len()==4,11=>b.len()==8,1|2|7=>b.len()>=2&&b.len()%2==0&&b.ends_with(&[0,0])&&(ty!=7||b.len()>=4&&b.ends_with(&[0,0,0,0]))&&char::decode_utf16(b.chunks_exact(2).map(|v|u16::from_le_bytes([v[0],v[1]]))).all(|c|c.is_ok()),_=>false}
+}
+impl Hive{
+    pub fn new()->Self{Self{keys:["hkcu","hklm","hkcu/software","hklm/software"].iter().map(|v|String::from(*v)).collect(),values:Vec::new()}}
+    fn create(&mut self,p:&str)->R<bool>{
+        let p=normalize(p)?;if self.keys.contains(&p){return Ok(false);}
+        let mut add=Vec::new();for(i,c)in p.char_indices(){if c=='/'&&!self.keys.iter().any(|k|k==&p[..i]){add.push(String::from(&p[..i]));}}add.push(p);
+        if self.keys.len()+add.len()>KEYS{return Err(FULL);}self.keys.extend(add);Ok(true)
+    }
+    fn set(&mut self,k:&str,n:&str,ty:u32,data:Vec<u8>)->R<()>{
+        if !data_ok(ty,&data){return Err(BAD);}let name=value_name(n)?;
+        if !self.keys.iter().any(|v|v==k){return Err(MISSING);}
+        let old=self.values.iter().position(|v|v.key==k&&v.name==name);
+        let total:usize=self.values.iter().map(|v|v.data.len()).sum();
+        if total-old.map_or(0,|i|self.values[i].data.len())+data.len()>MAX_TOTAL||old.is_none()&&self.values.len()>=VALUES{return Err(FULL);}
+        let v=Value{key:String::from(k),name,ty,data};if let Some(i)=old{self.values[i]=v;}else{self.values.push(v);}Ok(())
+    }
+    fn get(&self,k:&str,n:&str)->R<&Value>{let n=value_name(n)?;self.values.iter().find(|v|v.key==k&&v.name==n).ok_or(MISSING)}
+    fn delete_value(&mut self,k:&str,n:&str)->R<()>{let n=value_name(n)?;let i=self.values.iter().position(|v|v.key==k&&v.name==n).ok_or(MISSING)?;self.values.remove(i);Ok(())}
+    fn delete_key(&mut self,k:&str)->R<()>{let k=normalize(k)?;if k.matches('/').count()<2{return Err(DENIED);}let i=self.keys.iter().position(|v|v==&k).ok_or(MISSING)?;
+        if self.keys.iter().any(|v|v.strip_prefix(&k).is_some_and(|r|r.starts_with('/'))){return Err(DENIED);}self.keys.remove(i);self.values.retain(|v|v.key!=k);Ok(())}
+    pub fn encode(&self)->Vec<u8>{let mut b=b"H5LIVE01".to_vec();b.extend_from_slice(&(self.keys.len()as u16).to_le_bytes());b.extend_from_slice(&(self.values.len()as u16).to_le_bytes());
+        for k in &self.keys{b.push(k.len()as u8);b.extend_from_slice(k.as_bytes());}
+        for v in &self.values{b.push(v.key.len()as u8);b.push(v.name.len()as u8);b.extend_from_slice(&v.ty.to_le_bytes());b.extend_from_slice(&(v.data.len()as u16).to_le_bytes());b.extend_from_slice(v.key.as_bytes());b.extend_from_slice(v.name.as_bytes());b.extend_from_slice(&v.data);}b
+    }
+    pub fn decode(b:&[u8])->R<Self>{if b.len()<12||b.len()>100000||&b[..8]!=b"H5LIVE01"{return Err(BAD);}
+        let nk=u16::from_le_bytes([b[8],b[9]])as usize;let nv=u16::from_le_bytes([b[10],b[11]])as usize;if !(4..=KEYS).contains(&nk)||nv>VALUES{return Err(BAD);}
+        let mut at=12;let mut h=Self{keys:Vec::new(),values:Vec::new()};
+        fn take<'a>(b:&'a[u8],at:&mut usize,n:usize)->R<&'a[u8]>{let end=at.checked_add(n).ok_or(BAD)?;let v=b.get(*at..end).ok_or(BAD)?;*at=end;Ok(v)}
+        fn text<'a>(b:&'a[u8],at:&mut usize,n:usize)->R<&'a str>{core::str::from_utf8(take(b,at,n)?).map_err(|_|BAD)}
+        for _ in 0..nk{let n=take(b,&mut at,1)?[0]as usize;let k=text(b,&mut at,n)?;if normalize(k)?!=k||h.keys.iter().any(|v|v==k){return Err(BAD);}h.keys.push(String::from(k));}
+        for k in &h.keys{if let Some((parent,_))=k.rsplit_once('/'){if !h.keys.iter().any(|v|v==parent){return Err(BAD);}}}
+        if Self::new().keys.iter().any(|k|!h.keys.contains(k)){return Err(BAD);}
+        for _ in 0..nv{let r=take(b,&mut at,8)?;let k=text(b,&mut at,r[0]as usize)?;let n=text(b,&mut at,r[1]as usize)?;let ty=u32::from_le_bytes(r[2..6].try_into().unwrap());let len=u16::from_le_bytes(r[6..8].try_into().unwrap())as usize;let data=take(b,&mut at,len)?;
+            if normalize(k)?!=k||value_name(n)?!=n||h.get(k,n).is_ok(){return Err(BAD);}h.set(k,n,ty,data.to_vec())?;
+        }if at!=b.len(){return Err(BAD);}Ok(h)
+    }
+}
+struct Handle{h:u64,key:String,rights:u32}
+pub struct Session{pub hive:Hive,handles:Vec<Handle>,next:u64}
+impl Session{
+    pub fn new(hive:Hive)->Self{Self{hive,handles:Vec::new(),next:0x70010000}}
+    pub fn handles_closed(&self)->bool{self.handles.is_empty()}
+    fn root(&self,h:u64,rights:u32)->R<String>{
+        let root=h as u32; if h==root as u64||h==(root as i32 as i64)as u64{match root{0x80000001=>return Ok(String::from("hkcu")),0x80000002=>return Ok(String::from("hklm")),_=>{}}}
+        let e=self.handles.iter().find(|v|v.h==h).ok_or(HANDLE)?;if e.rights&rights!=rights{return Err(DENIED);}if !self.hive.keys.contains(&e.key){return Err(1018);}Ok(e.key.clone())
+    }
+    fn path(&self,h:u64,sub:&str,rights:u32)->R<String>{let root=self.root(h,rights)?;if sub.is_empty(){Ok(root)}else{normalize(&alloc::format!("{}/{}",root,sub))}}
+    fn open(&mut self,h:u64,sub:&str,access:u32,create:bool)->R<(u64,bool)>{
+        // WOW64 views deliberately share this isolated hive; never host HKLM.
+        let rights=access&!0x300;if access&0x300==0x300||rights==0||rights&!0xf003f!=0{return Err(DENIED);}
+        let key=self.path(h,sub,if create{4}else{0})?;
+        if self.handles.len()>=32||self.next>=0x70020000{return Err(FULL);}
+        let fresh=if create{self.hive.create(&key)?}else{if !self.hive.keys.contains(&key){return Err(MISSING);}false};
+        let out=self.next;self.next+=1;self.handles.push(Handle{h:out,key,rights});Ok((out,fresh))
+    }
+    fn close(&mut self,h:u64)->R<()>{if matches!(h,0x80000001|0x80000002|0xffffffff80000001|0xffffffff80000002){return Ok(());}let i=self.handles.iter().position(|v|v.h==h).ok_or(HANDLE)?;self.handles.remove(i);Ok(())}
+}
+// Architecture adapters validate every guest page and provide physical pointers.
+// No references to guest memory are retained after an API call.
+pub trait Memory{fn ptr(&self,addr:u64,n:usize,write:bool)->Option<*mut u8>;}
+fn check(m:&impl Memory,p:u64,n:usize,w:bool)->R<*mut u8>{if n==0||p==0{return Err(BAD);}m.ptr(p,n,w).ok_or(BAD)}
+fn load(m:&impl Memory,p:u64,n:usize)->R<Vec<u8>>{if n==0{return Ok(Vec::new());}let p=check(m,p,n,false)?;Ok(unsafe{core::slice::from_raw_parts(p,n)}.to_vec())}
+fn store(m:&impl Memory,p:u64,b:&[u8])->R<()>{if b.is_empty(){return Ok(());}let p=check(m,p,b.len(),true)?;unsafe{core::ptr::copy_nonoverlapping(b.as_ptr(),p,b.len());}Ok(())}
+fn u32get(m:&impl Memory,p:u64)->R<u32>{Ok(u32::from_le_bytes(load(m,p,4)?.try_into().unwrap()))}
+fn u32put(m:&impl Memory,p:u64,v:u32)->R<()>{store(m,p,&v.to_le_bytes())}
+fn string(m:&impl Memory,p:u64,wide:bool,max:usize)->R<String>{if p==0{return Ok(String::new());}let mut out=String::new();let step=if wide{2}else{1};
+    for i in 0..=max{let addr=p.checked_add((i*step)as u64).ok_or(BAD)?;let b=load(m,addr,step)?;let v=if wide{u16::from_le_bytes([b[0],b[1]])}else{b[0]as u16};if v==0{return Ok(out);}if i==max||!(32..127).contains(&v){return Err(BAD);}out.push(v as u8 as char);}Err(BAD)
+}
+fn strings(ty:u32,b:Vec<u8>,wide:bool)->R<Vec<u8>>{if wide||!matches!(ty,1|2|7){return Ok(b);}if b.len()>MAX_DATA/2||b.iter().any(|v|*v>=128){return Err(BAD);}Ok(b.into_iter().flat_map(|v|[v,0]).collect())}
+fn output_data(v:&Value,wide:bool)->R<Vec<u8>>{if wide||!matches!(v.ty,1|2|7){return Ok(v.data.clone());}let mut b=Vec::new();for c in v.data.chunks_exact(2){if c[1]!=0||c[0]>=128{return Err(1113);}b.push(c[0]);}Ok(b)}
+fn chars(s:&str,wide:bool)->Vec<u8>{if wide{s.bytes().chain(core::iter::once(0)).flat_map(|v|[v,0]).collect()}else{s.bytes().chain(core::iter::once(0)).collect()}}
+pub const OPS:[&str;10]=["RegOpenKeyEx","RegCreateKeyEx","RegSetValueEx","RegQueryValueEx","RegDeleteValue","RegDeleteKey","RegEnumKeyEx","RegEnumValue","RegCloseKey","RegFlushKey"];
+pub fn operation(name:&str)->Option<(usize,bool)>{for(i,n)in OPS.iter().enumerate(){if i>=8{if name==*n{return Some((i,false));}}else if let Some(s)=name.strip_prefix(n){if s=="A"||s=="W"{return Some((i,s=="W"));}}}None}
+pub fn argc(op:usize)->usize{[5,9,6,6,2,2,8,8,1,1][op]}
+pub fn call(s:&mut Session,m:&impl Memory,op:usize,wide:bool,ptrsize:usize,a:&[u64;9])->u32{
+    let r=(||->R<()>{
+        match op{
+            0|1=>{let create=op==1;let (access,out)=if create{if a[2]!=0||a[3]!=0||a[4]!=0||a[6]!=0{return Err(50);}(a[5],a[7])}else{if a[2]!=0{return Err(BAD);}(a[3],a[4])};if access>u32::MAX as u64{return Err(BAD);}
+                let sub=string(m,a[1],wide,192)?;check(m,out,ptrsize,true)?;if create&&a[8]!=0{check(m,a[8],4,true)?;}
+                store(m,out,&[0;8][..ptrsize])?;let (h,fresh)=s.open(a[0],&sub,access as u32,create)?;store(m,out,&h.to_le_bytes()[..ptrsize])?;if create&&a[8]!=0{u32put(m,a[8],if fresh{1}else{2})?;}Ok(())},
+            2=>{if a[2]!=0||a[3]>u32::MAX as u64||a[5]>MAX_DATA as u64{return Err(BAD);}let k=s.root(a[0],2)?;let n=string(m,a[1],wide,64)?;let ty=a[3]as u32;let data=strings(ty,load(m,a[4],a[5]as usize)?,wide)?;s.hive.set(&k,&n,ty,data)},
+            3=>{if a[2]!=0{return Err(BAD);}let k=s.root(a[0],1)?;let n=string(m,a[1],wide,64)?;let v=s.hive.get(&k,&n)?;let data=output_data(v,wide)?;let cap=if a[4]!=0{u32get(m,a[5])?as usize}else{0};
+                check(m,a[5],4,true)?;if a[3]!=0{check(m,a[3],4,true)?;}if a[4]!=0&&cap>=data.len()&&!data.is_empty(){check(m,a[4],data.len(),true)?;}
+                if a[3]!=0{u32put(m,a[3],v.ty)?;}u32put(m,a[5],data.len()as u32)?;if a[4]==0{return Ok(());}if cap<data.len(){return Err(234);}store(m,a[4],&data)},
+            4=>{let k=s.root(a[0],2)?;let n=string(m,a[1],wide,64)?;s.hive.delete_value(&k,&n)},
+            5=>{let sub=string(m,a[1],wide,192)?;if sub.is_empty(){return Err(BAD);}let k=s.path(a[0],&sub,4)?;s.hive.delete_key(&k)},
+            6=>{if a[4]!=0||a[5]!=0||a[6]!=0||a[7]!=0{return Err(50);}let k=s.root(a[0],8)?;
+                let child=s.hive.keys.iter().filter_map(|v|v.strip_prefix(&k).and_then(|v|v.strip_prefix('/')).filter(|v|!v.contains('/'))).nth(a[1]as usize).ok_or(259u32)?;
+                let cap=u32get(m,a[3])?as usize;if cap<=child.len(){return Err(234);}check(m,a[3],4,true)?;store(m,a[2],&chars(child,wide))?;u32put(m,a[3],child.len()as u32)},
+            7=>{if a[4]!=0{return Err(BAD);}let k=s.root(a[0],1)?;let v=s.hive.values.iter().filter(|v|v.key==k).nth(a[1]as usize).ok_or(259u32)?;
+                let cap=u32get(m,a[3])?as usize;if cap<=v.name.len(){return Err(234);}let data=output_data(v,wide)?;
+                if a[6]!=0&&a[7]==0{return Err(BAD);}if a[7]!=0{let cap=if a[6]!=0{u32get(m,a[7])?as usize}else{0};check(m,a[7],4,true)?;if a[6]!=0&&cap<data.len(){u32put(m,a[7],data.len()as u32)?;return Err(234);}if a[6]!=0&&!data.is_empty(){check(m,a[6],data.len(),true)?;}}
+                check(m,a[2],(v.name.len()+1)*if wide{2}else{1},true)?;check(m,a[3],4,true)?;if a[5]!=0{check(m,a[5],4,true)?;u32put(m,a[5],v.ty)?;}
+                store(m,a[2],&chars(&v.name,wide))?;u32put(m,a[3],v.name.len()as u32)?;if a[7]!=0{u32put(m,a[7],data.len()as u32)?;}if a[6]!=0{store(m,a[6],&data)?;}Ok(())},
+            8=>s.close(a[0]),
+            9=>{s.root(a[0],0)?;Err(50)}, // no false durable flush; commit outside guest on successful exit
+            _=>Err(50)
+        }
+    })();r.err().unwrap_or(0)
+}
+pub fn self_test()->bool{let mut h=Hive::new();if h.create("HKCU/Software/Foo/Empty")!=Ok(true)||h.create("hkcu/software/foo/empty")!=Ok(false)||h.create("HKCU/System").is_ok(){return false;}
+    if h.set("hkcu/software/foo","",4,42u32.to_le_bytes().to_vec()).is_err()||h.delete_key("hkcu/software/foo").is_ok(){return false;}
+    let b=h.encode();if Hive::decode(&b).ok()!=Some(h.clone()){return false;}let mut b=b;b.push(0);if Hive::decode(&b).is_ok(){return false;}
+    let mut s=Session::new(h);let Ok((h,_))=s.open(0x80000001,"Software/Foo",1,false)else{return false;};if s.root(h,2)!=Err(DENIED)||s.close(h).is_err()||s.root(h,1)!=Err(HANDLE){return false;}true
+}

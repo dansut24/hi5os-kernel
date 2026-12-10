@@ -7,7 +7,7 @@ const TEB:usize=0x1c1000;
 const PEB:usize=0x1c2000;
 const STACK:usize=0x1d0000;
 const TOP:usize=0x1e0000;
-const TEST:usize=pe32::SHIM+0x100;
+const TEST:usize=pe32::SHIM+0x800;
 const NX:u64=1<<63;
 const FIXTURE:&[u8]=include_bytes!("../target/hi5-fixture/pe32-runtime.exe");
 static mut BASE:u64=0;
@@ -22,7 +22,8 @@ static mut PT:platform::Table=platform::Table([0;512]);
 #[no_mangle]static mut H5_X86_FAULT:u64=0;
 #[no_mangle]static mut H5_X86_RIP:u64=0;
 static mut EXIT:u32=0;
-const API_COUNT:usize=11;
+const API_COUNT:usize=29;
+static mut REG:Option<crate::live_registry::Session>=None;
 static mut CALLS:[u32;API_COUNT]=[0;API_COUNT];
 static mut TLS_MASK:u32=0;
 static mut MODULE:Option<pe32::Image>=None;
@@ -187,8 +188,33 @@ unsafe fn stack_arg(sp:u64,n:usize)->Option<u32>{let off=sp.checked_sub(BASE)? a
             let mut b=[0u8;128];let sym=if p<=0xffff{pe32::Symbol::Ordinal(p as u16)}else{let Some(n)=guest_name(p,&mut b)else{put(TEB+0x34,87);return 0;};let Ok(name)=core::str::from_utf8(&b[..n])else{put(TEB+0x34,87);return 0;};pe32::Symbol::Name(name)};
             let bytes=core::slice::from_raw_parts(m.base as *const u8,m.size);
             match pe32::export(m,bytes,sym){Ok(v)=>v,Err(_)=>{put(TEB+0x34,127);0}}},
+        11..=28=>{
+            let k=(id-11)as usize;let op=if k<16{k/2}else{k-8};let wide=k<16&&k%2==1;
+            let mut args=[0u64;9];for i in 0..crate::live_registry::argc(op){let Some(v)=stack_arg(sp,i+1)else{H5_X86_STATUS=4;return 0;};args[i]=v as u64;}
+            let Some(s)=REG.as_mut()else{return 6;};crate::live_registry::call(s,&RegistryMem32,op,wide,4,&args)
+        },
         _=>0
     }
+}}
+struct RegistryMem32;
+impl crate::live_registry::Memory for RegistryMem32{fn ptr(&self,a:u64,n:usize,w:bool)->Option<*mut u8>{unsafe{
+    let off=a.checked_sub(BASE)?as usize;let end=off.checked_add(n)?;
+    if n==0||end>WINDOW{return None;}for i in off/4096..=(end-1)/4096{let e=(*ptr::addr_of!(PT.0))[i];if e&5!=5||w&&e&2==0{return None;}}
+    Some(a as *mut u8)
+}}}
+pub fn shared_registry_probe(hive:crate::live_registry::Hive,write:bool)->Result<crate::live_registry::Hive,&'static str>{unsafe{
+    const WRITE:&[u8]=include_bytes!("../target/hi5-fixture/registry32-write.exe");
+    const READ:&[u8]=include_bytes!("../target/hi5-fixture/registry32-read.exe");
+    if BASE==0||H5_X86_ACTIVE!=0{return Err("Registry32 runtime unavailable");}
+    let result=(||->Result<crate::live_registry::Hive,&'static str>{
+        MODULE=None;let b=if write{WRITE}else{READ};let image=core::slice::from_raw_parts_mut(BASE as*mut u8,WINDOW);image.fill(0);
+        let base=BASE as u32;let r=pe32::map_module(b,image,base,false,|dll,s|{let pe32::Symbol::Name(n)=s else{return None;};pe32::api(dll,n).map(|k|base+(pe32::SHIM+k*16)as u32)})?;
+        ptr::write_bytes(ptr::addr_of_mut!(PT.0).cast::<u64>(),0,512);map_pages(&r);setup_env(image);
+        REG=Some(crate::live_registry::Session::new(hive));let status=run(r.entry as u64,BASE+TOP as u64-16,100);
+        serial::metric("H5K: REG32_PROBE_EXIT=",EXIT as u64);let s=REG.take().ok_or("Registry32 session lost")?;
+        if status!=1||EXIT!=73||!s.handles_closed(){return Err("Registry32 guest failed");}
+        serial::line(if write{"H5K: REG32_WRITE_OK"}else{"H5K: REG32_READ_OK"});Ok(s.hive)
+    })();REG=None;ptr::write_bytes(BASE as*mut u8,0,WINDOW);ptr::write_bytes(ptr::addr_of_mut!(PT.0).cast::<u64>(),0,512);result
 }}
 unsafe fn guest_name(p:u32,b:&mut[u8])->Option<usize>{
     let off=(p as u64).checked_sub(BASE)?as usize;
@@ -211,7 +237,7 @@ unsafe fn map_pages(r:&pe32::Image){
 unsafe fn setup_env(image:&mut[u8]){
     page(pe32::SHIM,5);for off in [TEB,PEB]{page(off,7|NX);}
     for off in (STACK..TOP).step_by(4096){page(off,7|NX);}
-    for i in 0..API_COUNT{let p=pe32::SHIM+i*16;let stack=[4,0,4,0,0,0,4,8,4,4,8][i];let code=[0xb8,i as u8,0,0,0,0xcd,VECTOR as u8,0xc2,stack,0];image[p..p+code.len()].copy_from_slice(&code);}
+    for i in 0..API_COUNT{let p=pe32::SHIM+i*16;let stack=if i<11{[4,0,4,0,0,0,4,8,4,4,8][i]}else{let k=i-11;let op=if k<16{k/2}else{k-8};(crate::live_registry::argc(op)*4)as u8};let code=[0xb8,i as u8,0,0,0,0xcd,VECTOR as u8,0xc2,stack,0];image[p..p+code.len()].copy_from_slice(&code);}
     put(TEB+0x04,(BASE+TOP as u64)as u32);put(TEB+0x08,(BASE+STACK as u64)as u32);
     put(TEB+0x18,(BASE+TEB as u64)as u32);put(TEB+0x20,1);put(TEB+0x24,1);put(TEB+0x30,(BASE+PEB as u64)as u32);put(PEB+8,BASE as u32);
 }
@@ -281,7 +307,7 @@ pub fn self_test()->bool{unsafe{
     let multi=match prepare_modules(){Ok(i)=>i,Err(e)=>{serial::write("H5K: PE32_MODULE_ERROR|");serial::line(e);return false;}};
     let status=run(multi.entry as u64,BASE+TOP as u64-16,50);
     serial::metric("H5K: PE32_MODULE_STATUS=",status);serial::metric("H5K: PE32_MODULE_EXIT=",EXIT as u64);
-    if status!=1||EXIT!=73||CALLS[4..].iter().any(|v|*v==0)||TLS_MASK!=0{return false;}
+    if status!=1||EXIT!=73||CALLS[4..11].iter().any(|v|*v==0)||CALLS[11..].iter().any(|v|*v!=0)||TLS_MASK!=0{return false;}
     serial::line("H5K: PE32_DLL_EXPORT_TLS_OK");
     // Rebuild the same module graph from scratch and prove no TLS or module handles leak.
     let Ok(multi)=prepare_modules()else{return false;};if run(multi.entry as u64,BASE+TOP as u64-16,50)!=1||EXIT!=73{return false;}
