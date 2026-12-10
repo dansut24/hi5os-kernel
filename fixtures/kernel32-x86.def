@@ -86,3 +86,8 @@ _GetModuleFileNameW@12
 _GetModuleHandleW@4
 _GetEnvironmentStringsW@0
 _FreeEnvironmentStringsW@4
+_LoadLibraryA@4
+_LoadLibraryW@4
+_LoadLibraryExA@12
+_LoadLibraryExW@12
+_FreeLibrary@4
