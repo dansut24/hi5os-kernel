@@ -8,9 +8,15 @@ for tool in cargo mkfs.vfat mmd mcopy clang lld-link curl; do command -v "$tool"
 mkdir -p target/hi5-fixture
 # Optional CI diagnostic data; normal builds omit the pack.
 if [ -n "${HI5_CHROME_ENTRY_PACK:-}" ]; then
-    cp "$HI5_CHROME_ENTRY_PACK" target/hi5-fixture/chrome-entry.pack
+    # Keep large diagnostic data off the EFI executable. Embed only size and digest.
+    python3 - "$HI5_CHROME_ENTRY_PACK" <<'PY'
+import hashlib, pathlib, struct, sys
+b=pathlib.Path(sys.argv[1]).read_bytes()
+assert 0<len(b)<=8*1024*1024
+pathlib.Path("target/hi5-fixture/chrome-entry.meta").write_bytes(struct.pack("<I",len(b))+hashlib.sha256(b).digest())
+PY
 else
-    : > target/hi5-fixture/chrome-entry.pack
+    : > target/hi5-fixture/chrome-entry.meta
 fi
 # Independently compiled native user-mode ABI fixture, not linked into kernel text.
 clang --target=x86_64-unknown-none-elf -ffreestanding -fno-stack-protector -fpie -fvisibility=hidden -mno-red-zone -mcmodel=small -O2 -c fixtures/native-user.c -o target/hi5-fixture/native-user.o
@@ -139,6 +145,9 @@ mkfs.vfat -F 32 -n HI5OS dist/hi5os-v0.3.4.img
 mmd -i dist/hi5os-v0.3.4.img ::/EFI ::/EFI/BOOT
 mcopy -i dist/hi5os-v0.3.4.img dist/BOOTX64.EFI ::/EFI/BOOT/BOOTX64.EFI
 mcopy -i dist/hi5os-v0.3.4.img dist/BASE.EFI ::/EFI/BOOT/BASE.EFI
+if [ -n "${HI5_CHROME_ENTRY_PACK:-}" ]; then
+    mcopy -i dist/hi5os-v0.3.4.img "$HI5_CHROME_ENTRY_PACK" ::/EFI/BOOT/CHROME.PAK
+fi
 mcopy -s -i dist/hi5os-v0.3.4.img dist/7zip-notices ::/7ZIP-NOTICES
 mcopy -s -i dist/hi5os-v0.3.4.img dist/hi5-js-notices ::/HI5-JS-NOTICES
 rm -f dist/hi5os-data-v1.img
