@@ -53,6 +53,15 @@ static mut LIVE:bool=false;
 static mut LIVE_ROOT:u64=0;
 static mut LIVE_LAST_CLICK:(u64,usize,u64)=(0,0,0);
 static mut LIVE_MENU:u64=0;
+#[derive(Clone,Copy)]struct LiveEnd{status:u64,exit:u32,error:u32,fault:u64,rip:u64,api:Api,detail:[u8;192],detail_len:usize}
+static mut LIVE_END:Option<LiveEnd>=None;
+pub fn live_exit_report()->Option<[alloc::string::String;3]>{unsafe{
+    let e=LIVE_END?;
+    let why=match e.status{1=>"Application exited",2=>"CPU fault",3=>"Execution timeout",4=>"Unsupported or rejected operation",_=>"Unexpected runtime stop"};
+    let api=if e.api.nn==0{alloc::string::String::from("No API recorded")}else{alloc::format!("{}!{}",core::str::from_utf8(&e.api.dll[..e.api.dn]).unwrap_or("?"),core::str::from_utf8(&e.api.name[..e.api.nn]).unwrap_or("?"))};
+    let detail=if e.detail_len==0{alloc::format!("RIP {:x} / fault {:x}",e.rip,e.fault)}else{alloc::format!("Detail: {}",core::str::from_utf8(&e.detail[..e.detail_len]).unwrap_or("?"))};
+    Some([alloc::format!("{} (exit {}, Win32 error {})",why,e.exit,e.error),alloc::format!("Last API: {}",api),detail])
+}}
 #[derive(Clone,Copy)]struct GuiTimer{h:u64,id:u64,period:u64,due:u64}
 const GUI_TIMER:GuiTimer=GuiTimer{h:0,id:0,period:0,due:0};
 static mut GUI_TIMERS:[GuiTimer;16]=[GUI_TIMER;16];
@@ -1507,7 +1516,7 @@ fn original_gui_start(live:bool,width:usize,height:usize)->bool{unsafe{
     const DLL:&[u8]=include_bytes!("../target/hi5-fixture/7z.dll");
     const EXE_PIN:&[u8;32]=include_bytes!("../target/hi5-fixture/7zfm.exe.sha256");
     const DLL_PIN:&[u8;32]=include_bytes!("../target/hi5-fixture/7z.dll.sha256");
-    GUI_STARTUP_RESULT=0;
+    GUI_STARTUP_RESULT=0;if live{LIVE_END=None;}
     if sha256(EXE)!=*EXE_PIN||sha256(DLL)!=*DLL_PIN||!self_test(){serial::line("H5K: ORIGINAL_GUI_PIN_OR_CONTAINMENT_FAILED");return false;}
     if relocate::inspect_codec(DLL).is_err(){serial::line("H5K: ORIGINAL_GUI_CODEC_STAGE_FAILED");return false;}
     reset();GUI_RECT=None;GUI_DC=0;GUI=crate::winwindow::Desktop::new();ORIGINAL_GUI=true;LIVE_REQUEST=live;GUI_WORK_WIDTH=width.clamp(640,2048)as i32;GUI_WORK_HEIGHT=height.clamp(400,1536)as i32;
@@ -1549,8 +1558,30 @@ fn original_gui_start(live:bool,width:usize,height:usize)->bool{unsafe{
 pub fn original_gui_calls()->u64{unsafe{GUI_STARTUP_RESULT}}
 pub fn live_active()->bool{unsafe{LIVE}}
 pub fn live_tick(){unsafe{if !LIVE{return;}let now=platform::ticks();let mut sent=false;for t in &mut *ptr::addr_of_mut!(GUI_TIMERS){if t.h!=0&&now.wrapping_sub(t.due)<(1u64<<63){t.due=now.wrapping_add(t.period);if GUI.rect(t.h).is_some(){sent|=GUI.post(crate::winwindow::Message{hwnd:t.h,id:0x113,wparam:t.id,lparam:0});}else{*t=GUI_TIMER;}}}if sent{live_pump();}}}
-pub fn live_close(){unsafe{if LIVE{LIVE=false;LIVE_REQUEST=false;ORIGINAL_GUI=false;GUI_ACTIVE=false;H5_RESUME=0;serial::line("H5K: ORIGINAL_GUI_SESSION_DISCARDED");}}}
-fn live_pump(){unsafe{if !LIVE{return;}H5_RESUME=1;let status=enter(0,100);if status!=5{serial::metric("H5K: ORIGINAL_GUI_LIVE_END=",status);live_close();}}}
+pub fn live_close(){unsafe{if LIVE{LIVE=false;LIVE_REQUEST=false;ORIGINAL_GUI=false;GUI_ACTIVE=false;H5_RESUME=0;fs().reset();serial::line("H5K: ORIGINAL_GUI_SESSION_DISCARDED");}}}
+// Copy only explicitly selected native files into the existing isolated RAM namespace.
+// Changes made by Windows APIs are session-local; there is no native disk write-back.
+pub fn live_share_file(name:&str,data:&[u8])->bool{unsafe{
+    if !LIVE||!ORIGINAL_GUI||name.is_empty()||name.len()>64||name.bytes().any(|b|matches!(b,b'\\'|b'/'))||data.len()>256*1024{return false;}
+    let path=alloc::format!("C:\\Documents\\{}",name);
+    let Some(p)=crate::trialfs::Path::parse(path.as_bytes())else{return false;};
+    if !p.name().eq_ignore_ascii_case(name.as_bytes())||fs().info(p).is_some()||!fs().put(p,data){return false;}
+    let Ok((h,_))=fs().open(p,0x80000000,1,3)else{return false;};
+    let mut readback=alloc::vec![0u8;data.len()];let ok=fs().read(h,&mut readback)==Ok(data.len())&&readback==data;
+    let closed=fs().close(h).is_ok();ok&&closed
+}}
+fn live_pump(){unsafe{
+    if !LIVE{return;}H5_RESUME=1;let status=enter(0,100);
+    if status!=5{
+        let api=if LAST_API<N{ptr::addr_of!(APIS).cast::<Api>().add(LAST_API).read()}else{EMPTY};
+        LIVE_END=Some(LiveEnd{status,exit:EXIT,error:LAST,fault:H5_TRIAL_FAULT,rip:H5_TRIAL_RIP,api,detail:ptr::addr_of!(DETAIL).read(),detail_len:DETAIL_LEN.min(192)});
+        serial::metric("H5K: ORIGINAL_GUI_LIVE_END=",status);
+        serial::metric("H5K: COMPAT103_LIVE_EXIT=",EXIT as u64);serial::metric("H5K: COMPAT103_LIVE_ERROR=",LAST as u64);
+        serial::metric("H5K: COMPAT103_LIVE_FAULT=",H5_TRIAL_FAULT);serial::metric("H5K: COMPAT103_LIVE_RIP=",H5_TRIAL_RIP);
+        if api.nn!=0{serial::write("H5K: COMPAT103_LAST_API|");serial::write(core::str::from_utf8(&api.dll[..api.dn]).unwrap_or("?"));serial::write("|");serial::line(core::str::from_utf8(&api.name[..api.nn]).unwrap_or("?"));}
+        live_close();
+    }
+}}
 pub fn live_list_evidence(){unsafe{if let Some(h)=live_list(){serial::metric("H5K: GUI_LIST_ROWS=",PANELS.count(h)as u64);for i in 0..PANELS.count(h){if let Some(r)=PANELS.row(h,i){let mut b=[0;128];let n=label_ascii(&r.cells[0].buf[..r.cells[0].len],&mut b);serial::write("H5K: GUI_LIST_ROW|");serial::line(core::str::from_utf8(&b[..n]).unwrap_or("?"));}}}}}
 pub fn live_key(vk:u32,ch:Option<u8>){unsafe{if !LIVE{return;}if let Some(h)=live_list(){let n=PANELS.count(h);if n>0&&matches!(vk,13|35|36|38|40){let old=PANELS.selected(h);if vk==13{if let Some(i)=old{list_notify(h,i,-114,3,3);if LIVE{live_list_evidence();}}}else{let i=match vk{35=>n-1,36=>0,38=>old.unwrap_or(0).saturating_sub(1),_=>old.map_or(0,|v|(v+1).min(n-1))};list_select(h,i);if LIVE{list_key_notify(h,vk as u16);}}return;}}let h=if GUI.focus()!=0{GUI.focus()}else{LIVE_ROOT};GUI.post(crate::winwindow::Message{hwnd:h,id:0x100,wparam:vk as u64,lparam:1});if let Some(ch)=ch{GUI.post(crate::winwindow::Message{hwnd:h,id:0x102,wparam:ch as u64,lparam:1});}GUI.post(crate::winwindow::Message{hwnd:h,id:0x101,wparam:vk as u64,lparam:0xc0000001});live_pump();}}
 unsafe fn live_list()->Option<u64>{(0..32).filter_map(|i|GUI.handle_at(i)).find(|h|GUI.visible(*h)&&PANELS.kind(*h)==Some(crate::winpanel::LIST))}
