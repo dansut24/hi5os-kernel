@@ -15,6 +15,10 @@ static mut PROT:[u8;N]=[0;N]; // 0 reserved; other values committed
 static mut INITIAL:[u8;N]=[0;N];
 static mut FS:Fs=Fs::new();
 pub unsafe fn reset(){OWNER.fill(0);PROT.fill(0);INITIAL.fill(0);FS.reset();let _=FS.mkdir(Path::parse(b"C:\\Temp").unwrap());}
+pub unsafe fn attach_native(fs:crate::hi5fs::Fs,disk:crate::disk::Hi5Disk,folder:u32)->Result<usize,u32>{
+    FS.mkdir(Path::parse(b"C:\\Documents").unwrap())?;
+    FS.attach_native_large(fs,disk,folder)
+}
 fn protection(v:u32)->R<u8>{match v{1|2|4|0x20=>Ok(v as u8),_=>Err(87)}}
 fn flags(v:u8)->u64{match v{2=>5|NX,4=>7|NX,0x20=>5,_=>3|NX}}
 fn address(base:u32,i:usize)->u32{base+START as u32+(i*4096)as u32}
