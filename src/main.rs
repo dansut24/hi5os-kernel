@@ -18,6 +18,7 @@ mod services;
 mod disk;
 mod transfer_fat;
 mod usb_inventory;
+mod hardware;
 mod hi5fs;
 mod update_format;
 mod update_sha;
