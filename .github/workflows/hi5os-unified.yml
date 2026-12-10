@@ -47,6 +47,10 @@ jobs:
         run: |
           rustc +stable --edition=2021 -O --test scripts/hi5fs2_host_test.rs -o "$RUNNER_TEMP/hi5fs2-test"
           "$RUNNER_TEMP/hi5fs2-test" --nocapture
+      - name: FAT32 fragmented streaming and malformed-chain regression (host)
+        run: |
+          rustc +stable --edition=2021 -O --test scripts/hardware8_transfer_test.rs -o "$RUNNER_TEMP/hardware8-test"
+          "$RUNNER_TEMP/hardware8-test" --nocapture
       - name: Compile single cumulative native Hi5OS image
         run: bash scripts/build.sh
       - name: Qualify 512 MiB guest
@@ -96,13 +100,40 @@ jobs:
           PY
           python3 scripts/smoke.py --memory 512 --timeout 120 --cpu max --storage-image "$disk" --account-phase reopen
           rm "$disk"
+      - name: Hi5Drivers native inventory and streamed SATA exchange
+        shell: bash
+        run: |
+          set -euo pipefail
+          disk="$RUNNER_TEMP/hardware8-data.img"
+          media="$RUNNER_TEMP/hardware8-media.img"
+          nvme="$RUNNER_TEMP/hardware8-nvme.img"
+          payload="$RUNNER_TEMP/BIG.BIN"
+          python3 scripts/data_image.py "$disk" --large
+          truncate -s 64M "$media"
+          truncate -s 16M "$nvme"
+          mkfs.fat -F 32 -s 1 -n HI5TRANSFER "$media"
+          python3 - "$payload" <<'PY'
+          import sys
+          length=8*1024*1024+17
+          with open(sys.argv[1],"wb") as f:
+              f.write((bytes(range(251))*((length+250)//251))[:length])
+          PY
+          mcopy -i "$media" "$payload" ::BIG.BIN
+          sha256sum "$media" "$nvme" > "$RUNNER_TEMP/hardware8-before.sha256"
+          before=$(head -c 16777216 "$disk" | sha256sum)
+          python3 scripts/smoke.py --memory 512 --smp 4 --cpu max --timeout 120 --storage-image "$disk" --hardware-media "$media" --hardware-nvme "$nvme"
+          python3 scripts/hardware8_verify.py "$disk" "$payload"
+          sha256sum -c "$RUNNER_TEMP/hardware8-before.sha256"
+          test "$before" = "$(head -c 16777216 "$disk" | sha256sum)"
+          echo "PASS: transfer source, NVMe fixture and original 16 MiB byte-exact"
+          rm "$disk" "$media" "$nvme" "$payload"
       - name: Native HTTPS regression
         run: /usr/bin/python3 scripts/tls_qualify.py
       - name: Browser interaction regression
         run: sudo -n unshare --net bash -c 'ip link set lo up; exec runuser -u "$1" -- python3 scripts/network.py browse' bash "$USER"
       - name: Record focused qualification and package manual images
         run: |
-          printf 'Hi5OS unified development\nRun: %s\nCommit: %s\nBuild 9 from qualified Unified Build 7; session security policy and live account setup, backoff, lock, admin gate, cold-boot authentication and independent PBKDF2 record verification; desktop, runtime, Hi5FS2, 512/2048/4096 MiB boot, HTTPS and browser regression gates passed. Single local account only; audit RAM-only; disk encryption and multi-user isolation not implemented. Manual UTM/VMware qualification pending. Not full release qualification.\n' "$GITHUB_RUN_NUMBER" "$GITHUB_SHA" > dist/CI-QUALIFICATION.txt
+          printf 'Hi5OS unified development\nRun: %s\nCommit: %s\nBuild 8 from qualified Unified Build 9; read-only PCI inventory, CPU package topology hint, Device Manager, native FAT32-to-Hi5FS streaming, source and legacy region verification, malformed FAT chain tests and locked shortcut regression; all earlier security, desktop, runtime, Hi5FS2, 512/2048/4096 MiB boot, HTTPS and browser gates passed. USB/NVMe detection only; one active CPU, no AP startup. Manual UTM/VMware qualification pending. Not full release qualification.\n' "$GITHUB_RUN_NUMBER" "$GITHUB_SHA" > dist/CI-QUALIFICATION.txt
           python3 scripts/vmware_package.py dist/hi5os-v0.3.4.img target/vmware-upgrade
           cp scripts/Upgrade-Hi5OS.ps1 dist/CI-QUALIFICATION.txt dist/FONT-NOTICE.txt dist/BEARSSL-LICENSE.txt dist/STB-LICENSE.txt target/vmware-upgrade/
           cp -r dist/hi5-js-notices dist/7zip-notices target/vmware-upgrade/
