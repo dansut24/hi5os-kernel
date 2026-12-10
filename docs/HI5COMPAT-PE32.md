@@ -34,3 +34,12 @@ The PE32 fixture window is expanded from 2 MiB to 16 MiB, with the original imag
 A separate private volatile filesystem instance reuses trialfs; ANSI and wide file/directory operations, synchronous read/write, seek, truncate, attributes, close, RAM flush and temporary path are supported. No host/native file writeback, asynchronous I/O, arbitrary Unicode paths or larger file quotas are claimed. Current trialfs limits are 256 KiB/file and 2.75 MiB aggregate. This is an initial x86 service implementation; existing x64 functionality is retained.
 
 Independent fixture pe32-io.exe verifies 8 MiB reservation, commit across a 2 MiB boundary, zero-on-recommit, protection queries, W+X rejection, file access permissions and invalid handles. Required boot marker PE32_FILES_VM_ABI_OK gates both 512 MiB and 2 GiB tests. Previous registry tests remain mandatory. Real Chrome execution is not attempted in this stage.
+
+
+### 10.6d.1: file-backed large image pages and native streaming reads
+
+The validated PE32 plan now supports reconstructing individual 4 KiB pages from the immutable source, including headers, section tails, zero-filled BSS and section-derived access policy. A 192 MiB sparse image self-test is required on 512 MiB and 2 GiB guests. Host qualification independently compares selected real Google installer and custom-action DLL pages against Python pefile-based file offsets and hashes. The native pe32plan command also reads selected pages directly from Hi5FS.
+
+This is a page materializer, not an executable mapping: no relocations, IAT writes, TLS callbacks or page-fault handling are performed by this path. The existing small executable loader and 16 MiB runtime window are unchanged. No claim of native Chrome execution or full Windows virtual address space is made.
+
+The x86 fixture can mount an explicitly selected, read-only Documents/hi5share namespace with a 256 MiB per-file cap. Existing x64/7-Zip share limits are unchanged. A real Windows x86 executable checks an 8 MiB + 17 byte native pattern file at its beginning, across the 4 MiB boundary, near EOF, and after a cold reboot. It also checks denial of writes, writable opens and deletion. Independent host raw-disk verification checks all bytes and CRC. The private writable RAM workspace limits and persistent installer write support remain outstanding. The share is detached at fixture exit.
