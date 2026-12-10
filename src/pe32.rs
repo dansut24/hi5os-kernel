@@ -74,7 +74,14 @@ pub fn api(dll:&str,name:&str)->Option<usize>{
     "QueryPerformanceCounter"|"_QueryPerformanceCounter@4"=>81,
     "QueryPerformanceFrequency"|"_QueryPerformanceFrequency@4"=>82,
     "GetTickCount"|"_GetTickCount@0"=>83,
-    "IsProcessorFeaturePresent"|"_IsProcessorFeaturePresent@4"=>84,_=>return None})}
+    "IsProcessorFeaturePresent"|"_IsProcessorFeaturePresent@4"=>84,
+    "InitializeCriticalSection"|"_InitializeCriticalSection@4"=>85,
+    "InitializeCriticalSectionAndSpinCount"|"_InitializeCriticalSectionAndSpinCount@8"=>86,
+    "InitializeCriticalSectionEx"|"_InitializeCriticalSectionEx@12"=>87,
+    "EnterCriticalSection"|"_EnterCriticalSection@4"=>88,
+    "TryEnterCriticalSection"|"_TryEnterCriticalSection@4"=>89,
+    "LeaveCriticalSection"|"_LeaveCriticalSection@4"=>90,
+    "DeleteCriticalSection"|"_DeleteCriticalSection@4"=>91,_=>return None})}
 #[derive(Clone,Copy)]pub enum Symbol<'a>{Name(&'a str),Ordinal(u16)}
 pub fn declared_size(b:&[u8])->R<usize>{if b.get(..2)!=Some(b"MZ"){return Err("PE32 DOS header");}let p=u32at(b,60)?as usize;let n=u32at(b,p.checked_add(80).ok_or("PE32 offset")?)?as usize;if n==0||n>IMAGE_LIMIT||n%4096!=0{return Err("PE32 arena image size");}Ok(n)}
 pub fn map(b:&[u8],out:&mut[u8],base:u32)->R<Image>{
