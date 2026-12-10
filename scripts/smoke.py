@@ -183,6 +183,12 @@ def main():
                                 command('winwrite alpha; c:/temp/one.txt; hello',b'COMPAT101_FILE_WRITTEN')
                                 command('regset alpha; hkcu/software/test; version; dword:42',b'COMPAT101_REGISTRY_SAVED')
                                 command('regset alpha; hklm/software/test; label; sz:private',b'COMPAT101_REGISTRY_SAVED')
+                                command('getmedia regtest.msi; documents/regtest.msi',b'TRANSFER_IMPORTED')
+                                command('msiapply beta; documents/test.msi',b'COMPAT102_MSI_REJECTED')
+                                command('msistatus beta',b'COMPAT102_MSI_ABSENT')
+                                tail=command('msiapply alpha; documents/regtest.msi',b'COMPAT102_MSI_INSTALLED')
+                                assert b'COMPAT102_MSI_VALUES=0x0000000000000002' in tail
+                                command('msiapply alpha; documents/regtest.msi',b'COMPAT102_MSI_REJECTED')
                             else:
                                 command('pkgstatus',b'COMPAT10_INSTALLED')
                             tail=command('winread alpha; c:/temp/one.txt',b'COMPAT101_FILE_READ')
@@ -192,6 +198,16 @@ def main():
                             command('winread beta; c:/temp/one.txt',b'COMPAT101_NAMESPACE_REJECTED')
                             command('regget beta; hkcu/software/test; version',b'COMPAT101_NAMESPACE_REJECTED')
                             command('winwrite alpha; c:/../notes.txt; blocked',b'COMPAT101_NAMESPACE_REJECTED')
+                            command('msistatus alpha',b'COMPAT102_MSI_PRESENT')
+                            tail=command('msiget alpha; hkcu/software/hi5fixture; version',b'COMPAT102_MSI_READ')
+                            assert b'COMPAT102_MSI_DWORD=0x000000000000002a' in tail
+                            command('msistatus beta',b'COMPAT102_MSI_ABSENT')
+                            if args.compat_phase=='reopen':
+                                command('msiremove alpha',b'COMPAT102_MSI_REMOVED')
+                                command('msistatus alpha',b'COMPAT102_MSI_ABSENT')
+                                command('regget alpha; hkcu/software/test; version',b'COMPAT101_REGISTRY_READ')
+                                command('winread alpha; c:/temp/one.txt',b'COMPAT101_FILE_READ')
+                                command('msiapply alpha; documents/regtest.msi',b'COMPAT102_MSI_INSTALLED')
                             command('check',b'HI5FS_CHECK_OK')
                             action('f4',b'GUI_TERMINAL_OPEN')
                             tail=command('7za -h',b'SHELL_7ZIP_RETURNED')
