@@ -1567,7 +1567,7 @@ pub fn live_share_file(name:&str,data:&[u8])->bool{unsafe{
     let Some(p)=crate::trialfs::Path::parse(path.as_bytes())else{return false;};
     if !p.name().eq_ignore_ascii_case(name.as_bytes())||fs().info(p).is_some()||!fs().put(p,data){return false;}
     let Ok((h,_))=fs().open(p,0x80000000,1,3)else{return false;};
-    let mut readback=alloc::vec![0u8;data.len()];let ok=fs().read(h,&mut readback)==Ok(data.len())&&readback==data;
+    let mut readback=alloc::vec![0u8;data.len()];let ok=fs().read(h,&mut readback)==Ok(data.len())&&readback.as_slice()==data;
     let closed=fs().close(h).is_ok();ok&&closed
 }}
 fn live_pump(){unsafe{
