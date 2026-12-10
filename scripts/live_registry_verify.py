@@ -33,3 +33,18 @@ with pathlib.Path(sys.argv[1]).open("rb") as f:
     key="hkcu/software/hi5registryprobe"
     assert values=={(key,"version"):(4,struct.pack("<I",42)),(key,"label"):(1,"shared-registry\0".encode("utf-16le"))}
     print(f"PASS: independent raw Hi5FS registry DWORD, UTF16 string and empty key persisted, generation {gen}")
+
+    # The independent x86 fixture must not modify its explicitly mounted source.
+    size,start,crc=files["/users/local/documents/hi5share/large.bin"][3:]
+    assert size==8388625
+    f.seek((32803+start)*512)
+    pos=0;checksum=0
+    pattern=bytes(range(251))*262
+    while pos<size:
+        n=min(65536,size-pos)
+        data=f.read(n);assert len(data)==n
+        offset=pos%251
+        assert data==pattern[offset:offset+n]
+        checksum=zlib.crc32(data,checksum);pos+=n
+    assert checksum==crc
+    print("PASS: independent 8 MiB + 17 byte native share content and checksum")
