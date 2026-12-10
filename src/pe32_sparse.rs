@@ -11,6 +11,24 @@ const FILE:&[u8]=include_bytes!("../target/hi5-fixture/pe32-sparse.exe");
 pub const DISK_FILE:&[u8]=include_bytes!("../target/hi5-fixture/pe32-sparse-disk.exe");
 struct DiskSource{fs:crate::hi5fs::Fs,disk:crate::disk::Hi5Disk,id:u32,len:u64}
 static mut SOURCE:Option<DiskSource>=None;
+const CHROME:&[u8]=include_bytes!("../target/hi5-fixture/chrome-entry.pack");
+static mut CHROME_ACTIVE:bool=false;
+pub const CHROME_TRAP_COUNT:usize=512;
+pub fn chrome_available()->bool{!CHROME.is_empty()}
+fn pack_u32(p:usize)->R<u32>{Ok(u32::from_le_bytes(CHROME.get(p..p+4).ok_or("Chrome pack header")?.try_into().unwrap()))}
+fn chrome_read(off:u64,b:&mut[u8])->R<()>{
+    let end=off.checked_add(b.len()as u64).ok_or("Chrome pack overflow")?;
+    let mut at=16usize;
+    for _ in 0..pack_u32(12)?{
+        let start=pack_u32(at)?as u64;let len=pack_u32(at+4)?as u64;at+=8;
+        let next=at.checked_add(len as usize).ok_or("Chrome pack range")?;
+        if off>=start&&end<=start+len{
+            let i=at+(off-start)as usize;
+            b.copy_from_slice(CHROME.get(i..i+b.len()).ok_or("Chrome pack truncated")?);return Ok(());
+        }
+        at=next;
+    }Err("Chrome omitted file range")
+}
 static mut DYNAMIC:*mut u8=ptr::null_mut();
 static mut CAP:usize=RESIDENT;
 static mut DISK_READS:usize=0;
@@ -25,7 +43,7 @@ static mut USED:usize=0;
 static mut FAULTS:usize=0;
 struct Stage{image:Image,patches:Vec<(u32,u32)>}
 fn file_read(off:u64,b:&mut[u8])->R<()>{
-    unsafe{if let Some(s)=SOURCE.as_mut(){
+    unsafe{if CHROME_ACTIVE{return chrome_read(off,b);}if let Some(s)=SOURCE.as_mut(){
         s.fs.read_at(&mut s.disk,s.id,off,b)?;
         DISK_READS+=1;DISK_BYTES+=b.len();return Ok(());
     }}
@@ -63,11 +81,16 @@ fn read_rva(img:&Image,rva:u32,out:&mut[u8])->R<()>{
 }
 fn u32at(img:&Image,rva:u32)->R<u32>{let mut b=[0;4];read_rva(img,rva,&mut b)?;Ok(u32::from_le_bytes(b))}
 fn stage(base:u32,shim:u32)->R<Stage>{
-    let len=unsafe{SOURCE.as_ref().map_or(FILE.len()as u64,|s|s.len)};
+    let len=unsafe{if CHROME_ACTIVE{pack_u32(8)?as u64}else{SOURCE.as_ref().map_or(FILE.len()as u64,|s|s.len)}};
     let img=Image::open(len,file_read)?;
-    if img.plan.dll||img.plan.image<176*1024*1024||img.plan.image as u64>WINDOW||img.plan.entry==0{return Err("PE32 sparse fixture geometry");}
+    let chrome=unsafe{CHROME_ACTIVE};
+    if img.plan.dll||img.plan.image as u64>WINDOW||img.plan.entry==0||
+        (!chrome&&img.plan.image<176*1024*1024)||(chrome&&(img.plan.image!=175292416||img.plan.entry!=0x249cc0||img.plan.imports.len()!=436)){return Err("PE32 sparse image geometry");}
     // Reject unsupported directories rather than pretend they were initialized.
-    for(i,d)in img.plan.dirs.iter().enumerate(){if d.1!=0&&!matches!(i,1|5|12){return Err("PE32 sparse unsupported directory");}}
+    for(i,d)in img.plan.dirs.iter().enumerate(){
+        // The Chrome path is deliberately a raw entry diagnostic, not Windows loader initialization.
+        if d.1!=0&&!(if chrome{matches!(i,0|1|2|4|5|6|9|10|12)}else{matches!(i,1|5|12)}){return Err("PE32 sparse unsupported directory");}
+    }
     let (rva,len)=img.plan.dirs[5];if len==0||len>1024*1024{return Err("PE32 sparse relocations");}
     let end=rva.checked_add(len).ok_or("PE32 relocation overflow")?;
     let mut pos=rva;let mut patches=Vec::new();
@@ -88,12 +111,17 @@ fn stage(base:u32,shim:u32)->R<Stage>{
         pos+=block;
     }
     if patches.is_empty(){return Err("PE32 sparse no relocations");}
-    for i in &img.plan.imports{
-        if i.delayed||i.symbol.starts_with('#')||i.slot.checked_add(4).is_none_or(|v|v>img.plan.image){return Err("PE32 sparse unsupported import");}
-        let id=crate::pe32::api(&i.dll,&i.symbol).filter(|v|matches!(*v,0|1)).ok_or("PE32 sparse unresolved import")?;
+    for (index,i) in img.plan.imports.iter().enumerate(){
+        if i.delayed||i.slot.checked_add(4).is_none_or(|v|v>img.plan.image){return Err("PE32 sparse unsupported import");}
+        let id=if chrome{
+            if index>=CHROME_TRAP_COUNT{return Err("Chrome trap slot limit");}index
+        }else{
+            if i.symbol.starts_with('#'){return Err("PE32 sparse ordinal");}
+            crate::pe32::api(&i.dll,&i.symbol).filter(|v|matches!(*v,0|1)).ok_or("PE32 sparse unresolved import")?
+        };
         patches.push((i.slot,shim+(id*16)as u32));
     }
-    if img.plan.imports.len()!=2{return Err("PE32 sparse fixture imports");}
+    if !chrome&&img.plan.imports.len()!=2{return Err("PE32 sparse fixture imports");}
     patches.sort_unstable_by_key(|v|v.0);
     if patches.windows(2).any(|w|w[0].0+4>w[1].0){return Err("PE32 sparse overlapping patches");}
     Ok(Stage{image:img,patches})
@@ -131,6 +159,29 @@ pub unsafe fn attach_disk(fs:crate::hi5fs::Fs,mut disk:crate::disk::Hi5Disk,id:u
     }
     DYNAMIC=p;CAP=cap;SOURCE=Some(DiskSource{fs,disk,id,len:DISK_FILE.len()as u64});Ok(())
 }
+pub unsafe fn prepare_chrome(shim:u32)->R<u64>{
+    if STATE.is_some()||SOURCE.is_some()||CHROME_ACTIVE||!chrome_available()||CHROME.get(..8)!=Some(b"H5CHENT1"){return Err("Chrome startup pack unavailable");}
+    let n=pack_u32(12)?;if n==0||n>32||pack_u32(8)?!=175186864{return Err("Chrome startup pack geometry");}
+    let mut at=16usize;let mut prior=0u64;
+    for _ in 0..n{let o=pack_u32(at)?as u64;let z=pack_u32(at+4)?as u64;at+=8;
+        if z==0||o<prior||o+z>175186864{return Err("Chrome startup pack range");}
+        prior=o+z;at=at.checked_add(z as usize).ok_or("Chrome startup pack overflow")?;
+        if at>CHROME.len(){return Err("Chrome startup pack truncation");}
+    }
+    if at!=CHROME.len(){return Err("Chrome startup pack trailing bytes");}
+    CHROME_ACTIVE=true;
+    let r=prepare(shim);
+    if r.is_err(){CHROME_ACTIVE=false;}
+    r
+}
+pub unsafe fn chrome_import(index:usize)->Option<(&'static str,&'static str)>{
+    if !CHROME_ACTIVE{return None;}
+    let i=STATE.as_ref()?.image.plan.imports.get(index)?;
+    Some((i.dll.as_str(),i.symbol.as_str()))
+}
+pub unsafe fn chrome_executable(addr:u64)->bool{
+    CHROME_ACTIVE&&addr.checked_sub(BASE).and_then(|v|u32::try_from(v).ok()).is_some_and(|v|STATE.as_ref().is_some_and(|s|s.image.access(v&!4095)==Ok(Access::ReadExecute)))
+}
 pub unsafe fn reset_io_counts(){DISK_READS=0;DISK_BYTES=0;}
 pub unsafe fn io_counts()->(usize,usize){(DISK_READS,DISK_BYTES)}
 pub unsafe fn capacity()->usize{CAP}
@@ -146,7 +197,7 @@ pub unsafe fn clear(){
         dealloc(DYNAMIC,Layout::from_size_align_unchecked(CAP*PAGE,PAGE));
         DYNAMIC=ptr::null_mut();
     }
-    SOURCE=None;CAP=RESIDENT;DISK_READS=0;DISK_BYTES=0;
+    SOURCE=None;CHROME_ACTIVE=false;CAP=RESIDENT;DISK_READS=0;DISK_BYTES=0;
     STATE=None;USED=0;FAULTS=0;
 }
 pub unsafe fn handle(addr:u64,error:u64)->bool{
@@ -164,7 +215,8 @@ pub unsafe fn handle(addr:u64,error:u64)->bool{
     let page=&mut *phys.cast::<[u8;PAGE]>();
     if s.image.page(rva,page,file_read).is_err(){return false;}
     let end=rva+PAGE as u32;
-    for &(at,value) in &s.patches{
+    let first=s.patches.partition_point(|&(at,_)|at+4<=rva);
+    for &(at,value) in &s.patches[first..]{
         if at>=end{break;}if at+4<=rva{continue;}
         let lo=at.max(rva);let hi=(at+4).min(end);
         page[(lo-rva)as usize..(hi-rva)as usize].copy_from_slice(&value.to_le_bytes()[(lo-at)as usize..(hi-at)as usize]);
