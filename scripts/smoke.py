@@ -149,6 +149,8 @@ def main():
                                 while time.monotonic()<deadline:
                                     tail=log.read_bytes()[prior:]
                                     if marker in tail:return tail
+                                    if args.compat_phase in ('chrome','chrome-reopen') and any(err in tail for err in (b'TRANSFER_ERROR|',b'AHCI_DATA_DMA_BLOCKED',b'COMPAT10_REJECTED',b'COMPAT101_NAMESPACE_REJECTED')):
+                                        raise RuntimeError(f'Chrome guest command rejected: {tail[-5000:]!r}')
                                     if proc.poll() is not None:raise RuntimeError('Compatibility guest exited')
                                     time.sleep(.05)
                                 raise RuntimeError(f'Missing compatibility marker {marker!r}: {log.read_bytes()[prior:][-3000:]!r}')
@@ -175,7 +177,8 @@ def main():
                                 if args.compat_phase=='chrome':
                                     command('wininit chrome',b'COMPAT101_NAMESPACE_READY')
                                     tail=command('msiapply chrome; documents/chrome.msi',b'COMPAT102_MSI_REJECTED')
-                                    assert b'Registry-only MSI must be at most 1 MiB' in tail
+                                    time.sleep(.2)
+                                    assert b'Registry-only MSI must be at most 1 MiB' in log.read_bytes()
                                 command('msistatus chrome',b'COMPAT102_MSI_ABSENT')
                                 command('check',b'HI5FS_CHECK_OK',timeout=900)
                                 action('f8',b'GUI_BROWSER_OPEN')
