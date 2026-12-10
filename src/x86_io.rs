@@ -102,6 +102,10 @@ unsafe fn rw(g:Guest,a:&[u32;7],write:bool)->R<u32>{
     }?;ptr::write_unaligned(count.cast::<u32>(),k as u32);Ok(1)
 }
 pub unsafe fn dispatch(id:u32,a:&[u32;7],base:u32,g:Guest,map:Map,mut error:impl FnMut(u32))->u32{
+    // The foreground disk backend may wait on PIT completion; only IRQ0 is unmasked.
+    // The timer handler does not schedule another task while running at CPL0.
+    let disk_io=PERSIST.is_some()&&(33..=49).contains(&id);
+    if disk_io{core::arch::asm!("sti",options(nostack));}
     let result=(||->R<u32>{match id{
         29=>alloc(base,a[0],a[1],a[2],a[3],map),
         30=>free(base,a[0],a[1],a[2],map),
@@ -123,5 +127,6 @@ pub unsafe fn dispatch(id:u32,a:&[u32;7],base:u32,g:Guest,map:Map,mut error:impl
             let p=g(a[1],b.len()*step,true).ok_or(87u32)?;for(i,v)in b.iter().enumerate(){if step==2{ptr::write_unaligned(p.add(i*2).cast::<u16>(),*v as u16);}else{*p.add(i)=*v;}}Ok((b.len()-1)as u32)},
         _=>Err(120)
     }})();
+    if disk_io{core::arch::asm!("cli",options(nostack));}
     match result{Ok(v)=>v,Err(e)=>{error(e);if matches!(id,33|34|38|39|41|42){INVALID}else{0}}}
 }
