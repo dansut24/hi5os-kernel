@@ -1808,7 +1808,7 @@ pub fn live_click(x:usize,y:usize){unsafe{
     if !LIVE{return;}if modal_click(x,y){return;}let root=LIVE_ROOT;
     if y<30{LIVE_MENU=MENUS.get(GUI.menu(root).unwrap_or(0),(x/100)as u32,true).map_or(0,|v|v.sub);return;}
     if LIVE_MENU!=0{let menu=LIVE_MENU;LIVE_MENU=0;if x<320{if let Some(v)=MENUS.get(menu,((y-30)/25)as u32,true){if v.sub!=0{LIVE_MENU=v.sub;return;}if v.typ&0x800==0&&v.state&3==0{GUI.post(crate::winwindow::Message{hwnd:root,id:0x111,wparam:v.id as u64,lparam:0});live_pump();}}}return;}
-    if (30..96).contains(&y){if let Some(h)=CONTROLS.bar_at(0){if let Some((v,_))=CONTROLS.button(h,x/64){if v.state&4!=0{GUI.post(crate::winwindow::Message{hwnd:root,id:0x111,wparam:v.command as u16 as u64,lparam:0});live_pump();}return;}}}
+    if (30..96).contains(&y){if let Some(h)=CONTROLS.bar_at(0){if let Some((v,_))=CONTROLS.button(h,x/64){if v.state&4!=0{serial::metric("H5K: COMPAT1041_TOOLBAR_COMMAND=",v.command as u16 as u64);GUI.post(crate::winwindow::Message{hwnd:root,id:0x111,wparam:v.command as u16 as u64,lparam:0});live_pump();}else{serial::metric("H5K: COMPAT1041_TOOLBAR_DISABLED=",v.command as u16 as u64);}return;}}}
     if let Some(h)=live_list(){let combo=(0..32).any(|i|GUI.handle_at(i).is_some_and(|a|GUI.visible(a)&&PANELS.kind(a)==Some(crate::winpanel::COMBO)));let top=if combo{124}else{96};if y>=top+24{let i=(y-top-24)/24;if i<PANELS.count(h){let now=platform::ticks();let double=LIVE_LAST_CLICK.0==h&&LIVE_LAST_CLICK.1==i&&now.wrapping_sub(LIVE_LAST_CLICK.2)<=50;LIVE_LAST_CLICK=(h,i,now);list_select(h,i);if LIVE{list_notify(h,i,-2,3,3);}if double&&LIVE{LIVE_LAST_CLICK=(0,0,0);list_notify(h,i,-114,3,3);}return;}}}
     let lp=((x.min(32767)as u64)&0xffff)|((y.min(32767)as u64)<<16);GUI.post(crate::winwindow::Message{hwnd:root,id:0x201,wparam:1,lparam:lp});GUI.post(crate::winwindow::Message{hwnd:root,id:0x202,wparam:0,lparam:lp});live_pump();
 }}
@@ -2220,6 +2220,19 @@ unsafe fn enter(ip:u64,budget:u64)->u64{
     asm!("mov cr4,{}",in(reg)cr4,options(nostack));
     H5_TRIAL_STATUS
 }
+// Real CPL3 interrupt / suspend / resume test for MessageBoxW return ABI.
+unsafe fn modal_session_test()->bool{
+    reset();GUI=crate::winwindow::Desktop::new();GUI_ACTIVE=true;LIVE_REQUEST=true;
+    let mut a=EMPTY;a.kind=238;a.dn=10;a.dll[..10].copy_from_slice(b"user32.dll");a.nn=11;a.name[..11].copy_from_slice(b"MessageBoxW");APIS[0]=a;N=1;
+    if !shell_write(ENV+0x800,b"Choose Yes or No",true,32){return false;}
+    let mut code=alloc::vec![0x31u8,0xc9,0x48,0xba];code.extend_from_slice(&(ENV+0x800).to_le_bytes());
+    code.extend_from_slice(&[0x45,0x31,0xc0,0x41,0xb9,4,0,0,0,0x31,0xc0,0xcd,0x81,0xc3]);
+    ptr::copy_nonoverlapping(code.as_ptr(),ptr::addr_of_mut!(DATA.0).cast::<u8>(),code.len());
+    if enter(AUX,50)!=5||MSG_BOX.is_none(){return false;}
+    // Explicit test input, not an automatic success in the production API.
+    MSG_BOX.as_mut().unwrap().result=7;H5_RESUME=1;let status=enter(0,50);
+    let ok=status==1&&EXIT==7&&MSG_BOX.is_none();GUI_ACTIVE=false;LIVE_REQUEST=false;ok
+}
 unsafe fn compat1041_test()->bool{
     GUI_ACTIVE=true;LIVE_REQUEST=true;
     let mut f=Frame{rax:0,rcx:0,rdx:0,r8:0,r9:0,rip:AUX+10,cs:0,flags:0,rsp:TOP-128,ss:0};
@@ -2313,6 +2326,7 @@ pub fn self_test()->bool{unsafe{
     if !crate::winpanel::test(&mut *ptr::addr_of_mut!(PANELS)){return false;}serial::line("H5K: TRIAL_NATIVE_PANEL_STATE_OK");
     if !class_lookup_test(){return false;}serial::line("H5K: TRIAL_CLASS_QUERY_OK");
     reset();if !compat1041_test(){return false;}serial::line("H5K: COMPAT1041_API_SELFTEST_OK");
+    if !modal_session_test(){return false;}serial::line("H5K: COMPAT1041_MODAL_RESUME_OK");
     // The second RX stub page must not collide with the reserved exit/cleanup IDs.
     for i in [256usize,257,API_LIMIT-1]{reset();N=i+1;let mut a=EMPTY;a.kind=2;ptr::addr_of_mut!(APIS).cast::<Api>().add(i).write(a);let entry=api_stub(i);if enter(entry,50)!=1||EXIT!=1{return false;}}
     serial::line("H5K: TRIAL_EXTENDED_STUBS_OK");
