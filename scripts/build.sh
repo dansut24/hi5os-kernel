@@ -65,6 +65,8 @@ clang --target=i686-pc-windows-msvc -ffreestanding -fno-stack-protector -fno-bui
 lld-link /entry:hi5_entry /subsystem:console /nodefaultlib /dynamicbase /base:0x400000 /machine:x86 /safeseh:no /timestamp:0 /out:target/hi5-fixture/pe32-io.exe target/hi5-fixture/pe32-io.obj target/hi5-fixture/kernel32-x86.lib
 clang --target=i686-pc-windows-msvc -c fixtures/pe32-sparse-disk.s -o target/hi5-fixture/pe32-sparse-disk.obj
 lld-link /entry:hi5_entry /subsystem:console /nodefaultlib /dynamicbase /base:0x400000 /machine:x86 /safeseh:no /timestamp:0 /out:target/hi5-fixture/pe32-sparse-disk.exe target/hi5-fixture/pe32-sparse-disk.obj target/hi5-fixture/kernel32-x86.lib
+clang --target=i686-pc-windows-msvc -ffreestanding -fno-stack-protector -fno-builtin -O1 -c fixtures/pe32-sparse-vm.c -o target/hi5-fixture/pe32-sparse-vm.obj
+lld-link /entry:hi5_entry /subsystem:console /nodefaultlib /dynamicbase /base:0x400000 /machine:x86 /safeseh:no /timestamp:0 /out:target/hi5-fixture/pe32-sparse-vm.exe target/hi5-fixture/pe32-sparse-vm.obj target/hi5-fixture/kernel32-x86.lib
 clang --target=i686-pc-windows-msvc -c fixtures/pe32-sparse.s -o target/hi5-fixture/pe32-sparse.obj
 lld-link /entry:hi5_entry /subsystem:console /nodefaultlib /dynamicbase /base:0x400000 /machine:x86 /safeseh:no /timestamp:0 /out:target/hi5-fixture/pe32-sparse.exe target/hi5-fixture/pe32-sparse.obj target/hi5-fixture/kernel32-x86.lib
 for mode in write read; do
