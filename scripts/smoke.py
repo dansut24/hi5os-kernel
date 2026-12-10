@@ -252,8 +252,10 @@ def main():
                                     time.sleep(.5)
                                     stopped=b'COMPAT103_EXIT_REPORT_VISIBLE' in log.read_bytes()[probe_start:]
                                     if stopped:break
+                                evidence=log.read_bytes()[probe_start:]
+                                assert b'COMPAT103_KEYSTATE=' in evidence, 'GetKeyState path not exercised'
+                                assert b'TRIAL_UNSUPPORTED|USER32.dll|GetKeyState' not in evidence, 'GetKeyState remains unsupported'
                                 if stopped:
-                                    evidence=log.read_bytes()[probe_start:]
                                     assert b'ORIGINAL_GUI_LIVE_END=' in evidence and b'COMPAT103_LIVE_ERROR=' in evidence and b'COMPAT103_LIVE_RIP=' in evidence
                                     print('GUI navigation stopped; diagnostic captured (navigation not qualified)',flush=True)
                                 else:
