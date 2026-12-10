@@ -61,3 +61,4 @@ _GetSystemTimeAsFileTime@4
 _QueryPerformanceCounter@4
 _QueryPerformanceFrequency@4
 _GetTickCount@0
+_IsProcessorFeaturePresent@4
