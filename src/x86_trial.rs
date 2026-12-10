@@ -229,6 +229,26 @@ pub fn io_probe()->bool{unsafe{
     ptr::write_bytes(ptr::addr_of_mut!(PT).cast::<u64>(),0,PAGE_COUNT);
     match result{Ok(())=>{serial::line("H5K: PE32_FILES_VM_ABI_OK");true},Err(e)=>{serial::line(e);false}}
 }}
+// Only the embedded read-only fixture may attach an explicit native share.
+pub fn native_file_probe(fs:crate::hi5fs::Fs,disk:crate::disk::Hi5Disk,folder:u32)->Result<(),&'static str>{unsafe{
+    const EXE:&[u8]=include_bytes!("../target/hi5-fixture/pe32-native-file.exe");
+    if BASE==0||H5_X86_ACTIVE!=0{return Err("Native file guest unavailable");}
+    let result=(||->Result<(),&'static str>{
+        MODULE=None;
+        let image=core::slice::from_raw_parts_mut(BASE as *mut u8,WINDOW);image.fill(0);
+        let base=BASE as u32;
+        let r=pe32::map_module(EXE,image,base,false,|dll,s|{let pe32::Symbol::Name(n)=s else{return None;};pe32::api(dll,n).map(|k|base+(pe32::SHIM+k*16)as u32)})?;
+        ptr::write_bytes(ptr::addr_of_mut!(PT).cast::<u64>(),0,PAGE_COUNT);map_pages(&r);setup_env(image);
+        crate::x86_io::reset();
+        crate::x86_io::attach_native(fs,disk,folder).map_err(|_|"Native large share rejected")?;
+        IO_ACTIVE=true;let status=run(r.entry as u64,BASE+TOP as u64-16,300);IO_ACTIVE=false;
+        serial::metric("H5K: PE32_NATIVE_FILE_STATUS=",status);serial::metric("H5K: PE32_NATIVE_FILE_EXIT=",EXIT as u64);
+        if status!=1||EXIT!=73{return Err("PE32 native file fixture failed");}
+        serial::line("H5K: PE32_NATIVE_LARGE_FILE_OK");Ok(())
+    })();
+    IO_ACTIVE=false;crate::x86_io::reset();ptr::write_bytes(BASE as *mut u8,0,WINDOW);
+    ptr::write_bytes(ptr::addr_of_mut!(PT).cast::<u64>(),0,PAGE_COUNT);result
+}}
 struct RegistryMem32;
 impl crate::live_registry::Memory for RegistryMem32{fn ptr(&self,a:u64,n:usize,w:bool)->Option<*mut u8>{unsafe{
     let off=a.checked_sub(BASE)?as usize;let end=off.checked_add(n)?;
