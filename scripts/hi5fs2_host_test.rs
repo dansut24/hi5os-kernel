@@ -30,3 +30,13 @@ impl Device for Sparse {
 #[test]fn invalid_geometry_marker(){
     let mut h=[0;512];h[..8].copy_from_slice(b"H5EXP002");assert!(hi5fs::expansion_end(&h,MAX_SECTORS).is_none());
 }
+
+#[test]fn atomic_archive_tree(){
+    let mut d=Sparse::new();let mut f=Fs::format(&mut d,"Local",1).unwrap();
+    let a=vec![7u8;8193];let b=vec![9u8;7777];
+    let root=f.create_tree(&mut d,DOCUMENTS,"out",&[("folder/a.bin",false,&a),("folder/b.bin",false,&b),("empty",true,&[])],2).unwrap();
+    let folder=f.child(root,"folder").unwrap();assert_eq!(f.read(&mut d,f.child(folder,"a.bin").unwrap()).unwrap(),a);assert_eq!(f.read(&mut d,f.child(folder,"b.bin").unwrap()).unwrap(),b);
+    let gen=f.generation();assert!(f.create_tree(&mut d,DOCUMENTS,"bad",&[("ok",false,b"x"),("../outside",false,b"y")],3).is_err());assert!(f.child(DOCUMENTS,"bad").is_none());assert_eq!(f.generation(),gen);
+    d.fail=Some(d.writes+20);assert!(f.create_tree(&mut d,DOCUMENTS,"interrupted",&[("a",false,&a),("b",false,&b)],4).is_err());d.fail=None;
+    let f=Fs::mount(&mut d).unwrap().unwrap();assert_eq!(f.generation(),gen);assert!(f.child(DOCUMENTS,"interrupted").is_none());f.check(&mut d).unwrap();
+}
