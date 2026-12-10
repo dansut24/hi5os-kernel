@@ -9,6 +9,8 @@ _hi5_entry:
     je execute_data
     cmp eax, 3
     je outside_image
+    cmp eax, 4
+    je exhaust_pool
     mov eax, dword ptr fs:[0x30]
     mov eax, dword ptr [eax+8]
     cmp word ptr [eax], 0x5a4d
@@ -46,6 +48,14 @@ outside_image:
     mov eax,dword ptr fs:[0x30]
     mov eax,dword ptr [eax+8]
     mov eax,dword ptr [eax+0xff00000]
+    jmp failed
+exhaust_pool:
+    lea eax,[large_bss]
+    mov ecx, 80
+pool_loop:
+    mov dword ptr [eax],0x1234
+    add eax,4096
+    loop pool_loop
     jmp failed
 failed:
     push 1
