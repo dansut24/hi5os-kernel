@@ -25,8 +25,8 @@ const ENV_VA:u64=USER_VA+0x13000;
 #[repr(C,packed)]
 struct Dtr {limit:u16,base:u64}
 #[repr(C,align(16))]
-struct Gdt([u64;7]);
-static mut GDT:Gdt=Gdt([0,0x00af9a000000ffff,0x00cf92000000ffff,0x00cff2000000ffff,0x00affa000000ffff,0,0]);
+struct Gdt([u64;9]);
+static mut GDT:Gdt=Gdt([0,0x00af9a000000ffff,0x00cf92000000ffff,0x00cff2000000ffff,0x00affa000000ffff,0,0,0x00cffa000000ffff,0]);
 #[repr(C,align(16))]
 struct Tss([u8;104]);
 static mut TSS:Tss=Tss([0;104]);
@@ -57,6 +57,8 @@ h5_break:
     iretq
 .global h5_fault
 h5_fault:
+    cmp qword ptr [rip + H5_X86_ACTIVE],1
+    je h5_x86_fault_error
     cmp qword ptr [rip + H5_NATIVE_ACTIVE],1
     je h5_native_fault_error
     cmp qword ptr [rip + H5_TRIAL_ACTIVE], 1
@@ -91,6 +93,11 @@ h5_timer:
     mov al, 0x20
     out 0x20, al
     pop rax
+    cmp qword ptr [rip + H5_X86_ACTIVE],1
+    jne h5_timer_not_x86
+    test byte ptr [rsp+8],3
+    jnz h5_x86_timer
+h5_timer_not_x86:
     cmp qword ptr [rip + H5_NATIVE_ACTIVE],1
     je h5_native_timer
     cmp qword ptr [rip + H5_TRIAL_ACTIVE], 1
@@ -120,6 +127,8 @@ h5_bad:
     ud2
 .global h5_syscall
 h5_syscall:
+    cmp qword ptr [rip + H5_X86_ACTIVE],1
+    je h5_x86_fault_noerror
     cmp qword ptr [rip + H5_NATIVE_ACTIVE],1
     je h5_native_fault_noerror
     cmp qword ptr [rip + H5_TRIAL_ACTIVE], 1
@@ -327,12 +336,13 @@ pub fn init(info:&BootInfo)->Result<(), &'static str>{
         let tb=addr(t);let g=ptr::addr_of_mut!(GDT.0).cast::<u64>();
         g.add(5).write(103|((tb&0xffffff)<<16)|(0x89<<40)|(((tb>>24)&255)<<56));
         g.add(6).write(tb>>32);
-        let gd=Dtr{limit:55,base:addr(g)};
+        let gd=Dtr{limit:71,base:addr(g)};
         asm!("lgdt [{}]","push 8","lea rax, [rip + 2f]","push rax","retfq","2:","mov ax, 0x10","mov ds, ax","mov es, ax","mov ss, ax","mov ax, 0x28","ltr ax",in(reg)&gd,out("rax") _,);
         for i in 0..256{gate(i,h5_bad as usize,0x8e);}
         gate(3,h5_break as usize,0x8e);gate(14,h5_fault as usize,0x8e);
         gate(32,h5_timer as usize,0x8e);gate(128,h5_syscall as usize,0xee);
         crate::trial::install_gates();
+        crate::x86_trial::install_gate();
         crate::runtime::install_gate();
         gate(8,h5_double_fault as usize,0x8e);
         (*ptr::addr_of_mut!(IDT).cast::<Gate>().add(8)).ist=1;
@@ -356,6 +366,27 @@ pub fn init(info:&BootInfo)->Result<(), &'static str>{
         serial::line("H5K: USER_SYSCALL_OK");
     }
     Ok(())
+}
+// Called only with interrupts disabled and a permanently reserved aligned window.
+pub(crate) unsafe fn x86_map(base:u64,pt:u64,teb:u32)->Option<[u64;3]>{
+    if base%0x200000!=0||base>=0x80000000||base<0x400000||pt%4096!=0{return None;}
+    let i=(base>>30)as usize;let j=((base>>21)&511)as usize;
+    let p=ptr::addr_of_mut!(PDPT.0).cast::<u64>();
+    let d=ptr::addr_of_mut!(PD).cast::<Table>().add(i);
+    let old=[*p.add(i),(*d).0[j],*p.add(4)];
+    if old[1]&0x000f_ffff_ffe0_0087!=base|0x83||old[0]&7!=3{return None;}
+    // All other low PDEs stay supervisor-only. Hide the x64 guest region while
+    // x86 is active, including from a user-mode far jump to the x64 selector.
+    let g=ptr::addr_of_mut!(GDT.0).cast::<u64>();
+    *g.add(8)=0xfff|((teb as u64&0xffff)<<16)|(((teb as u64>>16)&255)<<32)|(0xf2<<40)|(4<<52)|(((teb as u64>>24)&255)<<56);
+    *p.add(4)=0;(*d).0[j]=pt|7;*p.add(i)=old[0]|4;
+    let root=cpu::cr3();asm!("mov cr3,{}",in(reg)root,options(nostack,preserves_flags));Some(old)
+}
+pub(crate) unsafe fn x86_unmap(base:u64,old:[u64;3]){
+    let i=(base>>30)as usize;let j=((base>>21)&511)as usize;
+    let p=ptr::addr_of_mut!(PDPT.0).cast::<u64>();let d=ptr::addr_of_mut!(PD).cast::<Table>().add(i);
+    (*d).0[j]=old[1];*p.add(i)=old[0];*p.add(4)=old[2];*ptr::addr_of_mut!(GDT.0).cast::<u64>().add(8)=0;
+    let root=cpu::cr3();asm!("mov cr3,{}",in(reg)root,options(nostack,preserves_flags));
 }
 pub fn timer_init(){
     // Remap 8259 PIC; only PIT IRQ0 unmasked. PS/2 is polled.

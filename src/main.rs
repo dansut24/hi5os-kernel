@@ -29,6 +29,8 @@ mod compat;
 mod imports;
 mod relocate;
 mod trial;
+mod pe32;
+mod x86_trial;
 mod trialfs;
 mod winwindow;
 mod winmenu;

@@ -451,6 +451,8 @@ h5_trial_return:
     ret
 .global h5_trial_fault_error
 h5_trial_fault_error:
+    cmp qword ptr [rip+H5_X86_ACTIVE],1
+    je h5_x86_fault_error
     cmp qword ptr [rip+H5_NATIVE_ACTIVE],1
     je h5_native_fault_error
     cmp qword ptr [rip + H5_TRIAL_ACTIVE],1
@@ -465,6 +467,8 @@ h5_trial_fault_error:
     jmp h5_trial_return
 .global h5_trial_fault_noerror
 h5_trial_fault_noerror:
+    cmp qword ptr [rip+H5_X86_ACTIVE],1
+    je h5_x86_fault_noerror
     cmp qword ptr [rip+H5_NATIVE_ACTIVE],1
     je h5_native_fault_noerror
     cmp qword ptr [rip+H5_TRIAL_ACTIVE],1
@@ -477,6 +481,8 @@ h5_trial_fault_noerror:
     jmp h5_trial_return
 .global h5_trial_sys
 h5_trial_sys:
+    cmp qword ptr [rip+H5_X86_ACTIVE],1
+    je h5_x86_fault_noerror
     cmp qword ptr [rip+H5_NATIVE_ACTIVE],1
     je h5_native_fault_noerror
     cmp qword ptr [rip+H5_TRIAL_ACTIVE],1

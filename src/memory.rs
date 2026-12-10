@@ -57,6 +57,17 @@ impl Allocator {
         }
         None
     }
+    // Permanently reserve one aligned 2 MiB low-address window. No kernel allocations
+    // can occupy pages temporarily exposed to the PE32 guest.
+    pub fn reserve_x86_window(&mut self)->Option<u64>{
+        for w in (16..(0x80000000u64/PAGE/64)as usize-7).step_by(8){
+            if self.free[w..w+8].iter().any(|v|*v!=u64::MAX){continue;}
+            let base=w as u64*64*PAGE;
+            if !(0..512).all(|i|cpu::writable_identity(base+i*PAGE)){continue;}
+            for j in w..w+8{self.free[j]=0;self.managed[j]=0;}
+            self.available-=512;self.total-=512;return Some(base);
+        }None
+    }
     pub fn allocate(&mut self) -> Option<u64> {
         for i in self.cursor..WORDS {
             let bits = self.free[i];
