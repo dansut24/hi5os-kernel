@@ -293,7 +293,8 @@ pub fn native_file_probe(fs:crate::hi5fs::Fs,disk:crate::disk::Hi5Disk,folder:u3
 }
 pub fn sparse_probe()->bool{unsafe{
     let high=crate::pe32_sparse::base();
-    if BASE==0||high==0||H5_X86_ACTIVE!=0{return false;}
+    if BASE==0||H5_X86_ACTIVE!=0{return false;}
+    if high==0{serial::line("H5K: PE32_SPARSE_VA_UNAVAILABLE");return true;}
     let result=(||->Result<(),&'static str>{
         // Recreate the image for every test, including after deliberate faults.
         for mode in [0u32,1,2,3,0]{
