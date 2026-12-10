@@ -135,6 +135,57 @@ fn fail(reason: &str, status: usize) -> ! {
     kernel::halt()
 }
 
+// Optional diagnostic file from the same ESP as the immutable boot dispatcher.
+// Only an explicitly configured build reads it; no firmware calls after handoff.
+#[repr(C)]struct DiagFs{revision:u64,open:unsafe extern "efiapi" fn(*mut DiagFs,*mut *mut DiagFile)->usize}
+#[repr(C)]struct DiagFile{revision:u64,open:unsafe extern "efiapi" fn(*mut DiagFile,*mut *mut DiagFile,*const u16,u64,u64)->usize,close:unsafe extern "efiapi" fn(*mut DiagFile)->usize,delete:usize,read:unsafe extern "efiapi" fn(*mut DiagFile,*mut usize,*mut c_void)->usize}
+type HandleProtocol=unsafe extern "efiapi" fn(usize,*const Guid,*mut *mut c_void)->usize;
+unsafe fn diag_open(hp:HandleProtocol,device:usize)->Option<*mut DiagFile>{
+    if device==0{return None;}
+    let guid=Guid{a:0x964e5b22,b:0x6459,c:0x11d2,d:[0x8e,0x39,0,0xa0,0xc9,0x69,0x72,0x3b]};
+    let mut p=ptr::null_mut();if hp(device,&guid,&mut p)!=0||p.is_null(){return None;}
+    let fs=p.cast::<DiagFs>();let mut root=ptr::null_mut();
+    if ((*fs).open)(fs,&mut root)!=0||root.is_null(){return None;}
+    let path:[u16;21]=[92,69,70,73,92,66,79,79,84,92,67,72,82,79,77,69,46,80,65,75,0];
+    let mut file=ptr::null_mut();let ok=((*root).open)(root,&mut file,path.as_ptr(),1,0)==0&&!file.is_null();
+    let _=((*root).close)(root);if ok{Some(file)}else{None}
+}
+unsafe fn load_chrome_pack(bs:*const BootServices,hp:HandleProtocol,loaded:*mut c_void,g:&Guid)->Result<(),&'static str>{
+    let Some((size,hash))=crate::pe32_sparse::chrome_expected()else{return Ok(());};
+    if loaded.is_null(){return Err("Chrome diagnostic loaded image missing");}
+    let l=loaded.cast::<u8>();
+    let device=l.add(24).cast::<usize>().read();
+    let parent=l.add(8).cast::<usize>().read();
+    // LoadImage from a memory buffer may not provide a device handle.
+    // Its parent is the trusted immutable dispatcher with the ESP handle.
+    let mut file=diag_open(hp,device);
+    if file.is_none()&&parent!=0{
+        let mut p=ptr::null_mut();
+        if hp(parent,g,&mut p)==0&&!p.is_null(){file=diag_open(hp,p.cast::<u8>().add(24).cast::<usize>().read());}
+    }
+    let file=file.ok_or("Chrome diagnostic ESP file missing")?;
+    let alloc:unsafe extern "efiapi" fn(u32,u32,usize,*mut u64)->usize=core::mem::transmute((bs as *const usize).add(5).read());
+    let free:unsafe extern "efiapi" fn(u64,usize)->usize=core::mem::transmute((bs as *const usize).add(6).read());
+    let pages=size.div_ceil(4096);let mut base=0x7fff_ffffu64;
+    if alloc(1,2,pages,&mut base)!=0{
+        let _=((*file).close)(file);return Err("Chrome diagnostic reserved memory allocation");
+    }
+    if base==0||base%4096!=0||base.checked_add((pages*4096)as u64).is_none_or(|e|e>0x8000_0000){
+        let _=((*file).close)(file);let _=free(base,pages);return Err("Chrome diagnostic memory range");
+    }
+    let p=base as *mut u8;let mut n=size;
+    let exact=((*file).read)(file,&mut n,p.cast())==0&&n==size;
+    let mut tail=0u8;let mut more=1usize;
+    let eof=exact&&((*file).read)(file,&mut more,(&mut tail as *mut u8).cast())==0&&more==0;
+    let _=((*file).close)(file);
+    if !eof||crate::update_sha::digest(core::slice::from_raw_parts(p,size))!=hash{
+        ptr::write_bytes(p,0,pages*4096);let _=free(base,pages);return Err("Chrome diagnostic file length or hash mismatch");
+    }
+    crate::pe32_sparse::set_chrome_boot_data(p,size);
+    serial::metric("H5K: CHROME_EXTERNAL_PACK_BYTES=",size as u64);
+    serial::line("H5K: CHROME_EXTERNAL_PACK_VERIFIED");Ok(())
+}
+
 pub unsafe fn start(image: usize, table: *mut SystemTable) -> ! {
     if table.is_null() || (*table).header.signature != SYSTEM_SIGNATURE || ((*table).header.size as usize) < core::mem::size_of::<SystemTable>() { fail("H5K: BAD_SYSTEM_TABLE", 0); }
     let bs = (*table).boot_services;
@@ -146,6 +197,7 @@ pub unsafe fn start(image: usize, table: *mut SystemTable) -> ! {
     let g=Guid{a:0x5b1b31a1,b:0x9562,c:0x11d2,d:[0x8e,0x3f,0,0xa0,0xc9,0x69,0x72,0x3b]};
     let mut loaded=ptr::null_mut();
     if hp(image,&g,&mut loaded)==0&&!loaded.is_null(){let p=loaded.cast::<u8>();let n=p.add(48).cast::<u32>().read();let options=p.add(56).cast::<*const u8>().read();if n==48&&!options.is_null(){crate::update::capture_token(core::slice::from_raw_parts(options,48));}}
+    if let Err(e)=load_chrome_pack(bs,hp,loaded,&g){fail(e,0);}
     serial::line(if crate::update::candidate_boot(){"H5K: UPDATE_CANDIDATE_BOOT"}else{"H5K: UPDATE_BASE_BOOT"});
     crate::power::capture((*table).config_table,(*table).config_count);
     let clock=read_clock(table);
