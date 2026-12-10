@@ -395,7 +395,7 @@ impl Store{pub fn flush_for_power(&self)->bool{match self.port{None=>true,Some(p
 static mut TRANSFER_CL:Dma=Dma([0;4096]);
 static mut TRANSFER_RF:Dma=Dma([0;4096]);
 static mut TRANSFER_CT:Dma=Dma([0;4096]);
-static mut TRANSFER_DB:Dma=Dma([0;4096]);
+static mut TRANSFER_DB:Bulk=Bulk([0;65536]);
 static mut TRANSFER_BLOCKED:bool=false;
 struct TransferPort(Port);
 impl TransferPort{
@@ -415,23 +415,26 @@ impl TransferPort{
 impl Drop for TransferPort{fn drop(&mut self){if !self.0.stop()||rd(self.0.base+0x38)!=0{unsafe{ptr::write_volatile(ptr::addr_of_mut!(TRANSFER_BLOCKED),true);}serial::line("H5K: TRANSFER_DMA_BLOCKED");}}}
 impl crate::transfer_fat::ReadDisk for TransferPort{
     fn read_sector(&mut self,lba:u32,buf:&mut[u8;512])->bool{
-        let a=self.0.base;if lba>=crate::transfer_fat::LIMIT||rd(a+0x28)&15!=3||!wait(a+0x20,0x88,0)||rd(a+0x38)!=0{return false;}
+        self.read_blocks(lba,buf)
+    }
+    fn read_blocks(&mut self,lba:u32,buf:&mut[u8])->bool{
+        let a=self.0.base;if buf.is_empty()||buf.len()>65536||buf.len()%512!=0||lba as u64+buf.len()as u64/512>crate::transfer_fat::LIMIT as u64||rd(a+0x28)&15!=3||!wait(a+0x20,0x88,0)||rd(a+0x38)!=0{return false;}
         unsafe{
             let cl=ptr::addr_of_mut!(TRANSFER_CL.0).cast::<u8>();let ct=ptr::addr_of_mut!(TRANSFER_CT.0).cast::<u8>();let db=ptr::addr_of_mut!(TRANSFER_DB.0).cast::<u8>();
-            if ct as usize>=0xffff_f000||db as usize>=0xffff_f000{return false;}
-            ptr::write_bytes(cl,0,32);ptr::write_bytes(ct,0,256);ptr::write_bytes(db,0,512);
+            if ct as usize>=0xffff_f000||db as usize>0xffff_0000{return false;}
+            ptr::write_bytes(cl,0,32);ptr::write_bytes(ct,0,256);ptr::write_bytes(db,0,buf.len());
             ptr::write_unaligned(cl.cast::<u16>(),5);ptr::write_unaligned(cl.add(2).cast::<u16>(),1);ptr::write_unaligned(cl.add(8).cast::<u32>(),ct as u32);
-            ct.write(0x27);ct.add(1).write(0x80);ct.add(2).write(0x25);ct.add(4).write(lba as u8);ct.add(5).write((lba>>8)as u8);ct.add(6).write((lba>>16)as u8);ct.add(7).write(0x40);ct.add(8).write((lba>>24)as u8);ct.add(12).write(1);
-            ptr::write_unaligned(ct.add(128).cast::<u32>(),db as u32);ptr::write_unaligned(ct.add(140).cast::<u32>(),511);
+            ct.write(0x27);ct.add(1).write(0x80);ct.add(2).write(0x25);ct.add(4).write(lba as u8);ct.add(5).write((lba>>8)as u8);ct.add(6).write((lba>>16)as u8);ct.add(7).write(0x40);ct.add(8).write((lba>>24)as u8);ct.add(12).write((buf.len()/512)as u8);
+            ptr::write_unaligned(ct.add(128).cast::<u32>(),db as u32);ptr::write_unaligned(ct.add(140).cast::<u32>(),(buf.len()-1)as u32);
             core::sync::atomic::fence(core::sync::atomic::Ordering::SeqCst);wr(a+0x10,u32::MAX);wr(a+0x38,1);
             if !wait(a+0x38,1,0)||rd(a+0x10)&(1<<30)!=0||rd(a+0x20)&1!=0{return false;}
-            core::sync::atomic::fence(core::sync::atomic::Ordering::SeqCst);ptr::copy_nonoverlapping(db,buf.as_mut_ptr(),512);
+            core::sync::atomic::fence(core::sync::atomic::Ordering::SeqCst);ptr::copy_nonoverlapping(db,buf.as_mut_ptr(),buf.len());
         }true
     }
 }
 impl Store{
     fn with_transfer<T>(&self,mut action:impl FnMut(&crate::transfer_fat::Volume,&mut TransferPort)->Result<T,&'static str>)->Result<T,&'static str>{
-        let mut result=None;
+        let mut selected=None;
         for dev in 0..32u32{for fun in 0..8u32{
             let b=0x80000000|(dev<<11)|(fun<<8);if pci_read(b,0)&0xffff==0xffff||pci_read(b,8)>>8!=0x010601{continue;}
             let bar=pci_read(b,0x24);if bar&7!=0||bar==0||bar==u32::MAX{continue;}let base=(bar&!15)as usize;if base<0x8000_0000||base>0xffff_e000{continue;}
@@ -439,12 +442,20 @@ impl Store{
             let pi=rd(base+0x0c);for i in 0..32usize{if pi&(1u32<<i)==0{continue;}let p=Port{base:base+0x100+i*0x80};
                 if self.port.is_some_and(|v|v.base==p.base)||rd(p.base+0x28)&15!=3||matches!(rd(p.base+0x24),0xeb140101|0x96690101|0xc33c0101){continue;}
                 let Some(mut d)=TransferPort::setup(p)else{continue;};
-                if let Ok(v)=crate::transfer_fat::Volume::open(&mut d){if result.is_some(){return Err("Multiple HI5TRANSFER volumes; detach extras");}result=Some(action(&v,&mut d));}
+                if crate::transfer_fat::Volume::open(&mut d).is_ok(){if selected.is_some(){return Err("Multiple HI5TRANSFER volumes; detach extras");}selected=Some(p);}
             }
         }}
         if unsafe{ptr::read_volatile(ptr::addr_of!(TRANSFER_BLOCKED))}{return Err("Transfer controller could not stop; restart VM");}
-        result.ok_or("No FAT32 HI5TRANSFER SATA disk attached")?
+        let port=selected.ok_or("No FAT32 HI5TRANSFER SATA disk attached")?;
+        let mut d=TransferPort::setup(port).ok_or("Transfer port unavailable")?;let v=crate::transfer_fat::Volume::open(&mut d)?;
+        let result=action(&v,&mut d);drop(d);if unsafe{ptr::read_volatile(ptr::addr_of!(TRANSFER_BLOCKED))}{return Err("Transfer controller could not stop; restart VM");}result
     }
     pub fn transfer_list(&self)->Result<alloc::vec::Vec<crate::transfer_fat::File>,&'static str>{self.with_transfer(|v,d|v.list(d))}
     pub fn transfer_read(&self,name:&str)->Result<alloc::vec::Vec<u8>,&'static str>{self.with_transfer(|v,d|v.read_file(d,name))}
+    pub fn transfer_import(&self,fs:&mut crate::hi5fs::Fs,parent:u32,name:&str,source:&str,now:u64)->Result<usize,&'static str>{
+        let mut target=self.hi5disk().ok_or("Data disk unavailable")?;
+        self.with_transfer(|v,d|{let mut stream=v.stream(d,source)?;let len=stream.len();
+            fs.create_stream(&mut target,parent,name,len,now,|pos,out|stream.read(d,pos,out))?;Ok(len)})
+    }
+    pub fn data_capacity_bytes(&self)->Option<u64>{self.port?.capacity().map(|v|v as u64*512)}
 }
