@@ -1,4 +1,4 @@
-name: Hi5OS 10.6g genuine Chrome raw entry diagnostic
+name: Hi5OS 10.6g.1 external Chrome diagnostic pack
 on:
   push:
     branches: ['lab/hi5os-10.6g-stage']
@@ -51,11 +51,13 @@ jobs:
       - name: 512 MiB guest Chrome entry diagnostic and existing regressions
         run: |
           python3 scripts/smoke.py --memory 512 --timeout 120 --cpu-trace
+          grep -F 'H5K: CHROME_EXTERNAL_PACK_VERIFIED' dist/boot-512m.log
           grep -F 'H5K: PE32_CHROME_ENTRY_DIAGNOSTIC_OK' dist/boot-512m.log
           grep -E 'H5K: CHROME_(RAW_|FIRST_IMPORT|NATIVE_CODE_REACHED)' dist/boot-512m.log
       - name: 2 GiB guest Chrome entry diagnostic and existing regressions
         run: |
           python3 scripts/smoke.py --memory 2048 --timeout 120 --cpu-trace
+          grep -F 'H5K: CHROME_EXTERNAL_PACK_VERIFIED' dist/boot-2048m.log
           grep -F 'H5K: PE32_CHROME_ENTRY_DIAGNOSTIC_OK' dist/boot-2048m.log
           grep -E 'H5K: CHROME_(RAW_|FIRST_IMPORT|NATIVE_CODE_REACHED)' dist/boot-2048m.log
       - name: Native Hi5FS persistent installer writes, demand execution and cold boot persistence
@@ -74,7 +76,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5OS-10.6g-Chrome-Entry-Evidence
+          name: Hi5OS-10.6g1-Chrome-Entry-Evidence
           path: |
             dist/boot-*.log
             dist/boot-*.cpu-trace.txt
