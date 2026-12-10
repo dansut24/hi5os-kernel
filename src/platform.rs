@@ -58,7 +58,7 @@ h5_break:
 .global h5_fault
 h5_fault:
     cmp qword ptr [rip + H5_X86_ACTIVE],1
-    je h5_x86_fault_error
+    je h5_x86_page_fault
     cmp qword ptr [rip + H5_NATIVE_ACTIVE],1
     je h5_native_fault_error
     cmp qword ptr [rip + H5_TRIAL_ACTIVE], 1
@@ -397,6 +397,28 @@ pub(crate) unsafe fn x86_unmap(base:u64,old:[u64;10]){
     let p=ptr::addr_of_mut!(PDPT.0).cast::<u64>();let d=ptr::addr_of_mut!(PD).cast::<Table>().add(i);
     for k in 0..8{(*d).0[j+k]=old[k+1];}
     *p.add(i)=old[0];*p.add(4)=old[9];*ptr::addr_of_mut!(GDT.0).cast::<u64>().add(8)=0;
+    let root=cpu::cr3();asm!("mov cr3,{}",in(reg)root,options(nostack,preserves_flags));
+}
+// Called only with interrupts disabled. Borrow a prevalidated high virtual hole.
+pub(crate) unsafe fn sparse_map(base:u64,pt:u64)->Option<[u64;129]>{
+    if base<0x80000000||base>0xe0000000||base%0x10000000!=0||pt%4096!=0{return None;}
+    let i=(base>>30)as usize;let j=((base>>21)&511)as usize;
+    let p=ptr::addr_of_mut!(PDPT.0).cast::<u64>();let d=ptr::addr_of_mut!(PD).cast::<Table>().add(i);
+    let mut old=[0u64;129];old[0]=*p.add(i);
+    if old[0]&7!=3{return None;}
+    for k in 0..128{
+        old[k+1]=(*d).0[j+k];
+        if (old[k+1]&0x000f_ffff_ffe0_009f)!=((base+k as u64*0x200000)|0x9b)||!cpu::writable_identity(pt+k as u64*4096){return None;}
+    }
+    for k in 0..128{(*d).0[j+k]=(pt+k as u64*4096)|7;}
+    *p.add(i)=old[0]|4;
+    let root=cpu::cr3();asm!("mov cr3,{}",in(reg)root,options(nostack,preserves_flags));Some(old)
+}
+pub(crate) unsafe fn sparse_unmap(base:u64,old:[u64;129]){
+    let i=(base>>30)as usize;let j=((base>>21)&511)as usize;
+    let p=ptr::addr_of_mut!(PDPT.0).cast::<u64>();let d=ptr::addr_of_mut!(PD).cast::<Table>().add(i);
+    for k in 0..128{(*d).0[j+k]=old[k+1];}
+    *p.add(i)=old[0];
     let root=cpu::cr3();asm!("mov cr3,{}",in(reg)root,options(nostack,preserves_flags));
 }
 pub fn timer_init(){
