@@ -28,6 +28,7 @@ const MSI_RETURN:usize=79;
 const CHROME_TRAPS:usize=0x1c6000;
 const CHROME_ID:u32=0x1000;
 static mut CHROME_ENTRY_ACTIVE:bool=false;
+static mut SPARSE_VM_FIXTURE:bool=false;
 static mut CHROME_BLOCK:usize=usize::MAX;
 static mut CHROME_CALLER:u32=0;
 static mut CHROME_SERVICED:[u32;API_COUNT]=[0;API_COUNT];
@@ -278,7 +279,7 @@ unsafe fn processor_feature(id:u32)->bool{
     f.present(id)
 }
 unsafe fn startup_writable(a:u32,n:usize)->Option<*mut u8>{
-    guest_ptr(a,n,true).or_else(||if CHROME_ENTRY_ACTIVE{crate::pe32_sparse::chrome_writable(a,n)}else{None})
+    guest_ptr(a,n,true).or_else(||if CHROME_ENTRY_ACTIVE||SPARSE_VM_FIXTURE{crate::pe32_sparse::chrome_writable(a,n)}else{None})
 }
 unsafe fn critical_mirror(p:*mut u8,e:crate::pe32_critical::Entry){
     for(i,v)in e.words().iter().enumerate(){ptr::write_unaligned(p.add(i*4).cast::<u32>(),*v);}
@@ -332,12 +333,32 @@ unsafe fn fls_call(id:usize,sp:u64)->Result<u32,u32>{
         _=>Err(120)
     }
 }
+unsafe fn sparse_vm_call(id:usize,sp:u64)->Result<u32,u32>{
+    let a=stack_arg(sp,1).ok_or(87u32)?;
+    let b=stack_arg(sp,2).ok_or(87u32)?;
+    let c=stack_arg(sp,3).ok_or(87u32)?;
+    if id==31{
+        let d=stack_arg(sp,4).ok_or(87u32)?;
+        if CHROME_ENTRY_ACTIVE{
+            serial::metric("H5K: CHROME_VM_PROTECT_RVA=", (a as u64).wrapping_sub(crate::pe32_sparse::base()));
+            serial::metric("H5K: CHROME_VM_PROTECT_SIZE=",b as u64);
+            serial::metric("H5K: CHROME_VM_PROTECT_REQUEST=",c as u64);
+        }
+        let out=startup_writable(d,4).ok_or(87u32)?;
+        crate::pe32_sparse::vm_protect(a,b,c,out)
+    }else{
+        if c<28{return Err(87);}
+        let out=startup_writable(b,28).ok_or(87u32)?;
+        crate::pe32_sparse::vm_query(a,out,c)
+    }
+}
 unsafe fn startup_call(id:usize,sp:u64)->Result<u32,u32>{
     match id{
         1=>Ok(process_id()),
         2=>{let v=stack_arg(sp,1).ok_or(87u32)?;put(current_teb()+0x34,v);Ok(0)},
         3=>Ok(read(current_teb()+0x34)),
         4=>Ok(if H5_X86_PROCESS_ACTIVE==1{process_id()}else{(current_thread()+1)as u32}),
+        31|32 if CHROME_ENTRY_ACTIVE||SPARSE_VM_FIXTURE=>sparse_vm_call(id,sp),
         57=>Ok(0xffff_fffe),
         61=>Ok(u32::MAX),
         80..=82=>{
@@ -380,6 +401,7 @@ unsafe fn startup_call(id:usize,sp:u64)->Result<u32,u32>{
     CALLS[id as usize]+=1;
     serial::metric("H5K: PE32_API_ID=",id as u64);
     match id{
+        31|32 if SPARSE_VM_FIXTURE=>match sparse_vm_call(id as usize,sp){Ok(v)=>v,Err(e)=>{put(current_teb()+0x34,e);0}},
         80..=95=>match startup_call(id as usize,sp){Ok(v)=>v,Err(e)=>{put(current_teb()+0x34,e);if matches!(id,80|85|88|90|91){H5_X86_STATUS=4;}if id==92{u32::MAX}else{0}}},
         0=>{let Some(v)=stack_arg(sp,1)else{H5_X86_STATUS=4;return 0;};if !FLS.can_exit(){serial::line("H5K: PE32_FLS_CALLBACK_CLEANUP_REQUIRED");H5_X86_STATUS=4;return 0;}EXIT=v;H5_X86_STATUS=1;0},
         1=>process_id(), // isolated trial process identifier
@@ -1033,6 +1055,43 @@ pub fn fls_probe()->bool{unsafe{
     ptr::write_bytes(BASE as *mut u8,0,WINDOW);ptr::write_bytes(ptr::addr_of_mut!(PT).cast::<u64>(),0,PAGE_COUNT);
     match result{Ok(())=>{serial::line("H5K: PE32_FLS_APIS_OK");true},Err(e)=>{serial::line(e);false}}
 }}
+pub fn sparse_vm_probe()->bool{unsafe{
+    use crate::pe32_sparse as sparse;
+    let high=sparse::base();
+    if BASE==0||H5_X86_ACTIVE!=0{return false;}
+    if high==0{serial::line("H5K: PE32_SPARSE_VM_UNAVAILABLE");return true;}
+    let result=(||->Result<(),&'static str>{
+        for mode in [0u32,1,2,0]{
+            MODULE=None;
+            let image=core::slice::from_raw_parts_mut(BASE as *mut u8,WINDOW);image.fill(0);
+            ptr::write_bytes(ptr::addr_of_mut!(PT).cast::<u64>(),0,PAGE_COUNT);
+            setup_env(image);put(PEB+8,high as u32);put(TEB+0x34,mode);
+            let entry=sparse::prepare_vm_fixture((BASE+pe32::SHIM as u64)as u32)?;
+            let flags:u64;asm!("pushfq","pop {}",out(reg)flags);asm!("cli",options(nomem,nostack));
+            let Some(old)=platform::sparse_map(high,sparse::table())else{
+                asm!("push {}","popfq",in(reg)flags);return Err("Sparse VM aperture unavailable");
+            };
+            H5_X86_SPARSE_ACTIVE=1;SPARSE_VM_FIXTURE=true;
+            let status=run(entry,BASE+TOP as u64-16,300);
+            SPARSE_VM_FIXTURE=false;H5_X86_SPARSE_ACTIVE=0;
+            platform::sparse_unmap(high,old);asm!("push {}","popfq",in(reg)flags);
+            serial::metric("H5K: PE32_SPARSE_VM_MODE=",mode as u64);
+            serial::metric("H5K: PE32_SPARSE_VM_STATUS=",status);
+            serial::metric("H5K: PE32_SPARSE_VM_EXIT=",EXIT as u64);
+            let pages=sparse::resident();
+            if pages==0||pages!=sparse::faults()||pages>64{return Err("Sparse VM resident accounting");}
+            sparse::clear();
+            if mode==0{
+                if status!=1||EXIT!=73||CALLS[31]<4||CALLS[32]<2||CALLS[1]==0||CALLS[3]==0{return Err("Sparse VM fixture ABI");}
+            }else if status!=2||CALLS[31]==0||H5_X86_FAULT<high||H5_X86_FAULT>=high+0x10000000{
+                return Err("Sparse VM permission containment");
+            }
+        }Ok(())
+    })();
+    SPARSE_VM_FIXTURE=false;H5_X86_SPARSE_ACTIVE=0;sparse::clear();
+    ptr::write_bytes(BASE as *mut u8,0,WINDOW);ptr::write_bytes(ptr::addr_of_mut!(PT).cast::<u64>(),0,PAGE_COUNT);
+    match result{Ok(())=>{serial::line("H5K: PE32_SPARSE_VM_APIS_OK");true},Err(e)=>{serial::line(e);false}}
+}}
 // Optional CI-only raw entry test of actual Google code, not an installer run.
 pub fn chrome_entry_probe()->bool{unsafe{
     use crate::pe32_sparse as sparse;
@@ -1079,9 +1138,9 @@ pub fn chrome_entry_probe()->bool{unsafe{
             if H5_X86_RIP!=entry{serial::line("H5K: CHROME_NATIVE_CODE_REACHED_FAULT");}
             else{serial::line("H5K: CHROME_RAW_ENTRY_FAULT");}
         }else{return Err("Chrome entry did not reach a classified stop");}
-        if CALLS.iter().any(|&v|v!=0)||[1,4,80,81,84,87,92].iter().any(|&i|CHROME_SERVICED[i]==0){return Err("Chrome startup time/identity/processor API not completed or unapproved dispatch");}
+        if CALLS.iter().any(|&v|v!=0)||[1,4,80,81,84,87,92,95,31].iter().any(|&i|CHROME_SERVICED[i]==0){return Err("Chrome startup time/identity/processor API not completed or unapproved dispatch");}
         serial::metric("H5K: CHROME_STARTUP_API_COMPLETIONS=",CHROME_SERVICED.iter().map(|&v|v as u64).sum());
-        serial::line("H5K: CHROME_STARTUP_TIME_API_OK");serial::line("H5K: CHROME_STARTUP_CPU_API_OK");serial::line("H5K: CHROME_STARTUP_CRITICAL_API_OK");serial::line("H5K: CHROME_STARTUP_FLS_API_OK");
+        serial::line("H5K: CHROME_STARTUP_TIME_API_OK");serial::line("H5K: CHROME_STARTUP_CPU_API_OK");serial::line("H5K: CHROME_STARTUP_CRITICAL_API_OK");serial::line("H5K: CHROME_STARTUP_FLS_API_OK");serial::line("H5K: CHROME_STARTUP_VM_API_OK");
         Ok(())
     })();
     CHROME_ENTRY_ACTIVE=false;H5_X86_SPARSE_ACTIVE=0;
