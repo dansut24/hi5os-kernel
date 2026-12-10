@@ -521,6 +521,67 @@ impl Ui{
         let mut b=alloc::vec![0u8;131072];for i in 0..4{for docx in [false,true]{let name=if docx{crate::office::DOCX_NAMES[i]}else{crate::office::NAMES[i]};if fs.child(folder,name).is_none(){if let Some(n)=self.store.load_office(i,docx,&mut b){fs.create(&mut disk,folder,name,&b[..n],now)?;}}}}
         self.fs_cwd=folder;self.fs_scroll=0;self.fs_selected=None;serial::line("H5K: HI5FS_LEGACY_IMPORTED");Ok(())
     }
+    fn wc56_action(&mut self,cmd:&str,arg:&str){
+        if self.auth.stage!=0{return;}
+        if matches!(cmd,"msiprepare"|"msiactions")&&!self.admin_action(){return;}
+        self.fs_preview.clear();self.fs_scroll=0;
+        let result=(||->Result<&'static str,&'static str>{
+            let (app,source)=arg.split_once(';').unwrap_or((arg,""));let app=crate::wincompat::app_id(app.trim())?;
+            let fs=self.hi5fs.as_mut().ok_or("Mount Hi5FS first")?;let mut disk=self.store.hi5disk().ok_or("Data disk unavailable")?;
+            let root=fs.child(crate::hi5fs::HOME,"WinCompat").ok_or("Run wininit first")?;
+            let folder=fs.child(root,&app).filter(|&id|fs.entry(id).is_some_and(|e|e.dir&&e.owner==1)).ok_or("Run wininit app first")?;
+            if cmd=="msiregprobe"{
+                if !source.trim().is_empty(){return Err("Unexpected probe argument");}
+                let id=fs.child(folder,"msi-registry.h5r").ok_or("Install declarative fixture first")?;
+                let reg=crate::wincompat::Registry::decode(&fs.read(&mut disk,id)?)?;
+                if !crate::trial::registry_probe(reg){return Err("Live registry probe failed");}
+                serial::line("H5K: WC6_LIVE_REGISTRY_OK");return Ok("Private installed registry read through guest API");
+            }
+            let id=fs.resolve(self.fs_cwd,source.trim()).ok_or("MSI file not found")?;
+            let e=*fs.entry(id).ok_or("MSI file missing")?;if e.dir||e.owner!=1{return Err("Select a user MSI");}
+            fs.verify_file(&mut disk,id)?;
+            struct Input<'a>{fs:&'a crate::hi5fs::Fs,disk:&'a mut crate::disk::Hi5Disk,id:u32,len:u64}
+            impl crate::msi_file::Source for Input<'_>{fn len(&self)->u64{self.len}fn read_at(&mut self,off:u64,out:&mut[u8])->Result<(),&'static str>{self.fs.read_at(self.disk,self.id,off,out)}}
+            let inv=crate::msi_file::inventory(&mut Input{fs,disk:&mut disk,id,len:e.len as u64})?;
+            let p=crate::msi_actions::inventory(&inv)?;
+            if cmd=="msiactions"{
+                if fs.child(folder,"msi-registry.h5r").is_some(){return Err("Package already installed");}
+                let reg=crate::msi_actions::execute(&inv,&p)?;
+                fs.create(&mut disk,folder,"msi-registry.h5r",&reg.encode(),crate::security::now().unwrap_or(0))?;
+                serial::line("H5K: WC6_ACTIONS_COMMITTED");return Ok("Restricted declarative actions applied");
+            }
+            use core::fmt::Write;
+            let mut preview=alloc::format!("{} | MSI action inventory (not installed)\n{} sequence rows | {} custom actions\n",p.property("ProductName").unwrap_or("Unnamed"),p.steps.len(),p.actions.len());
+            serial::metric("H5K: WC5_ACTIONS=",p.actions.len()as u64);serial::metric("H5K: WC5_STEPS=",p.steps.len()as u64);
+            for a in &p.actions{let _=writeln!(preview,"{} (type {})",a.name,a.ty);serial::line(&alloc::format!("H5K: WC5_ACTION|{}|{}",a.name,a.ty));}
+            for step in &p.steps{serial::line(&alloc::format!("H5K: WC5_SEQUENCE|{}|{}",step.action,step.sequence));}
+            for v in &inv.payloads{serial::line(&alloc::format!("H5K: WC5_BINARY|{}|{}",v.name,v.bytes));}
+            self.fs_preview=preview.into_bytes();
+            if cmd=="msiplan"{serial::line("H5K: WC5_PLAN_OK");return Ok("MSI plan inspected; no actions executed");}
+            // Stage only the two actual embedded PE payloads named in this lab.
+            // No executable/custom-action execution or installed-state mutation.
+            if app!="chrome"||p.property("ProductName")!=Some("Google Chrome")||p.binary.len()!=2||!p.actions.iter().any(|a|a.name=="DoInstall"&&a.ty==3074&&a.source=="GoogleChromeInstaller"){return Err("Not the expected Chrome installer plan");}
+            let wanted=[("Binary.GoogleChromeInstaller","chrome-bootstrap.exe"),("Binary.MsiInstallerCustomActionDll","chrome-action.dll")];
+            if fs.child(folder,"chrome-stage.txt").is_some(){return Err("Already staged; use a fresh lab workspace");}
+            for (stream,name) in wanted{
+                if fs.child(folder,name).is_some(){return Err("Existing staged file; use fresh workspace");}
+                let v=inv.payloads.iter().find(|v|v.name==stream).ok_or("Missing embedded installer")?;
+                let mut head=[0u8;64];v.read(0,&mut head,|off,b|fs.read_at(&mut disk,id,off,b))?;
+                if &head[..2]!=b"MZ"{return Err("Embedded payload is not PE");}let pe=u32::from_le_bytes(head[60..64].try_into().unwrap())as u64;
+                let mut h=[0u8;26];v.read(pe,&mut h,|off,b|fs.read_at(&mut disk,id,off,b))?;
+                if &h[..4]!=b"PE\0\0"||!matches!(u16::from_le_bytes([h[4],h[5]]),0x14c|0x8664)||!matches!(u16::from_le_bytes([h[24],h[25]]),0x10b|0x20b){return Err("Unsupported embedded PE header");}
+                serial::line(&alloc::format!("H5K: WC6_PE|{}|{:04x}|{}",name,u16::from_le_bytes([h[4],h[5]]),v.bytes));
+                let mut sha=crate::update_sha::Sha256::new();
+                let new=fs.create_derived(&mut disk,id,folder,name,v.bytes as usize,crate::security::now().unwrap_or(0),|pos,out,reader|{v.read(pos,out,reader)?;sha.update(out);Ok(())})?;
+                let mut hash=alloc::string::String::new();for b in sha.finish(){let _=write!(hash,"{:02x}",b);}
+                fs.verify_file(&mut disk,new)?;
+                serial::line(&alloc::format!("H5K: WC6_PAYLOAD|{}|{}",name,hash));
+            }
+            fs.create(&mut disk,folder,"chrome-stage.txt",b"STAGED ONLY - NOT INSTALLED\nNative runtime approval and custom action execution pending.\n",crate::security::now().unwrap_or(0))?;
+            serial::line("H5K: WC6_STAGED");Ok("Chrome payloads staged; execution remains blocked")
+        })();
+        self.fs_msg=match result{Ok(v)=>v,Err(e)=>{serial::write("H5K: WC56_REJECTED|");serial::line(e);e}};
+    }
     fn msi_action(&mut self,cmd:&str,arg:&str){
         if self.auth.stage!=0{return;}
         if matches!(cmd,"msiapply"|"msiremove")&&!self.admin_action(){return;}
@@ -687,6 +748,7 @@ impl Ui{
     fn fs_run(&mut self,line:&str){
         let line=line.trim();let (cmd,arg)=line.split_once(' ').unwrap_or((line,""));let arg=arg.trim();
         if cmd!="confirm"{self.fs_confirm=None;}
+        if matches!(cmd,"msiplan"|"msiprepare"|"msiactions"|"msiregprobe"){self.wc56_action(cmd,arg);return;}
         if matches!(cmd,"msiapply"|"msistatus"|"msiget"|"msiremove"){self.msi_action(cmd,arg);return;}
         if matches!(cmd,"wininit"|"winwrite"|"winread"|"winpath"|"regset"|"regget"){self.win_namespace(cmd,arg);return;}
         if matches!(cmd,"pkggraph"|"pkgrungui"){self.compat_graph(cmd,arg);return;}
