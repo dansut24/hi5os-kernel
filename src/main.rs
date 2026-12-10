@@ -20,6 +20,7 @@ mod transfer_fat;
 mod usb_inventory;
 mod hardware;
 mod hi5fs;
+mod hi5archive;
 mod update_format;
 mod update_sha;
 mod update;
