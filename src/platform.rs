@@ -374,24 +374,29 @@ pub fn init(info:&BootInfo)->Result<(), &'static str>{
     Ok(())
 }
 // Called only with interrupts disabled and a permanently reserved aligned window.
-pub(crate) unsafe fn x86_map(base:u64,pt:u64,teb:u32)->Option<[u64;3]>{
-    if base%0x200000!=0||base>=0x80000000||base<0x400000||pt%4096!=0{return None;}
+pub(crate) unsafe fn x86_map(base:u64,pt:u64,teb:u32)->Option<[u64;10]>{
+    if base%0x200000!=0||base<0x400000||base.checked_add(0x1000000)?>0x80000000||pt%4096!=0||base>>30!=(base+0xffffff)>>30{return None;}
     let i=(base>>30)as usize;let j=((base>>21)&511)as usize;
     let p=ptr::addr_of_mut!(PDPT.0).cast::<u64>();
     let d=ptr::addr_of_mut!(PD).cast::<Table>().add(i);
-    let old=[*p.add(i),(*d).0[j],*p.add(4)];
-    if (old[1]&0x000f_ffff_ffe0_0087)!=(base|0x83)||old[0]&7!=3||!cpu::writable_identity(pt){return None;}
-    // All other low PDEs stay supervisor-only. Hide the x64 guest region while
-    // x86 is active, including from a user-mode far jump to the x64 selector.
+    let mut old=[0u64;10];old[0]=*p.add(i);old[9]=*p.add(4);
+    if old[0]&7!=3{return None;}
+    for k in 0..8{
+        old[k+1]=(*d).0[j+k];
+        if (old[k+1]&0x000f_ffff_ffe0_0087)!=((base+k as u64*0x200000)|0x83)||!cpu::writable_identity(pt+k as u64*4096){return None;}
+    }
     let g=ptr::addr_of_mut!(GDT.0).cast::<u64>();
     *g.add(8)=0xfff|((teb as u64&0xffff)<<16)|(((teb as u64>>16)&255)<<32)|(0xf3<<40)|(4<<52)|(((teb as u64>>24)&255)<<56);
-    *p.add(4)=0;(*d).0[j]=pt|7;*p.add(i)=old[0]|4;
+    *p.add(4)=0;
+    for k in 0..8{(*d).0[j+k]=(pt+k as u64*4096)|7;}
+    *p.add(i)=old[0]|4;
     let root=cpu::cr3();asm!("mov cr3,{}",in(reg)root,options(nostack,preserves_flags));Some(old)
 }
-pub(crate) unsafe fn x86_unmap(base:u64,old:[u64;3]){
+pub(crate) unsafe fn x86_unmap(base:u64,old:[u64;10]){
     let i=(base>>30)as usize;let j=((base>>21)&511)as usize;
     let p=ptr::addr_of_mut!(PDPT.0).cast::<u64>();let d=ptr::addr_of_mut!(PD).cast::<Table>().add(i);
-    (*d).0[j]=old[1];*p.add(i)=old[0];*p.add(4)=old[2];*ptr::addr_of_mut!(GDT.0).cast::<u64>().add(8)=0;
+    for k in 0..8{(*d).0[j+k]=old[k+1];}
+    *p.add(i)=old[0];*p.add(4)=old[9];*ptr::addr_of_mut!(GDT.0).cast::<u64>().add(8)=0;
     let root=cpu::cr3();asm!("mov cr3,{}",in(reg)root,options(nostack,preserves_flags));
 }
 pub fn timer_init(){
