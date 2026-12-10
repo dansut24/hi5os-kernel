@@ -25,6 +25,11 @@ static mut PT:[platform::Table;8]=[const {platform::Table([0;512])};8];
 static mut EXIT:u32=0;
 const API_COUNT:usize=80; // 79 public entries plus private action-return gate
 const MSI_RETURN:usize=79;
+const CHROME_TRAPS:usize=0x1c6000;
+const CHROME_ID:u32=0x1000;
+static mut CHROME_ENTRY_ACTIVE:bool=false;
+static mut CHROME_BLOCK:usize=usize::MAX;
+static mut CHROME_CALLER:u32=0;
 static mut MSI_SESSION:Option<crate::msi_native::Session>=None;
 static mut MSI_RETURNED:bool=false;
 const SYNC_STACK_BYTES:[u8;11]=[16,16,4,4,12,12,4,16,16,12,16];
@@ -251,6 +256,14 @@ unsafe fn put(off:usize,v:u32){ptr::write_unaligned((BASE+off as u64)as *mut u32
 unsafe fn read(off:usize)->u32{ptr::read_unaligned((BASE+off as u64)as *const u32)}
 unsafe fn stack_arg(sp:u64,n:usize)->Option<u32>{let off=sp.checked_sub(BASE)? as usize;let p=off.checked_add(n*4)?;let(lo,hi)=thread_stack(current_thread());if off<lo||p.checked_add(4)?>hi{return None;}Some(read(p))}
 #[no_mangle]extern "efiapi" fn h5_x86_dispatch(id:u32,sp:u64,rip:u64)->u32{unsafe{
+    if CHROME_ENTRY_ACTIVE{
+        // Every imported call traps before any host effect. No simulated successes.
+        let Some(index)=id.checked_sub(CHROME_ID).map(|v|v as usize).filter(|&i|i<crate::pe32_sparse::CHROME_TRAP_COUNT)else{H5_X86_STATUS=4;return 0;};
+        if rip!=BASE+(CHROME_TRAPS+index*16+7)as u64||crate::pe32_sparse::chrome_import(index).is_none(){H5_X86_STATUS=4;return 0;}
+        let Some(caller)=stack_arg(sp,0)else{H5_X86_STATUS=4;return 0;};
+        if !crate::pe32_sparse::chrome_executable(caller as u64){H5_X86_STATUS=4;return 0;}
+        CHROME_BLOCK=index;CHROME_CALLER=caller;H5_X86_STATUS=5;return 0;
+    }
     if id>=API_COUNT as u32||rip!=BASE+(pe32::SHIM+id as usize*16+7)as u64||stack_arg(sp,0).is_none(){H5_X86_STATUS=4;return 0;}
     CALLS[id as usize]+=1;
     serial::metric("H5K: PE32_API_ID=",id as u64);
@@ -818,6 +831,57 @@ pub fn sparse_probe()->bool{unsafe{
     ptr::write_bytes(BASE as *mut u8,0,WINDOW);
     ptr::write_bytes(ptr::addr_of_mut!(PT).cast::<u64>(),0,PAGE_COUNT);
     match result{Ok(())=>{serial::line("H5K: PE32_SPARSE_EXECUTION_OK");true},Err(e)=>{serial::line(e);false}}
+}}
+// Optional CI-only raw entry test of actual Google code, not an installer run.
+pub fn chrome_entry_probe()->bool{unsafe{
+    use crate::pe32_sparse as sparse;
+    if !sparse::chrome_available(){serial::line("H5K: CHROME_ENTRY_DIAGNOSTIC_DISABLED");return true;}
+    let high=sparse::base();
+    if BASE==0||high==0||H5_X86_ACTIVE!=0{return false;}
+    let result=(||->Result<(),&'static str>{
+        MODULE=None;
+        let image=core::slice::from_raw_parts_mut(BASE as *mut u8,WINDOW);image.fill(0);
+        ptr::write_bytes(ptr::addr_of_mut!(PT).cast::<u64>(),0,PAGE_COUNT);
+        setup_env(image);put(PEB+8,high as u32);
+        let count=sparse::CHROME_TRAP_COUNT;
+        for off in (CHROME_TRAPS..CHROME_TRAPS+count*16).step_by(4096){page(off,5);}
+        for i in 0..count{
+            let p=CHROME_TRAPS+i*16;let mut code=[0xb8,0,0,0,0,0xcd,VECTOR as u8,0x0f,0x0b];
+            code[1..5].copy_from_slice(&(CHROME_ID+i as u32).to_le_bytes());
+            image[p..p+code.len()].copy_from_slice(&code);
+        }
+        let entry=sparse::prepare_chrome((BASE+CHROME_TRAPS as u64)as u32)?;
+        serial::metric("H5K: CHROME_RAW_ENTRY=",entry);
+        CHROME_BLOCK=usize::MAX;CHROME_CALLER=0;
+        let flags:u64;asm!("pushfq","pop {}",out(reg)flags);asm!("cli",options(nomem,nostack));
+        let Some(old)=platform::sparse_map(high,sparse::table())else{
+            asm!("push {}","popfq",in(reg)flags);return Err("Chrome diagnostic aperture unavailable");
+        };
+        H5_X86_SPARSE_ACTIVE=1;CHROME_ENTRY_ACTIVE=true;
+        let status=run(entry,BASE+TOP as u64-16,100);
+        CHROME_ENTRY_ACTIVE=false;H5_X86_SPARSE_ACTIVE=0;
+        platform::sparse_unmap(high,old);
+        asm!("push {}","popfq",in(reg)flags);
+        let resident=sparse::resident();
+        serial::metric("H5K: CHROME_RAW_STATUS=",status);serial::metric("H5K: CHROME_RAW_RIP=",H5_X86_RIP);
+        serial::metric("H5K: CHROME_RAW_FAULT=",H5_X86_FAULT);serial::metric("H5K: CHROME_RAW_RESIDENT=",resident as u64);
+        if resident==0||resident!=sparse::faults(){return Err("No genuine Chrome code page mapped");}
+        if status==5{
+            let (dll,symbol)=sparse::chrome_import(CHROME_BLOCK).ok_or("Chrome import diagnostic missing")?;
+            serial::line(&alloc::format!("H5K: CHROME_FIRST_IMPORT|{}|{}",dll,symbol));
+            serial::metric("H5K: CHROME_IMPORT_CALLER_RVA=",CHROME_CALLER as u64-high);
+            serial::line("H5K: CHROME_NATIVE_CODE_REACHED_IMPORT");
+        }else if status==2&&sparse::chrome_executable(H5_X86_RIP){
+            if H5_X86_RIP!=entry{serial::line("H5K: CHROME_NATIVE_CODE_REACHED_FAULT");}
+            else{serial::line("H5K: CHROME_RAW_ENTRY_FAULT");}
+        }else{return Err("Chrome entry did not reach a classified stop");}
+        if CALLS.iter().any(|&v|v!=0){return Err("Chrome diagnostic allowed host API side effects");}
+        Ok(())
+    })();
+    CHROME_ENTRY_ACTIVE=false;H5_X86_SPARSE_ACTIVE=0;
+    sparse::clear();ptr::write_bytes(BASE as *mut u8,0,WINDOW);
+    ptr::write_bytes(ptr::addr_of_mut!(PT).cast::<u64>(),0,PAGE_COUNT);
+    match result{Ok(())=>{serial::line("H5K: PE32_CHROME_ENTRY_DIAGNOSTIC_OK");true},Err(e)=>{serial::line(e);false}}
 }}
 // Disk-backed native execution of the pinned diagnostic only.
 pub fn sparse_disk_probe(fs:crate::hi5fs::Fs,disk:crate::disk::Hi5Disk,id:u32)->Result<(),&'static str>{unsafe{
