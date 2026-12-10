@@ -248,6 +248,20 @@ pub fn self_test()->bool{
         let mut f=Fs::mount(&mut d)?.ok_or("Missing mount")?;if f.generation()!=gen||f.read(&mut d,id)?!=b"current"{return Err("Mount");}
         d.fail_after=Some(d.writes+2);if f.write(&mut d,id,b"torn",8).is_ok()||!f.readonly{return Err("Torn write");}d.fail_after=None;drop(f);
         let f=Fs::mount(&mut d)?.ok_or("Missing recovery")?;if f.read(&mut d,id)?!=b"current"{return Err("Rollback");}drop(f);
-        d.corrupt(active);let other=if active==FIRST{FIRST+BANK}else{FIRST};if let Ok(Some(older))=Fs::mount(&mut d){if older.generation()>=gen||!older.recovered{return Err("Fallback generation");}}d.corrupt(other);if Fs::mount(&mut d).is_ok(){return Err("Both generations corrupt should fail closed");}Ok(())
+        d.corrupt(active);let other=if active==FIRST{FIRST+BANK}else{FIRST};if let Ok(Some(older))=Fs::mount(&mut d){if older.generation()>=gen||!older.recovered{return Err("Fallback generation");}}d.corrupt(other);if Fs::mount(&mut d).is_ok(){return Err("Both generations corrupt should fail closed");}
+        let mut d=MemoryDisk::new();let mut f=Fs::format(&mut d,"tester",1)?;
+        let id=f.create(&mut d,DOCUMENTS,"range.bin",b"abcdefgh",2)?;
+        f.rewrite_range(&mut d,id,16,6,b"XY",3)?;
+        let expected=b"abcdefXY\0\0\0\0\0\0\0\0";
+        if f.read(&mut d,id)?!=expected{return Err("Range rewrite");}
+        let gen=f.generation();
+        d.fail_after=Some(d.writes+1);
+        if f.rewrite_range(&mut d,id,4096,100,b"torn",4).is_ok(){return Err("Range rewrite must fail");}
+        d.fail_after=None;drop(f);
+        let mut f=Fs::mount(&mut d)?.ok_or("Range remount")?;
+        if f.generation()!=gen||f.read(&mut d,id)?!=expected{return Err("Range rollback");}
+        f.rewrite_range(&mut d,id,7,0,&[],5)?;
+        if f.read(&mut d,id)?!=b"abcdefX"{return Err("Range truncation");}
+        Ok(())
     };test().is_ok()
 }
