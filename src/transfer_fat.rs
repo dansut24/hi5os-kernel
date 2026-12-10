@@ -1,9 +1,9 @@
 //! Read-only FAT32 exchange media. Explicit HI5TRANSFER label; no sector writes.
-//! Root short-name files only; bounded cluster walks, 512-byte sectors, 64 MiB media.
+//! Root short-name files only; bounded cluster walks, 512-byte sectors, at most 512 MiB media.
 use alloc::{vec::Vec,string::String};
-pub const LIMIT:u32=131072;
+pub const LIMIT:u32=1048576;
 pub const MAX_FILE:usize=256*1024; // legacy buffered reader
-pub const STREAM_MAX:usize=32*1024*1024;
+pub const STREAM_MAX:usize=256*1024*1024;
 const CHUNK:usize=64*1024;
 type R<T>=Result<T,&'static str>;
 pub trait ReadDisk {
@@ -48,7 +48,7 @@ impl Volume{
     // transaction. Bounded bitmap and chain map, not file-sized allocation.
     pub fn stream(&self,d:&mut impl ReadDisk,name:&str)->R<Stream>{
         let f=self.list(d)?.into_iter().find(|f|f.name.eq_ignore_ascii_case(name)).ok_or("Transfer file not found (use short name)")?;
-        if f.len as usize>STREAM_MAX{return Err("Transfer file exceeds 32 MiB streaming limit");}
+        if f.len as usize>STREAM_MAX{return Err("Transfer file exceeds 256 MiB streaming limit");}
         let needed=(f.len as usize+self.spc as usize*512-1)/(self.spc as usize*512);
         if needed>self.count as usize{return Err("Transfer chain exceeds volume");}
         let mut chain=Vec::with_capacity(needed);let mut seen=alloc::vec![0u8;(self.count as usize+7)/8];let mut c=f.cluster;
