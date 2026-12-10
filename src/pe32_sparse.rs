@@ -237,3 +237,27 @@ pub unsafe fn handle(addr:u64,error:u64)->bool{
     pte.write(phys as u64|flags);asm!("invlpg [{}]",in(reg)(BASE+rva as u64),options(nostack,preserves_flags));
     USED+=1;FAULTS+=1;true
 }
+
+// API output buffers can cross pages. Check the complete range and permissions
+// before materializing any missing page. Never expose supervisor-only backing.
+// This entry is restricted to the already mapped pinned Chrome session.
+pub unsafe fn chrome_writable(addr:u32,len:usize)->Option<*mut u8>{
+    if !CHROME_ACTIVE||len==0||len>4096{return None;}
+    let a=addr as u64;let end=a.checked_add(len as u64)?;
+    let s=STATE.as_ref()?;
+    if a<BASE||end>BASE+s.image.plan.image as u64{return None;}
+    let first=((a-BASE)/PAGE as u64)as usize;
+    let last=((end-1-BASE)/PAGE as u64)as usize;
+    for i in first..=last{
+        if s.image.access((i*PAGE)as u32).ok()!=Some(Access::ReadWrite){return None;}
+        let e=ptr::addr_of!(PT).cast::<u64>().add(i).read();
+        if e!=0&&(e&7!=7||e&NX==0){return None;}
+    }
+    for i in first..=last{
+        let e=ptr::addr_of!(PT).cast::<u64>().add(i).read();
+        if e==0&&!handle(BASE+(i*PAGE)as u64,6){return None;}
+        let e=ptr::addr_of!(PT).cast::<u64>().add(i).read();
+        if e&7!=7||e&NX==0{return None;}
+    }
+    Some(a as *mut u8)
+}
