@@ -29,6 +29,10 @@ clang --target=i686-pc-windows-msvc -c fixtures/pe32-dll.s -o target/hi5-fixture
 lld-link /dll /noentry /nodefaultlib /dynamicbase /base:0x10000000 /machine:x86 /safeseh:no /timestamp:0 '/export:Hi5Add@4=_Hi5Add@4' '/export:Hi5Ordinal@0=_Hi5Ordinal@0,@7,NONAME' /out:target/hi5-fixture/h5x86.dll /implib:target/hi5-fixture/h5x86.lib target/hi5-fixture/pe32-dll.obj
 clang --target=i686-pc-windows-msvc -c fixtures/pe32-modules.s -o target/hi5-fixture/pe32-modules.obj
 lld-link /entry:hi5_entry /subsystem:console /nodefaultlib /dynamicbase /base:0x400000 /machine:x86 /safeseh:no /timestamp:0 /out:target/hi5-fixture/pe32-modules.exe target/hi5-fixture/pe32-modules.obj target/hi5-fixture/kernel32-x86.lib target/hi5-fixture/h5x86.lib
+clang --target=i686-pc-windows-msvc -ffreestanding -fno-stack-protector -fno-builtin -O1 -c fixtures/pe32-process.c -o target/hi5-fixture/pe32-process.obj
+lld-link /entry:hi5_entry /subsystem:console /nodefaultlib /dynamicbase /base:0x400000 /machine:x86 /safeseh:no /timestamp:0 /out:target/hi5-fixture/pe32-process.exe target/hi5-fixture/pe32-process.obj target/hi5-fixture/kernel32-x86.lib
+clang --target=i686-pc-windows-msvc -ffreestanding -fno-stack-protector -fno-builtin -O1 -DWIDE_TEST -c fixtures/pe32-process.c -o target/hi5-fixture/pe32-process-wide.obj
+lld-link /entry:hi5_entry /subsystem:console /nodefaultlib /dynamicbase /base:0x400000 /machine:x86 /safeseh:no /timestamp:0 /out:target/hi5-fixture/pe32-process-wide.exe target/hi5-fixture/pe32-process-wide.obj target/hi5-fixture/kernel32-x86.lib
 clang --target=i686-pc-windows-msvc -ffreestanding -fno-stack-protector -fno-builtin -O1 -c fixtures/pe32-threads.c -o target/hi5-fixture/pe32-threads.obj
 lld-link /entry:hi5_entry /subsystem:console /nodefaultlib /dynamicbase /base:0x400000 /machine:x86 /safeseh:no /timestamp:0 /out:target/hi5-fixture/pe32-threads.exe target/hi5-fixture/pe32-threads.obj target/hi5-fixture/kernel32-x86.lib
 clang --target=i686-pc-windows-msvc -ffreestanding -fno-stack-protector -fno-builtin -O1 -DGUARD_TEST -c fixtures/pe32-threads.c -o target/hi5-fixture/pe32-threads-guard.obj
