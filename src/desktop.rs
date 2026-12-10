@@ -521,6 +521,93 @@ impl Ui{
         let mut b=alloc::vec![0u8;131072];for i in 0..4{for docx in [false,true]{let name=if docx{crate::office::DOCX_NAMES[i]}else{crate::office::NAMES[i]};if fs.child(folder,name).is_none(){if let Some(n)=self.store.load_office(i,docx,&mut b){fs.create(&mut disk,folder,name,&b[..n],now)?;}}}}
         self.fs_cwd=folder;self.fs_scroll=0;self.fs_selected=None;serial::line("H5K: HI5FS_LEGACY_IMPORTED");Ok(())
     }
+    fn win_namespace(&mut self,cmd:&str,arg:&str){
+        if self.auth.stage!=0{return;}
+        if matches!(cmd,"wininit"|"winwrite"|"regset")&&!self.admin_action(){return;}
+        self.fs_preview.clear();self.fs_scroll=0;
+        let result=(||->Result<&'static str,&'static str>{
+            let mut fields=arg.splitn(4,';').map(str::trim);
+            let app=crate::wincompat::app_id(fields.next().unwrap_or(""))?;
+            let fs=self.hi5fs.as_mut().ok_or("Mount Hi5FS first")?;let mut disk=self.store.hi5disk().ok_or("Data disk unavailable")?;let now=crate::security::now().unwrap_or(0);
+            fn dir(fs:&crate::hi5fs::Fs,parent:u32,name:&str)->Result<u32,&'static str>{
+                fs.child(parent,name).filter(|&id|fs.entry(id).is_some_and(|e|e.dir&&e.owner==1)).ok_or("Private compatibility directory missing")
+            }
+            fn ensure(fs:&mut crate::hi5fs::Fs,disk:&mut crate::disk::Hi5Disk,parent:u32,name:&str,now:u64)->Result<u32,&'static str>{
+                if fs.child(parent,name).is_some(){dir(fs,parent,name)}else{fs.mkdir(disk,parent,name,now)}
+            }
+            if cmd=="wininit"{
+                if fields.next().is_some(){return Err("Usage: wininit app");}
+                let root=ensure(fs,&mut disk,crate::hi5fs::HOME,"WinCompat",now)?;
+                let appdir=ensure(fs,&mut disk,root,&app,now)?;
+                let drive=ensure(fs,&mut disk,appdir,"drive-c",now)?;
+                for n in ["program files","program files (x86)","windows","programdata","users","temp"]{ensure(fs,&mut disk,drive,n,now)?;}
+                serial::line("H5K: COMPAT101_NAMESPACE_READY");return Ok("Private C: workspace ready (not live Win32 mount)");
+            }
+            let root=dir(fs,crate::hi5fs::HOME,"WinCompat")?;let appdir=dir(fs,root,&app)?;
+            if matches!(cmd,"regset"|"regget"){
+                let key=fields.next().ok_or("Registry key required")?;let name=fields.next().ok_or("Registry value name required")?;
+                let existing=fs.child(appdir,"registry.h5r");
+                let mut reg=if let Some(id)=existing{
+                    if !fs.entry(id).is_some_and(|e|!e.dir&&e.owner==1&&e.len<=16384){return Err("Invalid compatibility registry file");}
+                    crate::wincompat::Registry::decode(&fs.read(&mut disk,id)?)?
+                }else{crate::wincompat::Registry::new()};
+                if cmd=="regset"{
+                    reg.set(key,name,crate::wincompat::Value::parse(fields.next().ok_or("Registry value required")?)?)?;
+                    let bytes=reg.encode();
+                    if let Some(id)=existing{fs.write(&mut disk,id,&bytes,now)?;}else{fs.create(&mut disk,appdir,"registry.h5r",&bytes,now)?;}
+                    serial::line("H5K: COMPAT101_REGISTRY_SAVED");return Ok("Private registry saved");
+                }
+                if fields.next().is_some(){return Err("Unexpected registry argument");}
+                let v=reg.get(key,name)?.ok_or("Registry value not found")?;self.fs_preview=v.display().into_bytes();
+                if let crate::wincompat::Value::Dword(n)=v{serial::metric("H5K: COMPAT101_REGISTRY_DWORD=",*n as u64);}
+                serial::line("H5K: COMPAT101_REGISTRY_READ");return Ok("Private registry value");
+            }
+            let mut parent=dir(fs,appdir,"drive-c")?;
+            let path=crate::wincompat::path(fields.next().ok_or("Virtual C: path required")?)?;
+            let (last,parents)=path.split_last().ok_or("Choose a file or directory below C:")?;
+            for n in parents{parent=dir(fs,parent,n)?;}
+            if cmd=="winwrite"{
+                let text=fields.next().ok_or("File text required")?;
+                if fields.next().is_some(){return Err("Unexpected file argument");}
+                if text.len()>4096{return Err("Private text write too large");}
+                if let Some(id)=fs.child(parent,last){fs.write(&mut disk,id,text.as_bytes(),now)?;}else{fs.create(&mut disk,parent,last,text.as_bytes(),now)?;}
+                serial::line("H5K: COMPAT101_FILE_WRITTEN");return Ok("Private virtual file saved");
+            }
+            if fields.next().is_some(){return Err("Unexpected path argument");}
+            let id=fs.child(parent,last).ok_or("Private path not found")?;
+            if cmd=="winpath"{self.fs_preview=fs.path(id).into_bytes();serial::line("H5K: COMPAT101_PATH_RESOLVED");return Ok("Mapped private Hi5FS path");}
+            if !fs.entry(id).is_some_and(|e|!e.dir&&e.owner==1&&e.len<=4096){return Err("Not a bounded private text file");}
+            self.fs_preview=fs.read(&mut disk,id)?;
+            serial::metric("H5K: COMPAT101_FILE_BYTES=",self.fs_preview.len()as u64);
+            serial::line("H5K: COMPAT101_FILE_READ");Ok("Private virtual file read")
+        })();
+        self.fs_msg=match result{Ok(v)=>v,Err(e)=>{serial::line("H5K: COMPAT101_NAMESPACE_REJECTED");serial::line(e);e}};
+    }
+    fn compat_graph(&mut self,cmd:&str,arg:&str){
+        if self.auth.stage!=0{return;}
+        self.fs_preview.clear();self.fs_scroll=0;
+        let result=(||->Result<&'static str,&'static str>{
+            let fs=self.hi5fs.as_ref().ok_or("Mount Hi5FS first")?;
+            let id=fs.resolve(self.fs_cwd,arg).ok_or("Executable missing")?;let e=fs.entry(id).ok_or("Executable missing")?;
+            let parent=e.parent;let mut disk=self.store.hi5disk().ok_or("Data disk unavailable")?;
+            let exe=fs.read(&mut disk,id)?;
+            let mut fetch=|name:&str|->Result<alloc::vec::Vec<u8>,&'static str>{
+                let id=fs.child(parent,name).ok_or("App-local DLL missing")?;fs.read(&mut disk,id)
+            };
+            if cmd=="pkgrungui"{
+                let dll=fetch("h5dll.dll")?;
+                if !crate::trial::run_approved_gui_files(&exe,&dll){return Err("Only exact approved GUI EXE and DLL pair may execute");}
+                serial::line("H5K: COMPAT101_DISK_GUI_EXECUTED");return Ok("Approved disk EXE and DLL ran successfully");
+            }
+            let report=crate::wingraph::inspect(&exe,&mut fetch)?;
+            self.fs_preview=alloc::format!("Inert dependency plan (not execution)\nModules: {}\nLocal DLL links: {}\nKnown system API links: {}\nMapped image bytes: {}",report.modules,report.local_links,report.system_links,report.image_bytes).into_bytes();
+            serial::metric("H5K: COMPAT101_GRAPH_MODULES=",report.modules as u64);
+            serial::metric("H5K: COMPAT101_GRAPH_LOCAL=",report.local_links as u64);
+            serial::metric("H5K: COMPAT101_GRAPH_SYSTEM=",report.system_links as u64);
+            serial::line("H5K: COMPAT101_GRAPH_OK");Ok("App-local dependency graph resolved; inert only")
+        })();
+        self.fs_msg=match result{Ok(v)=>v,Err(e)=>{serial::line("H5K: COMPAT101_GRAPH_REJECTED");serial::line(e);e}};
+    }
     fn compat_file(&mut self,cmd:&str,arg:&str){
         if self.auth.stage!=0{return;}
         if matches!(cmd,"pkginstall"|"pkgrepair"|"pkgremove")&&!self.admin_action(){return;}
@@ -564,9 +651,11 @@ impl Ui{
     fn fs_run(&mut self,line:&str){
         let line=line.trim();let (cmd,arg)=line.split_once(' ').unwrap_or((line,""));let arg=arg.trim();
         if cmd!="confirm"{self.fs_confirm=None;}
+        if matches!(cmd,"wininit"|"winwrite"|"winread"|"winpath"|"regset"|"regget"){self.win_namespace(cmd,arg);return;}
+        if matches!(cmd,"pkggraph"|"pkgrungui"){self.compat_graph(cmd,arg);return;}
         if matches!(cmd,"pkginspect"|"pkginstall"|"pkgrepair"|"pkgstatus"|"pkgremove"){self.compat_file(cmd,arg);return;}
         match cmd{
-            "help"=>{self.fs_msg="mkdir/new/write/cd/open/copy/move/rename/delete/saveword/savesheet/check";self.fs_preview=b"mkdir path | new path | cd path | open path\nwrite path; text | copy path; destination\nmove path; destination | rename path; name\ndelete path then confirm | saveword path.h5doc\nsavesheet path.h5sheet | exportsheet path.xlsx\nimport | download name | run path | check | ls | up | home\nusbinfo | transfer | getmedia FILE.EXT; destination\ninit | mount | legacy | PgUp/PgDn\nvolume | mkpattern path; bytes (diagnostic file)\nselect path | clipcopy | clipcut | paste [destination]\nfind filename (all mounted entries)\npkginspect path | pkginstall path | pkgrepair path\npkgstatus | pkgremove (approved 7-Zip only)".to_vec();return;},
+            "help"=>{self.fs_msg="mkdir/new/write/cd/open/copy/move/rename/delete/saveword/savesheet/check";self.fs_preview=b"mkdir path | new path | cd path | open path\nwrite path; text | copy path; destination\nmove path; destination | rename path; name\ndelete path then confirm | saveword path.h5doc\nsavesheet path.h5sheet | exportsheet path.xlsx\nimport | download name | run path | check | ls | up | home\nusbinfo | transfer | getmedia FILE.EXT; destination\ninit | mount | legacy | PgUp/PgDn\nvolume | mkpattern path; bytes (diagnostic file)\nselect path | clipcopy | clipcut | paste [destination]\nfind filename (all mounted entries)\npkginspect path | pkginstall path | pkgrepair path\npkgstatus | pkgremove (approved 7-Zip only)\npkggraph path | pkgrungui path (approved pair only)\nwininit app | winpath app; C:/path\nwinwrite app; C:/path; text | winread app; C:/path\nregset app; HKCU/Software/key; name; dword:42\nregget app; HKCU/Software/key; name".to_vec();return;},
             "usbinfo"=>{use core::fmt::Write;let controllers=crate::usb_inventory::scan();let mut report=alloc::string::String::from("USB host controllers (PCI inventory only)\n");for c in &controllers{let _=writeln!(report,"{} {:02x}:{:02x}.{} {:04x}:{:04x}",c.kind,c.bus,c.device,c.function,c.vendor,c.product);if c.kind=="xHCI"{serial::line("H5K: USB_XHCI_FOUND");}}self.fs_preview=report.into_bytes();self.fs_scroll=0;self.fs_msg=if controllers.is_empty(){"No USB controllers detected"}else{"Controllers detected; USB device driver not yet available"};return;},
             "transfer"=>{self.fs_preview.clear();match self.store.transfer_list(){Ok(files)=>{let mut lines=alloc::string::String::from("HI5TRANSFER (read-only SATA)\ngetmedia FILE.EXT; destination\n");for f in files.iter().take(256){use core::fmt::Write;let _=writeln!(lines,"{}  {} bytes",f.name,f.len);}self.fs_preview=lines.into_bytes();self.fs_msg="Transfer disk listed; use getmedia to copy a file";serial::line("H5K: TRANSFER_LIST_OK");},Err(e)=>self.fs_msg=e}self.fs_scroll=0;return;},
             "getmedia"=>{let result=(||->Result<(),&'static str>{let(src,dst)=arg.split_once(';').ok_or("Usage: getmedia FILE.EXT; destination")?;let fs=self.hi5fs.as_mut().ok_or("Mount Hi5FS first")?;let(p,n)=fs.split_path(self.fs_cwd,dst.trim())?;if fs.child(p,&n).is_some(){return Err("Destination exists; choose another name");}let len=self.store.transfer_import(fs,p,&n,src.trim(),crate::security::now().unwrap_or(0))?;serial::metric("H5K: HW8_TRANSFER_BYTES=",len as u64);serial::line("H5K: TRANSFER_IMPORTED");Ok(())})();self.fs_msg=match result{Ok(())=>"Transfer imported and verified",Err(e)=>e};self.fs_preview.clear();self.fs_scroll=0;return;},
