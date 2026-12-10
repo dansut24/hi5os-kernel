@@ -62,6 +62,9 @@ static mut COM_MODE:u32=0;
 #[derive(Clone,Copy)]struct MessageBox{title:crate::winpanel::Text,body:[u16;1024],len:usize,buttons:[u32;3],count:usize,selected:usize,result:u32,flags:u32}
 static mut MSG_BOX:Option<MessageBox>=None;
 static mut MODAL_VIEW:(usize,usize)=(800,560);
+static mut MODAL_SCRATCH:[u64;16]=[0;16];
+unsafe fn modal_pending()->bool{MSG_BOX.is_some()||DIALOG.is_some()}
+unsafe fn finish_notify(addr:u64){if !LIVE{return;}if modal_pending(){if let Some(slot)=(&mut *ptr::addr_of_mut!(MODAL_SCRATCH)).iter_mut().find(|p|**p==0){*slot=addr;}else{serial::line("H5K: COMPAT1041_NOTIFY_SCRATCH_RETAINED");}}else{release(addr);}}
 #[derive(Clone,Copy)]struct DialogItem{h:u64,id:u32,kind:u16,style:u32,rect:[i32;4],text:crate::winpanel::Text}
 struct ModalDialog{h:u64,proc:u64,owner:u64,focus:u64,sp:u64,rip:u64,cb:u64,title:crate::winpanel::Text,items:alloc::vec::Vec<DialogItem>,width:usize,height:usize,choice:u32,result:Option<u64>,waiting:bool}
 static mut DIALOG:Option<ModalDialog>=None;
@@ -185,8 +188,8 @@ unsafe fn volume_info(f:&mut Frame,x:u64,y:u64,z:u64,w:u64){
     for (at,count,text) in [(y,z as u32 as usize,label.as_slice()),(name,cap as u32 as usize,fs_name.as_slice())]{if at!=0{if count<=text.len(){LAST=234;return;}if phys(at,(text.len()+1)*2,true).is_none(){LAST=87;return;}}}
     for at in [w,max,flags]{if at!=0&&phys(at,4,true).is_none(){LAST=87;return;}}
     if y!=0{shell_write(y,label,true,z as u32 as usize);}if name!=0{shell_write(name,fs_name,true,cap as u32 as usize);}
-    // Virtual C: drive, not physical disk geometry. Case-insensitive names, case preserved.
-    for (at,v) in [(w,0x48354331),(max,64),(flags,2)]{if at!=0{write32(at,v);}}
+    // Virtual C: drive, not physical disk geometry. Canonical case-folded names.
+    for (at,v) in [(w,0x48354331),(max,96),(flags,0)]{if at!=0{write32(at,v);}}
     f.rax=1;serial::line("H5K: COMPAT1041_VOLUME_OK");
 }
 pub fn live_modifiers(shift:bool,ctrl:bool,alt:bool){unsafe{LIVE_MODIFIERS=(shift as u8)|((ctrl as u8)<<1)|((alt as u8)<<2);}}
@@ -1727,7 +1730,7 @@ fn original_gui_start(live:bool,width:usize,height:usize)->bool{unsafe{
 pub fn original_gui_calls()->u64{unsafe{GUI_STARTUP_RESULT}}
 pub fn live_active()->bool{unsafe{LIVE}}
 pub fn live_tick(){unsafe{if !LIVE||MSG_BOX.is_some()||DIALOG.is_some(){return;}let now=platform::ticks();let mut sent=false;for t in &mut *ptr::addr_of_mut!(GUI_TIMERS){if t.h!=0&&now.wrapping_sub(t.due)<(1u64<<63){t.due=now.wrapping_add(t.period);if GUI.rect(t.h).is_some(){sent|=GUI.post(crate::winwindow::Message{hwnd:t.h,id:0x113,wparam:t.id,lparam:0});}else{*t=GUI_TIMER;}}}if sent{live_pump();}}}
-pub fn live_close(){unsafe{if LIVE{LIVE=false;LIVE_REQUEST=false;ORIGINAL_GUI=false;GUI_ACTIVE=false;H5_RESUME=0;MSG_BOX=None;DIALOG=None;COM_REFS=0;COM_MODE=0;fs().reset();serial::line("H5K: ORIGINAL_GUI_SESSION_DISCARDED");}}}
+pub fn live_close(){unsafe{if LIVE{LIVE=false;LIVE_REQUEST=false;ORIGINAL_GUI=false;GUI_ACTIVE=false;H5_RESUME=0;MSG_BOX=None;DIALOG=None;MODAL_SCRATCH=[0;16];COM_REFS=0;COM_MODE=0;fs().reset();serial::line("H5K: ORIGINAL_GUI_SESSION_DISCARDED");}}}
 // Copy only explicitly selected native files into the existing isolated RAM namespace.
 // Changes made by Windows APIs are session-local; there is no native disk write-back.
 pub fn live_attach_native(native:crate::hi5fs::Fs,disk:crate::disk::Hi5Disk,folder:u32)->Result<usize,u32>{unsafe{
@@ -1762,7 +1765,8 @@ pub fn live_share_file(name:&str,data:&[u8])->bool{unsafe{
     let closed=fs().close(h).is_ok();ok&&closed
 }}
 fn live_pump(){unsafe{
-    if !LIVE{return;}H5_RESUME=1;let status=enter(0,100);
+    if !LIVE{return;}if MSG_BOX.is_some_and(|m|m.result==0)||MSG_BOX.is_none()&&DIALOG.as_ref().is_some_and(|d|d.waiting&&d.choice==0&&d.result.is_none()){return;}H5_RESUME=1;let status=enter(0,100);
+    if status==5&&!modal_pending(){for slot in &mut *ptr::addr_of_mut!(MODAL_SCRATCH){if *slot!=0{release(*slot);*slot=0;}}}
     if status!=5{
         let api=if LAST_API<N{ptr::addr_of!(APIS).cast::<Api>().add(LAST_API).read()}else{EMPTY};
         LIVE_END=Some(LiveEnd{status,exit:EXIT,error:LAST,fault:H5_TRIAL_FAULT,rip:H5_TRIAL_RIP,api,detail:ptr::addr_of!(DETAIL).read(),detail_len:DETAIL_LEN.min(192)});
@@ -1778,8 +1782,8 @@ pub fn live_key(vk:u32,ch:Option<u8>){unsafe{if !LIVE{return;}LIVE_KEY=vk;live_k
 unsafe fn live_key_inner(vk:u32,ch:Option<u8>){if !LIVE{return;}if modal_key(vk,ch){return;}if let Some(h)=live_list(){let n=PANELS.count(h);if n>0&&matches!(vk,13|35|36|38|40){let old=PANELS.selected(h);if vk==13{if let Some(i)=old{list_notify(h,i,-114,3,3);if LIVE{live_list_evidence();}}}else{let i=match vk{35=>n-1,36=>0,38=>old.unwrap_or(0).saturating_sub(1),_=>old.map_or(0,|v|(v+1).min(n-1))};list_select(h,i);if LIVE{list_key_notify(h,vk as u16);}}return;}}let h=if GUI.focus()!=0{GUI.focus()}else{LIVE_ROOT};GUI.post(crate::winwindow::Message{hwnd:h,id:0x100,wparam:vk as u64,lparam:1});if let Some(ch)=ch{GUI.post(crate::winwindow::Message{hwnd:h,id:0x102,wparam:ch as u64,lparam:1});}GUI.post(crate::winwindow::Message{hwnd:h,id:0x101,wparam:vk as u64,lparam:0xc0000001});live_pump();}
 unsafe fn live_list()->Option<u64>{(0..32).filter_map(|i|GUI.handle_at(i)).find(|h|GUI.visible(*h)&&PANELS.kind(*h)==Some(crate::winpanel::LIST))}
 // A real NMHDR/NMLISTVIEW or NMITEMACTIVATE, in guest-owned scratch, delivered through the existing message pump.
-unsafe fn list_notify(h:u64,i:usize,code:i32,old:u32,new:u32){if !LIVE{return;}let Some(row)=PANELS.row(h,i)else{return;};let Some(parent)=GUI.parent(h)else{return;};let id=GUI.id(h).unwrap_or(0);let addr=allocate(80);if addr==0{return;}let Some(p)=phys(addr,80,true)else{return;};ptr::write_bytes(p,0,80);ptr::write_unaligned(p.cast::<u64>(),h);ptr::write_unaligned(p.add(8).cast::<u64>(),id);ptr::write_unaligned(p.add(16).cast::<i32>(),code);ptr::write_unaligned(p.add(24).cast::<i32>(),i as i32);ptr::write_unaligned(p.add(32).cast::<u32>(),new);ptr::write_unaligned(p.add(36).cast::<u32>(),old);ptr::write_unaligned(p.add(40).cast::<u32>(),8);ptr::write_unaligned(p.add(56).cast::<u64>(),row.data);if GUI.post(crate::winwindow::Message{hwnd:parent,id:0x4e,wparam:id,lparam:addr}){serial::metric("H5K: GUI_LIST_NOTIFY=",code as u32 as u64);live_pump();}if LIVE{release(addr);}}
-unsafe fn list_key_notify(h:u64,vk:u16){if !LIVE{return;}let Some(parent)=GUI.parent(h)else{return;};let id=GUI.id(h).unwrap_or(0);let addr=allocate(32);if addr==0{return;}let Some(p)=phys(addr,32,true)else{return;};ptr::write_bytes(p,0,32);ptr::write_unaligned(p.cast::<u64>(),h);ptr::write_unaligned(p.add(8).cast::<u64>(),id);ptr::write_unaligned(p.add(16).cast::<i32>(),-155);ptr::write_unaligned(p.add(24).cast::<u16>(),vk);if GUI.post(crate::winwindow::Message{hwnd:parent,id:0x4e,wparam:id,lparam:addr}){live_pump();}if LIVE{release(addr);}}
+unsafe fn list_notify(h:u64,i:usize,code:i32,old:u32,new:u32){if !LIVE||modal_pending(){return;}let Some(row)=PANELS.row(h,i)else{return;};let Some(parent)=GUI.parent(h)else{return;};let id=GUI.id(h).unwrap_or(0);let addr=allocate(80);if addr==0{return;}let Some(p)=phys(addr,80,true)else{return;};ptr::write_bytes(p,0,80);ptr::write_unaligned(p.cast::<u64>(),h);ptr::write_unaligned(p.add(8).cast::<u64>(),id);ptr::write_unaligned(p.add(16).cast::<i32>(),code);ptr::write_unaligned(p.add(24).cast::<i32>(),i as i32);ptr::write_unaligned(p.add(32).cast::<u32>(),new);ptr::write_unaligned(p.add(36).cast::<u32>(),old);ptr::write_unaligned(p.add(40).cast::<u32>(),8);ptr::write_unaligned(p.add(56).cast::<u64>(),row.data);if GUI.post(crate::winwindow::Message{hwnd:parent,id:0x4e,wparam:id,lparam:addr}){serial::metric("H5K: GUI_LIST_NOTIFY=",code as u32 as u64);live_pump();}finish_notify(addr);}
+unsafe fn list_key_notify(h:u64,vk:u16){if !LIVE||modal_pending(){return;}let Some(parent)=GUI.parent(h)else{return;};let id=GUI.id(h).unwrap_or(0);let addr=allocate(32);if addr==0{return;}let Some(p)=phys(addr,32,true)else{return;};ptr::write_bytes(p,0,32);ptr::write_unaligned(p.cast::<u64>(),h);ptr::write_unaligned(p.add(8).cast::<u64>(),id);ptr::write_unaligned(p.add(16).cast::<i32>(),-155);ptr::write_unaligned(p.add(24).cast::<u16>(),vk);if GUI.post(crate::winwindow::Message{hwnd:parent,id:0x4e,wparam:id,lparam:addr}){live_pump();}finish_notify(addr);}
 unsafe fn list_select(h:u64,i:usize){let old=PANELS.selected(h);if !PANELS.select(h,i){return;}GUI.set_focus(h);if old!=Some(i){if let Some(j)=old{list_notify(h,j,-101,3,0);}list_notify(h,i,-101,0,3);}if LIVE{serial::metric("H5K: GUI_LIST_SELECTED=",i as u64);}}
 fn label_ascii(src:&[u16],out:&mut[u8])->usize{let mut n=0;for &v in src{if n==out.len(){break;}if v==38{continue;}out[n]=if (32..127).contains(&v){v as u8}else{b'?'};n+=1;}n}
 pub fn live_draw(c:&crate::ui::Canvas,x:usize,y:usize,width:usize,height:usize){unsafe{
@@ -2171,7 +2175,7 @@ unsafe fn reset(){
     ptr::write_bytes(ptr::addr_of_mut!(DATA.0).cast::<u8>(),0,LIMIT);
     ptr::write_bytes(ptr::addr_of_mut!(PT0.0).cast::<u64>(),0,512);ptr::write_bytes(ptr::addr_of_mut!(PT1.0).cast::<u64>(),0,512);
     WORK_ACTIVE=false;ORIGINAL_GUI=false;COMMON_INIT_SEEN=false;GUI_RESOURCES=[EMPTY_GUI_RESOURCE;64];GUI_RESOURCE_NEXT=0x51000000;GUI_CLASS_MENU=[0;16];GUI_CLASS_INFO=[[0;72];16];MENUS.reset();CONTROLS.reset();PANELS.reset();GUI_TIMERS=[GUI_TIMER;16];PANEL_CALL=None;SHELL_IDS=[SHELL_EMPTY;32];SHELL_TASK=[0;64];CREATIONS=[NO_CREATION;8];CREATION_DEPTH=0;CLIP_FORMATS=[EMPTY_FORMAT;32];PRNG=1;fs().reset();FIND=[EMPTY_SEARCH;16];ARGC=2;MATH_HANDLER=0;CALLS=0;LAST_API=usize::MAX;HELP_OK=false;DETAIL_LEN=0;ONEXIT_LEN=0;LOCKS=[EMPTY_LOCK;128];CONSOLE_MODE=3;CTRL_HANDLER=0;FILE_OEM=false;TOKENS=[EMPTY_TOKEN;16];TOKEN_NEXT=0x10000;EVENTS=[EMPTY_EVENT;64];EVENT_NEXT=0x40000000;CLEANUP_ACTIVE=false;DLL_POLICY=0;ptr::write_bytes(ptr::addr_of_mut!(BLOCKS).cast::<Block>(),0,2048);NEXT=HEAP;N=0;IMAGE_SIZE=0;OUT_LEN=0;LAST=0;EXIT=0;APP_TYPE=0;
-    H5_TRIAL_STATUS=0;H5_TRIAL_FAULT=0;H5_TRIAL_RIP=0;H5_RESUME=0;LIVE_REQUEST=false;LIVE=false;LIVE_ROOT=0;LIVE_LAST_CLICK=(0,0,0);LIVE_MENU=0;LIVE_MODIFIERS=0;LIVE_KEY=0;COM_MODE=0;COM_REFS=0;MSG_BOX=None;DIALOG=None;CODEC_READY=false;CODEC_SIZE=0;CODEC_PENDING=None;ptr::write_bytes(ptr::addr_of_mut!(CODEC_PT.0).cast::<u64>(),0,512);
+    H5_TRIAL_STATUS=0;H5_TRIAL_FAULT=0;H5_TRIAL_RIP=0;H5_RESUME=0;LIVE_REQUEST=false;LIVE=false;LIVE_ROOT=0;LIVE_LAST_CLICK=(0,0,0);LIVE_MENU=0;LIVE_MODIFIERS=0;LIVE_KEY=0;COM_MODE=0;COM_REFS=0;MSG_BOX=None;DIALOG=None;MODAL_SCRATCH=[0;16];CODEC_READY=false;CODEC_SIZE=0;CODEC_PENDING=None;ptr::write_bytes(ptr::addr_of_mut!(CODEC_PT.0).cast::<u64>(),0,512);
     let d=ptr::addr_of_mut!(DATA.0).cast::<u8>()as u64;
     let t=ptr::addr_of_mut!(PT1.0).cast::<u64>();
     t.write(d|5);t.add(1).write(d+4096|7|NX);t.add(3).write(d+0x3000|5);
@@ -2223,7 +2227,7 @@ unsafe fn compat1041_test()->bool{
     com_uninit();com_uninit();com_uninit();if COM_REFS!=0||com_init(0,0)!=0{return false;}com_uninit();
     let a=ENV+0x800;let b=a+128;let text=a+256;
     if !shell_write(a,b"C:\\",true,32)||!write64(f.rsp+40,b+4)||!write64(f.rsp+48,b+8)||!write64(f.rsp+56,text)||!write64(f.rsp+64,32){return false;}
-    volume_info(&mut f,a,b+16,32,b);if f.rax!=1||phys(b+4,4,false).is_none_or(|p|ptr::read_unaligned(p.cast::<u32>())!=64){return false;}
+    volume_info(&mut f,a,b+16,32,b);if f.rax!=1||phys(b+4,4,false).is_none_or(|p|ptr::read_unaligned(p.cast::<u32>())!=96){return false;}
     f.rax=0;volume_info(&mut f,a,b+16,1,b);if f.rax!=0||LAST!=234{return false;}
     PANELS.reset();if !PANELS.create(77,crate::winpanel::LIST)||!shell_write(text,b"Name",true,32){return false;}
     let Some(p)=phys(a,40,true)else{return false;};ptr::write_bytes(p,0,40);
