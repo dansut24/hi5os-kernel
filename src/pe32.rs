@@ -85,7 +85,20 @@ pub fn api(dll:&str,name:&str)->Option<usize>{
     "FlsAlloc"|"_FlsAlloc@4"=>92,
     "FlsFree"|"_FlsFree@4"=>93,
     "FlsGetValue"|"_FlsGetValue@4"=>94,
-    "FlsSetValue"|"_FlsSetValue@8"=>95,_=>return None})}
+    "FlsSetValue"|"_FlsSetValue@8"=>95,
+    "GetProcessHeap"|"_GetProcessHeap@0"=>96,
+    "HeapAlloc"|"_HeapAlloc@12"=>97,
+    "HeapFree"|"_HeapFree@12"=>98,
+    "HeapReAlloc"|"_HeapReAlloc@16"=>99,
+    "HeapSize"|"_HeapSize@12"=>100,
+    "HeapValidate"|"_HeapValidate@12"=>101,
+    "GetCommandLineA"|"_GetCommandLineA@0"=>102,
+    "GetCommandLineW"|"_GetCommandLineW@0"=>103,
+    "GetModuleFileNameA"|"_GetModuleFileNameA@12"=>104,
+    "GetModuleFileNameW"|"_GetModuleFileNameW@12"=>105,
+    "GetModuleHandleW"|"_GetModuleHandleW@4"=>106,
+    "GetEnvironmentStringsW"|"_GetEnvironmentStringsW@0"=>107,
+    "FreeEnvironmentStringsW"|"_FreeEnvironmentStringsW@4"=>108,_=>return None})}
 #[derive(Clone,Copy)]pub enum Symbol<'a>{Name(&'a str),Ordinal(u16)}
 pub fn declared_size(b:&[u8])->R<usize>{if b.get(..2)!=Some(b"MZ"){return Err("PE32 DOS header");}let p=u32at(b,60)?as usize;let n=u32at(b,p.checked_add(80).ok_or("PE32 offset")?)?as usize;if n==0||n>IMAGE_LIMIT||n%4096!=0{return Err("PE32 arena image size");}Ok(n)}
 pub fn map(b:&[u8],out:&mut[u8],base:u32)->R<Image>{
