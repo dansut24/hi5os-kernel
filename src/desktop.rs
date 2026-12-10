@@ -578,7 +578,16 @@ impl Ui{
             let id=fs.resolve(self.fs_cwd,arg.trim()).ok_or("PE32 file not found")?;
             let e=fs.entry(id).ok_or("PE32 file missing")?;if e.dir||e.owner!=1{return Err("Select a user PE32 file");}
             let mut disk=self.store.hi5disk().ok_or("Data disk unavailable")?;fs.verify_file(&mut disk,id)?;
-            let p=crate::pe32_plan::inspect(e.len as u64,|off,b|fs.read_at(&mut disk,id,off,b))?;
+            let staged=crate::pe32_pages::Image::open(e.len as u64,|off,b|fs.read_at(&mut disk,id,off,b))?;
+            let mut page=[0u8;4096];let mut samples=0u64;
+            for section in &staged.plan.sections{
+                if section.flags&0x40000000==0{continue;}
+                for rva in [section.rva,section.rva+((section.mapped-1)/4096)*4096]{
+                    staged.page(rva,&mut page,|off,b|fs.read_at(&mut disk,id,off,b))?;samples+=1;
+                }
+            }
+            serial::metric("H5K: PE32_FILE_PAGE_SAMPLES=",samples);
+            let p=staged.plan;
             let supported=p.imports.iter().filter(|i|!i.delayed&&crate::pe32::api(&i.dll,&i.symbol).is_some()).count();
             use core::fmt::Write;
             let mut preview=alloc::format!("PE32 read-only plan | {}\nImage {} bytes | {} imports ({} bridge matches)\nResources {} bytes | proposed eager {} bytes\nNot mapped or executable\n",e.name(),p.image,p.imports.len(),supported,p.resource_bytes,p.eager_bytes);
