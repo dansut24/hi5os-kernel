@@ -1,7 +1,7 @@
-name: Hi5OS 10.6g.4 native Chrome critical sections
+name: Hi5OS 10.6g.5 native Chrome fiber local storage
 on:
   push:
-    branches: ['lab/hi5os-10.6g4-stage']
+    branches: ['lab/hi5os-10.6g5-stage']
   workflow_dispatch:
 permissions:
   contents: read
@@ -58,11 +58,14 @@ jobs:
           grep -F 'H5K: CHROME_STARTUP_CPU_API_OK' dist/boot-512m.log
           grep -F 'H5K: PE32_CRITICAL_SECTIONS_OK' dist/boot-512m.log
           grep -F 'H5K: CHROME_STARTUP_CRITICAL_API_OK' dist/boot-512m.log
+          grep -F 'H5K: PE32_FLS_APIS_OK' dist/boot-512m.log
+          grep -F 'H5K: CHROME_STARTUP_FLS_API_OK' dist/boot-512m.log
+          grep -F 'H5K: CHROME_API_COMPLETED|KERNEL32.dll|FlsAlloc' dist/boot-512m.log
           grep -F 'H5K: CHROME_API_COMPLETED|KERNEL32.dll|InitializeCriticalSectionEx' dist/boot-512m.log
           grep -F 'H5K: CHROME_API_COMPLETED|KERNEL32.dll|IsProcessorFeaturePresent' dist/boot-512m.log
           grep -F 'H5K: CHROME_API_COMPLETED|KERNEL32.dll|GetSystemTimeAsFileTime' dist/boot-512m.log
           grep -F 'H5K: PE32_CHROME_ENTRY_DIAGNOSTIC_OK' dist/boot-512m.log
-          grep -E 'H5K: CHROME_(RAW_|FIRST_IMPORT|NATIVE_CODE_REACHED|API_COMPLETED|STARTUP_API_COMPLETIONS|PROCESSOR_FEATURE_)' dist/boot-512m.log
+          grep -E 'H5K: CHROME_(RAW_|FIRST_IMPORT|NATIVE_CODE_REACHED|API_COMPLETED|STARTUP_API_COMPLETIONS|PROCESSOR_FEATURE_|FLS_)' dist/boot-512m.log
       - name: 2 GiB guest Chrome entry diagnostic and existing regressions
         run: |
           python3 scripts/smoke.py --memory 2048 --timeout 120 --cpu-trace
@@ -73,11 +76,14 @@ jobs:
           grep -F 'H5K: CHROME_STARTUP_CPU_API_OK' dist/boot-2048m.log
           grep -F 'H5K: PE32_CRITICAL_SECTIONS_OK' dist/boot-2048m.log
           grep -F 'H5K: CHROME_STARTUP_CRITICAL_API_OK' dist/boot-2048m.log
+          grep -F 'H5K: PE32_FLS_APIS_OK' dist/boot-2048m.log
+          grep -F 'H5K: CHROME_STARTUP_FLS_API_OK' dist/boot-2048m.log
+          grep -F 'H5K: CHROME_API_COMPLETED|KERNEL32.dll|FlsAlloc' dist/boot-2048m.log
           grep -F 'H5K: CHROME_API_COMPLETED|KERNEL32.dll|InitializeCriticalSectionEx' dist/boot-2048m.log
           grep -F 'H5K: CHROME_API_COMPLETED|KERNEL32.dll|IsProcessorFeaturePresent' dist/boot-2048m.log
           grep -F 'H5K: CHROME_API_COMPLETED|KERNEL32.dll|GetSystemTimeAsFileTime' dist/boot-2048m.log
           grep -F 'H5K: PE32_CHROME_ENTRY_DIAGNOSTIC_OK' dist/boot-2048m.log
-          grep -E 'H5K: CHROME_(RAW_|FIRST_IMPORT|NATIVE_CODE_REACHED|API_COMPLETED|STARTUP_API_COMPLETIONS|PROCESSOR_FEATURE_)' dist/boot-2048m.log
+          grep -E 'H5K: CHROME_(RAW_|FIRST_IMPORT|NATIVE_CODE_REACHED|API_COMPLETED|STARTUP_API_COMPLETIONS|PROCESSOR_FEATURE_|FLS_)' dist/boot-2048m.log
       - name: Native Hi5FS persistent installer writes, demand execution and cold boot persistence
         run: |
           set -euo pipefail
@@ -94,7 +100,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5OS-10.6g4-Chrome-Critical-Evidence
+          name: Hi5OS-10.6g5-Chrome-FLS-Evidence
           path: |
             dist/boot-*.log
             dist/boot-*.cpu-trace.txt
