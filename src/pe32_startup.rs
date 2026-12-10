@@ -18,7 +18,14 @@ pub fn import(dll:&str,symbol:&str)->Option<(usize,u8)>{
     if let Some(i)=crate::pe32_fls::NAMES.iter().position(|&n|n==symbol){
         return Some((crate::pe32_fls::FIRST+i,crate::pe32_fls::STACK_BYTES[i]));
     }
+    if let Some(i)=crate::pe32_heap::NAMES.iter().position(|&n|n==symbol){return Some((crate::pe32_heap::FIRST+i,crate::pe32_heap::STACK_BYTES[i]));}
+    if let Some(i)=PROCESS_NAMES.iter().position(|&n|n==symbol){return Some((102+i,PROCESS_STACK[i]));}
     match symbol{
+        "TlsAlloc"=>Some((5,0)),
+        "TlsFree"=>Some((6,4)),
+        "TlsSetValue"=>Some((7,8)),
+        "TlsGetValue"=>Some((8,4)),
+        "GetModuleHandleA"=>Some((9,4)),
         "VirtualProtect"=>Some((31,16)),
         "VirtualQuery"=>Some((32,12)),
         "GetCurrentProcessId"=>Some((1,0)),
@@ -85,3 +92,6 @@ pub fn feature_test()->bool{
     if [6,8,9,10,11,12,13,32,36,37,38].iter().any(|&i|f.present(i)){return false;}
     f.cr0=1<<2;!f.present(3)&&!f.present(7)&&f.present(2)
 }
+
+pub const PROCESS_NAMES:[&str;7]=["GetCommandLineA","GetCommandLineW","GetModuleFileNameA","GetModuleFileNameW","GetModuleHandleW","GetEnvironmentStringsW","FreeEnvironmentStringsW"];
+pub const PROCESS_STACK:[u8;7]=[0,0,12,12,4,0,4];
