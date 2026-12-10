@@ -13,7 +13,16 @@ pub const DISK_FILE:&[u8]=include_bytes!("../target/hi5-fixture/pe32-sparse-disk
 struct DiskSource{fs:crate::hi5fs::Fs,disk:crate::disk::Hi5Disk,id:u32,len:u64}
 static mut SOURCE:Option<DiskSource>=None;
 const CHROME_META:&[u8]=include_bytes!("../target/hi5-fixture/chrome-entry.meta");
+const CHROME_FULL_META:&[u8]=include_bytes!("../target/hi5-fixture/chrome-full.meta");
+static mut CHROME_FULL:bool=false;
 static mut CHROME:&'static [u8]=&[];
+pub fn chrome_full_expected()->Option<(usize,[u8;32])>{
+    if CHROME_FULL_META.len()!=36{return None;}
+    let n=u32::from_le_bytes(CHROME_FULL_META[..4].try_into().ok()?)as usize;
+    if n!=175186864+24{return None;}
+    Some((n,CHROME_FULL_META[4..].try_into().ok()?))
+}
+pub fn chrome_full_available()->bool{unsafe{CHROME_FULL}}
 pub fn chrome_expected()->Option<(usize,[u8;32])>{
     if CHROME_META.len()!=36{return None;}
     let n=u32::from_le_bytes(CHROME_META[..4].try_into().ok()?)as usize;
@@ -23,7 +32,7 @@ pub fn chrome_expected()->Option<(usize,[u8;32])>{
 // Called once before ExitBootServices, after exact length and SHA-256 verification.
 // LoaderData pages are excluded from the kernel frame allocator.
 pub unsafe fn set_chrome_boot_data(p:*const u8,n:usize){
-    CHROME=core::slice::from_raw_parts(p,n);
+    CHROME=core::slice::from_raw_parts(p,n);CHROME_FULL=n==175186864+24;
 }
 static mut CHROME_ACTIVE:bool=false;
 static mut VM_FIXTURE:bool=false;
@@ -189,7 +198,16 @@ pub unsafe fn prepare_chrome(shim:u32)->R<u64>{
         if at>CHROME.len(){return Err("Chrome startup pack truncation");}
     }
     if at!=CHROME.len(){return Err("Chrome startup pack trailing bytes");}
-    CHROME_ACTIVE=true;
+    // Increase resident capacity independently of file backing. No allocation in #PF.
+    let cap=if crate::heap::capacity()>=512*1024*1024{4096}else{1024};
+    let layout=Layout::from_size_align(cap*PAGE,PAGE).map_err(|_|"Chrome pool layout")?;
+    let p=alloc_zeroed(layout);if p.is_null(){return Err("Chrome resident allocation");}
+    if (p as u64).checked_add(layout.size()as u64).is_none_or(|v|v>0x1_0000_0000)||
+        ((p as u64)<BASE+WINDOW&&BASE<(p as u64)+layout.size()as u64)||
+        !(0..cap).all(|i|cpu::writable_identity(p as u64+(i*PAGE)as u64)){
+        dealloc(p,layout);return Err("Chrome resident mapping");
+    }
+    DYNAMIC=p;CAP=cap;CHROME_ACTIVE=true;
     let r=prepare(shim);
     if r.is_err(){CHROME_ACTIVE=false;}
     r
@@ -296,7 +314,7 @@ pub unsafe fn vm_protect(addr:u32,n:u32,p:u32,out:*mut u8)->Result<u32,u32>{
         let rva=(i*PAGE)as u32;
         let original=s.image.access(rva).map_err(|_|487u32)?;
         // Omitted resources are not available in the Chrome startup pack.
-        if CHROME_ACTIVE&&s.image.plan.sections.iter().any(|v|v.name==".rsrc"&&rva>=v.rva&&rva<v.rva+v.mapped){return Err(487);}
+        if CHROME_ACTIVE&&!CHROME_FULL&&s.image.plan.sections.iter().any(|v|v.name==".rsrc"&&rva>=v.rva&&rva<v.rva+v.mapped){return Err(487);}
         if !permits(original,p){return Err(87);}
         if ptr::addr_of!(PT).cast::<u64>().add(i).read()==0{missing+=1;}
     }
