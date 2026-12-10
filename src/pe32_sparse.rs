@@ -11,11 +11,23 @@ const FILE:&[u8]=include_bytes!("../target/hi5-fixture/pe32-sparse.exe");
 pub const DISK_FILE:&[u8]=include_bytes!("../target/hi5-fixture/pe32-sparse-disk.exe");
 struct DiskSource{fs:crate::hi5fs::Fs,disk:crate::disk::Hi5Disk,id:u32,len:u64}
 static mut SOURCE:Option<DiskSource>=None;
-const CHROME:&[u8]=include_bytes!("../target/hi5-fixture/chrome-entry.pack");
+const CHROME_META:&[u8]=include_bytes!("../target/hi5-fixture/chrome-entry.meta");
+static mut CHROME:&'static [u8]=&[];
+pub fn chrome_expected()->Option<(usize,[u8;32])>{
+    if CHROME_META.len()!=36{return None;}
+    let n=u32::from_le_bytes(CHROME_META[..4].try_into().ok()?)as usize;
+    if n==0||n>8*1024*1024{return None;}
+    Some((n,CHROME_META[4..].try_into().ok()?))
+}
+// Called once before ExitBootServices, after exact length and SHA-256 verification.
+// LoaderData pages are excluded from the kernel frame allocator.
+pub unsafe fn set_chrome_boot_data(p:*const u8,n:usize){
+    CHROME=core::slice::from_raw_parts(p,n);
+}
 static mut CHROME_ACTIVE:bool=false;
 pub const CHROME_TRAP_COUNT:usize=512;
-pub fn chrome_available()->bool{!CHROME.is_empty()}
-fn pack_u32(p:usize)->R<u32>{Ok(u32::from_le_bytes(CHROME.get(p..p+4).ok_or("Chrome pack header")?.try_into().unwrap()))}
+pub fn chrome_available()->bool{unsafe{!CHROME.is_empty()}}
+fn pack_u32(p:usize)->R<u32>{let bytes=unsafe{CHROME};Ok(u32::from_le_bytes(bytes.get(p..p+4).ok_or("Chrome pack header")?.try_into().unwrap()))}
 fn chrome_read(off:u64,b:&mut[u8])->R<()>{
     let end=off.checked_add(b.len()as u64).ok_or("Chrome pack overflow")?;
     let mut at=16usize;
@@ -24,7 +36,7 @@ fn chrome_read(off:u64,b:&mut[u8])->R<()>{
         let next=at.checked_add(len as usize).ok_or("Chrome pack range")?;
         if off>=start&&end<=start+len{
             let i=at+(off-start)as usize;
-            b.copy_from_slice(CHROME.get(i..i+b.len()).ok_or("Chrome pack truncated")?);return Ok(());
+            b.copy_from_slice(unsafe{CHROME}.get(i..i+b.len()).ok_or("Chrome pack truncated")?);return Ok(());
         }
         at=next;
     }Err("Chrome omitted file range")
