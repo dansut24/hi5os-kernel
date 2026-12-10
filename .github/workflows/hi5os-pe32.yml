@@ -1,7 +1,7 @@
-name: Hi5OS 10.6e3 native Win32 synchronization objects
+name: Hi5OS 10.6f native MSI Type 1 custom actions
 on:
   push:
-    branches: ['lab/hi5os-10.6e3-stage']
+    branches: ['lab/hi5os-10.6f-stage']
   workflow_dispatch:
 permissions:
   contents: read
@@ -30,6 +30,8 @@ jobs:
           "$RUNNER_TEMP/live-registry-host"
           rustc +stable --edition=2021 -O scripts/pe32_sync_host.rs -o "$RUNNER_TEMP/pe32-sync-host"
           "$RUNNER_TEMP/pe32-sync-host"
+          rustc +stable --edition=2021 -O scripts/pe32_msi_host.rs -o "$RUNNER_TEMP/pe32-msi-host"
+          "$RUNNER_TEMP/pe32-msi-host" target/hi5-fixture
           /usr/bin/python3 scripts/pe32_sparse_verify.py target/hi5-fixture/pe32-sparse.exe target/hi5-fixture/pe32-sparse-disk.exe
       - name: Independent genuine Chrome x86 installer dependency inventory
         run: |
@@ -40,9 +42,9 @@ jobs:
           "$RUNNER_TEMP/pe32-modules-host" target/hi5-fixture/pe32-modules.exe target/hi5-fixture/h5x86.dll "$RUNNER_TEMP/chrome.msi" > dist/chrome-native-pe32-plan.txt
           python3 scripts/pe32_plan_compare.py dist/chrome-pe32-inventory.json dist/chrome-native-pe32-plan.txt
           rm "$RUNNER_TEMP/chrome.msi"
-      - name: 512 MiB guest native Win32 synchronization and existing regressions
+      - name: 512 MiB guest native MSI custom actions and existing regressions
         run: python3 scripts/smoke.py --memory 512 --timeout 120 --cpu-trace
-      - name: 2 GiB guest native Win32 synchronization and existing regressions
+      - name: 2 GiB guest native MSI custom actions and existing regressions
         run: python3 scripts/smoke.py --memory 2048 --timeout 120 --cpu-trace
       - name: Native Hi5FS persistent installer writes, demand execution and cold boot persistence
         run: |
@@ -60,7 +62,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5OS-10.6e3-Synchronization-Evidence
+          name: Hi5OS-10.6f-MSI-Action-Evidence
           path: |
             dist/boot-*.log
             dist/boot-*.cpu-trace.txt
