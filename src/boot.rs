@@ -165,7 +165,11 @@ unsafe fn load_chrome_pack(bs:*const BootServices,hp:HandleProtocol,loaded:*mut 
     }else{0};
     let open=|full|diag_open(hp,device,full).or_else(||diag_open(hp,parent_device,full));
     let full=crate::pe32_sparse::chrome_full_expected().and_then(|m|open(true).map(|f|(f,m)));
-    let (file,(size,hash))=if let Some(v)=full{v}else{(open(false).ok_or("Chrome diagnostic ESP file missing")?,compact)};
+    let (file,(size,hash))=if let Some(v)=full{v}else if let Some(f)=open(false){(f,compact)}else{
+        // The downloadable manual image intentionally contains no Google bytes.
+        // User-approved staged payloads are checked against the embedded digest.
+        serial::line("H5K: CHROME_BOOT_PACK_ABSENT_MANUAL_MODE");return Ok(());
+    };
     let alloc:unsafe extern "efiapi" fn(u32,u32,usize,*mut u64)->usize=core::mem::transmute((bs as *const usize).add(5).read());
     let free:unsafe extern "efiapi" fn(u64,usize)->usize=core::mem::transmute((bs as *const usize).add(6).read());
     let pages=size.div_ceil(4096);let mut base=0x7fff_ffffu64;
