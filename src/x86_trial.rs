@@ -338,6 +338,46 @@ pub fn sparse_probe()->bool{unsafe{
     ptr::write_bytes(ptr::addr_of_mut!(PT).cast::<u64>(),0,PAGE_COUNT);
     match result{Ok(())=>{serial::line("H5K: PE32_SPARSE_EXECUTION_OK");true},Err(e)=>{serial::line(e);false}}
 }}
+// Disk-backed native execution of the pinned diagnostic only.
+pub fn sparse_disk_probe(fs:crate::hi5fs::Fs,disk:crate::disk::Hi5Disk,id:u32)->Result<(),&'static str>{unsafe{
+    let high=crate::pe32_sparse::base();
+    if BASE==0||high==0||H5_X86_ACTIVE!=0{return Err("Sparse disk runtime unavailable");}
+    let result=(||->Result<(),&'static str>{
+        MODULE=None;
+        let image=core::slice::from_raw_parts_mut(BASE as *mut u8,WINDOW);image.fill(0);
+        ptr::write_bytes(ptr::addr_of_mut!(PT).cast::<u64>(),0,PAGE_COUNT);
+        setup_env(image);put(PEB+8,high as u32);put(TEB+0x34,5);
+        crate::pe32_sparse::attach_disk(fs,disk,id)?;
+        let entry=crate::pe32_sparse::prepare((BASE+pe32::SHIM as u64)as u32)?;
+        crate::pe32_sparse::reset_io_counts();
+        let flags:u64;asm!("pushfq","pop {}",out(reg)flags);asm!("cli",options(nomem,nostack));
+        let Some(old)=platform::sparse_map(high,crate::pe32_sparse::table())else{
+            asm!("push {}","popfq",in(reg)flags);return Err("Sparse disk mapping unavailable");
+        };
+        H5_X86_SPARSE_ACTIVE=1;
+        let status=run(entry,BASE+TOP as u64-16,500);
+        H5_X86_SPARSE_ACTIVE=0;
+        platform::sparse_unmap(high,old);
+        asm!("push {}","popfq",in(reg)flags);
+        let pages=crate::pe32_sparse::resident();let faults=crate::pe32_sparse::faults();
+        let (reads,bytes)=crate::pe32_sparse::io_counts();
+        let cap=crate::pe32_sparse::capacity();
+        serial::metric("H5K: PE32_DISK_STATUS=",status);serial::metric("H5K: PE32_DISK_EXIT=",EXIT as u64);
+        serial::metric("H5K: PE32_DISK_FAULT_ADDR=",H5_X86_FAULT);
+        serial::metric("H5K: PE32_DISK_PAGES=",pages as u64);
+        serial::metric("H5K: PE32_DISK_CAPACITY=",cap as u64);
+        serial::metric("H5K: PE32_DISK_FAULT_READS=",reads as u64);
+        serial::metric("H5K: PE32_DISK_FAULT_BYTES=",bytes as u64);
+        if status!=1||EXIT!=73||CALLS[0]!=1||CALLS[1]!=1||pages!=faults||
+            pages<513||pages>cap||cap<1024||reads<256||bytes<1024*1024{return Err("Sparse disk guest qualification");}
+        Ok(())
+    })();
+    crate::pe32_sparse::clear();
+    ptr::write_bytes(BASE as *mut u8,0,WINDOW);
+    ptr::write_bytes(ptr::addr_of_mut!(PT).cast::<u64>(),0,PAGE_COUNT);
+    if result.is_ok(){serial::line("H5K: PE32_DISK_DEMAND_EXECUTION_OK");}
+    result
+}}
 struct RegistryMem32;
 impl crate::live_registry::Memory for RegistryMem32{fn ptr(&self,a:u64,n:usize,w:bool)->Option<*mut u8>{unsafe{
     let off=a.checked_sub(BASE)?as usize;let end=off.checked_add(n)?;
