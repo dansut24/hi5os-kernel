@@ -374,6 +374,10 @@ pub fn init(info:&BootInfo)->Result<(), &'static str>{
     Ok(())
 }
 // Called only with interrupts disabled and a permanently reserved aligned window.
+pub(crate) unsafe fn x86_set_teb(teb:u32){
+    let g=ptr::addr_of_mut!(GDT.0).cast::<u64>();
+    *g.add(8)=0xfff|((teb as u64&0xffff)<<16)|(((teb as u64>>16)&255)<<32)|(0xf3<<40)|(4<<52)|(((teb as u64>>24)&255)<<56);
+}
 pub(crate) unsafe fn x86_map(base:u64,pt:u64,teb:u32)->Option<[u64;10]>{
     if base%0x200000!=0||base<0x400000||base.checked_add(0x1000000)?>0x80000000||pt%4096!=0||base>>30!=(base+0xffffff)>>30{return None;}
     let i=(base>>30)as usize;let j=((base>>21)&511)as usize;
