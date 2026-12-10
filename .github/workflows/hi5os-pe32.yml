@@ -1,7 +1,7 @@
-name: Hi5OS 10.6g.7 combined full installer execution attempt
+name: Hi5OS 10.6g.8 dynamic installer module resolution
 on:
   push:
-    branches: ['lab/hi5os-10.6g7-installer']
+    branches: ['lab/hi5os-10.6g8-loader']
   workflow_dispatch:
 permissions:
   contents: read
@@ -63,6 +63,9 @@ jobs:
           grep -F 'H5K: PE32_SPARSE_VM_APIS_OK' dist/boot-512m.log
           grep -F 'H5K: CHROME_STARTUP_VM_API_OK' dist/boot-512m.log
           grep -F 'H5K: PE32_INSTALLER_STARTUP_APIS_OK' dist/boot-512m.log
+          grep -F 'H5K: PE32_DYNAMIC_MODULE_APIS_OK' dist/boot-512m.log
+          grep -E 'H5K: CHROME_API_(COMPLETED|RETURNED_ERROR)\|KERNEL32.dll\|LoadLibraryExW(\||$)' dist/boot-512m.log
+          grep -F 'H5K: CHROME_DLL_REQUEST|' dist/boot-512m.log
           grep -F 'H5K: CHROME_STARTUP_HEAP_API_OK' dist/boot-512m.log
           grep -F 'H5K: CHROME_API_COMPLETED|KERNEL32.dll|GetProcessHeap' dist/boot-512m.log
           grep -F 'H5K: CHROME_API_COMPLETED|KERNEL32.dll|VirtualProtect' dist/boot-512m.log
@@ -72,7 +75,7 @@ jobs:
           grep -F 'H5K: CHROME_API_COMPLETED|KERNEL32.dll|IsProcessorFeaturePresent' dist/boot-512m.log
           grep -F 'H5K: CHROME_API_COMPLETED|KERNEL32.dll|GetSystemTimeAsFileTime' dist/boot-512m.log
           grep -F 'H5K: PE32_CHROME_ENTRY_DIAGNOSTIC_OK' dist/boot-512m.log
-          grep -E 'H5K: CHROME_(RAW_|FIRST_IMPORT|NATIVE_CODE_REACHED|API_COMPLETED|STARTUP_API_COMPLETIONS|PROCESSOR_FEATURE_|FLS_|VM_)' dist/boot-512m.log
+          grep -E 'H5K: CHROME_(RAW_|FIRST_IMPORT|NATIVE_CODE_REACHED|API_COMPLETED|STARTUP_API_COMPLETIONS|PROCESSOR_FEATURE_|FLS_|VM_|DLL_REQUEST|DYNAMIC_|API_RETURNED_ERROR|API_UNSUPPORTED_ERROR)' dist/boot-512m.log
       - name: 2 GiB complete original Chrome installer source execution attempt
         run: |
           set -euo pipefail
@@ -102,6 +105,9 @@ jobs:
           grep -F 'H5K: PE32_SPARSE_VM_APIS_OK' dist/boot-2048m.log
           grep -F 'H5K: CHROME_STARTUP_VM_API_OK' dist/boot-2048m.log
           grep -F 'H5K: PE32_INSTALLER_STARTUP_APIS_OK' dist/boot-2048m.log
+          grep -F 'H5K: PE32_DYNAMIC_MODULE_APIS_OK' dist/boot-2048m.log
+          grep -E 'H5K: CHROME_API_(COMPLETED|RETURNED_ERROR)\|KERNEL32.dll\|LoadLibraryExW(\||$)' dist/boot-2048m.log
+          grep -F 'H5K: CHROME_DLL_REQUEST|' dist/boot-2048m.log
           grep -F 'H5K: CHROME_STARTUP_HEAP_API_OK' dist/boot-2048m.log
           grep -F 'H5K: CHROME_API_COMPLETED|KERNEL32.dll|GetProcessHeap' dist/boot-2048m.log
           grep -F 'H5K: CHROME_API_COMPLETED|KERNEL32.dll|VirtualProtect' dist/boot-2048m.log
@@ -111,7 +117,7 @@ jobs:
           grep -F 'H5K: CHROME_API_COMPLETED|KERNEL32.dll|IsProcessorFeaturePresent' dist/boot-2048m.log
           grep -F 'H5K: CHROME_API_COMPLETED|KERNEL32.dll|GetSystemTimeAsFileTime' dist/boot-2048m.log
           grep -F 'H5K: PE32_CHROME_ENTRY_DIAGNOSTIC_OK' dist/boot-2048m.log
-          grep -E 'H5K: CHROME_(RAW_|FIRST_IMPORT|NATIVE_CODE_REACHED|API_COMPLETED|STARTUP_API_COMPLETIONS|PROCESSOR_FEATURE_|FLS_|VM_)' dist/boot-2048m.log
+          grep -E 'H5K: CHROME_(RAW_|FIRST_IMPORT|NATIVE_CODE_REACHED|API_COMPLETED|STARTUP_API_COMPLETIONS|PROCESSOR_FEATURE_|FLS_|VM_|DLL_REQUEST|DYNAMIC_|API_RETURNED_ERROR|API_UNSUPPORTED_ERROR)' dist/boot-2048m.log
       - name: Native Hi5FS persistent installer writes, demand execution and cold boot persistence
         run: |
           set -euo pipefail
@@ -128,7 +134,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5OS-10.6g7-Full-Installer-Evidence
+          name: Hi5OS-10.6g8-Dynamic-Loader-Evidence
           path: |
             dist/boot-*.log
             dist/boot-*.cpu-trace.txt
