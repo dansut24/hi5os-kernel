@@ -163,6 +163,9 @@ jobs:
           PY
           rustc +stable --edition=2021 -O --test scripts/compat10_msi_test.rs -o "$RUNNER_TEMP/compat10-msi-test"
           COMPAT10_MSI="$msi" "$RUNNER_TEMP/compat10-msi-test" --nocapture
+          python3 scripts/compat102_fixture.py "$RUNNER_TEMP/compat102"
+          rustc +stable --edition=2021 -O --test scripts/compat102_test.rs -o "$RUNNER_TEMP/compat102-test"
+          COMPAT102_MSI="$RUNNER_TEMP/compat102/REGTEST.MSI" COMPAT102_UNSUPPORTED="$msi" "$RUNNER_TEMP/compat102-test" --nocapture
           python3 scripts/data_image.py "$disk" --large
           truncate -s 64M "$media"
           mkfs.fat -F 32 -s 1 -n HI5TRANSFER "$media"
@@ -171,6 +174,7 @@ jobs:
           mcopy -i "$media" "$msi" ::TEST.MSI
           mcopy -i "$media" target/hi5-fixture/h5gui.exe ::H5GUI.EXE
           mcopy -i "$media" target/hi5-fixture/h5dll.dll ::H5DLL.DLL
+          mcopy -i "$media" "$RUNNER_TEMP/compat102/REGTEST.MSI" ::REGTEST.MSI
           sha256sum "$media" > "$RUNNER_TEMP/compat10-media.sha256"
           python3 scripts/smoke.py --memory 512 --timeout 120 --storage-image "$disk" --compat-phase create --compat-media "$media"
           grep -F "H5K: COMPAT10_FILE_SHA256=$(sha256sum "$msi" | cut -d' ' -f1)" dist/hi5compat10-create.log
@@ -178,6 +182,7 @@ jobs:
           sha256sum -c "$RUNNER_TEMP/compat10-media.sha256"
           python3 scripts/smoke.py --memory 512 --timeout 120 --storage-image "$disk" --compat-phase reopen
           python3 scripts/compat101_verify.py "$disk"
+          cp "$media" "$RUNNER_TEMP/hi5os-manual-transfer.img"
           echo "PASS: native imported MSI/PE preflight, original media unchanged, verified 7-Zip cold-boot lifecycle"
           rm "$disk" "$media" "$payload" "$msi" "$bad"
       - name: Native HTTPS regression
@@ -186,7 +191,7 @@ jobs:
         run: sudo -n unshare --net bash -c 'ip link set lo up; exec runuser -u "$1" -- python3 scripts/network.py browse' bash "$USER"
       - name: Record focused qualification and package manual images
         run: |
-          printf 'Hi5OS unified development\nRun: %s\nCommit: %s\nBuild 10.1 from qualified Build 10; inert PE64 dependency graph, approved on-disk GUI EXE and DLL execution, private virtual C: path and registry persistence and independent verification, prior MSI/7-Zip lifecycle and all earlier gates passed. No general executable activation, live Win32 registry or filesystem redirection, generic MSI or arbitrary DLL execution. Manual UTM/VMware qualification pending. Not full release qualification.\n' "$GITHUB_RUN_NUMBER" "$GITHUB_SHA" > dist/CI-QUALIFICATION.txt
+          printf 'Hi5OS unified development\nRun: %s\nCommit: %s\nBuild 10.2 from qualified Build 10.1; restricted MSI RegistryOnly1 profile, genuine Property and Registry tables, native apply/read/remove/reinstall and cold-boot persistence; earlier PE/DLL, registry, filesystem, 7-Zip, OS and browser gates passed. No generic MSI actions, executable payloads or live Win32 redirection. Manual UTM/VMware qualification required before 10.3.\n' "$GITHUB_RUN_NUMBER" "$GITHUB_SHA" > dist/CI-QUALIFICATION.txt
           python3 scripts/vmware_package.py dist/hi5os-v0.3.4.img target/vmware-upgrade
           cp scripts/Upgrade-Hi5OS.ps1 dist/CI-QUALIFICATION.txt dist/FONT-NOTICE.txt dist/BEARSSL-LICENSE.txt dist/STB-LICENSE.txt target/vmware-upgrade/
           cp -r dist/hi5-js-notices dist/7zip-notices target/vmware-upgrade/
@@ -218,6 +223,12 @@ jobs:
           name: Hi5OS-Optional-Fresh-4GiB-Storage
           path: ${{ runner.temp }}/hi5os-storage-4g.img
           compression-level: 6
+          if-no-files-found: error
+          retention-days: 14
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Hi5OS-Manual-Test-Transfer-Media
+          path: ${{ runner.temp }}/hi5os-manual-transfer.img
           if-no-files-found: error
           retention-days: 14
       - name: Preserve diagnostic evidence including failures
