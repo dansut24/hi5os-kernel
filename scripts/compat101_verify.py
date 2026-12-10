@@ -60,5 +60,7 @@ with disk.open('rb') as f:
     assert at==len(b)
     assert values=={(b'hkcu/software/hi5fixture',b'version'):(4,struct.pack('<I',42)),(b'hkcu/software/hi5fixture',b'label'):(1,b'manual-test'),(b'hkcu/software/hi5compatinstall',b'productname'):(1,b'Hi5 Registry Test'),(b'hkcu/software/hi5compatinstall',b'productcode'):(1,b'{4E189412-492B-4DB1-8891-F0D050A17F10}')}
     assert root+'/beta/msi-registry.h5r' not in paths
+    assert read('/users/local/documents/hi5share/sample.txt')==b'hello'
+    print('PASS: shared native file remained exact across interactive session and reboot')
     print('PASS: independent MSI applied registry record and private workspace persistence, generation',gen)
     print('PASS: independent Hi5FS2 private virtual drive and registry payload verification, generation',gen)
