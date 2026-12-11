@@ -1,7 +1,7 @@
-name: Hi5OS Chrome Direct 22 system information family and live engine handoff - genuine x64 payload extraction and native preflight
+name: Hi5OS Chrome Direct 25 / NT01 private pagefile section and mapping view family - genuine x64 payload extraction and native preflight
 on:
   push:
-    branches: ['lab/hi5os-chrome-direct-22']
+    branches: ['lab/hi5compat-nt01-unified']
   workflow_dispatch:
 permissions:
   contents: read
@@ -40,7 +40,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5OS-Chrome-Direct-22-Evidence
+          name: Hi5OS-Chrome-Direct-25-Evidence
           path: |
             dist/chrome-direct-payload.json
             dist/chrome-direct-native.json
@@ -125,6 +125,17 @@ jobs:
           grep -F 'H5K: CHROME64_FILESYSTEM_FAMILY_FIXTURE_OK' dist/boot-512m.log
           grep -F 'H5K: CHROME64_VERSION_FAMILY_FIXTURE_OK' dist/boot-512m.log
           grep -F 'H5K: CHROME64_SYSTEM_FAMILY_FIXTURE_OK' dist/boot-512m.log
+          grep -F 'H5K: CHROME64_SECURITY_FAMILY_FIXTURE_OK' dist/boot-512m.log
+          grep -F 'H5K: CHROME64_SECTION_FAMILY_FIXTURE_OK' dist/boot-512m.log
+          grep -F 'H5K: CHROME64_API_COMPLETED|KERNEL32.dll|DuplicateHandle' dist/boot-512m.log
+          tr -d '\r' < dist/boot-512m.log | grep -E 'H5K: CHROME64_SHARED_DUPLICATE_OK=0x[0-9a-fA-F]*[1-9a-fA-F][0-9a-fA-F]*$'
+          if grep -Ei 'H5K: CHROME64_SHARED_FIRST_IMPORT\|KERNEL32.dll\|DuplicateHandle' dist/boot-512m.log; then exit 1; fi
+          grep -F 'H5K: CHROME64_API_COMPLETED|KERNEL32.dll|CreateFileMappingW' dist/boot-512m.log
+          tr -d '\r' < dist/boot-512m.log | grep -E 'H5K: CHROME64_SHARED_MAPPING_OK=0x[0-9a-fA-F]*[1-9a-fA-F][0-9a-fA-F]*$'
+          if grep -Ei 'H5K: CHROME64_SHARED_FIRST_IMPORT\|KERNEL32.dll\|CreateFileMappingW' dist/boot-512m.log; then exit 1; fi
+          grep -F 'H5K: CHROME64_API_COMPLETED|ADVAPI32.dll|InitializeAcl' dist/boot-512m.log
+          tr -d '\r' < dist/boot-512m.log | grep -E 'H5K: CHROME64_SHARED_ACL_OK=0x[0-9a-fA-F]*[1-9a-fA-F][0-9a-fA-F]*$'
+          if grep -Ei 'H5K: CHROME64_SHARED_FIRST_IMPORT\|ADVAPI32.dll\|InitializeAcl' dist/boot-512m.log; then exit 1; fi
           grep -F 'H5K: CHROME64_API_COMPLETED|KERNEL32.dll|GetProductInfo' dist/boot-512m.log
           tr -d '\r' < dist/boot-512m.log | grep -E 'H5K: CHROME64_SHARED_PRODUCT_OK=0x[0-9a-fA-F]*[1-9a-fA-F][0-9a-fA-F]*$'
           if grep -Ei 'H5K: CHROME64_SHARED_FIRST_IMPORT\|KERNEL32.dll\|GetProductInfo' dist/boot-512m.log; then exit 1; fi
@@ -238,6 +249,17 @@ jobs:
           grep -F 'H5K: CHROME64_FILESYSTEM_FAMILY_FIXTURE_OK' dist/boot-2048m.log
           grep -F 'H5K: CHROME64_VERSION_FAMILY_FIXTURE_OK' dist/boot-2048m.log
           grep -F 'H5K: CHROME64_SYSTEM_FAMILY_FIXTURE_OK' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_SECURITY_FAMILY_FIXTURE_OK' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_SECTION_FAMILY_FIXTURE_OK' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_API_COMPLETED|KERNEL32.dll|DuplicateHandle' dist/boot-2048m.log
+          tr -d '\r' < dist/boot-2048m.log | grep -E 'H5K: CHROME64_SHARED_DUPLICATE_OK=0x[0-9a-fA-F]*[1-9a-fA-F][0-9a-fA-F]*$'
+          if grep -Ei 'H5K: CHROME64_SHARED_FIRST_IMPORT\|KERNEL32.dll\|DuplicateHandle' dist/boot-2048m.log; then exit 1; fi
+          grep -F 'H5K: CHROME64_API_COMPLETED|KERNEL32.dll|CreateFileMappingW' dist/boot-2048m.log
+          tr -d '\r' < dist/boot-2048m.log | grep -E 'H5K: CHROME64_SHARED_MAPPING_OK=0x[0-9a-fA-F]*[1-9a-fA-F][0-9a-fA-F]*$'
+          if grep -Ei 'H5K: CHROME64_SHARED_FIRST_IMPORT\|KERNEL32.dll\|CreateFileMappingW' dist/boot-2048m.log; then exit 1; fi
+          grep -F 'H5K: CHROME64_API_COMPLETED|ADVAPI32.dll|InitializeAcl' dist/boot-2048m.log
+          tr -d '\r' < dist/boot-2048m.log | grep -E 'H5K: CHROME64_SHARED_ACL_OK=0x[0-9a-fA-F]*[1-9a-fA-F][0-9a-fA-F]*$'
+          if grep -Ei 'H5K: CHROME64_SHARED_FIRST_IMPORT\|ADVAPI32.dll\|InitializeAcl' dist/boot-2048m.log; then exit 1; fi
           grep -F 'H5K: CHROME64_API_COMPLETED|KERNEL32.dll|GetProductInfo' dist/boot-2048m.log
           tr -d '\r' < dist/boot-2048m.log | grep -E 'H5K: CHROME64_SHARED_PRODUCT_OK=0x[0-9a-fA-F]*[1-9a-fA-F][0-9a-fA-F]*$'
           if grep -Ei 'H5K: CHROME64_SHARED_FIRST_IMPORT\|KERNEL32.dll\|GetProductInfo' dist/boot-2048m.log; then exit 1; fi
@@ -328,7 +350,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5OS-Chrome-Direct-22-Guest-Evidence
+          name: Hi5OS-Chrome-Direct-25-Guest-Evidence
           path: |
             dist/boot-*.log
             dist/desktop-*m.png
