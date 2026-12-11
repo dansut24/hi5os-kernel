@@ -21,6 +21,10 @@ const DIRECT_BASE:u64=BASE+DIRECT_PD as u64*0x200000;
 const DIRECT_TRAPS:u64=BASE+0x3e000000;
 const DIRECT_PIN:[u8;32]=[0x7f,0x26,0xa3,0x70,0x51,0xac,0x79,0x8b,0xbe,0x82,0xb8,0x70,0xf1,0xeb,0x77,0x43,0x63,0x4a,0xe7,0x99,0x02,0xc6,0x35,0xf3,0x02,0x35,0xc9,0x64,0x51,0xb2,0x03,0xd4];
 static mut DIRECT_SOURCE:(*const u8,usize)=(ptr::null(),0);
+static mut NATIVE_EDITOR_SOURCE:(*const u8,usize)=(ptr::null(),0);
+static mut NATIVE_EDITOR_ACTIVE:bool=false;
+const NATIVE_EDITOR_PIN:[u8;32]=[0x55,0x18,0xad,0x65,0xf5,0x76,0xb9,0x93,0xc4,0x8d,0xa1,0x87,0x8b,0xda,0x83,0xa6,0x2f,0x7a,0x10,0x1d,0x24,0x6a,0xef,0xab,0x47,0x23,0x79,0xca,0x88,0x00,0x39,0x0c];
+pub unsafe fn set_native_editor(p:*const u8,n:usize){NATIVE_EDITOR_SOURCE=(p,n);}
 static mut DIRECT_ELF_SOURCE:(*const u8,usize)=(ptr::null(),0);
 const DIRECT_ELF_PIN:[u8;32]=[0x70,0x6f,0x75,0xf7,0x5d,0x3d,0x13,0x73,0xdd,0x05,0x8a,0xc3,0x3e,0xe8,0x12,0xe7,0x44,0xbc,0x14,0xd8,0x68,0x4d,0x34,0xff,0xb1,0xa8,0x97,0x6a,0xde,0x5d,0xf2,0x57];
 pub unsafe fn set_direct_elf(p:*const u8,n:usize){DIRECT_ELF_SOURCE=(p,n);}
@@ -133,7 +137,7 @@ unsafe fn direct_storage_reset(){
     DIRECT_TLS=[DIRECT_EMPTY_STORAGE;DIRECT_TLS_LIMIT];
     DIRECT_FLS_ALLOCS=0;
 }
-static mut DIRECT_PT:[platform::Table;3]=[const {platform::Table([0;512])};3];
+static mut DIRECT_PT:[platform::Table;5]=[const {platform::Table([0;512])};5];
 pub unsafe fn set_direct_launcher(p:*const u8,n:usize){DIRECT_SOURCE=(p,n);}
 const PE64_LARGE_BASE:u64=BASE+(PE64_LARGE_PD as u64)*0x200000;
 const PE64_LARGE_DATA_RVA:u32=0x13000000;
@@ -2457,8 +2461,9 @@ unsafe fn enter(ip:u64,budget:u64)->u64{
     let shared=direct&&DIRECT_SHARED_ACTIVE;
     let shared_old=[pd.add(DIRECT_SHARED_PD).read(),pd.add(DIRECT_SHARED_PD+1).read()];
     if shared&&(shared_old!=[0;2]||!(0..2).all(|i|cpu::writable_identity(ptr::addr_of!(DIRECT_SHARED_PT)as u64+i*4096))){return 9;}
-    let direct_old=[pd.add(DIRECT_PD).read(),pd.add(DIRECT_PD+1).read(),pd.add(DIRECT_PD+2).read()];
-    if direct&&(large||direct_old!=[0;3]||!(0..3).all(|i|cpu::writable_identity(ptr::addr_of!(DIRECT_PT)as u64+i*4096))||pd.add(496).read()!=0){return 9;}
+    let direct_count=if NATIVE_EDITOR_ACTIVE{5}else{3};
+    let mut direct_old=[0u64;5];for i in 0..direct_count{direct_old[i]=pd.add(DIRECT_PD+i).read();}
+    if direct&&(large||direct_old.iter().any(|&v|v!=0)||NATIVE_EDITOR_ACTIVE&&shared||!(0..direct_count).all(|i|cpu::writable_identity(ptr::addr_of!(DIRECT_PT)as u64+i as u64*4096))||pd.add(496).read()!=0){return 9;}
     if large&&(large_old!=[0,0]||!(0..2).all(|i|cpu::writable_identity(ptr::addr_of!(PE64_LARGE_PT)as u64+i*4096))){return 9;}
     let previous_root=cpu::cr3();
     let shadow=if direct{match direct_high_root(){Some(v)=>v,None=>return 9}}else{0};
@@ -2474,7 +2479,7 @@ unsafe fn enter(ip:u64,budget:u64)->u64{
     if direct{
         let stub=ptr::addr_of_mut!(PT1.0).cast::<u64>().add(5);
         stub.write((ptr::addr_of!(DATA.0)as u64+0x5000)|5);
-        for i in 0..3{pd.add(DIRECT_PD+i).write((ptr::addr_of!(DIRECT_PT)as u64+i as u64*4096)|7);}
+        for i in 0..direct_count{pd.add(DIRECT_PD+i).write((ptr::addr_of!(DIRECT_PT)as u64+i as u64*4096)|7);}
         if shared{for i in 0..2{pd.add(DIRECT_SHARED_PD+i).write((ptr::addr_of!(DIRECT_SHARED_PT)as u64+i as u64*4096)|7);}}
         if core{for i in 0..DIRECT_CORE_PDS{pd.add(DIRECT_CORE_PD+i).write((ptr::addr_of!(DIRECT_CORE_PT)as u64+i as u64*4096)|7);}}
         asm!("mov cr3,{}",in(reg)shadow,options(nostack,preserves_flags));}
@@ -2493,7 +2498,7 @@ unsafe fn enter(ip:u64,budget:u64)->u64{
     let panel_return=[0x48u8,0x89,0xc1,0xb8,0x04,0x01,0,0,0xcd,0x81,0x0f,0x0b];ptr::copy_nonoverlapping(panel_return.as_ptr(),d.add(0xe80),panel_return.len());
     let dialog_ret=[0x48u8,0x89,0xc1,0xb8,0x05,0x01,0,0,0xcd,0x81,0x0f,0x0b];ptr::copy_nonoverlapping(dialog_ret.as_ptr(),d.add(0xea0),dialog_ret.len());
     H5_TRIAL_STATUS=0;H5_TRIAL_BUDGET=budget;H5_TRIAL_ACTIVE=1;h5_trial_enter(ip,sp);H5_TRIAL_ACTIVE=0;
-    if direct{asm!("mov cr3,{}",in(reg)previous_root,options(nostack,preserves_flags));ptr::addr_of_mut!(PT1.0).cast::<u64>().add(5).write(0);for i in 0..3{pd.add(DIRECT_PD+i).write(direct_old[i]);}if shared{for i in 0..2{pd.add(DIRECT_SHARED_PD+i).write(shared_old[i]);}}if core{for i in 0..DIRECT_CORE_PDS{pd.add(DIRECT_CORE_PD+i).write(0);}}}
+    if direct{asm!("mov cr3,{}",in(reg)previous_root,options(nostack,preserves_flags));ptr::addr_of_mut!(PT1.0).cast::<u64>().add(5).write(0);for i in 0..direct_count{pd.add(DIRECT_PD+i).write(direct_old[i]);}if shared{for i in 0..2{pd.add(DIRECT_SHARED_PD+i).write(shared_old[i]);}}if core{for i in 0..DIRECT_CORE_PDS{pd.add(DIRECT_CORE_PD+i).write(0);}}}
     if large{pd.add(PE64_LARGE_PD).write(large_old[0]);pd.add(large_data_pd).write(large_old[1]);}
     pd.write(a);pd.add(1).write(b);pd.add(18).write(codec_old);for i in 0..16{pd.add(i+2).write(old[i]);}flush();set_msr(0xc0000101,oldgs);set_msr(0xc0000100,oldfs);set_msr(0xc0000080,efer);
     asm!("mov cr4,{}",in(reg)cr4,options(nostack));
@@ -3223,6 +3228,7 @@ unsafe fn direct_heap_realloc(v:u64,n:u64,flags:u32)->u64{
 // Other modules, API-set contracts and arbitrary paths fail explicitly.
 fn direct_module_name(s:&[u8])->u64{
     let companion=unsafe{DIRECT_COMPANION_PROBE};
+    if unsafe{NATIVE_EDITOR_ACTIVE}&&s.eq_ignore_ascii_case(b"notepad++.exe"){return DIRECT_BASE;}
     if unsafe{DIRECT_CORE_ATTACHED}&&(s.eq_ignore_ascii_case(b"chrome.dll")||s.eq_ignore_ascii_case(b"C:\\chrome.dll")||s.eq_ignore_ascii_case(b"chrome")){DIRECT_CORE_BASE}
     else if unsafe{DIRECT_SHARED_ATTACHED}&&s.eq_ignore_ascii_case(b"chrome_elf.dll"){DIRECT_SHARED_BASE}
     else if s.eq_ignore_ascii_case(b"chrome.exe")&&!companion||s.eq_ignore_ascii_case(b"chrome_elf.dll")&&companion{DIRECT_BASE}
@@ -3311,7 +3317,7 @@ unsafe fn direct_proc(h:u64,v:u64)->u64{
     let resolved=if let Some(dll)=direct_facade(h){
         if by_ord{None}else{direct_api(dll,name).map(|i|DIRECT_STUB+i as u64*16)}
     }else{
-        let (src,n)=if h==DIRECT_CORE_BASE{DIRECT_CORE_SOURCE}else if DIRECT_COMPANION_PROBE||h==DIRECT_SHARED_BASE{DIRECT_ELF_SOURCE}else{DIRECT_SOURCE};
+        let (src,n)=if h==DIRECT_CORE_BASE{DIRECT_CORE_SOURCE}else if DIRECT_COMPANION_PROBE||h==DIRECT_SHARED_BASE{DIRECT_ELF_SOURCE}else if NATIVE_EDITOR_ACTIVE{NATIVE_EDITOR_SOURCE}else{DIRECT_SOURCE};
         if src.is_null(){None}else{
             let bytes=core::slice::from_raw_parts(src,n);
             let read=|off:u64,out:&mut[u8]|->Result<(),&'static str>{
@@ -3647,7 +3653,7 @@ unsafe fn direct_string(dst:u64,cap:u64,value:&[u8],wide:bool,module:bool)->u64{
 unsafe fn direct_module_path(h:u64)->Option<&'static [u8]>{
     if h==DIRECT_CORE_BASE&&DIRECT_CORE_ATTACHED{return Some(b"C:\\chrome.dll");}
     if h==DIRECT_SHARED_BASE&&DIRECT_SHARED_ATTACHED{return Some(b"C:\\chrome_elf.dll");}
-    if h==0||h==DIRECT_BASE{return Some(if DIRECT_COMPANION_PROBE{b"C:\\chrome_elf.dll"}else{b"C:\\chrome.exe"});}
+    if h==0||h==DIRECT_BASE{return Some(if NATIVE_EDITOR_ACTIVE{b"C:\\notepad++.exe"}else if DIRECT_COMPANION_PROBE{b"C:\\chrome_elf.dll"}else{b"C:\\chrome.exe"});}
     match h{DIRECT_KERNEL32_HANDLE=>Some(b"C:\\Windows\\System32\\kernel32.dll"),DIRECT_KERNELBASE_HANDLE=>Some(b"C:\\Windows\\System32\\kernelbase.dll"),DIRECT_BCRYPT_HANDLE=>Some(b"C:\\Windows\\System32\\bcryptprimitives.dll"),DIRECT_ADVAPI_HANDLE=>Some(b"C:\\Windows\\System32\\advapi32.dll"),DIRECT_NTDLL_HANDLE=>Some(b"C:\\Windows\\System32\\ntdll.dll"),DIRECT_WINMM_HANDLE=>Some(b"C:\\Windows\\System32\\winmm.dll"),DIRECT_VERSION_HANDLE=>Some(b"C:\\Windows\\System32\\version.dll"),_=>None}
 }
 unsafe fn direct_system_info(out:u64)->bool{
@@ -4184,7 +4190,7 @@ unsafe fn direct_system_family_fixture()->bool{
 }
 unsafe fn direct_dispatch(f:&mut Frame){
     // Only the controlled guest return trampoline can complete a DLL call.
-    if DIRECT_ATTACH_ACTIVE&&f.rax==256&&f.rip==AUX+0xe09&&f.cs==0x23&&f.rsp==TOP-32{
+    if (DIRECT_ATTACH_ACTIVE||NATIVE_EDITOR_ACTIVE)&&f.rax==256&&f.rip==AUX+0xe09&&f.cs==0x23&&f.rsp==TOP-32{
         EXIT=f.rcx as u32;H5_TRIAL_STATUS=1;return;
     }
     let id=f.rax as usize;
@@ -4876,7 +4882,107 @@ unsafe fn direct_shared_probe(
     ptr::write_bytes(raw,0,elf.size as usize);alloc::alloc::dealloc(raw,layout);
     result
 }
+
+// Pinned editor diagnostic: production PE planner and shared direct resolver.
+// No native host execution or synthetic window; unsupported imports trap.
+unsafe fn native_editor_probe()->bool{
+    let (src,n)=NATIVE_EDITOR_SOURCE;
+    if src.is_null(){return n==0;}
+    let result=(||->Result<(),&'static str>{
+        if !supported()||n!=8594928{return Err("Editor source/runtime");}
+        let file=core::slice::from_raw_parts(src,n);
+        if crate::update_sha::digest(file)!=NATIVE_EDITOR_PIN{return Err("Editor digest");}
+        let read=|off:u64,out:&mut[u8]|->Result<(),&'static str>{
+            let p=usize::try_from(off).map_err(|_|"Editor offset")?;
+            let end=p.checked_add(out.len()).ok_or("Editor read overflow")?;
+            out.copy_from_slice(file.get(p..end).ok_or("Editor read")?);Ok(())
+        };
+        let plan=crate::pe64_pages::Plan::open(n as u64,read)?;
+        if plan.dll||plan.size!=8613888||plan.entry!=4213184{return Err("Editor image geometry");}
+        let mut symbols=alloc::vec::Vec::new();
+        let mut add=|dll:&str,s:imports::Symbol<'_>,rva:u32|{
+            let name=match s{imports::Symbol::Name(v)=>alloc::string::String::from(v),imports::Symbol::Ordinal(v)=>alloc::format!("#{}",v)};
+            symbols.push((alloc::string::String::from(dll),name,rva));
+        };
+        let normal=imports::inspect_slots(file,&mut add)?.functions;
+        let delay=imports::delay_slots(file,&mut add)?;
+        if normal+delay!=633||symbols.len()!=633{return Err("Editor import count");}
+        let mut slots=alloc::vec::Vec::new();let mut bound=0usize;
+        for(i,(dll,name,rva))in symbols.iter().enumerate(){
+            if rva%8!=0||!plan.sections.iter().any(|s|s.flags&0x40000000!=0&&s.flags&0x20000000==0&&*rva>=s.rva&&rva.checked_add(8).is_some_and(|e|e<=s.rva+s.raw)){return Err("Editor IAT geometry");}
+            let value=if let Some(id)=direct_api(dll,name){bound+=1;DIRECT_STUB+id as u64*16}else{DIRECT_TRAPS+i as u64*16};
+            slots.push(crate::pe64_pages::Patch{rva:*rva,value});
+        }
+        slots.sort_unstable_by_key(|p|p.rva);
+        let mut reloc=plan.relocations(DIRECT_BASE,read)?;
+        reloc.retain(|p|slots.binary_search_by_key(&p.rva,|s|s.rva).is_err());
+        let patches=plan.merge_patches(reloc,&slots)?;
+        let layout=alloc::alloc::Layout::from_size_align(plan.size as usize,4096).map_err(|_|"Editor layout")?;
+        let raw=alloc::alloc::alloc_zeroed(layout);if raw.is_null(){return Err("Editor backing");}
+        let executed=(||->Result<(),&'static str>{
+            if raw as u64+plan.size as u64>1<<32{return Err("Editor physical range");}
+            reset();direct_vm_reset();direct_loader_reset();
+            ptr::write_bytes(ptr::addr_of_mut!(DIRECT_PT).cast::<u64>(),0,2560);
+            let mut mapped=0u64;
+            for rva in (0..plan.size).step_by(4096){
+                if plan.access(rva).is_err(){continue;}
+                let p=raw.add(rva as usize);
+                if !cpu::writable_identity(p as u64){return Err("Editor backing access");}
+                let access=plan.relocated_page(rva,&mut *p.cast::<[u8;4096]>(),&patches,read)?;
+                let flags=match access{crate::pe64_pages::Access::Read=>5|NX,crate::pe64_pages::Access::ReadWrite=>7|NX,crate::pe64_pages::Access::ReadExecute=>5};
+                ptr::addr_of_mut!(DIRECT_PT).cast::<u64>().add(rva as usize/4096).write(p as u64|flags);mapped+=1;
+            }
+            for p in &slots{if ptr::read_unaligned(raw.add(p.rva as usize).cast::<u64>())!=p.value{return Err("Editor IAT verification");}}
+            let d=ptr::addr_of_mut!(DATA.0).cast::<u8>();
+            ptr::write_unaligned(d.add(0x1210).cast::<u64>(),DIRECT_BASE);
+            ptr::write_unaligned(d.add(0x1230).cast::<u64>(),DIRECT_HEAP_HANDLE);
+            ptr::write_bytes(d.add(0x1400),0,512);
+            for(i,c)in "notepad++.exe".encode_utf16().enumerate(){ptr::write_unaligned(d.add(0x1400+i*2).cast::<u16>(),c);}
+            ptr::write_unaligned(d.add(0x1370).cast::<u16>(),26);
+            ptr::write_unaligned(d.add(0x1372).cast::<u16>(),28);
+            ptr::copy_nonoverlapping(b"notepad++.exe\0".as_ptr(),d.add(0x1500),14);
+            for id in 0..DIRECT_NAMES.len(){let code=[0xb8u8,id as u8,0,0,0,0xcd,0x81,0xc3];ptr::copy_nonoverlapping(code.as_ptr(),d.add(0x5000+id*16),code.len());}
+            DIRECT_BACKING=(raw,plan.size as usize);DIRECT_ACTIVE=true;NATIVE_EDITOR_ACTIVE=true;DIRECT_API_CALLS=0;
+            let callbacks=direct_static_tls(&plan)?;
+            serial::metric("H5K: NOTEPADPP_MAPPED_PAGES=",mapped);
+            serial::metric("H5K: NOTEPADPP_BOUND_IMPORTS=",bound as u64);
+            serial::metric("H5K: NOTEPADPP_TRAPPED_IMPORTS=",(symbols.len()-bound)as u64);
+            serial::metric("H5K: NOTEPADPP_TLS_CALLBACKS=",callbacks.len()as u64);
+            let root=cpu::cr3();let mut status=1u64;let mut phase="tls";
+            for target in callbacks{status=direct_attach_at(DIRECT_BASE,target);if status!=1{break;}}
+            if status==1{
+                phase="entry";H5_TRIAL_RIP=0;H5_TRIAL_FAULT=0;
+                serial::line("H5K: NOTEPADPP_GENUINE_ENTRY_BEGIN");
+                status=enter(DIRECT_BASE+plan.entry as u64,100);
+            }
+            let rip=H5_TRIAL_RIP;let fault=H5_TRIAL_FAULT;
+            serial::write("H5K: NOTEPADPP_STOP_PHASE|");serial::line(phase);
+            serial::metric("H5K: NOTEPADPP_STATUS=",status);
+            serial::metric("H5K: NOTEPADPP_RIP=",rip);
+            serial::metric("H5K: NOTEPADPP_FAULT=",fault);
+            serial::metric("H5K: NOTEPADPP_COMPLETED_APIS=",DIRECT_API_CALLS);
+            let trap=rip>=DIRECT_TRAPS&&rip<DIRECT_TRAPS+symbols.len()as u64*16&&rip==fault&&(rip-DIRECT_TRAPS)%16==0;
+            let native=rip>=DIRECT_BASE&&rip<DIRECT_BASE+plan.size as u64;
+            if status==2&&trap{
+                let i=((rip-DIRECT_TRAPS)/16)as usize;
+                serial::write("H5K: NOTEPADPP_FIRST_IMPORT|");serial::write(&symbols[i].0);serial::write("|");serial::line(&symbols[i].1);
+            }else if status==2&&native{direct_native_fault(raw,plan.size,rip,fault);}
+            let pd=ptr::addr_of!(platform::USER_PD.0).cast::<u64>();
+            if cpu::cr3()!=root||!(0..5).all(|i|pd.add(DIRECT_PD+i).read()==0){return Err("Editor mapping restoration");}
+            if !(status==1||status==2&&(trap||native)){return Err("Editor unexpected stop");}
+            serial::line("H5K: NOTEPADPP_NATIVE_EXECUTION_CONTAINED");Ok(())
+        })();
+        DIRECT_ACTIVE=false;NATIVE_EDITOR_ACTIVE=false;DIRECT_ATTACH_ACTIVE=false;DIRECT_BACKING=(ptr::null_mut(),0);
+        ptr::write_bytes(ptr::addr_of_mut!(DIRECT_PT).cast::<u64>(),0,2560);
+        ptr::write_bytes(raw,0,plan.size as usize);alloc::alloc::dealloc(raw,layout);
+        direct_vm_reset();direct_loader_reset();reset();
+        executed
+    })();
+    match result{Ok(())=>true,Err(e)=>{serial::write("H5K: NOTEPADPP_DIAGNOSTIC_ERROR|");serial::line(e);false}}
+}
+
 pub fn direct_launcher_probe()->bool{unsafe{
+    if !native_editor_probe(){return false;}
     let (source,n)=DIRECT_SOURCE;
     if source.is_null(){return n==0;}
     let result=(||->Result<(),&'static str>{
