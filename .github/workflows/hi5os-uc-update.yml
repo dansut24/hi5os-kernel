@@ -1,7 +1,7 @@
-name: Hi5OS UC1-2 - multi-application package and dependency inventory
+name: Hi5OS UC1-2 A - multi-application package and dependency inventory
 on:
   push:
-    branches: ['lab/hi5os-uc1-2-inventory']
+    branches: ['lab/hi5os-uc1-2-inventory-a']
   workflow_dispatch:
   schedule:
     - cron: '23 5 * * *'

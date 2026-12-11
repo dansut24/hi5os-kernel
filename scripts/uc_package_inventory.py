@@ -9,35 +9,48 @@ MAX_DOWNLOAD=512*1024**2
 MAX_EXPANDED=2*1024**3
 MAX_FILES=20000
 CHROME_URL="https://dl.google.com/dl/chrome/install/googlechromestandaloneenterprise64.msi"
-CHROME_PIN="cf56f362007a61886934db6569d3b96b20a8147256dad5c8d79cadd77b621f0f"
+CHROME_EMBEDDED_PIN="cf56f362007a61886934db6569d3b96b20a8147256dad5c8d79cadd77b621f0f"
+MIRRORS={"libreoffice":{"ftp.osuosl.org":"/pub/tdf/libreoffice/"},"vlc":{"veronanetworks.mm.fcix.net":"/videolan-ftp/vlc/"}}
 def digest(p):
     h=hashlib.sha256()
     with p.open("rb") as f:
         for b in iter(lambda:f.read(1024*1024),b""):h.update(b)
     return h.hexdigest()
 class Redirect(urllib.request.HTTPRedirectHandler):
-    def __init__(self,app):self.app=app
+    def __init__(self,app,filename):self.app=app;self.filename=filename
     def redirect_request(self,req,fp,code,msg,headers,newurl):
         u=urllib.parse.urlsplit(newurl)
         allowed=set(APPS[self.app][2])
         if self.app in {"powershell","7zip"}:allowed.update({"release-assets.githubusercontent.com","objects.githubusercontent.com"})
         if self.app=="chrome":allowed.update({"dl.google.com","redirector.gvt1.com"})
+        mirrors=MIRRORS.get(self.app,{})
+        if u.hostname in mirrors:
+            path=urllib.parse.unquote(u.path)
+            if not path.startswith(mirrors[u.hostname]) or path.rsplit("/",1)[-1]!=self.filename or not safe_name(path.lstrip("/")):
+                raise ValueError("Unapproved mirror path")
+            allowed.add(u.hostname)
         if u.scheme!="https" or u.hostname not in allowed or u.username or u.password or u.port not in (None,443):
             raise ValueError("Unapproved redirect origin: "+str(u.hostname))
         return super().redirect_request(req,fp,code,msg,headers,newurl)
 def fetch(app,url,expected,dest):
     if not safe_url(app,url,APPS[app][1]):raise ValueError("Invalid installer source")
-    if not re.fullmatch("[0-9a-f]{64}",expected):raise ValueError("Invalid package digest")
-    opener=urllib.request.build_opener(Redirect(app))
+    if expected is None and app!="chrome":raise ValueError("Expected package digest required")
+    if expected is not None and not re.fullmatch("[0-9a-f]{64}",expected):raise ValueError("Invalid package digest")
+    opener=urllib.request.build_opener(Redirect(app,urllib.parse.urlsplit(url).path.rsplit("/",1)[-1]))
     h=hashlib.sha256();size=0
     with opener.open(urllib.request.Request(url,headers={"User-Agent":"Hi5OS-UC-inventory"}),timeout=90) as r,dest.open("wb") as out:
         for b in iter(lambda:r.read(1024*1024),b""):
             size+=len(b)
             if size>MAX_DOWNLOAD:raise ValueError("Installer download limit")
             h.update(b);out.write(b)
-    if not size or h.hexdigest()!=expected:
-        raise ValueError("Package digest mismatch: expected "+expected+" observed "+h.hexdigest())
-    print("UC_PACKAGE_HASH_OK",app,size,expected,flush=True)
+    actual=h.hexdigest()
+    if not size or (expected is not None and actual!=expected):
+        raise ValueError("Package digest mismatch: expected "+str(expected)+" observed "+actual)
+    if expected is None:
+        print("UC_OUTER_MSI_OBSERVED_NOT_AUTHENTICATED",app,size,actual,flush=True)
+    else:
+        print("UC_PACKAGE_HASH_OK",app,size,expected,flush=True)
+    return actual
 def safe_name(name):
     parts=name.replace("\\","/").split("/")
     return bool(name) and all(p not in {"",".",".."} and ":" not in p and not any(ord(c)<32 for c in p) for p in parts)
@@ -98,12 +111,19 @@ def main(catalogue,work,dist):
             if candidate["state"]!="discovered_unverified":raise ValueError("Candidate not discovered")
             # Mutable Chrome URL currently differs from WinGet catalogue; preserve
             # separately qualified regression pin, do not mislabel as latest.
-            url,sha=(CHROME_URL,CHROME_PIN) if app=="chrome" else (candidate["installer_url"],candidate["expected_sha256"])
-            src=work/(app+"."+APPS[app][1]);fetch(app,url,sha,src)
+            url,expected=(CHROME_URL,None) if app=="chrome" else (candidate["installer_url"],candidate["expected_sha256"])
+            src=work/(app+"."+APPS[app][1]);sha=fetch(app,url,expected,src)
             if app=="chrome":
                 subprocess.run([sys.executable,"scripts/chrome_direct_extract.py",str(src),str(work/"chrome-payload"),str(dest)],check=True,timeout=480)
                 data=json.loads(dest.read_text())
+                if data["installer_sha256"]!=CHROME_EMBEDDED_PIN or data["msi_sha256"]!=sha:
+                    raise ValueError("Embedded Chrome regression identity mismatch")
                 data["qualification_version"]="159.0.8154.59"
+                data["embedded_installer_sha256"]=CHROME_EMBEDDED_PIN
+                data["catalogue_outer_hash_match"]=sha==candidate["expected_sha256"]
+                data["outer_package_authenticated"]=False
+                data["hash_scope"]="pinned embedded installer only; outer MSI observed, not pinned or authenticated"
+                print("UC_CHROME_EMBEDDED_HASH_OK",CHROME_EMBEDDED_PIN,flush=True)
             else:
                 root=work/(app+"-payload");files=extract(src,root);modules={}
                 if APPS[app][1]=="exe":modules["$installer"]=pe_inventory(src,"$installer")
@@ -116,6 +136,7 @@ def main(catalogue,work,dist):
                 names={pathlib.PurePosixPath(n).name.lower() for n in modules}
                 if not required[app].issubset(names):raise ValueError("Required executable payload missing: "+str(required[app]-names))
                 data={"modules":modules,"qualification_version":candidate["version"],"file_count":len(files)}
+            data.setdefault("hash_scope","full downloaded package matches catalogue SHA256; not publisher authentication")
             data.update({"app":app,"source_url":url,"package_sha256":sha,"catalogue_version":candidate["version"],"publisher_verified":False,"guest_qualified":False,"deployment_approved":False})
             dest.write_text(json.dumps(data,indent=2))
             count=sum(len(m["imports"]) for m in data["modules"].values())
