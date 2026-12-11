@@ -1,7 +1,7 @@
-name: Hi5OS UC update foundations - native policy and release discovery
+name: Hi5OS UC update foundations A - native policy and release discovery
 on:
   push:
-    branches: ['lab/hi5os-uc-update-foundations']
+    branches: ['lab/hi5os-uc-update-foundations-a']
   workflow_dispatch:
   schedule:
     - cron: '23 5 * * *'

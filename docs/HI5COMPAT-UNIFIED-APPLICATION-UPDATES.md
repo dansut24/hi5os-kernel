@@ -22,3 +22,8 @@ The workflow declares a daily discovery schedule; GitHub scheduled runs only act
 
 ## Current baselines
 Installer 10.6g.21 qualified: 630 genuine completed calls, 147 API names, next GetVersionExW; corrective 10.6g.22a in qualification at branch creation. Direct 04 qualified 22 local IAT bindings and 1,014,412 relocations, guest mapping/initialization outstanding. This separate update lab starts on the qualified installer baseline to avoid importing an unqualified change. Merge both tracks later.
+
+
+## UC Update Foundations A — PowerShell track correction
+
+Initial run 48776855609: native policy, compilation and 512 MiB guest passed; dependency fixtures passed. Four catalogue apps discovered; PowerShell blocked because latest 7.7.1.0 WinGet manifest contains MSIX only. Explicitly qualify PowerShell 7.6 LTS MSI series, currently 7.6.11.0 in the inspected catalogue, with strict version/architecture filename and approved Microsoft download UUID path or official GitHub release origin. Record newer catalogue release and its formats separately; no silent downgrade or older-series fallback. The newest release in the configured series must still pass selection, otherwise fail. MSIX support and LTS lifecycle/security advisory tracking remain outstanding. Native update policy unchanged; no downloads, signatures verified, guest installs or deployment approvals from discovery. No production schedule active until default-branch integration.
