@@ -1,7 +1,7 @@
-name: Hi5OS Notepad++ 21 / NT18 - RGB HLS and luminance conversion
+name: Hi5OS Notepad++ 22 / NT19 - integer scaling and monitor geometry
 on:
   push:
-    branches: ['lab/hi5compat-nt18-color-conversion']
+    branches: ['lab/hi5compat-nt19-display-metrics']
   workflow_dispatch:
 permissions:
   contents: read
@@ -33,7 +33,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5OS-NotepadPP-21-Evidence
+          name: Hi5OS-NotepadPP-22-Evidence
           path: |
             dist/notepadpp-compat.json
             dist/notepadpp-reloc-bind.json
@@ -54,7 +54,7 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
-          name: Hi5OS-NotepadPP-21-Evidence
+          name: Hi5OS-NotepadPP-22-Evidence
           path: dist
       - name: Install isolated inventory tools
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends p7zip-full python3-pefile python3-olefile ca-certificates curl
@@ -70,7 +70,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5Compat-Master-Catalogue-21-Evidence
+          name: Hi5Compat-Master-Catalogue-22-Evidence
           path: |
             dist/hi5compat-master-catalogue.json
             dist/compat-family-inventory.json
@@ -130,6 +130,11 @@ jobs:
           grep -F 'H5K: NOTEPADPP_CNG_FIXTURE_OK' dist/boot-512m.log
           grep -F 'H5K: NOTEPADPP_DWM_FIXTURE_OK' dist/boot-512m.log
           grep -F 'H5K: NOTEPADPP_COLOR_FIXTURE_OK' dist/boot-512m.log
+          grep -F 'H5K: NOTEPADPP_DISPLAY_FIXTURE_OK' dist/boot-512m.log
+          grep -F 'H5K: DIRECT_MULDIV_GUEST_OK' dist/boot-512m.log
+          grep -F 'H5K: NOTEPADPP_MULDIV_OK=' dist/boot-512m.log
+          grep -F 'H5K: NOTEPADPP_MONITOR_OK=' dist/boot-512m.log
+          if grep -Ei 'H5K: NOTEPADPP_FIRST_IMPORT\|KERNEL32.dll\|MulDiv' dist/boot-512m.log; then exit 1; fi
           grep -F 'H5K: DIRECT_COLOR_GUEST_OK|ColorRGBToHLS' dist/boot-512m.log
           grep -F 'H5K: NOTEPADPP_COLOR_OK=' dist/boot-512m.log
           if grep -Ei 'H5K: NOTEPADPP_FIRST_IMPORT\|SHLWAPI.dll\|ColorRGBToHLS' dist/boot-512m.log; then exit 1; fi
@@ -239,7 +244,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5OS-NotepadPP-21-Guest-Evidence
+          name: Hi5OS-NotepadPP-22-Guest-Evidence
           path: |
             dist/boot-512m.log
             dist/desktop-512m.ppm
