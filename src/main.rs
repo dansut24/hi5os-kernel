@@ -28,6 +28,8 @@ mod power;
 mod compat;
 mod compat_objects;
 mod compat_gdi;
+mod compat_path;
+mod compat_unwind;
 mod imports;
 mod relocate;
 mod trial;
