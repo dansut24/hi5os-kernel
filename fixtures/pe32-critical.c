@@ -23,7 +23,7 @@ API unsigned char TryAcquireSRWLockShared(U*);
 API void ReleaseSRWLockExclusive(U*);
 API void ReleaseSRWLockShared(U*);
 API void SetLastError(U);
-static CS section,other;
+static CS section,other,bulk[256];
 static U rw,static_rw;
 static volatile U phase;
 #define CHECK(x,n) do{if(!(x)){ExitProcess(n);return;}}while(0)
@@ -92,5 +92,21 @@ void hi5_entry(void){
     phase=9;ReleaseSRWLockShared(&rw);
     CHECK(WaitForSingleObject(h,0xffffffffU)==0&&phase==10&&rw==0,28);
     CHECK(CloseHandle(h),29);
+    // More than the old 64 simultaneous initialized objects. Verify each
+    // distinct address and retained spin count through growth and slot reuse.
+    for(U i=0;i<256;i++){
+        CHECK(InitializeCriticalSectionEx(&bulk[i],i,0),30);
+        CHECK(bulk[i].lock==0xffffffffU&&bulk[i].spin==i,31);
+    }
+    for(U i=0;i<256;i++){
+        CHECK(TryEnterCriticalSection(&bulk[i])&&bulk[i].owner==1&&bulk[i].depth==1,32);
+    }
+    for(U i=256;i>0;i--){
+        LeaveCriticalSection(&bulk[i-1]);
+        CHECK(bulk[i-1].depth==0&&bulk[i-1].owner==0&&bulk[i-1].spin==i-1,33);
+        DeleteCriticalSection(&bulk[i-1]);
+    }
+    CHECK(InitializeCriticalSectionEx(&bulk[64],987,0)&&bulk[64].spin==987,34);
+    DeleteCriticalSection(&bulk[64]);
     ExitProcess(73);
 }
