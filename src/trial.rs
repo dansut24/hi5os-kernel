@@ -4108,9 +4108,10 @@ unsafe fn direct_static_tls_at(plan:&crate::pe64_pages::Plan,base:u64,slot:u32)-
     if slot>2{return Err("Direct TLS slot");}
     let (rva,size)=plan.dirs[9];
     let vector=AUX+0x40000;let block=AUX+0x41000+slot as u64*4096;
+    let block_cap=if slot==2{65536}else{4096};
     let vecp=phys(vector,4096,true).ok_or("Direct TLS vector")?;
-    let blockp=phys(block,4096,true).ok_or("Direct TLS block")?;
-    if slot==0{ptr::write_bytes(vecp,0,4096);}ptr::write_bytes(blockp,0,4096);
+    let blockp=phys(block,block_cap,true).ok_or("Direct TLS block")?;
+    if slot==0{ptr::write_bytes(vecp,0,4096);}ptr::write_bytes(blockp,0,block_cap);
     if !write64(ENV+0x58,vector){return Err("Direct TLS TEB");}
     if size==0{return Ok(alloc::vec::Vec::new());}
     if size!=40{return Err("Direct TLS directory size");}
@@ -4120,7 +4121,7 @@ unsafe fn direct_static_tls_at(plan:&crate::pe64_pages::Plan,base:u64,slot:u32)-
     let zero=ptr::read_unaligned(p.add(32).cast::<u32>())as u64;
     let n=end.checked_sub(start).ok_or("Direct TLS template geometry")?;
     let image_end=base+plan.size as u64;
-    if start<base||end>image_end||index<base||index.checked_add(4).is_none_or(|v|v>image_end)||n.checked_add(zero).is_none_or(|v|v>4096){return Err("Direct TLS image span");}
+    if start<base||end>image_end||index<base||index.checked_add(4).is_none_or(|v|v>image_end)||n.checked_add(zero).is_none_or(|v|v>block_cap as u64){return Err("Direct TLS image span");}
     if n!=0{let src=phys(start,n as usize,false).ok_or("Direct TLS template access")?;ptr::copy_nonoverlapping(src,blockp,n as usize);}
     if !write32(index,slot)||!write64(vector+slot as u64*8,block){return Err("Direct TLS index/vector write");}
     let mut list=alloc::vec::Vec::new();
@@ -4291,6 +4292,128 @@ unsafe fn direct_elf_stage()->Result<(),&'static str>{
 // scheduler, or full process environment. Trap every unresolved import.
 // Independent two-image process attempt after the isolated regression
 // probes. No publication of a live DLL export until DllMain returns TRUE.
+// Full-backed, high-memory diagnostic only. The original core stays in
+// firmware-reserved read-only source pages and is never published. Stage
+// a relocated image with checked W^X permissions and exact IAT binding.
+// This is a separate controlled attach after the combined launcher stop,
+// not a claim that its LoadLibrary request has returned or been resumed.
+unsafe fn direct_core_probe(elf:&crate::pe64_pages::Plan,elf_file:&[u8])->Result<(),&'static str>{
+    let (src,n)=DIRECT_CORE_SOURCE;
+    if src.is_null(){return if n==0{Ok(())}else{Err("Core source invalid")};}
+    if n!=319090328||!DIRECT_SHARED_ATTACHED||!DIRECT_ACTIVE||!DIRECT_SHARED_ACTIVE{return Err("Core source/shared prerequisite");}
+    let file=core::slice::from_raw_parts(src,n);
+    let pin:[u8;32]=[0x84,0x7c,0xb3,0x6f,0xb8,0x76,0xde,0x2a,0x49,0xd9,0x0b,0xb6,0x15,0x33,0xee,0xc0,0xd2,0xb9,0x8e,0x9f,0x2d,0xb8,0x2f,0x92,0x2a,0x65,0x5a,0x6d,0x37,0x00,0x35,0xf8];
+    if crate::update_sha::digest(file)!=pin{return Err("Core source digest");}
+    let read=|off:u64,out:&mut[u8]|->Result<(),&'static str>{
+        let p=usize::try_from(off).map_err(|_|"Core read offset")?;
+        let end=p.checked_add(out.len()).ok_or("Core read overflow")?;
+        out.copy_from_slice(file.get(p..end).ok_or("Core read bounds")?);Ok(())
+    };
+    let read_elf=|off:u64,out:&mut[u8]|->Result<(),&'static str>{
+        let p=usize::try_from(off).map_err(|_|"Core companion offset")?;
+        let end=p.checked_add(out.len()).ok_or("Core companion overflow")?;
+        out.copy_from_slice(elf_file.get(p..end).ok_or("Core companion read")?);Ok(())
+    };
+    let plan=crate::pe64_pages::Plan::open(n as u64,read)?;
+    if !plan.dll||plan.size as usize!=DIRECT_CORE_SIZE||plan.entry!=100652064{return Err("Core image geometry");}
+    let mut names:alloc::vec::Vec<(alloc::string::String,alloc::string::String)>=alloc::vec::Vec::new();
+    let mut slots=alloc::vec::Vec::new();let mut invalid=false;let mut bound=0u64;let mut local=0u64;
+    let mut add=|dll:&str,s:imports::Symbol<'_>,rva:u32|{
+        if rva%8!=0||!plan.sections.iter().any(|sec|sec.flags&0x40000000!=0&&sec.flags&0x20000000==0&&rva>=sec.rva&&rva.checked_add(8).is_some_and(|e|e<=sec.rva+sec.raw)){invalid=true;return;}
+        let name=match s{imports::Symbol::Name(v)=>alloc::string::String::from(v),imports::Symbol::Ordinal(v)=>alloc::format!("#{}",v)};
+        let at=names.len();
+        let value=if dll.eq_ignore_ascii_case("chrome_elf.dll"){
+            let symbol=match s{imports::Symbol::Name(v)=>crate::pe64_pages::ExportSymbol::Name(v),imports::Symbol::Ordinal(v)=>crate::pe64_pages::ExportSymbol::Ordinal(v as u32)};
+            match elf.resolve_export(symbol,read_elf){
+                Ok(r) if direct_callback_valid(DIRECT_SHARED_BASE+r as u64)=>{local+=1;DIRECT_SHARED_BASE+r as u64},
+                _=>{invalid=true;return;}
+            }
+        }else if let Some(id)=direct_api(dll,&name){bound+=1;DIRECT_STUB+id as u64*16}
+        else{DIRECT_TRAPS+(1024+at as u64)*16};
+        names.push((alloc::string::String::from(dll),name));slots.push(crate::pe64_pages::Patch{rva,value});
+    };
+    let normal=imports::inspect_slots(file,&mut add)?.functions;
+    let delayed=imports::delay_slots(file,&mut add)?;
+    if invalid||normal+delayed!=1318||names.len()!=1318||local!=17{return Err("Core import geometry");}
+    slots.sort_unstable_by_key(|p|p.rva);
+    let mut rel=plan.relocations(DIRECT_CORE_BASE,read)?;
+    let reloc_count=rel.len();
+    rel.retain(|p|slots.binary_search_by_key(&p.rva,|s|s.rva).is_err());
+    let patches=plan.merge_patches(rel,&slots)?;
+    let layout=alloc::alloc::Layout::from_size_align(plan.size as usize,4096).map_err(|_|"Core layout")?;
+    let raw=alloc::alloc::alloc_zeroed(layout);
+    if raw.is_null(){return Err("Core full-backed allocation");}
+    let result=(||->Result<(),&'static str>{
+        if raw as u64+plan.size as u64>1<<32{return Err("Core backing physical range");}
+        ptr::write_bytes(ptr::addr_of_mut!(DIRECT_CORE_PT).cast::<u64>(),0,DIRECT_CORE_PDS*512);
+        let mut mapped=0u64;
+        for rva in (0..plan.size).step_by(4096){
+            if plan.access(rva).is_err(){continue;}
+            let p=raw.add(rva as usize);
+            if !cpu::writable_identity(p as u64){return Err("Core physical page");}
+            let access=plan.relocated_page(rva,&mut *p.cast::<[u8;4096]>(),&patches,read)?;
+            let flags=match access{crate::pe64_pages::Access::Read=>5|NX,crate::pe64_pages::Access::ReadWrite=>7|NX,crate::pe64_pages::Access::ReadExecute=>5};
+            ptr::addr_of_mut!(DIRECT_CORE_PT).cast::<u64>().add(rva as usize/4096).write(p as u64|flags);mapped+=1;
+        }
+        for p in &slots{if ptr::read_unaligned(raw.add(p.rva as usize).cast::<u64>())!=p.value{return Err("Core IAT verification");}}
+        serial::metric("H5K: CHROME64_CORE_MAPPED_PAGES=",mapped);
+        serial::metric("H5K: CHROME64_CORE_RELOCATIONS=",reloc_count as u64);
+        serial::metric("H5K: CHROME64_CORE_BOUND_IMPORTS=",bound);
+        serial::metric("H5K: CHROME64_CORE_LOCAL_IAT_BOUND=",local);
+        serial::metric("H5K: CHROME64_CORE_TRAPPED_IMPORTS=",names.len()as u64-bound-local);
+        serial::line("H5K: CHROME64_CORE_NATIVE_STAGE_OK");
+        DIRECT_CORE_BACKING=(raw,plan.size as usize);DIRECT_CORE_ACTIVE=true;
+        let d=ptr::addr_of_mut!(DATA.0).cast::<u8>();
+        // Actual CPL3 reads of all three genuine PE signatures in one root.
+        let mut code=alloc::vec![0x48u8,0xb8];code.extend_from_slice(&DIRECT_BASE.to_le_bytes());
+        code.extend_from_slice(&[0x0f,0xb7,0x08,0x48,0xb8]);code.extend_from_slice(&DIRECT_SHARED_BASE.to_le_bytes());
+        code.extend_from_slice(&[0x0f,0xb7,0x10,0x01,0xd1,0x48,0xb8]);code.extend_from_slice(&DIRECT_CORE_BASE.to_le_bytes());
+        code.extend_from_slice(&[0x0f,0xb7,0x00,0x01,0xc8,0xc3]);
+        ptr::copy_nonoverlapping(code.as_ptr(),d.add(0x3700),code.len());
+        let root=cpu::cr3();DIRECT_ATTACH_ACTIVE=true;EXIT=0;let test=enter(AUX+0x3700,100);DIRECT_ATTACH_ACTIVE=false;
+        if test!=1||EXIT!=0x5a4d*3||cpu::cr3()!=root{return Err("Core triple-image CPL3 read");}
+        serial::line("H5K: CHROME64_CORE_CPL3_THREE_IMAGES_OK");
+        let callbacks=direct_static_tls_at(&plan,DIRECT_CORE_BASE,2)?;
+        let vec=AUX+0x40000;
+        if !phys(vec,24,false).is_some_and(|p|ptr::read_unaligned(p.cast::<u64>())==AUX+0x41000&&ptr::read_unaligned(p.add(8).cast::<u64>())==AUX+0x42000&&ptr::read_unaligned(p.add(16).cast::<u64>())==AUX+0x43000){return Err("Core TLS vector");}
+        serial::line("H5K: CHROME64_CORE_TLS_SLOT_OK");
+        let before=DIRECT_API_CALLS;let mut completed=0u64;let mut status=1u64;let mut phase="TLS";
+        serial::line("H5K: CHROME64_CORE_CONTROLLED_ATTACH_ATTEMPT");
+        for target in callbacks{
+            serial::metric("H5K: CHROME64_CORE_TLS_CALLBACK_RVA=",target-DIRECT_CORE_BASE);
+            status=direct_attach_at(DIRECT_CORE_BASE,target);
+            if status!=1{break;}completed+=1;
+        }
+        if status==1{
+            phase="DllMain";
+            serial::line("H5K: CHROME64_CORE_DLLMAIN_ATTEMPT");
+            status=direct_attach_at(DIRECT_CORE_BASE,DIRECT_CORE_BASE+plan.entry as u64);
+            if status==1&&EXIT!=0{serial::line("H5K: CHROME64_CORE_DLLMAIN_RETURNED_TRUE");}
+            else if status==1{serial::line("H5K: CHROME64_CORE_DLLMAIN_RETURNED_FALSE");}
+        }
+        serial::write("H5K: CHROME64_CORE_STOP_PHASE|");serial::line(phase);
+        serial::metric("H5K: CHROME64_CORE_STATUS=",status);
+        serial::metric("H5K: CHROME64_CORE_TLS_COMPLETED=",completed);
+        serial::metric("H5K: CHROME64_CORE_API_COMPLETIONS=",DIRECT_API_CALLS.saturating_sub(before));
+        let rip=H5_TRIAL_RIP;let fault=H5_TRIAL_FAULT;
+        let trap_start=DIRECT_TRAPS+1024*16;
+        let trap=status==2&&rip==fault&&rip>=trap_start&&rip<trap_start+names.len()as u64*16&&(rip-trap_start)%16==0;
+        let native=status==2&&((rip>=DIRECT_CORE_BASE&&rip<DIRECT_CORE_BASE+plan.size as u64)||(rip>=DIRECT_SHARED_BASE&&rip<DIRECT_SHARED_BASE+elf.size as u64));
+        if trap{let (dll,name)=&names[((rip-trap_start)/16)as usize];serial::write("H5K: CHROME64_CORE_FIRST_IMPORT|");serial::write(dll);serial::write("|");serial::line(name);}
+        else if native{
+            serial::metric("H5K: CHROME64_CORE_NATIVE_RIP=",rip);serial::metric("H5K: CHROME64_CORE_NATIVE_FAULT=",fault);
+            if rip>=DIRECT_CORE_BASE&&rip-DIRECT_CORE_BASE+16<=plan.size as u64{let p=raw.add((rip-DIRECT_CORE_BASE)as usize);serial::metric("H5K: CHROME64_CORE_FAULT_BYTES_LO=",ptr::read_unaligned(p.cast::<u64>()));serial::metric("H5K: CHROME64_CORE_FAULT_BYTES_HI=",ptr::read_unaligned(p.add(8).cast::<u64>()));}
+        }
+        let pd=ptr::addr_of!(platform::USER_PD.0).cast::<u64>();
+        if cpu::cr3()!=root||!(0..DIRECT_CORE_PDS).all(|i|pd.add(DIRECT_CORE_PD+i).read()==0)||!(0..3).all(|i|pd.add(DIRECT_PD+i).read()==0)||!(0..2).all(|i|pd.add(DIRECT_SHARED_PD+i).read()==0){return Err("Core mapping restoration");}
+        if !(status==1||trap||native){return Err("Core attach containment");}
+        serial::line("H5K: CHROME64_CORE_ATTEMPT_CONTAINED");Ok(())
+    })();
+    DIRECT_ATTACH_ACTIVE=false;DIRECT_CORE_ACTIVE=false;DIRECT_CORE_BACKING=(ptr::null_mut(),0);
+    ptr::write_bytes(ptr::addr_of_mut!(DIRECT_CORE_PT).cast::<u64>(),0,DIRECT_CORE_PDS*512);
+    ptr::write_bytes(raw,0,plan.size as usize);alloc::alloc::dealloc(raw,layout);
+    result
+}
 unsafe fn direct_shared_probe(
     launcher:&crate::pe64_pages::Plan,launcher_raw:*mut u8,launcher_file:&[u8],
     launcher_patches:&[crate::pe64_pages::Patch],
@@ -4436,7 +4559,9 @@ unsafe fn direct_shared_probe(
         let pd=ptr::addr_of!(platform::USER_PD.0).cast::<u64>();
         if cpu::cr3()!=root||!(0..3).all(|i|pd.add(DIRECT_PD+i).read()==0)||!(0..2).all(|i|pd.add(DIRECT_SHARED_PD+i).read()==0){return Err("Shared mapping restoration");}
         if !(status==1||status==2&&(elf_trap||exe_trap||native)){return Err("Shared attach containment");}
-        serial::line("H5K: CHROME64_SHARED_ATTEMPT_CONTAINED");Ok(())
+        serial::line("H5K: CHROME64_SHARED_ATTEMPT_CONTAINED");
+        if DIRECT_TIMER_CALLS==0{return Err("Shared WINMM progression");}
+        direct_core_probe(&elf,file)?;Ok(())
     })();
     DIRECT_ACTIVE=false;DIRECT_SHARED_ACTIVE=false;DIRECT_SHARED_ATTACHED=false;DIRECT_ATTACH_ACTIVE=false;
     DIRECT_BACKING=(ptr::null_mut(),0);DIRECT_SHARED_BACKING=(ptr::null_mut(),0);
