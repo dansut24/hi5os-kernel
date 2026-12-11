@@ -28,6 +28,7 @@ mod power;
 mod compat;
 mod compat_objects;
 mod compat_gdi;
+mod compat_dc;
 mod compat_path;
 mod compat_unwind;
 mod imports;
