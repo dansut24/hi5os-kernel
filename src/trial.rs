@@ -3034,6 +3034,11 @@ unsafe fn direct_loader_fixture()->bool{
     ptr::copy_nonoverlapping(b"ProcessPrng\0".as_ptr(),p.add(64),12);
     ok&=direct_library(a,false,0,0)==DIRECT_BCRYPT_HANDLE&&direct_proc(DIRECT_BCRYPT_HANDLE,b)==DIRECT_STUB+53*16;
     ok&=direct_proc(DIRECT_KERNEL32_HANDLE,b)==0&&direct_free_library(DIRECT_BCRYPT_HANDLE);
+    ok&=direct_prng(u64::MAX,0)&&!direct_prng(u64::MAX,32)&&!direct_prng(a,65537);
+    ptr::write_bytes(p,0xa5,32);
+    let random_ok=direct_prng(a,32);
+    if random_ok{ok&=crate::security::entropy_status()!=0&&DIRECT_RANDOM_BYTES==32;}
+    else{ok&=core::slice::from_raw_parts(p,32).iter().all(|&b|b==0);}
     ptr::write_bytes(p,0,192);let _=write64(out,0);
     direct_loader_reset();direct_set_error(0);ok
 }
@@ -3055,6 +3060,13 @@ unsafe fn direct_vm_fixture()->bool{
     let h2=direct_heap_realloc(h,128,0);ok&=h2!=0&&phys(h2,8,false).is_some_and(|p|ptr::read_unaligned(p.cast::<u64>())==0x98765432);
     ok&=direct_heap_size(h).is_none()&&direct_heap_size(h2).is_some_and(|n|n>=128)&&release(h2);
     DIRECT_PROTECT_OK=0;direct_set_error(0);direct_vm_reset();ok
+}
+unsafe fn direct_prng(v:u64,n:u64)->bool{
+    if n==0{return true;}
+    if n>65536{return false;}
+    let Some(p)=phys(v,n as usize,true)else{return false;};
+    let out=core::slice::from_raw_parts_mut(p,n as usize);
+    if crate::security::random(out){DIRECT_RANDOM_BYTES+=n;true}else{out.fill(0);false}
 }
 unsafe fn direct_dispatch(f:&mut Frame){
     // Only the controlled guest return trampoline can complete a DLL call.
@@ -3119,14 +3131,7 @@ unsafe fn direct_dispatch(f:&mut Frame){
         53=>{
             // ProcessPrng uses actual platform entropy. No fake success or
             // predictable fallback when the VM CPU has no entropy capability.
-            if f.rdx==0{f.rax=1;}
-            else if f.rdx<=65536{
-                if let Some(p)=phys(x,f.rdx as usize,true){
-                    let out=core::slice::from_raw_parts_mut(p,f.rdx as usize);
-                    if crate::security::random(out){f.rax=1;DIRECT_RANDOM_BYTES+=f.rdx;}
-                    else{out.fill(0);}
-                }
-            }true
+            f.rax=direct_prng(x,f.rdx)as u64;true
         },
         _=>false
     };
@@ -3418,6 +3423,7 @@ pub fn direct_launcher_probe()->bool{unsafe{
                 if DIRECT_TIME_CALLS==0||DIRECT_LOCK_INITS==0||DIRECT_FLS_ALLOCS==0||DIRECT_PROTECT_OK==0||DIRECT_LOAD_REQUESTS==0||DIRECT_LOAD_SUCCESSES==0||status!=2||!(trap||native)||!(0..3).all(|i|pd.add(DIRECT_PD+i).read()==0){Err("Direct API progression/containment/cleanup")}else{serial::line("H5K: CHROME64_TIME_API_PROGRESSION_OK");serial::line("H5K: CHROME64_CRITICAL_API_PROGRESSION_OK");serial::line("H5K: CHROME64_FLS_API_PROGRESSION_OK");serial::line("H5K: CHROME64_VM_API_PROGRESSION_OK");serial::line("H5K: CHROME64_DLL_REQUEST_PROGRESSION_OK");Ok(())}
             },Err(e)=>Err(e)
         }})();
+        DIRECT_ACTIVE=false;DIRECT_BACKING=(ptr::null_mut(),0);
         ptr::write_bytes(ptr::addr_of_mut!(DIRECT_PT).cast::<u64>(),0,1536);
         ptr::write_bytes(raw,0,plan.size as usize);alloc::alloc::dealloc(raw,layout);direct_vm_reset();direct_loader_reset();ptr::write_bytes(ptr::addr_of_mut!(HEAP_DATA.0).cast::<u8>(),0,HEAP_BYTES);reset();
         execution?;
