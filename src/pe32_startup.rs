@@ -28,6 +28,7 @@ pub fn import(dll:&str,symbol:&str)->Option<(usize,u8)>{
     if let Some(i)=crate::pe32_heap::NAMES.iter().position(|&n|n==symbol){return Some((crate::pe32_heap::FIRST+i,crate::pe32_heap::STACK_BYTES[i]));}
     if let Some(i)=PROCESS_NAMES.iter().position(|&n|n==symbol){return Some((102+i,PROCESS_STACK[i]));}
     if let Some(i)=crate::pe32_modules::NAMES.iter().position(|&n|n==symbol){return Some((crate::pe32_modules::FIRST+i,crate::pe32_modules::STACK_BYTES[i]));}
+    if let Some(i)=crate::pe32_srw::NAMES.iter().position(|&n|n==symbol){return Some((crate::pe32_srw::FIRST+i,4));}
     match symbol{
         "ExitProcess"=>Some((0,4)),
         "FlsGetValue2"=>Some((114,4)),
