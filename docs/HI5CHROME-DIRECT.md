@@ -44,3 +44,8 @@ Direct 05 synthetic CPL3 mapping qualified. Direct 06 transports only the hash-p
 ## Direct 06a — compile correction
 
 Run 48794664081: genuine payload preflight passed; guest compilation failed E0308/E0277 because the usize page-table index was added to a u64 physical address. Convert index explicitly to u64 in PDE construction. Preserve every guest entry, image hash, permission, import trap, containment and cleanup gate. No guest execution evidence from failed Direct 06. 10.6g.24 qualified 664 genuine installer calls, zero terminal CPU exceptions, next InitOnceExecuteOnce. UC Core Three green. Genuine Chrome GUI screenshots remain required only when graphical execution actually succeeds.
+
+
+## Direct 07 — first native x64 API dispatch
+
+Direct 06a qualified genuine launcher entry in 512 MiB/2 GiB, 1212 mapped pages, 6574 relocations, 368 trapped imports. First GetSystemTimeAsFileTime. Bind only ten exact Kernel32 timing/process/thread exports to dedicated RX stubs. Require exact interrupt return RIP, valid guest stack and executable caller inside staged launcher; permit validated read/write to staged image, retain all other import traps. FILETIME from existing RTC/PIT clock, monotonic ticks/frequency, one diagnostic process/thread and pseudo-handles. Require actual GetSystemTimeAsFileTime completion and progression in both guests. No DLL attach, actual installed Chrome or UI yet. Unqualified until CI. Screenshots only once genuine GUI runs.
