@@ -736,7 +736,7 @@ unsafe fn startup_call(id:usize,sp:u64)->Result<u32,u32>{
     match id{
         29..=32 if STARTUP_FIXTURE=>match startup_vm_call(id as usize,sp){Ok(v)=>v,Err(e)=>{put(current_teb()+0x34,e);0}},
         31|32 if SPARSE_VM_FIXTURE=>match sparse_vm_call(id as usize,sp){Ok(v)=>v,Err(e)=>{put(current_teb()+0x34,e);0}},
-        9|10 if STARTUP_FIXTURE=>match startup_call(id as usize,sp){Ok(v)=>v,Err(e)=>{put(current_teb()+0x34,e);0}},
+        9|10|57|61 if STARTUP_FIXTURE=>match startup_call(id as usize,sp){Ok(v)=>v,Err(e)=>{put(current_teb()+0x34,e);0}},
         62|63|123..=126 if STARTUP_FIXTURE=>match architecture_call(id as usize,sp){Ok(v)=>v,Err(e)=>{put(current_teb()+0x34,e);if matches!(id,125|126){H5_X86_STATUS=4;}0}},
         116..=122=>match srw_call(id as usize,sp){Ok(v)=>v,Err(e)=>{put(current_teb()+0x34,e);if !matches!(id,119|120){H5_X86_STATUS=4;}0}},
         96..=115=>match startup_call(id as usize,sp){Ok(v)=>v,Err(e)=>{put(current_teb()+0x34,e);if id==100{u32::MAX}else{0}}},
