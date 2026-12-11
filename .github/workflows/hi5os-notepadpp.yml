@@ -1,7 +1,7 @@
-name: Hi5OS Notepad++ 08 / NT05 - USER32 device contexts and window classes
+name: Hi5OS Notepad++ 09 / NT06 - bounded strings and native window creation
 on:
   push:
-    branches: ['lab/hi5compat-nt05-editor-user32']
+    branches: ['lab/hi5compat-nt06-editor-window']
   workflow_dispatch:
 permissions:
   contents: read
@@ -33,7 +33,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5OS-NotepadPP-08-Evidence
+          name: Hi5OS-NotepadPP-09-Evidence
           path: |
             dist/notepadpp-compat.json
             dist/notepadpp-reloc-bind.json
@@ -54,7 +54,7 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
-          name: Hi5OS-NotepadPP-08-Evidence
+          name: Hi5OS-NotepadPP-09-Evidence
           path: dist
       - name: Install isolated inventory tools
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends p7zip-full python3-pefile python3-olefile ca-certificates curl
@@ -70,7 +70,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5Compat-Master-Catalogue-08-Evidence
+          name: Hi5Compat-Master-Catalogue-09-Evidence
           path: |
             dist/hi5compat-master-catalogue.json
             dist/compat-family-inventory.json
@@ -113,6 +113,19 @@ jobs:
           grep -F 'H5K: NOTEPADPP_GDI_OBJECT_FIXTURE_OK' dist/boot-512m.log
           grep -F 'H5K: NOTEPADPP_PATH_FAMILY_FIXTURE_OK' dist/boot-512m.log
           grep -F 'H5K: NOTEPADPP_USER32_DC_FIXTURE_OK' dist/boot-512m.log
+          grep -F 'H5K: NOTEPADPP_LSTR_FIXTURE_OK' dist/boot-512m.log
+          grep -F 'H5K: NOTEPADPP_WINDOW_STATE_FIXTURE_OK' dist/boot-512m.log
+          grep -F 'H5K: CHROME64_API_COMPLETED|KERNEL32.dll|lstrcpynA' dist/boot-512m.log
+          tr -d '\r' < dist/boot-512m.log | grep -E 'H5K: NOTEPADPP_LSTR_OK=0x[0-9a-fA-F]*[1-9a-fA-F][0-9a-fA-F]*$'
+          if grep -Ei 'H5K: NOTEPADPP_FIRST_IMPORT\|KERNEL32.dll\|lstrcpynA' dist/boot-512m.log; then exit 1; fi
+          if tr -d '\r' < dist/boot-512m.log | grep -Eq 'H5K: NOTEPADPP_WINDOWS_CREATED=0x[0-9a-fA-F]*[1-9a-fA-F][0-9a-fA-F]*$'; then
+            grep -F 'H5K: DIRECT_WINDOW_NCCREATE_RETURNED' dist/boot-512m.log
+            grep -F 'H5K: DIRECT_WINDOW_CREATE_RETURNED' dist/boot-512m.log
+            grep -F 'H5K: CHROME64_API_COMPLETED|USER32.dll|CreateWindowExW' dist/boot-512m.log
+            echo 'GENUINE_WINDOW_CREATION_QUALIFIED'
+          else
+            echo 'MANUAL_GUI_NOT_YET_QUALIFIED'
+          fi
           grep -F 'H5K: CHROME64_API_COMPLETED|USER32.dll|GetDC' dist/boot-512m.log
           tr -d '\r' < dist/boot-512m.log | grep -E 'H5K: NOTEPADPP_GETDC_OK=0x[0-9a-fA-F]*[1-9a-fA-F][0-9a-fA-F]*$'
           if grep -Ei 'H5K: NOTEPADPP_FIRST_IMPORT\|USER32.dll\|GetDC' dist/boot-512m.log; then exit 1; fi
@@ -138,7 +151,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5OS-NotepadPP-08-Guest-Evidence
+          name: Hi5OS-NotepadPP-09-Guest-Evidence
           path: |
             dist/boot-512m.log
             dist/desktop-512m.ppm
