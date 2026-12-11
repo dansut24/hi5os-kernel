@@ -123,6 +123,98 @@ pub fn call(s:&mut Session,m:&impl Memory,op:usize,wide:bool,ptrsize:usize,a:&[u
         }
     })();r.err().unwrap_or(0)
 }
+// Native NT registry front end for the very same private hive used by Win32.
+// The SID is a namespace identifier for the diagnostic account, NOT a host
+// SID or a real OS security token. Do not expose host Registry or HKU.
+pub const NT_USER_PATH:&str="\\Registry\\User\\S-1-5-21-1-1-1-1000";
+pub fn nt_status(error:u32)->u32{match error{
+    0=>0,2=>0xc0000034,3=>0xc000003a,5=>0xc0000022,6=>0xc0000008,
+    8=>0xc0000017,87=>0xc000000d,122=>0xc0000023,234=>0x80000005,
+    1018=>0xc000017c,50=>0xc00000bb,_=>0xc0000001
+}}
+pub fn dos_status(status:u32)->u32{match status{
+    0=>0,0xc0000034=>2,0xc000003a=>3,0xc0000022=>5,0xc0000008=>6,
+    0xc0000017=>8,0xc000000d=>87,0xc0000023=>122,0x80000005=>234,
+    0xc000017c=>1018,0xc00000bb=>50,_=>317
+}}
+fn nt_string(m:&impl Memory,p:u64,max:usize)->R<String>{
+    if p==0{return Err(BAD);}
+    let b=load(m,p,16)?;let len=u16::from_le_bytes(b[0..2].try_into().unwrap())as usize;
+    let cap=u16::from_le_bytes(b[2..4].try_into().unwrap())as usize;
+    if len%2!=0||cap%2!=0||len>cap||len/2>max{return Err(BAD);}
+    let buf=u64::from_le_bytes(b[8..16].try_into().unwrap());
+    let data=load(m,buf,len)?;
+    let mut s=String::new();
+    for c in data.chunks_exact(2){let n=u16::from_le_bytes([c[0],c[1]]);if !(32..127).contains(&n){return Err(BAD);}s.push(n as u8 as char);}
+    Ok(s)
+}
+fn nt_object(m:&impl Memory,p:u64)->R<(u64,String)>{
+    let b=load(m,p,48)?;
+    if u32::from_le_bytes(b[..4].try_into().unwrap())!=48{return Err(BAD);}
+    let root=u64::from_le_bytes(b[8..16].try_into().unwrap());
+    let name=u64::from_le_bytes(b[16..24].try_into().unwrap());
+    let attrs=u32::from_le_bytes(b[24..28].try_into().unwrap());
+    if attrs&!0x40!=0||b[32..48].iter().any(|v|*v!=0){return Err(50);}
+    let path=nt_string(m,name,256)?;
+    if root!=0{
+        if path.starts_with('\\'){return Err(BAD);}
+        return Ok((root,path));
+    }
+    // Only two absolute registry namespaces map to this isolated hive.
+    let lower=path.to_ascii_lowercase();
+    let user=NT_USER_PATH.to_ascii_lowercase();
+    for (prefix,h) in [(user.as_str(),0x80000001u64),("\\registry\\machine",0x80000002u64)]{
+        if lower==prefix{return Ok((h,String::new()));}
+        if let Some(rest)=lower.strip_prefix(prefix).and_then(|v|v.strip_prefix('\\')){
+            return Ok((h,String::from(rest)));
+        }
+    }
+    Err(DENIED)
+}
+pub const NT_OPS:[&str;6]=["NtOpenKeyEx","NtCreateKey","NtQueryValueKey","NtSetValueKey","NtDeleteKey","NtClose"];
+pub fn nt_argc(op:usize)->usize{[4,7,6,6,1,1][op]}
+pub fn nt_call64(s:&mut Session,m:&impl Memory,op:usize,a:&[u64;9])->u32{
+    let r=(||->R<()>{
+        match op{
+            0|1=>{
+                let create=op==1;
+                if (!create&&a[3]as u32!=0)||(create&&(a[3]as u32!=0||a[4]!=0||a[5]as u32!=0)){return Err(50);}
+                let (root,sub)=nt_object(m,a[2])?;
+                check(m,a[0],8,true)?;
+                if create&&a[6]!=0{check(m,a[6],4,true)?;}
+                store(m,a[0],&[0;8])?;
+                let (h,fresh)=s.open(root,&sub,a[1]as u32,create)?;
+                store(m,a[0],&h.to_le_bytes())?;
+                if create&&a[6]!=0{u32put(m,a[6],if fresh{1}else{2})?;}Ok(())
+            },
+            2=>{
+                let k=s.root(a[0],1)?;let name=nt_string(m,a[1],64)?;
+                let v=s.hive.get(&k,&name)?;let class=a[2]as u32;let cap=a[4]as u32 as usize;
+                let mut b=Vec::new();let name_bytes:Vec<u8>=v.name.bytes().flat_map(|c|[c,0]).collect();
+                match class{
+                    0=>{b.extend_from_slice(&0u32.to_le_bytes());b.extend_from_slice(&v.ty.to_le_bytes());b.extend_from_slice(&(name_bytes.len()as u32).to_le_bytes());b.extend_from_slice(&name_bytes);},
+                    1=>{let off=(20+name_bytes.len()+3)&!3;
+                        for x in [0,v.ty,off as u32,v.data.len()as u32,name_bytes.len()as u32]{b.extend_from_slice(&x.to_le_bytes());}
+                        b.extend_from_slice(&name_bytes);b.resize(off,0);b.extend_from_slice(&v.data);},
+                    2=>{for x in [0,v.ty,v.data.len()as u32]{b.extend_from_slice(&x.to_le_bytes());}b.extend_from_slice(&v.data);},
+                    _=>return Err(50)
+                }
+                check(m,a[5],4,true)?;
+                if cap>=b.len(){check(m,a[3],b.len(),true)?;}
+                u32put(m,a[5],b.len()as u32)?;
+                if cap<b.len(){return Err(122);}
+                store(m,a[3],&b)
+            },
+            3=>{if a[2]as u32!=0||a[5]as u32 as usize>MAX_DATA{return Err(BAD);}
+                let k=s.root(a[0],2)?;let name=nt_string(m,a[1],64)?;
+                s.hive.set(&k,&name,a[3]as u32,load(m,a[4],a[5]as u32 as usize)?)
+            },
+            4=>{let k=s.root(a[0],0x10000)?;s.delete_key(&k)},
+            5=>s.close(a[0]),
+            _=>Err(50)
+        }
+    })();nt_status(r.err().unwrap_or(0))
+}
 pub fn self_test()->bool{let mut h=Hive::new();if h.create("HKCU/Software/Foo/Empty")!=Ok(true)||h.create("hkcu/software/foo/empty")!=Ok(false)||h.create("HKCU/System").is_ok(){return false;}
     if h.set("hkcu/software/foo","",4,42u32.to_le_bytes().to_vec()).is_err()||h.delete_key("hkcu/software/foo").is_ok(){return false;}
     let b=h.encode();if Hive::decode(&b).ok()!=Some(h.clone()){return false;}let mut b=b;b.push(0);if Hive::decode(&b).is_ok(){return false;}
