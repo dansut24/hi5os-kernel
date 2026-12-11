@@ -1,0 +1,81 @@
+name: Hi5OS Notepad++ 02 - native relocation and IAT qualification plus shared API catalogue
+on:
+  push:
+    branches: ['lab/hi5os-notepadpp-02']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: hi5os-notepadpp-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  notepadpp-preflight:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install isolated extraction and PE inspection tools
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends p7zip-full python3-pefile ca-certificates curl
+      - name: Retrieve official pinned Notepad++ portable release
+        run: |
+          set -euo pipefail
+          mkdir -p dist "$RUNNER_TEMP/notepadpp"
+          curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --retry 2 --max-filesize 33554432 --max-time 180 'https://github.com/notepad-plus-plus/notepad-plus-plus/releases/download/v8.9.9.1/npp.8.9.9.1.portable.minimalist.x64.7z' -o "$RUNNER_TEMP/npp.7z"
+          echo "3a3afa949ff6a78dbcc3c52eeec71d97579a6ecc5876363ef5d8ef94a7f100e6  $RUNNER_TEMP/npp.7z" | sha256sum -c -
+          7z x -y "-o$RUNNER_TEMP/notepadpp" "$RUNNER_TEMP/npp.7z"
+      - name: Compare genuine PE imports and layout against production parsers
+        run: /usr/bin/python3 scripts/notepadpp_compat_probe.py "$RUNNER_TEMP/notepadpp" dist/notepadpp-compat.json
+      - name: Verify genuine DIR64 relocations and all synthetic import patches
+        run: /usr/bin/python3 scripts/notepadpp_reloc_bind_probe.py "$RUNNER_TEMP/notepadpp" dist/notepadpp-compat.json dist/notepadpp-reloc-bind.json
+      - name: Preserve compatibility metadata only
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Hi5OS-NotepadPP-02-Evidence
+          path: |
+            dist/notepadpp-compat.json
+            dist/notepadpp-reloc-bind.json
+          if-no-files-found: warn
+          retention-days: 14
+      - name: Remove extracted vendor files
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/notepadpp" "$RUNNER_TEMP/npp.7z"
+
+
+  shared-api-catalogue:
+    needs: notepadpp-preflight
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: Hi5OS-NotepadPP-02-Evidence
+          path: dist
+      - name: Install isolated inventory tools
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends p7zip-full python3-pefile python3-olefile ca-certificates curl
+      - name: Retrieve and verify original Chrome inventory
+        run: |
+          set -euo pipefail
+          curl --fail --show-error --silent --location --proto '=https' --proto-redir '=https' --max-filesize 268435456 --retry 2 --max-time 300 'https://dl.google.com/dl/chrome/install/googlechromestandaloneenterprise64.msi' -o "$RUNNER_TEMP/chrome.msi"
+          /usr/bin/python3 scripts/chrome_direct_extract.py "$RUNNER_TEMP/chrome.msi" "$RUNNER_TEMP/chrome-direct" dist/chrome-direct-payload.json
+          python3 scripts/compat_family_inventory.py dist/chrome-direct-payload.json dist/compat-family-inventory.json
+      - name: Build shared catalogue from verified import identities
+        run: python3 scripts/compat_master_catalogue.py dist/notepadpp-compat.json dist/chrome-direct-payload.json dist/compat-family-inventory.json dist/hi5compat-master-catalogue.json
+      - name: Publish catalogue and inventory evidence only
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Hi5Compat-Master-Catalogue-01-Evidence
+          path: |
+            dist/hi5compat-master-catalogue.json
+            dist/compat-family-inventory.json
+          if-no-files-found: warn
+          retention-days: 14
+      - name: Remove extracted vendor files
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/chrome-direct" "$RUNNER_TEMP/chrome.msi"
