@@ -58,7 +58,7 @@ pub unsafe fn set_direct_core(p:*const u8,n:usize){DIRECT_CORE_SOURCE=(p,n);}
 static mut DIRECT_API_CALLS:u64=0;
 static mut DIRECT_TIME_CALLS:u64=0;
 const DIRECT_STUB:u64=AUX+0x5000;
-const DIRECT_NAMES:[&str;248]=["GetSystemTimeAsFileTime","GetSystemTimePreciseAsFileTime","GetCurrentProcessId","GetCurrentThreadId","QueryPerformanceCounter","QueryPerformanceFrequency","GetTickCount","GetTickCount64","GetCurrentProcess","GetCurrentThread","InitializeCriticalSectionEx","InitializeCriticalSection","InitializeCriticalSectionAndSpinCount","EnterCriticalSection","TryEnterCriticalSection","LeaveCriticalSection","DeleteCriticalSection","GetLastError","SetLastError","IsProcessorFeaturePresent","FlsAlloc","FlsFree","FlsGetValue","FlsSetValue","TlsAlloc","TlsFree","TlsGetValue","TlsSetValue","VirtualProtect","VirtualAlloc","VirtualFree","VirtualQuery","FlushInstructionCache","GetProcessHeap","HeapAlloc","HeapFree","HeapReAlloc","HeapSize","GetCommandLineA","GetCommandLineW","GetModuleHandleA","GetModuleHandleW","GetStartupInfoA","GetStartupInfoW","GetCurrentProcessorNumber","LoadLibraryExW","LoadLibraryExA","LoadLibraryW","LoadLibraryA","GetProcAddress","FreeLibrary","GetModuleHandleExW","GetModuleHandleExA","ProcessPrng","InitializeSRWLock","AcquireSRWLockExclusive","ReleaseSRWLockExclusive","TryAcquireSRWLockExclusive","AcquireSRWLockShared","ReleaseSRWLockShared","TryAcquireSRWLockShared","InitializeConditionVariable","WakeConditionVariable","WakeAllConditionVariable","SleepConditionVariableSRW","WaitOnAddress","WakeByAddressSingle","WakeByAddressAll","GetStdHandle","SetStdHandle","GetFileType","GetConsoleMode","SetConsoleMode","GetConsoleCP","GetConsoleOutputCP","WriteFile","ReadFile","CloseHandle","CreateFileW","CreateFileA","GetFileSize","GetFileSizeEx","SetFilePointerEx","SetEndOfFile","FlushFileBuffers","GetFileInformationByHandle","GetFileAttributesW","GetFileAttributesA","CreateDirectoryW","RemoveDirectoryW","DeleteFileW","FindFirstFileW","FindNextFileW","FindClose","GetCurrentDirectoryW","GetCurrentDirectoryA","GetTempPathW","GetTempPathA","GetModuleFileNameW","GetModuleFileNameA","GetSystemInfo","GetNativeSystemInfo","GetActiveProcessorCount","GetProcessAffinityMask","GetVersion","GetVersionExW","GetVersionExA","GetEnvironmentVariableW","GetEnvironmentVariableA","GetEnvironmentStringsW","GetEnvironmentStringsA","FreeEnvironmentStringsW","FreeEnvironmentStringsA","GetACP","GetOEMCP","IsValidCodePage","MultiByteToWideChar","WideCharToMultiByte","FlsGetValue2","OutputDebugStringW","OutputDebugStringA","GetLargePageMinimum","GetProcessId","GetThreadId","GetCPInfo","GetCPInfoExW","GetCPInfoExA","GetUserDefaultLCID","GetSystemDefaultLCID","GetThreadLocale","GetUserDefaultLangID","GetSystemDefaultLangID","GetUserDefaultLocaleName","GetSystemDefaultLocaleName","GetLocaleInfoW","GetLocaleInfoA","GetLocaleInfoEx","IsValidLocale","IsValidLocaleName","LCMapStringW","LCMapStringEx","CompareStringW","CompareStringEx","CompareStringOrdinal","GetStringTypeW","lstrcmpiA","lstrcmpiW","GetFullPathNameW","GetFullPathNameA","GetWindowsDirectoryW","GetSystemDirectoryW","ExpandEnvironmentStringsW","ExpandEnvironmentStringsA","GetCurrentThreadStackLimits","IsWow64Process","GetDriveTypeW","LocalFree","InitializeSListHead","InterlockedPushEntrySList","InterlockedPopEntrySList","InterlockedFlushSList","QueryDepthSList","InterlockedPushListSListEx","CreateEventW","CreateEventA","SetEvent","ResetEvent","WaitForSingleObject","WaitForSingleObjectEx","GetHandleInformation","GetErrorMode","SetErrorMode","RegOpenKeyExA","RegOpenKeyExW","RegCreateKeyExA","RegCreateKeyExW","RegSetValueExA","RegSetValueExW","RegQueryValueExA","RegQueryValueExW","RegDeleteValueA","RegDeleteValueW","RegDeleteKeyA","RegDeleteKeyW","RegEnumKeyExA","RegEnumKeyExW","RegEnumValueA","RegEnumValueW","RegCloseKey","RegFlushKey","RegDeleteKeyExA","RegDeleteKeyExW","RegOpenCurrentUser","RegDisablePredefinedCache","NtOpenKeyEx","NtCreateKey","NtQueryValueKey","NtSetValueKey","NtDeleteKey","NtClose","RtlFormatCurrentUserKeyPath","RtlFreeUnicodeString","RtlInitUnicodeString","RtlNtStatusToDosError","RtlGetLastNtStatus","SetUnhandledExceptionFilter","IsDebuggerPresent","timeGetTime","timeGetDevCaps","timeBeginPeriod","timeEndPeriod","SetCurrentDirectoryW","SetCurrentDirectoryA","GetFileAttributesExW","GetFileAttributesExA","SetFileAttributesW","SetFileAttributesA","MoveFileW","MoveFileA","CreateDirectoryA","RemoveDirectoryA","DeleteFileA","AreFileApisANSI","GetLogicalDrives","GetLogicalDriveStringsW","GetLogicalDriveStringsA","GetFileVersionInfoSizeW","GetFileVersionInfoSizeA","GetFileVersionInfoW","GetFileVersionInfoA","VerQueryValueW","GetFileVersionInfoSizeExW","GetFileVersionInfoSizeExA","GetFileVersionInfoExW","GetFileVersionInfoExA","GetProductInfo","VerSetConditionMask","VerifyVersionInfoW","VerifyVersionInfoA","GetMaximumProcessorCount","GetMaximumProcessorGroupCount","GetActiveProcessorGroupCount","GetThreadGroupAffinity","GetWindowsDirectoryA","GetSystemDirectoryA","GetSystemTime","FileTimeToSystemTime","SystemTimeToFileTime"];
+const DIRECT_NAMES:[&str;265]=["GetSystemTimeAsFileTime","GetSystemTimePreciseAsFileTime","GetCurrentProcessId","GetCurrentThreadId","QueryPerformanceCounter","QueryPerformanceFrequency","GetTickCount","GetTickCount64","GetCurrentProcess","GetCurrentThread","InitializeCriticalSectionEx","InitializeCriticalSection","InitializeCriticalSectionAndSpinCount","EnterCriticalSection","TryEnterCriticalSection","LeaveCriticalSection","DeleteCriticalSection","GetLastError","SetLastError","IsProcessorFeaturePresent","FlsAlloc","FlsFree","FlsGetValue","FlsSetValue","TlsAlloc","TlsFree","TlsGetValue","TlsSetValue","VirtualProtect","VirtualAlloc","VirtualFree","VirtualQuery","FlushInstructionCache","GetProcessHeap","HeapAlloc","HeapFree","HeapReAlloc","HeapSize","GetCommandLineA","GetCommandLineW","GetModuleHandleA","GetModuleHandleW","GetStartupInfoA","GetStartupInfoW","GetCurrentProcessorNumber","LoadLibraryExW","LoadLibraryExA","LoadLibraryW","LoadLibraryA","GetProcAddress","FreeLibrary","GetModuleHandleExW","GetModuleHandleExA","ProcessPrng","InitializeSRWLock","AcquireSRWLockExclusive","ReleaseSRWLockExclusive","TryAcquireSRWLockExclusive","AcquireSRWLockShared","ReleaseSRWLockShared","TryAcquireSRWLockShared","InitializeConditionVariable","WakeConditionVariable","WakeAllConditionVariable","SleepConditionVariableSRW","WaitOnAddress","WakeByAddressSingle","WakeByAddressAll","GetStdHandle","SetStdHandle","GetFileType","GetConsoleMode","SetConsoleMode","GetConsoleCP","GetConsoleOutputCP","WriteFile","ReadFile","CloseHandle","CreateFileW","CreateFileA","GetFileSize","GetFileSizeEx","SetFilePointerEx","SetEndOfFile","FlushFileBuffers","GetFileInformationByHandle","GetFileAttributesW","GetFileAttributesA","CreateDirectoryW","RemoveDirectoryW","DeleteFileW","FindFirstFileW","FindNextFileW","FindClose","GetCurrentDirectoryW","GetCurrentDirectoryA","GetTempPathW","GetTempPathA","GetModuleFileNameW","GetModuleFileNameA","GetSystemInfo","GetNativeSystemInfo","GetActiveProcessorCount","GetProcessAffinityMask","GetVersion","GetVersionExW","GetVersionExA","GetEnvironmentVariableW","GetEnvironmentVariableA","GetEnvironmentStringsW","GetEnvironmentStringsA","FreeEnvironmentStringsW","FreeEnvironmentStringsA","GetACP","GetOEMCP","IsValidCodePage","MultiByteToWideChar","WideCharToMultiByte","FlsGetValue2","OutputDebugStringW","OutputDebugStringA","GetLargePageMinimum","GetProcessId","GetThreadId","GetCPInfo","GetCPInfoExW","GetCPInfoExA","GetUserDefaultLCID","GetSystemDefaultLCID","GetThreadLocale","GetUserDefaultLangID","GetSystemDefaultLangID","GetUserDefaultLocaleName","GetSystemDefaultLocaleName","GetLocaleInfoW","GetLocaleInfoA","GetLocaleInfoEx","IsValidLocale","IsValidLocaleName","LCMapStringW","LCMapStringEx","CompareStringW","CompareStringEx","CompareStringOrdinal","GetStringTypeW","lstrcmpiA","lstrcmpiW","GetFullPathNameW","GetFullPathNameA","GetWindowsDirectoryW","GetSystemDirectoryW","ExpandEnvironmentStringsW","ExpandEnvironmentStringsA","GetCurrentThreadStackLimits","IsWow64Process","GetDriveTypeW","LocalFree","InitializeSListHead","InterlockedPushEntrySList","InterlockedPopEntrySList","InterlockedFlushSList","QueryDepthSList","InterlockedPushListSListEx","CreateEventW","CreateEventA","SetEvent","ResetEvent","WaitForSingleObject","WaitForSingleObjectEx","GetHandleInformation","GetErrorMode","SetErrorMode","RegOpenKeyExA","RegOpenKeyExW","RegCreateKeyExA","RegCreateKeyExW","RegSetValueExA","RegSetValueExW","RegQueryValueExA","RegQueryValueExW","RegDeleteValueA","RegDeleteValueW","RegDeleteKeyA","RegDeleteKeyW","RegEnumKeyExA","RegEnumKeyExW","RegEnumValueA","RegEnumValueW","RegCloseKey","RegFlushKey","RegDeleteKeyExA","RegDeleteKeyExW","RegOpenCurrentUser","RegDisablePredefinedCache","NtOpenKeyEx","NtCreateKey","NtQueryValueKey","NtSetValueKey","NtDeleteKey","NtClose","RtlFormatCurrentUserKeyPath","RtlFreeUnicodeString","RtlInitUnicodeString","RtlNtStatusToDosError","RtlGetLastNtStatus","SetUnhandledExceptionFilter","IsDebuggerPresent","timeGetTime","timeGetDevCaps","timeBeginPeriod","timeEndPeriod","SetCurrentDirectoryW","SetCurrentDirectoryA","GetFileAttributesExW","GetFileAttributesExA","SetFileAttributesW","SetFileAttributesA","MoveFileW","MoveFileA","CreateDirectoryA","RemoveDirectoryA","DeleteFileA","AreFileApisANSI","GetLogicalDrives","GetLogicalDriveStringsW","GetLogicalDriveStringsA","GetFileVersionInfoSizeW","GetFileVersionInfoSizeA","GetFileVersionInfoW","GetFileVersionInfoA","VerQueryValueW","GetFileVersionInfoSizeExW","GetFileVersionInfoSizeExA","GetFileVersionInfoExW","GetFileVersionInfoExA","GetProductInfo","VerSetConditionMask","VerifyVersionInfoW","VerifyVersionInfoA","GetMaximumProcessorCount","GetMaximumProcessorGroupCount","GetActiveProcessorGroupCount","GetThreadGroupAffinity","GetWindowsDirectoryA","GetSystemDirectoryA","GetSystemTime","FileTimeToSystemTime","SystemTimeToFileTime","InitializeAcl","IsValidAcl","AddAccessAllowedAce","AddAccessDeniedAce","GetAce","InitializeSecurityDescriptor","SetSecurityDescriptorDacl","GetSecurityDescriptorDacl","InitializeSid","EqualSid","IsValidSid","GetLengthSid","CreateFileMappingW","CreateFileMappingA","MapViewOfFile","UnmapViewOfFile","FlushViewOfFile"];
 static mut DIRECT_LOCK_INITS:u64=0;
 static mut DIRECT_LOCK_PEAK:usize=0;
 const DIRECT_FLS_LIMIT:usize=128;
@@ -110,6 +110,8 @@ static mut DIRECT_VERSION_CALLS:u64=0;
 static mut DIRECT_VERSION_SUCCESSES:u64=0;
 static mut DIRECT_PRODUCT_CALLS:u64=0;
 static mut DIRECT_PRODUCT_OK:u64=0;
+static mut DIRECT_ACL_OK:u64=0;
+static mut DIRECT_MAPPING_OK:u64=0;
 static mut DIRECT_TIMER_CALLS:u64=0;
 static mut DIRECT_TIMER_PERIODS:[u16;991]=[0;991];
 static mut DIRECT_COMPANION_PROBE:bool=false;
@@ -2479,6 +2481,7 @@ unsafe fn enter(ip:u64,budget:u64)->u64{
     if direct{
         let stub=ptr::addr_of_mut!(PT1.0).cast::<u64>().add(5);
         stub.write((ptr::addr_of!(DATA.0)as u64+0x5000)|5);
+        stub.add(1).write((ptr::addr_of!(DATA.0)as u64+0x6000)|5);
         for i in 0..direct_count{pd.add(DIRECT_PD+i).write((ptr::addr_of!(DIRECT_PT)as u64+i as u64*4096)|7);}
         if shared{for i in 0..2{pd.add(DIRECT_SHARED_PD+i).write((ptr::addr_of!(DIRECT_SHARED_PT)as u64+i as u64*4096)|7);}}
         if core{for i in 0..DIRECT_CORE_PDS{pd.add(DIRECT_CORE_PD+i).write((ptr::addr_of!(DIRECT_CORE_PT)as u64+i as u64*4096)|7);}}
@@ -2498,7 +2501,7 @@ unsafe fn enter(ip:u64,budget:u64)->u64{
     let panel_return=[0x48u8,0x89,0xc1,0xb8,0x04,0x01,0,0,0xcd,0x81,0x0f,0x0b];ptr::copy_nonoverlapping(panel_return.as_ptr(),d.add(0xe80),panel_return.len());
     let dialog_ret=[0x48u8,0x89,0xc1,0xb8,0x05,0x01,0,0,0xcd,0x81,0x0f,0x0b];ptr::copy_nonoverlapping(dialog_ret.as_ptr(),d.add(0xea0),dialog_ret.len());
     H5_TRIAL_STATUS=0;H5_TRIAL_BUDGET=budget;H5_TRIAL_ACTIVE=1;h5_trial_enter(ip,sp);H5_TRIAL_ACTIVE=0;
-    if direct{asm!("mov cr3,{}",in(reg)previous_root,options(nostack,preserves_flags));ptr::addr_of_mut!(PT1.0).cast::<u64>().add(5).write(0);for i in 0..direct_count{pd.add(DIRECT_PD+i).write(direct_old[i]);}if shared{for i in 0..2{pd.add(DIRECT_SHARED_PD+i).write(shared_old[i]);}}if core{for i in 0..DIRECT_CORE_PDS{pd.add(DIRECT_CORE_PD+i).write(0);}}}
+    if direct{asm!("mov cr3,{}",in(reg)previous_root,options(nostack,preserves_flags));ptr::addr_of_mut!(PT1.0).cast::<u64>().add(5).write(0);ptr::addr_of_mut!(PT1.0).cast::<u64>().add(6).write(0);for i in 0..direct_count{pd.add(DIRECT_PD+i).write(direct_old[i]);}if shared{for i in 0..2{pd.add(DIRECT_SHARED_PD+i).write(shared_old[i]);}}if core{for i in 0..DIRECT_CORE_PDS{pd.add(DIRECT_CORE_PD+i).write(0);}}}
     if large{pd.add(PE64_LARGE_PD).write(large_old[0]);pd.add(large_data_pd).write(large_old[1]);}
     pd.write(a);pd.add(1).write(b);pd.add(18).write(codec_old);for i in 0..16{pd.add(i+2).write(old[i]);}flush();set_msr(0xc0000101,oldgs);set_msr(0xc0000100,oldfs);set_msr(0xc0000080,efer);
     asm!("mov cr4,{}",in(reg)cr4,options(nostack));
@@ -2795,10 +2798,10 @@ fn direct_api(dll:&str,name:&str)->Option<usize>{
     if fiber{return if name=="FlsGetValue2"{Some(118)}else{DIRECT_NAMES[20..24].iter().position(|&n|n==name).map(|i|i+20)};}
     if dll.eq_ignore_ascii_case("version.dll"){return DIRECT_NAMES[226..235].iter().position(|&n|n==name).map(|i|i+226);}
     if dll.eq_ignore_ascii_case("winmm.dll"){return DIRECT_NAMES[207..211].iter().position(|&n|n==name).map(|i|i+207);}
-    if dll.eq_ignore_ascii_case("advapi32.dll"){return DIRECT_NAMES[172..194].iter().position(|&n|n==name).map(|i|i+172);}
+    if dll.eq_ignore_ascii_case("advapi32.dll"){return DIRECT_NAMES[172..194].iter().position(|&n|n==name).map(|i|i+172).or_else(||DIRECT_NAMES[248..260].iter().position(|&n|n==name).map(|i|i+248));}
     if dll.eq_ignore_ascii_case("ntdll.dll"){return DIRECT_NAMES[194..205].iter().position(|&n|n==name).map(|i|i+194);}
     if !dll.eq_ignore_ascii_case("kernel32.dll")&&!dll.eq_ignore_ascii_case("kernelbase.dll"){return None;}
-    DIRECT_NAMES.iter().position(|&n|n==name).filter(|&i|i!=53&&!(172..205).contains(&i)&&!(207..211).contains(&i)&&!(226..235).contains(&i))
+    DIRECT_NAMES.iter().position(|&n|n==name).filter(|&i|i!=53&&!(172..205).contains(&i)&&!(207..211).contains(&i)&&!(226..235).contains(&i)&&!(248..260).contains(&i))
 }
 // Reuse the existing native 40-byte RTL_CRITICAL_SECTION64 mirror and
 // authoritative table. Reject overlapping structures and unsupported flags.
@@ -3049,6 +3052,7 @@ unsafe fn direct_region(v:u64,end:u64)->Option<usize>{
     (&*ptr::addr_of!(DIRECT_REGIONS)).iter().position(|r|r.base!=0&&v>=r.base&&end<=r.base+r.pages as u64*4096)
 }
 unsafe fn direct_vm_reset(){
+    direct_mapping_reset();
     direct_high_reset();
     DIRECT_REGIONS=[DIRECT_EMPTY_REGION;64];
     let table=ptr::addr_of_mut!(HEAP_PT).cast::<u64>();
@@ -3347,7 +3351,7 @@ unsafe fn direct_module_ex(flags:u32,v:u64,out:u64,wide:bool)->bool{
         if DIRECT_CORE_ATTACHED&&v>=DIRECT_CORE_BASE&&v-DIRECT_CORE_BASE<DIRECT_CORE_BACKING.1 as u64&&direct_callback_valid(v){DIRECT_CORE_BASE}
         else if DIRECT_SHARED_ATTACHED&&v>=DIRECT_SHARED_BASE&&v-DIRECT_SHARED_BASE<DIRECT_SHARED_BACKING.1 as u64&&direct_callback_valid(v){DIRECT_SHARED_BASE}
         else if direct_callback_valid(v)&&v>=DIRECT_BASE&&v-DIRECT_BASE<DIRECT_BACKING.1 as u64{DIRECT_BASE}
-        else if v>=DIRECT_STUB&&v<DIRECT_STUB+DIRECT_NAMES.len()as u64*16{match (v-DIRECT_STUB)/16{53=>DIRECT_BCRYPT_HANDLE,172..=193=>DIRECT_ADVAPI_HANDLE,194..=204=>DIRECT_NTDLL_HANDLE,207..=210=>DIRECT_WINMM_HANDLE,226..=234=>DIRECT_VERSION_HANDLE,_=>DIRECT_KERNEL32_HANDLE}}
+        else if v>=DIRECT_STUB&&v<DIRECT_STUB+DIRECT_NAMES.len()as u64*16{match (v-DIRECT_STUB)/16{53=>DIRECT_BCRYPT_HANDLE,172..=193|248..=259=>DIRECT_ADVAPI_HANDLE,194..=204=>DIRECT_NTDLL_HANDLE,207..=210=>DIRECT_WINMM_HANDLE,226..=234=>DIRECT_VERSION_HANDLE,_=>DIRECT_KERNEL32_HANDLE}}
         else{0}
     }else{direct_module(v,wide)};
     if h==0{direct_set_error(126);return false;}
@@ -3363,7 +3367,7 @@ unsafe fn direct_loader_reset(){
     DIRECT_KERNEL32_REFS=1;DIRECT_KERNEL32_PINNED=false;
     DIRECT_OTHER_REFS=[1;6];DIRECT_OTHER_PINS=[false;6];
     DIRECT_VERSION_CALLS=0;DIRECT_VERSION_SUCCESSES=0;
-    DIRECT_PRODUCT_CALLS=0;DIRECT_PRODUCT_OK=0;
+    DIRECT_PRODUCT_CALLS=0;DIRECT_PRODUCT_OK=0;DIRECT_ACL_OK=0;DIRECT_MAPPING_OK=0;
     DIRECT_TIMER_CALLS=0;DIRECT_TIMER_PERIODS=[0;991];
     DIRECT_CORE_ATTACHED=false;DIRECT_CORE_REFS=0;DIRECT_CORE_PIN=false;DIRECT_CORE_LOADS=0;DIRECT_CORE_MAIN_RESOLVED=0;DIRECT_CORE_LAUNCH_ACTIVE=false;DIRECT_CORE_LAUNCH_CALLS=0;
     DIRECT_CWD=crate::trialfs::Path::empty();DIRECT_CWD_CALLS=0;
@@ -3570,6 +3574,7 @@ unsafe fn direct_io(f:&mut Frame,write:bool){
     match r{Ok(k)=>{write32(out,k as u32);f.rax=1;},Err(e)=>direct_set_error(e)}
 }
 unsafe fn direct_close(h:u64)->bool{
+    if let Some(ok)=direct_mapping_close(h){return ok;}
     if event_close(h){return true;}
     if let Some(i)=direct_console_index(h){DIRECT_STD_OPEN[i]=false;return true;}
     match fs().close(h){Ok(())=>true,Err(e)=>{direct_set_error(e);false}}
@@ -4188,6 +4193,350 @@ unsafe fn direct_system_family_fixture()->bool{
     ok&=direct_group_affinity(u64::MAX-1,b)&&phys(b,8,false).is_some_and(|q|ptr::read_unaligned(q.cast::<u64>())==1)&&!direct_group_affinity(17,b);
     DIRECT_PRODUCT_CALLS=0;DIRECT_PRODUCT_OK=0;ptr::write_bytes(p,0,384);direct_set_error(0);ok
 }
+
+// Two adjacent RX guest pages, no writable executable mapping. Full imm32
+// avoids truncating API IDs above 255; return trampoline is RIP-discriminated.
+unsafe fn direct_make_stubs(d:*mut u8){
+    assert!(DIRECT_NAMES.len()<=512);
+    for id in 0..DIRECT_NAMES.len(){
+        let v=(id as u32).to_le_bytes();
+        let code=[0xb8u8,v[0],v[1],v[2],v[3],0xcd,0x81,0xc3];
+        ptr::copy_nonoverlapping(code.as_ptr(),d.add(0x5000+id*16),code.len());
+    }
+}
+// Win32 guest data structures only. This does NOT grant kernel permissions,
+// implement access tokens or apply a Windows DACL to a Hi5FS object.
+// Unsupported object/callback ACE formats are rejected rather than trusted.
+unsafe fn direct_sid_len(v:u64)->Option<usize>{
+    let p=phys(v,8,false)?;
+    if *p!=1||*p.add(1)>15{return None;}
+    let n=8+4*(*p.add(1)as usize);
+    phys(v,n,false)?;Some(n)
+}
+unsafe fn direct_acl_info(v:u64)->Option<(usize,usize,u16,u8)>{
+    if v%4!=0{return None;}
+    let h=phys(v,8,false)?;
+    let rev=*h;
+    let cap=ptr::read_unaligned(h.add(2).cast::<u16>())as usize;
+    let count=ptr::read_unaligned(h.add(4).cast::<u16>());
+    if !matches!(rev,2|4)||cap<8||cap%4!=0||count as usize>(cap-8)/16{return None;}
+    let p=phys(v,cap,false)?;
+    let mut at=8usize;
+    for _ in 0..count{
+        if at+8>cap{return None;}
+        let ace=p.add(at);
+        let size=ptr::read_unaligned(ace.add(2).cast::<u16>())as usize;
+        if !matches!(*ace,0|1)||size<16||size%4!=0||at.checked_add(size)?>cap{return None;}
+        if direct_sid_len(v.checked_add((at+8)as u64)?)?!=size-8{return None;}
+        at+=size;
+    }
+    Some((cap,at,count,rev))
+}
+unsafe fn direct_acl_init(v:u64,n:u32,rev:u32)->Result<u64,u32>{
+    if !matches!(rev,2|4){return Err(1305);}
+    if v%4!=0||n<8||n>65535||n%4!=0{return Err(87);}
+    let p=phys(v,n as usize,true).ok_or(998u32)?;
+    ptr::write_bytes(p,0,n as usize);
+    *p=rev as u8;ptr::write_unaligned(p.add(2).cast::<u16>(),n as u16);
+    Ok(1)
+}
+unsafe fn direct_acl_add(v:u64,rev:u32,mask:u32,sid:u64,denied:bool)->Result<u64,u32>{
+    if !matches!(rev,2|4){return Err(1305);}
+    let (cap,used,count,oldrev)=direct_acl_info(v).ok_or(1336u32)?;
+    let len=direct_sid_len(sid).ok_or(1337u32)?;
+    let size=8+len;
+    if used+size>cap{return Err(1344);}
+    let mut saved=[0u8;68];
+    ptr::copy_nonoverlapping(phys(sid,len,false).ok_or(998u32)?,saved.as_mut_ptr(),len);
+    let p=phys(v,cap,true).ok_or(998u32)?;
+    let a=p.add(used);
+    *a=denied as u8;*a.add(1)=0;
+    ptr::write_unaligned(a.add(2).cast::<u16>(),size as u16);
+    ptr::write_unaligned(a.add(4).cast::<u32>(),mask);
+    ptr::copy_nonoverlapping(saved.as_ptr(),a.add(8),len);
+    *p=oldrev.max(rev as u8);
+    ptr::write_unaligned(p.add(4).cast::<u16>(),count+1);
+    Ok(1)
+}
+unsafe fn direct_acl_get(v:u64,index:u32,out:u64)->Result<u64,u32>{
+    let (cap,_,count,_)=direct_acl_info(v).ok_or(1336u32)?;
+    if index>=count as u32{return Err(87);}
+    let p=phys(v,cap,false).ok_or(998u32)?;
+    let mut at=8usize;
+    for _ in 0..index{at+=ptr::read_unaligned(p.add(at+2).cast::<u16>())as usize;}
+    if !write64(out,v.checked_add(at as u64).ok_or(87u32)?){return Err(998);}
+    Ok(1)
+}
+unsafe fn direct_sd_init(v:u64,rev:u32)->Result<u64,u32>{
+    if rev!=1{return Err(1305);}
+    let p=phys(v,40,true).ok_or(998u32)?;
+    ptr::write_bytes(p,0,40);*p=1;Ok(1)
+}
+unsafe fn direct_sd_set(v:u64,present:bool,acl:u64,defaulted:bool)->Result<u64,u32>{
+    let p=phys(v,40,true).ok_or(998u32)?;
+    let old=ptr::read_unaligned(p.add(2).cast::<u16>());
+    if *p!=1||old&0x8000!=0{return Err(1338);}
+    if present&&acl!=0&&direct_acl_info(acl).is_none(){return Err(1336);}
+    let mut control=old&!0x0004;
+    if present{
+        control=(control&!0x0008)|4|if defaulted{8}else{0};
+        ptr::write_unaligned(p.add(32).cast::<u64>(),acl);
+    }
+    ptr::write_unaligned(p.add(2).cast::<u16>(),control);Ok(1)
+}
+unsafe fn direct_sd_get(v:u64,present:u64,acl_out:u64,defaulted:u64)->Result<u64,u32>{
+    let p=phys(v,4,false).ok_or(998u32)?;
+    if *p!=1{return Err(1338);}
+    let control=ptr::read_unaligned(p.add(2).cast::<u16>());
+    if phys(present,4,true).is_none()||phys(acl_out,8,true).is_none()||phys(defaulted,4,true).is_none(){return Err(998);}
+    if control&4==0{return if write32(present,0){Ok(1)}else{Err(998)};}
+    let acl=if control&0x8000!=0{
+        let q=phys(v,20,false).ok_or(998u32)?;
+        let off=ptr::read_unaligned(q.add(16).cast::<u32>())as u64;
+        if off==0{0}else{if off<20||off%4!=0{return Err(1338);}v.checked_add(off).ok_or(1338u32)?}
+    }else{
+        let q=phys(v,40,false).ok_or(998u32)?;
+        ptr::read_unaligned(q.add(32).cast::<u64>())
+    };
+    if acl!=0&&direct_acl_info(acl).is_none(){return Err(1336);}
+    if !write64(acl_out,acl)||!write32(defaulted,(control&8!=0)as u32)||!write32(present,1){return Err(998);}
+    Ok(1)
+}
+unsafe fn direct_sid_init(v:u64,authority:u64,count:u8)->Result<u64,u32>{
+    if count>15{return Err(87);}
+    let a=phys(authority,6,false).ok_or(998u32)?;
+    let mut saved=[0u8;6];ptr::copy_nonoverlapping(a,saved.as_mut_ptr(),6);
+    let p=phys(v,8+4*count as usize,true).ok_or(998u32)?;
+    *p=1;*p.add(1)=count;ptr::copy_nonoverlapping(saved.as_ptr(),p.add(2),6);
+    // Subauthority values are caller-owned, as with InitializeSid.
+    Ok(1)
+}
+unsafe fn direct_security_call(id:usize,x:u64,y:u64,z:u64,w:u64)->Result<u64,u32>{
+    match id{
+        248=>direct_acl_init(x,y as u32,z as u32),
+        249=>Ok(direct_acl_info(x).is_some()as u64),
+        250|251=>direct_acl_add(x,y as u32,z as u32,w,id==251),
+        252=>direct_acl_get(x,y as u32,z),
+        253=>direct_sd_init(x,y as u32),
+        254=>direct_sd_set(x,y as u32!=0,z,w as u32!=0),
+        255=>direct_sd_get(x,y,z,w),
+        256=>direct_sid_init(x,y,z as u8),
+        257=>{
+            let Some(n)=direct_sid_len(x)else{return Ok(0);};
+            if direct_sid_len(y)!=Some(n){return Ok(0);}
+            let a=phys(x,n,false).ok_or(998u32)?;
+            let b=phys(y,n,false).ok_or(998u32)?;
+            Ok((core::slice::from_raw_parts(a,n)==core::slice::from_raw_parts(b,n))as u64)
+        },
+        258=>Ok(direct_sid_len(x).is_some()as u64),
+        259=>direct_sid_len(x).map(|n|n as u64).ok_or(1337),
+        _=>Err(87)
+    }
+}
+unsafe fn direct_security_fixture()->bool{
+    let a=STACK+0x1800;let sid=a+128;let second=sid+32;let auth=a+200;
+    let sd=a+224;let out=a+288;let acl2=a+336;
+    let Some(p)=phys(a,384,true)else{return false;};
+    ptr::write_bytes(p,0,384);*p.add(205)=5;*p.add(112)=0xa5;
+    let mut ok=direct_security_call(248,a,112,2,0)==Ok(1)
+        &&direct_security_call(249,a,0,0,0)==Ok(1)
+        &&direct_security_call(248,a,7,2,0)==Err(87)
+        &&direct_security_call(248,1,112,2,0)==Err(87)
+        &&direct_security_call(248,a,112,9,0)==Err(1305);
+    ok&=direct_security_call(256,sid,auth,1,0)==Ok(1)
+        &&write32(sid+8,32)
+        &&direct_security_call(256,second,auth,1,0)==Ok(1)
+        &&write32(second+8,32)
+        &&direct_security_call(257,sid,second,0,0)==Ok(1)
+        &&direct_security_call(258,sid,0,0,0)==Ok(1)
+        &&direct_security_call(259,sid,0,0,0)==Ok(12)
+        &&write32(second+8,33)
+        &&direct_security_call(257,sid,second,0,0)==Ok(0)
+        &&direct_security_call(256,second,auth,16,0)==Err(87)
+        &&direct_security_call(258,1,0,0,0)==Ok(0);
+    ok&=direct_security_call(251,a,2,0x10,sid)==Ok(1)
+        &&direct_security_call(250,a,2,0x20,second)==Ok(1)
+        &&direct_security_call(252,a,0,out,0)==Ok(1)
+        &&ptr::read_unaligned(p.add(288).cast::<u64>())==a+8
+        &&*p.add(8)==1&&ptr::read_unaligned(p.add(12).cast::<u32>())==0x10
+        &&direct_security_call(252,a,1,out,0)==Ok(1)
+        &&ptr::read_unaligned(p.add(288).cast::<u64>())==a+28
+        &&*p.add(28)==0&&ptr::read_unaligned(p.add(32).cast::<u32>())==0x20
+        &&direct_security_call(252,a,2,out,0)==Err(87)
+        &&direct_security_call(250,a,2,0,1)==Err(1337)
+        &&direct_security_call(248,acl2,8,2,0)==Ok(1)
+        &&direct_security_call(250,acl2,2,0,sid)==Err(1344)
+        &&*p.add(112)==0xa5;
+    ok&=direct_security_call(253,sd,1,0,0)==Ok(1)
+        &&write64(out+8,0x1234)&&write32(out+16,7)
+        &&direct_security_call(255,sd,out,out+8,out+16)==Ok(1)
+        &&ptr::read_unaligned(p.add(288).cast::<u32>())==0
+        &&ptr::read_unaligned(p.add(296).cast::<u64>())==0x1234
+        &&ptr::read_unaligned(p.add(304).cast::<u32>())==7
+        &&direct_security_call(254,sd,1,a,1)==Ok(1)
+        &&direct_security_call(255,sd,out,out+8,out+16)==Ok(1)
+        &&ptr::read_unaligned(p.add(288).cast::<u32>())==1
+        &&ptr::read_unaligned(p.add(296).cast::<u64>())==a
+        &&ptr::read_unaligned(p.add(304).cast::<u32>())==1
+        &&direct_security_call(254,sd,1,0,0)==Ok(1)
+        &&direct_security_call(255,sd,out,out+8,out+16)==Ok(1)
+        &&ptr::read_unaligned(p.add(296).cast::<u64>())==0
+        &&direct_security_call(254,sd,0,1,1)==Ok(1)
+        &&direct_security_call(254,sd,1,1,0)==Err(1336)
+        &&direct_security_call(253,sd,2,0,0)==Err(1305);
+    // Corrupted ACE length must not escape the declared ACL.
+    ptr::write_unaligned(p.add(10).cast::<u16>(),0xffff);
+    ok&=direct_security_call(249,a,0,0,0)==Ok(0)
+        &&direct_security_call(252,a,0,out,0)==Err(1336);
+    // Validate high ID encoding and correct DLL resolution after 256 entries.
+    let d=ptr::addr_of!(DATA.0).cast::<u8>();
+    ok&=ptr::read_unaligned(d.add(0x5000+259*16+1).cast::<u32>())==259
+        &&direct_api("ADVAPI32.dll","GetLengthSid")==Some(259)
+        &&direct_api("KERNEL32.dll","GetLengthSid").is_none();
+    ptr::write_bytes(p,0,384);direct_set_error(0);ok
+}
+
+
+// Bounded, private pagefile-backed sections. A single active view per section
+// is supported; file-backed, named, inherited, executable and cross-process
+// sections are explicitly unsupported. The persistent bytes belong to the
+// section, not the handle or the view. No Windows security policy is bypassed.
+struct DirectMapping{handle:u64,open:bool,bytes:alloc::vec::Vec<u8>,protect:u32,view:u64,offset:usize,len:usize,writable:bool}
+static mut DIRECT_MAPPINGS:alloc::vec::Vec<DirectMapping>=alloc::vec::Vec::new();
+static mut DIRECT_MAPPING_NEXT:u64=0x48500000;
+unsafe fn direct_mapping_reset(){
+    (&mut *ptr::addr_of_mut!(DIRECT_MAPPINGS)).clear();DIRECT_MAPPING_NEXT=0x48500000;DIRECT_MAPPING_OK=0;
+}
+unsafe fn direct_mapping_create(file:u64,sa:u64,prot:u32,high:u32,low:u32,name:u64)->Result<u64,u32>{
+    serial::metric("H5K: DIRECT_SECTION_FILE=",file);serial::metric("H5K: DIRECT_SECTION_PROTECT=",prot as u64);
+    serial::metric("H5K: DIRECT_SECTION_SIZE=",((high as u64)<<32)|low as u64);
+    serial::metric("H5K: DIRECT_SECTION_NAMED=",(name!=0)as u64);
+    serial::metric("H5K: DIRECT_SECTION_SECURITY=",(sa!=0)as u64);
+    if file!=u64::MAX||name!=0{return Err(50);}
+    if !matches!(prot,2|4){return Err(50);}
+    if sa!=0{
+        let p=phys(sa,24,false).ok_or(998u32)?;
+        if ptr::read_unaligned(p.cast::<u32>())!=24{return Err(87);}
+        let sd=ptr::read_unaligned(p.add(8).cast::<u64>());
+        let inherit=ptr::read_unaligned(p.add(16).cast::<u32>());
+        serial::metric("H5K: DIRECT_SECTION_INHERIT=",inherit as u64);
+        if inherit!=0{return Err(50);}
+        // Private unnamed section, creator receives original handle. An empty
+        // DACL denies future opens; no named, duplicated or inherited handles
+        // are supported by this section implementation. Reject any other DACL
+        // or security owner/group/SACL policy instead of silently ignoring it.
+        if sd!=0{
+            let p=phys(sd,40,false).ok_or(998u32)?;
+            let ctl=ptr::read_unaligned(p.add(2).cast::<u16>());
+            serial::metric("H5K: DIRECT_SECTION_SD_CONTROL=",ctl as u64);
+            if *p!=1||ctl&!0x000c!=0||ctl&4==0{return Err(50);}
+            if [8,16,24].iter().any(|&i|ptr::read_unaligned(p.add(i).cast::<u64>())!=0){return Err(50);}
+            let acl=ptr::read_unaligned(p.add(32).cast::<u64>());
+            let (_,_,count,_)=direct_acl_info(acl).ok_or(1336u32)?;
+            serial::metric("H5K: DIRECT_SECTION_DACL_ACE_COUNT=",count as u64);
+            if count!=0{return Err(50);}
+        }
+    }
+    if high!=0||low==0{return Err(87);}
+    let n=low as usize;
+    let t=&mut *ptr::addr_of_mut!(DIRECT_MAPPINGS);
+    if t.len()>=32||n>8*1024*1024||t.iter().map(|m|m.bytes.len()).sum::<usize>()+n>16*1024*1024{return Err(8);}
+    let mut bytes=alloc::vec::Vec::new();bytes.try_reserve_exact(n).map_err(|_|8u32)?;bytes.resize(n,0);
+    let h=DIRECT_MAPPING_NEXT;DIRECT_MAPPING_NEXT=DIRECT_MAPPING_NEXT.checked_add(1).ok_or(8u32)?;
+    t.push(DirectMapping{handle:h,open:true,bytes,protect:prot,view:0,offset:0,len:0,writable:false});
+    direct_set_error(0);DIRECT_MAPPING_OK+=1;Ok(h)
+}
+unsafe fn direct_mapping_flags(base:u64,n:usize,prot:u32)->bool{
+    let Some(flags)=direct_page_flags(prot)else{return false;};
+    let Some((start,end))=direct_page_span(base,n as u64)else{return false;};
+    for at in (start..end).step_by(4096){
+        if direct_vm_pte(at).is_none_or(|p|p.read()&0x000ffffffffff000==0){return false;}
+    }
+    for at in (start..end).step_by(4096){let p=direct_vm_pte(at).unwrap();p.write((p.read()&0x000ffffffffff000)|flags);}
+    flush();true
+}
+unsafe fn direct_mapping_view(h:u64,access:u32,high:u32,low:u32,n:u64)->Result<u64,u32>{
+    let t=&mut *ptr::addr_of_mut!(DIRECT_MAPPINGS);
+    let m=t.iter_mut().find(|m|m.handle==h&&m.open).ok_or(6u32)?;
+    let writable=matches!(access,2|6|0xf001f);
+    if !writable&&access!=4{return Err(50);}
+    if writable&&m.protect!=4{return Err(5);}
+    if m.view!=0{return Err(50);}
+    let off=((high as u64)<<32)|low as u64;
+    if off%65536!=0||off>=m.bytes.len()as u64{return Err(1132);}
+    let off=off as usize;
+    let len=if n==0{m.bytes.len()-off}else{usize::try_from(n).map_err(|_|87u32)?};
+    if len==0||off.checked_add(len).is_none_or(|e|e>m.bytes.len()){return Err(87);}
+    let base=direct_virtual_alloc(0,len as u64,0x3000,4);
+    if base==0{return Err(LAST);}
+    for i in (0..len).step_by(4096){
+        let count=(len-i).min(4096);
+        let Some(p)=phys(base+i as u64,count,true)else{direct_virtual_free(base,0,0x8000);return Err(998);};
+        ptr::copy_nonoverlapping(m.bytes.as_ptr().add(off+i),p,count);
+    }
+    if !writable&&!direct_mapping_flags(base,len,2){direct_virtual_free(base,0,0x8000);return Err(998);}
+    m.view=base;m.offset=off;m.len=len;m.writable=writable;Ok(base)
+}
+unsafe fn direct_mapping_sync(m:&mut DirectMapping,n:usize)->Result<(),u32>{
+    if n>m.len{return Err(87);}
+    if !m.writable{return Ok(());}
+    for i in (0..n).step_by(4096){
+        let count=(n-i).min(4096);
+        let p=phys(m.view+i as u64,count,false).ok_or(998u32)?;
+        ptr::copy_nonoverlapping(p,m.bytes.as_mut_ptr().add(m.offset+i),count);
+    }Ok(())
+}
+unsafe fn direct_mapping_flush(base:u64,n:u64)->Result<u64,u32>{
+    let t=&mut *ptr::addr_of_mut!(DIRECT_MAPPINGS);
+    let m=t.iter_mut().find(|m|m.view==base&&base!=0).ok_or(487u32)?;
+    let len=if n==0{m.len}else{usize::try_from(n).map_err(|_|87u32)?};
+    direct_mapping_sync(m,len)?;Ok(1)
+}
+unsafe fn direct_mapping_unmap(base:u64)->Result<u64,u32>{
+    let t=&mut *ptr::addr_of_mut!(DIRECT_MAPPINGS);
+    let i=t.iter().position(|m|m.view==base&&base!=0).ok_or(487u32)?;
+    let m=&mut t[i];let len=m.len;
+    direct_mapping_sync(m,len)?;
+    if !direct_virtual_free(base,0,0x8000){return Err(LAST);}
+    m.view=0;m.len=0;m.writable=false;
+    if !m.open{t.remove(i);}Ok(1)
+}
+unsafe fn direct_mapping_close(h:u64)->Option<bool>{
+    let t=&mut *ptr::addr_of_mut!(DIRECT_MAPPINGS);
+    let i=t.iter().position(|m|m.handle==h)?;
+    if !t[i].open{direct_set_error(6);return Some(false);}
+    t[i].open=false;if t[i].view==0{t.remove(i);}Some(true)
+}
+unsafe fn direct_mapping_overlap(v:u64,n:u64)->bool{
+    let end=v.saturating_add(n.max(1));
+    (&*ptr::addr_of!(DIRECT_MAPPINGS)).iter().any(|m|m.view!=0&&v<m.view+m.len.div_ceil(4096)as u64*4096&&end>m.view)
+}
+unsafe fn direct_mapping_fixture()->bool{
+    let a=STACK+0x1c00;let sd=a+32;let acl=a+80;
+    let Some(p)=phys(a,128,true)else{return false;};ptr::write_bytes(p,0,128);
+    if !write32(a,24)||!write64(a+8,sd)||direct_sd_init(sd,1)!=Ok(1)||direct_acl_init(acl,32,2)!=Ok(1)||direct_sd_set(sd,true,acl,false)!=Ok(1){return false;}
+    let h=match direct_mapping_create(u64::MAX,a,4,0,131072,0){Ok(v)=>v,Err(_)=>return false};
+    if direct_mapping_close(h)!=Some(true)||!write32(a+16,1)||direct_mapping_create(u64::MAX,a,4,0,4096,0)!=Err(50){return false;}
+    if !write32(a+16,0)||direct_sd_set(sd,true,0,false)!=Ok(1)||direct_mapping_create(u64::MAX,a,4,0,4096,0)!=Err(1336){return false;}
+    ptr::write_bytes(p,0,128);
+    let h=match direct_mapping_create(u64::MAX,0,4,0,8192,0){Ok(v)=>v,Err(_)=>return false};
+    let v=match direct_mapping_view(h,2,0,0,0){Ok(v)=>v,Err(_)=>return false};
+    let mut ok=phys(v,8,false).is_some_and(|p|ptr::read_unaligned(p.cast::<u64>())==0)
+        &&write64(v,0x12345678)&&write32(v+4096,0xfeed)
+        &&direct_mapping_view(h,2,0,0,0)==Err(50)
+        &&direct_mapping_flush(v,8193)==Err(87)&&direct_mapping_flush(v,0)==Ok(1)
+        &&direct_mapping_overlap(v+4096,4096)&&direct_mapping_unmap(v)==Ok(1)
+        &&phys(v,1,false).is_none();
+    let v2=match direct_mapping_view(h,4,0,0,0){Ok(v)=>v,Err(_)=>return false};
+    ok&=phys(v2,8,false).is_some_and(|p|ptr::read_unaligned(p.cast::<u64>())==0x12345678)
+        &&phys(v2+4096,4,false).is_some_and(|p|ptr::read_unaligned(p.cast::<u32>())==0xfeed)
+        &&!write32(v2,0)&&direct_mapping_close(h)==Some(true)
+        &&direct_mapping_view(h,4,0,0,0)==Err(6)&&direct_mapping_unmap(v2)==Ok(1)
+        &&direct_mapping_create(1,0,4,0,4096,0)==Err(50)
+        &&direct_mapping_create(u64::MAX,0,4,0,0,0)==Err(87);
+    direct_mapping_reset();direct_set_error(0);ok
+}
+
 unsafe fn direct_dispatch(f:&mut Frame){
     // Only the controlled guest return trampoline can complete a DLL call.
     if (DIRECT_ATTACH_ACTIVE||NATIVE_EDITOR_ACTIVE)&&f.rax==256&&f.rip==AUX+0xe09&&f.cs==0x23&&f.rsp==TOP-32{
@@ -4226,8 +4575,9 @@ unsafe fn direct_dispatch(f:&mut Frame){
         18=>{direct_set_error(x as u32);true},
         19=>{f.rax=processor_feature(x as u32)as u64;true},
         20..=27=>{if let Some(v)=direct_storage(id<24,((id-20)%4)as u8,x,f.rdx){f.rax=v;true}else{false}},
-        28=>{serial::metric("H5K: CHROME64_PROTECT_ADDRESS=",x);serial::metric("H5K: CHROME64_PROTECT_SIZE=",f.rdx);serial::metric("H5K: CHROME64_PROTECT_FLAGS=",f.r8);f.rax=direct_protect(x,f.rdx,f.r8 as u32,f.r9)as u64;true},
+        28=>{if direct_mapping_overlap(x,f.rdx){direct_set_error(87);return;}serial::metric("H5K: CHROME64_PROTECT_ADDRESS=",x);serial::metric("H5K: CHROME64_PROTECT_SIZE=",f.rdx);serial::metric("H5K: CHROME64_PROTECT_FLAGS=",f.r8);f.rax=direct_protect(x,f.rdx,f.r8 as u32,f.r9)as u64;true},
         29=>{
+            if x!=0&&direct_mapping_overlap(x,f.rdx){direct_set_error(87);return;}
             DIRECT_VM_MAX_REQUEST=DIRECT_VM_MAX_REQUEST.max(f.rdx);
             serial::metric("H5K: CHROME64_ALLOC_ADDRESS=",x);serial::metric("H5K: CHROME64_ALLOC_SIZE=",f.rdx);
             serial::metric("H5K: CHROME64_ALLOC_TYPE=",f.r8);serial::metric("H5K: CHROME64_ALLOC_PROTECT=",f.r9);
@@ -4235,7 +4585,7 @@ unsafe fn direct_dispatch(f:&mut Frame){
             serial::metric("H5K: CHROME64_ALLOC_RESULT=",f.rax);
             if f.rax==0{DIRECT_VM_FAILURES+=1;serial::metric("H5K: CHROME64_ALLOC_ERROR=",LAST as u64);}true
         },
-        30=>{f.rax=direct_virtual_free(x,f.rdx,f.r8 as u32)as u64;true},
+        30=>{if direct_mapping_overlap(x,f.rdx){direct_set_error(87);}else{f.rax=direct_virtual_free(x,f.rdx,f.r8 as u32)as u64;}true},
         31=>{serial::metric("H5K: CHROME64_QUERY_ADDRESS=",x);f.rax=direct_virtual_query(x,f.rdx,f.r8);serial::metric("H5K: CHROME64_QUERY_RESULT=",f.rax);true},
         32=>{if x==u64::MAX&&(f.rdx==0||f.r8==0||usize::try_from(f.r8).ok().and_then(|n|phys(f.rdx,n,false)).is_some()){
             core::arch::x86_64::__cpuid(0);f.rax=1;
@@ -4373,11 +4723,15 @@ unsafe fn direct_dispatch(f:&mut Frame){
         245=>crate::security::filetime().is_some_and(|ft|direct_system_fields(x,ft)),
         246=>{if let Some(p)=phys(x,8,false){f.rax=direct_system_fields(f.rdx,ptr::read_unaligned(p.cast::<u64>()))as u64;}else{direct_set_error(998);}true},
         247=>{f.rax=direct_fields_filetime(x,f.rdx)as u64;true},
+        248..=259=>{match direct_security_call(id,x,f.rdx,f.r8,f.r9){Ok(v)=>{f.rax=v;if id==248&&v==1{DIRECT_ACL_OK+=1;}},Err(e)=>direct_set_error(e)}true},
+        260|261=>{let result=match (arg(f,40),arg(f,48)){(Some(low),Some(name))=>direct_mapping_create(x,f.rdx,f.r8 as u32,f.r9 as u32,low as u32,name),_=>Err(998)};match result{Ok(v)=>f.rax=v,Err(e)=>{serial::metric("H5K: DIRECT_SECTION_ERROR=",e as u64);direct_set_error(e)}}true},
+        262=>{let result=arg(f,40).ok_or(998u32).and_then(|n|direct_mapping_view(x,f.rdx as u32,f.r8 as u32,f.r9 as u32,n));match result{Ok(v)=>f.rax=v,Err(e)=>direct_set_error(e)}true},
+        263|264=>{let result=if id==263{direct_mapping_unmap(x)}else{direct_mapping_flush(x,f.rdx)};match result{Ok(v)=>f.rax=v,Err(e)=>direct_set_error(e)}true},
         _=>false
     };
     if !good{serial::write("H5K: CHROME64_API_REJECTED|");serial::line(DIRECT_NAMES[id]);H5_TRIAL_STATUS=4;return;}
     DIRECT_API_CALLS+=1;
-    if DIRECT_API_CALLS<=4096{serial::write("H5K: CHROME64_API_COMPLETED|");serial::write(match id{53=>"bcryptprimitives.dll|",172..=193=>"ADVAPI32.dll|",194..=204=>"ntdll.dll|",207..=210=>"WINMM.dll|",226..=234=>"VERSION.dll|",_=>"KERNEL32.dll|"});serial::line(DIRECT_NAMES[id]);}
+    if DIRECT_API_CALLS<=4096{serial::write("H5K: CHROME64_API_COMPLETED|");serial::write(match id{53=>"bcryptprimitives.dll|",172..=193|248..=259=>"ADVAPI32.dll|",194..=204=>"ntdll.dll|",207..=210=>"WINMM.dll|",226..=234=>"VERSION.dll|",_=>"KERNEL32.dll|"});serial::line(DIRECT_NAMES[id]);}
 }
 // Initialize the genuine static TLS template in the isolated single-thread
 // address space. Validate all callback addresses against guest RX pages.
@@ -4519,7 +4873,7 @@ unsafe fn direct_elf_stage()->Result<(),&'static str>{
         let d=ptr::addr_of_mut!(DATA.0).cast::<u8>();
         ptr::write_unaligned(d.add(0x1210).cast::<u64>(),base);
         ptr::write_unaligned(d.add(0x1230).cast::<u64>(),DIRECT_HEAP_HANDLE);
-        for id in 0..DIRECT_NAMES.len(){let code=[0xb8u8,id as u8,0,0,0,0xcd,0x81,0xc3];ptr::copy_nonoverlapping(code.as_ptr(),d.add(0x5000+id*16),code.len());}
+        direct_make_stubs(d);
         DIRECT_BACKING=(raw,plan.size as usize);DIRECT_ACTIVE=true;DIRECT_COMPANION_PROBE=true;
         DIRECT_API_CALLS=0;DIRECT_TIME_CALLS=0;DIRECT_LOCK_INITS=0;DIRECT_LOCK_PEAK=0;DIRECT_PROTECT_OK=0;
         let callbacks=direct_static_tls(&plan)?;
@@ -4788,7 +5142,7 @@ unsafe fn direct_shared_probe(
         for(i,c)in "chrome.exe".encode_utf16().enumerate(){ptr::write_unaligned(d.add(0x1400+i*2).cast::<u16>(),c);}
         ptr::write_unaligned(d.add(0x1370).cast::<u16>(),20);ptr::write_unaligned(d.add(0x1372).cast::<u16>(),22);
         ptr::copy_nonoverlapping(b"chrome.exe\0".as_ptr(),d.add(0x1500),11);
-        for id in 0..DIRECT_NAMES.len(){let code=[0xb8u8,id as u8,0,0,0,0xcd,0x81,0xc3];ptr::copy_nonoverlapping(code.as_ptr(),d.add(0x5000+id*16),code.len());}
+        direct_make_stubs(d);
         DIRECT_BACKING=(launcher_raw,launcher.size as usize);DIRECT_SHARED_BACKING=(raw,elf.size as usize);
         DIRECT_ACTIVE=true;DIRECT_SHARED_ACTIVE=true;DIRECT_SHARED_ATTACHED=false;DIRECT_COMPANION_PROBE=false;
         DIRECT_API_CALLS=0;DIRECT_TIME_CALLS=0;DIRECT_LOCK_INITS=0;DIRECT_LOCK_PEAK=0;DIRECT_PROTECT_OK=0;
@@ -4856,6 +5210,8 @@ unsafe fn direct_shared_probe(
         serial::metric("H5K: CHROME64_SHARED_VERSION_SUCCESSES=",DIRECT_VERSION_SUCCESSES);
         serial::metric("H5K: CHROME64_SHARED_PRODUCT_CALLS=",DIRECT_PRODUCT_CALLS);
         serial::metric("H5K: CHROME64_SHARED_PRODUCT_OK=",DIRECT_PRODUCT_OK);
+        serial::metric("H5K: CHROME64_SHARED_ACL_OK=",DIRECT_ACL_OK);
+        serial::metric("H5K: CHROME64_SHARED_MAPPING_OK=",DIRECT_MAPPING_OK);
         serial::metric("H5K: CHROME64_SHARED_CRITICAL_PEAK=",DIRECT_LOCK_PEAK as u64);
         serial::metric("H5K: CHROME64_SHARED_CRITICAL_INITS=",DIRECT_LOCK_INITS);
         serial::metric("H5K: CHROME64_SHARED_LOCK_LIMIT=",LOCK_LIMIT as u64);
@@ -4941,7 +5297,7 @@ unsafe fn native_editor_probe()->bool{
             ptr::write_unaligned(d.add(0x1370).cast::<u16>(),26);
             ptr::write_unaligned(d.add(0x1372).cast::<u16>(),28);
             ptr::copy_nonoverlapping(b"notepad++.exe\0".as_ptr(),d.add(0x1500),14);
-            for id in 0..DIRECT_NAMES.len(){let code=[0xb8u8,id as u8,0,0,0,0xcd,0x81,0xc3];ptr::copy_nonoverlapping(code.as_ptr(),d.add(0x5000+id*16),code.len());}
+            direct_make_stubs(d);
             DIRECT_BACKING=(raw,plan.size as usize);DIRECT_ACTIVE=true;NATIVE_EDITOR_ACTIVE=true;DIRECT_API_CALLS=0;
             let callbacks=direct_static_tls(&plan)?;
             serial::metric("H5K: NOTEPADPP_MAPPED_PAGES=",mapped);
@@ -5045,7 +5401,7 @@ pub fn direct_launcher_probe()->bool{unsafe{
                 serial::metric("H5K: CHROME64_RELOCATIONS=",nr as u64);
                 serial::metric("H5K: CHROME64_BOUND_IMPORTS=",bound as u64);
                 serial::metric("H5K: CHROME64_TRAPPED_IMPORTS=",(symbols.len()-bound)as u64);
-                for id in 0..DIRECT_NAMES.len(){let code=[0xb8u8,id as u8,0,0,0,0xcd,0x81,0xc3];ptr::copy_nonoverlapping(code.as_ptr(),d.add(0x5000+id*16),code.len());}
+                direct_make_stubs(d);
                 DIRECT_BACKING=(raw,plan.size as usize);DIRECT_API_CALLS=0;DIRECT_TIME_CALLS=0;
                 if !direct_lock_fixture(){DIRECT_BACKING=(ptr::null_mut(),0);return Err("Direct lock model fixture");}
                 serial::line("H5K: CHROME64_CRITICAL_FIXTURE_OK");
@@ -5092,6 +5448,12 @@ pub fn direct_launcher_probe()->bool{unsafe{
                 DIRECT_ACTIVE=true;let sys_ok=direct_system_family_fixture();DIRECT_ACTIVE=false;
                 if !sys_ok{return Err("Direct system information family fixture");}
                 serial::line("H5K: CHROME64_SYSTEM_FAMILY_FIXTURE_OK");
+                DIRECT_ACTIVE=true;let security_ok=direct_security_fixture();DIRECT_ACTIVE=false;
+                if !security_ok{return Err("Direct security structure family fixture");}
+                serial::line("H5K: CHROME64_SECURITY_FAMILY_FIXTURE_OK");
+                DIRECT_ACTIVE=true;let section_ok=direct_mapping_fixture();DIRECT_ACTIVE=false;
+                if !section_ok{return Err("Direct section family fixture");}
+                serial::line("H5K: CHROME64_SECTION_FAMILY_FIXTURE_OK");
                 DIRECT_ACTIVE=true;let tls=direct_static_tls(&plan);DIRECT_ACTIVE=false;
                 let callbacks=tls?;serial::metric("H5K: CHROME64_LAUNCHER_TLS_CALLBACKS_DEFERRED=",callbacks.len()as u64);
                 serial::metric("H5K: CHROME64_ENTRY_RVA=",plan.entry as u64);
