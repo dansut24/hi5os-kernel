@@ -26,7 +26,9 @@ static mut DIRECT_BACKING:(*mut u8,usize)=(ptr::null_mut(),0);
 static mut DIRECT_API_CALLS:u64=0;
 static mut DIRECT_TIME_CALLS:u64=0;
 const DIRECT_STUB:u64=AUX+0x3800;
-const DIRECT_NAMES:[&str;10]=["GetSystemTimeAsFileTime","GetSystemTimePreciseAsFileTime","GetCurrentProcessId","GetCurrentThreadId","QueryPerformanceCounter","QueryPerformanceFrequency","GetTickCount","GetTickCount64","GetCurrentProcess","GetCurrentThread"];
+const DIRECT_NAMES:[&str;20]=["GetSystemTimeAsFileTime","GetSystemTimePreciseAsFileTime","GetCurrentProcessId","GetCurrentThreadId","QueryPerformanceCounter","QueryPerformanceFrequency","GetTickCount","GetTickCount64","GetCurrentProcess","GetCurrentThread","InitializeCriticalSectionEx","InitializeCriticalSection","InitializeCriticalSectionAndSpinCount","EnterCriticalSection","TryEnterCriticalSection","LeaveCriticalSection","DeleteCriticalSection","GetLastError","SetLastError","IsProcessorFeaturePresent"];
+static mut DIRECT_LOCK_INITS:u64=0;
+static mut DIRECT_LOCK_PEAK:usize=0;
 static mut DIRECT_PT:[platform::Table;3]=[const {platform::Table([0;512])};3];
 pub unsafe fn set_direct_launcher(p:*const u8,n:usize){DIRECT_SOURCE=(p,n);}
 const PE64_LARGE_BASE:u64=BASE+(PE64_LARGE_PD as u64)*0x200000;
@@ -2636,6 +2638,38 @@ fn direct_api(dll:&str,name:&str)->Option<usize>{
     if !dll.eq_ignore_ascii_case("kernel32.dll"){return None;}
     DIRECT_NAMES.iter().position(|&n|n==name)
 }
+// Reuse the existing native 40-byte RTL_CRITICAL_SECTION64 mirror and
+// authoritative table. Reject overlapping structures and unsupported flags.
+// Scope: one initial thread; no blocked wait, scheduler or contention claims.
+unsafe fn direct_lock(v:u64,op:u8,spin:u64,flags:u32)->bool{
+    if v.checked_add(40).is_none()||v%8!=0||phys(v,40,true).is_none(){return false;}
+    if op==0{
+        if flags&!0x01000000!=0{return false;}
+        if (&*ptr::addr_of!(LOCKS)).iter().any(|l|l.at!=0&&v<l.at+40&&l.at<v+40){return false;}
+    }
+    if !lock_op(v,op,spin){return false;}
+    if op==0{
+        DIRECT_LOCK_INITS+=1;
+        DIRECT_LOCK_PEAK=DIRECT_LOCK_PEAK.max((&*ptr::addr_of!(LOCKS)).iter().filter(|l|l.at!=0).count());
+    }
+    true
+}
+unsafe fn direct_set_error(e:u32){LAST=e;let _=write32(ENV+0x68,e);}
+unsafe fn direct_lock_fixture()->bool{
+    // Use a scratch span of the validated guest stack, not launcher memory.
+    let at=STACK+0x100;let Some(p)=phys(at,48,true)else{return false;};
+    ptr::write_bytes(p,0xa5,48);
+    let mut ok=direct_lock(at,0,4000,0x01000000);
+    ok&=ptr::read_unaligned(p.add(8).cast::<i32>())==-1&&ptr::read_unaligned(p.add(32).cast::<u64>())==4000;
+    ok&=!direct_lock(at+8,0,0,0)&&!direct_lock(at+48,0,0,1);
+    ok&=direct_lock(at,1,0,0)&&direct_lock(at,1,0,0);
+    ok&=ptr::read_unaligned(p.add(12).cast::<u32>())==2&&!direct_lock(at,3,0,0);
+    ok&=direct_lock(at,2,0,0)&&direct_lock(at,2,0,0)&&!direct_lock(at,2,0,0)&&direct_lock(at,3,0,0);
+    ok&=ptr::read_unaligned(p.add(40).cast::<u64>())==0xa5a5a5a5a5a5a5a5;
+    ptr::write_bytes(p,0,48);
+    LOCKS=[EMPTY_LOCK;128];DIRECT_LOCK_INITS=0;DIRECT_LOCK_PEAK=0;
+    ok
+}
 unsafe fn direct_dispatch(f:&mut Frame){
     let id=f.rax as usize;
     if id>=DIRECT_NAMES.len()||f.rip!=DIRECT_STUB+id as u64*16+7||f.cs!=0x23||
@@ -2657,6 +2691,18 @@ unsafe fn direct_dispatch(f:&mut Frame){
         7=>{f.rax=platform::ticks().wrapping_mul(10);true},
         8=>{f.rax=u64::MAX;true},
         9=>{f.rax=u64::MAX-1;true},
+        10|12=>{
+            let flags=if id==10{f.r8 as u32}else{0};
+            if direct_lock(x,0,f.rdx as u32 as u64,flags){f.rax=1;true}
+            else{direct_set_error(87);false}
+        },
+        11=>direct_lock(x,0,0,0),
+        13|14=>{let ok=direct_lock(x,1,0,0);if ok&&id==14{f.rax=1;}ok},
+        15=>direct_lock(x,2,0,0),
+        16=>direct_lock(x,3,0,0),
+        17=>{f.rax=phys(ENV+0x68,4,false).map(|p|ptr::read_unaligned(p.cast::<u32>())).unwrap_or(LAST)as u64;true},
+        18=>{direct_set_error(x as u32);true},
+        19=>{f.rax=processor_feature(x as u32)as u64;true},
         _=>false
     };
     if !good{serial::write("H5K: CHROME64_API_REJECTED|");serial::line(DIRECT_NAMES[id]);H5_TRIAL_STATUS=4;return;}
@@ -2714,7 +2760,7 @@ pub fn direct_launcher_probe()->bool{unsafe{
             for p in &slots{if ptr::read_unaligned(raw.add(p.rva as usize).cast::<u64>())!=p.value{return Err("Direct IAT verification");}}
             Ok(mapped)
         })();
-        let execution=match stage{
+        let execution=(||->Result<(),&'static str>{match stage{
             Ok(mapped)=>{
                 reset();
                 let d=ptr::addr_of_mut!(DATA.0).cast::<u8>();
@@ -2729,12 +2775,16 @@ pub fn direct_launcher_probe()->bool{unsafe{
                 serial::metric("H5K: CHROME64_TRAPPED_IMPORTS=",(symbols.len()-bound)as u64);
                 for id in 0..DIRECT_NAMES.len(){let code=[0xb8u8,id as u8,0,0,0,0xcd,0x81,0xc3];ptr::copy_nonoverlapping(code.as_ptr(),d.add(0x3800+id*16),code.len());}
                 DIRECT_BACKING=(raw,plan.size as usize);DIRECT_API_CALLS=0;DIRECT_TIME_CALLS=0;
+                if !direct_lock_fixture(){DIRECT_BACKING=(ptr::null_mut(),0);return Err("Direct lock model fixture");}
+                serial::line("H5K: CHROME64_CRITICAL_FIXTURE_OK");
                 let entry=DIRECT_BASE+plan.entry as u64;
                 serial::metric("H5K: CHROME64_ENTRY_RVA=",plan.entry as u64);
                 DIRECT_ACTIVE=true;
                 let status=enter(entry,100);
                 DIRECT_ACTIVE=false;DIRECT_BACKING=(ptr::null_mut(),0);
                 serial::metric("H5K: CHROME64_COMPLETED_APIS=",DIRECT_API_CALLS);
+                serial::metric("H5K: CHROME64_CRITICAL_INITS=",DIRECT_LOCK_INITS);
+                serial::metric("H5K: CHROME64_CRITICAL_PEAK=",DIRECT_LOCK_PEAK as u64);
                 let rip=H5_TRIAL_RIP;let fault=H5_TRIAL_FAULT;
                 serial::metric("H5K: CHROME64_STATUS=",status);
                 serial::metric("H5K: CHROME64_RIP=",rip);
@@ -2746,9 +2796,9 @@ pub fn direct_launcher_probe()->bool{unsafe{
                     serial::write("H5K: CHROME64_FIRST_IMPORT|");serial::write(&symbols[i].0);serial::write("|");serial::line(&symbols[i].1);
                 }else if status==2&&native{serial::metric("H5K: CHROME64_NATIVE_FAULT_RVA=",rip-DIRECT_BASE);}
                 let pd=ptr::addr_of!(platform::USER_PD.0).cast::<u64>();
-                if DIRECT_TIME_CALLS==0||status!=2||!(trap||native)||!(0..3).all(|i|pd.add(DIRECT_PD+i).read()==0){Err("Direct API progression/containment/cleanup")}else{serial::line("H5K: CHROME64_TIME_API_PROGRESSION_OK");Ok(())}
+                if DIRECT_TIME_CALLS==0||DIRECT_LOCK_INITS==0||status!=2||!(trap||native)||!(0..3).all(|i|pd.add(DIRECT_PD+i).read()==0){Err("Direct API progression/containment/cleanup")}else{serial::line("H5K: CHROME64_TIME_API_PROGRESSION_OK");serial::line("H5K: CHROME64_CRITICAL_API_PROGRESSION_OK");Ok(())}
             },Err(e)=>Err(e)
-        };
+        }})();
         ptr::write_bytes(ptr::addr_of_mut!(DIRECT_PT).cast::<u64>(),0,1536);
         ptr::write_bytes(raw,0,plan.size as usize);alloc::alloc::dealloc(raw,layout);reset();
         execution?;

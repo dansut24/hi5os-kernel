@@ -49,3 +49,8 @@ Run 48794664081: genuine payload preflight passed; guest compilation failed E030
 ## Direct 07 — first native x64 API dispatch
 
 Direct 06a qualified genuine launcher entry in 512 MiB/2 GiB, 1212 mapped pages, 6574 relocations, 368 trapped imports. First GetSystemTimeAsFileTime. Bind only ten exact Kernel32 timing/process/thread exports to dedicated RX stubs. Require exact interrupt return RIP, valid guest stack and executable caller inside staged launcher; permit validated read/write to staged image, retain all other import traps. FILETIME from existing RTC/PIT clock, monotonic ticks/frequency, one diagnostic process/thread and pseudo-handles. Require actual GetSystemTimeAsFileTime completion and progression in both guests. No DLL attach, actual installed Chrome or UI yet. Unqualified until CI. Screenshots only once genuine GUI runs.
+
+
+## Direct 08 — native x64 critical sections
+
+Direct 07 qualified four actual x64 calls, eight bound import slots, 360 trapped, first InitializeCriticalSectionEx. Reuse existing native 40-byte RTL_CRITICAL_SECTION64 mirror and authoritative 128-entry table. Bind seven initialization/enter/try/leave/delete exports plus last-error and CPU feature queries. Validate writable span/alignment/overlap and restricted init flags, recursive single-thread ownership, reject invalid release or deletion while held. Add independent lock-model scratch test and require actual InitializeCriticalSectionEx completion in 512 MiB and 2 GiB guests. Single diagnostic thread only; no contention, blocking wait or general Chrome thread scheduling. No DLL initialization or GUI yet. Installer 10.6g.25 qualified 799 calls; next WINMM timeGetTime, 10.6g.26 submitted separately. Preserve screenshots requirement.

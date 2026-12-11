@@ -1,7 +1,7 @@
-name: Hi5OS Chrome Direct 07 - genuine x64 payload extraction and native preflight
+name: Hi5OS Chrome Direct 08 - genuine x64 payload extraction and native preflight
 on:
   push:
-    branches: ['lab/hi5os-chrome-direct-07']
+    branches: ['lab/hi5os-chrome-direct-08']
   workflow_dispatch:
 permissions:
   contents: read
@@ -38,7 +38,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5OS-Chrome-Direct-07-Evidence
+          name: Hi5OS-Chrome-Direct-08-Evidence
           path: |
             dist/chrome-direct-payload.json
             dist/chrome-direct-native.json
@@ -78,6 +78,10 @@ jobs:
           python3 scripts/smoke.py --memory 512 --timeout 120
           grep -F 'H5K: CHROME64_GENUINE_ENTRY_ATTEMPT_OK' dist/boot-512m.log
           grep -F 'H5K: CHROME64_TIME_API_PROGRESSION_OK' dist/boot-512m.log
+          grep -F 'H5K: CHROME64_CRITICAL_FIXTURE_OK' dist/boot-512m.log
+          grep -F 'H5K: CHROME64_CRITICAL_API_PROGRESSION_OK' dist/boot-512m.log
+          grep -F 'H5K: CHROME64_API_COMPLETED|KERNEL32.dll|InitializeCriticalSectionEx' dist/boot-512m.log
+          if grep -F 'H5K: CHROME64_FIRST_IMPORT|KERNEL32.dll|InitializeCriticalSectionEx' dist/boot-512m.log; then exit 1; fi
           grep -F 'H5K: CHROME64_API_COMPLETED|KERNEL32.dll|GetSystemTimeAsFileTime' dist/boot-512m.log
           if grep -F 'H5K: CHROME64_FIRST_IMPORT|KERNEL32.dll|GetSystemTimeAsFileTime' dist/boot-512m.log; then exit 1; fi
       - name: Qualify CPL3 large sparse image and fault protection at 2 GiB
@@ -85,13 +89,17 @@ jobs:
           python3 scripts/smoke.py --memory 2048 --timeout 120
           grep -F 'H5K: CHROME64_GENUINE_ENTRY_ATTEMPT_OK' dist/boot-2048m.log
           grep -F 'H5K: CHROME64_TIME_API_PROGRESSION_OK' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_CRITICAL_FIXTURE_OK' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_CRITICAL_API_PROGRESSION_OK' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_API_COMPLETED|KERNEL32.dll|InitializeCriticalSectionEx' dist/boot-2048m.log
+          if grep -F 'H5K: CHROME64_FIRST_IMPORT|KERNEL32.dll|InitializeCriticalSectionEx' dist/boot-2048m.log; then exit 1; fi
           grep -F 'H5K: CHROME64_API_COMPLETED|KERNEL32.dll|GetSystemTimeAsFileTime' dist/boot-2048m.log
           if grep -F 'H5K: CHROME64_FIRST_IMPORT|KERNEL32.dll|GetSystemTimeAsFileTime' dist/boot-2048m.log; then exit 1; fi
       - name: Preserve boot qualification evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5OS-Chrome-Direct-07-Guest-Evidence
+          name: Hi5OS-Chrome-Direct-08-Guest-Evidence
           path: dist/boot-*.log
           if-no-files-found: warn
           retention-days: 14
