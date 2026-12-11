@@ -1,22 +1,23 @@
 //! Bounded Win32 standard menu template and mutable menu tree. No rendering or owner-draw.
 pub const LABEL:usize=128;
-const MAX_MENUS:usize=48;
-const MAX_ITEMS:usize=48;
+const MAX_MENUS:usize=96;
+const MAX_ITEMS:usize=64;
 #[derive(Clone,Copy)]pub struct Item{pub typ:u32,pub state:u32,pub id:u32,pub sub:u64,pub len:usize,pub text:[u16;LABEL]}
 pub const EMPTY:Item=Item{typ:0,state:0,id:0,sub:0,len:0,text:[0;LABEL]};
 struct Menu{handle:u64,len:usize,items:[Item;MAX_ITEMS]}
 const MENU:Menu=Menu{handle:0,len:0,items:[EMPTY;MAX_ITEMS]};
-pub struct Menus{slots:[Menu;MAX_MENUS],next:u64}
+pub struct Menus{slots:[Menu;MAX_MENUS],next:u64,base:u64}
 impl Menus{
-    pub const fn new()->Self{Self{slots:[MENU;MAX_MENUS],next:0x52000000}}
-    pub fn reset(&mut self){for m in &mut self.slots{m.handle=0;m.len=0;}self.next=0x52000000;}
+    pub const fn new()->Self{Self::with_base(0x52000000)}
+    pub const fn with_base(base:u64)->Self{Self{slots:[MENU;MAX_MENUS],next:base,base}}
+    pub fn reset(&mut self){for m in &mut self.slots{m.handle=0;m.len=0;}self.next=self.base;}
     fn index(&self,h:u64)->Option<usize>{if h==0{return None;}self.slots.iter().position(|m|m.handle==h)}
     pub fn valid(&self,h:u64)->bool{self.index(h).is_some()}
     pub fn create(&mut self)->Option<u64>{let i=self.slots.iter().position(|m|m.handle==0)?;let h=self.next;self.next=self.next.checked_add(1)?;self.slots[i].handle=h;self.slots[i].len=0;Some(h)}
     pub fn count(&self,h:u64)->Option<usize>{Some(self.slots[self.index(h)?].len)}
     fn pos(&self,h:u64,key:u32,by_pos:bool)->Option<usize>{let m=&self.slots[self.index(h)?];if by_pos{((key as usize)<m.len).then_some(key as usize)}else{m.items[..m.len].iter().position(|v|v.id==key&&v.sub==0)}}
     pub fn get(&self,h:u64,key:u32,by_pos:bool)->Option<Item>{let p=self.pos(h,key,by_pos)?;Some(self.slots[self.index(h)?].items[p])}
-    fn attached(&self,h:u64)->bool{self.slots.iter().any(|m|m.handle!=0&&m.items[..m.len].iter().any(|i|i.sub==h))}
+    pub fn attached(&self,h:u64)->bool{self.slots.iter().any(|m|m.handle!=0&&m.items[..m.len].iter().any(|i|i.sub==h))}
     fn reaches(&self,h:u64,target:u64,depth:usize)->bool{if h==target||depth>=MAX_MENUS{return true;}let Some(i)=self.index(h)else{return false;};self.slots[i].items[..self.slots[i].len].iter().any(|v|v.sub!=0&&self.reaches(v.sub,target,depth+1))}
     fn acceptable(&self,h:u64,item:Item,old:u64)->bool{item.len<LABEL&&item.typ&!0x0b60==0&&item.state&!0x108b==0&&(item.sub==0||self.valid(item.sub)&&!self.reaches(item.sub,h,0)&&(item.sub==old||!self.attached(item.sub)))}
     pub fn insert(&mut self,h:u64,key:u32,by_pos:bool,item:Item)->bool{
