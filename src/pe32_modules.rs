@@ -37,7 +37,7 @@ impl Modules{
     pub fn export(&self,h:u32,name:&str)->Result<(usize,u8),u32>{
         let i=Self::index(h)?;if self.refs[i]==0{return Err(6);}
         let (api,stack)=crate::pe32_startup::import(if i==6{"bcryptprimitives.dll"}else{"kernel32.dll"},name).ok_or(127u32)?;
-        let allowed=match i{0|1=>true,2=>matches!(api,85..=91),3=>matches!(api,92..=95),4=>matches!(api,96..=101),5=>matches!(api,92..=95|114),6=>api==115,_=>false};
+        let allowed=match i{0|1=>true,2=>matches!(api,85..=91|116..=122),3=>matches!(api,92..=95),4=>matches!(api,96..=101),5=>matches!(api,92..=95|114),6=>api==115,_=>false};
         if !allowed{return Err(127);}Ok((api,stack))
     }
 }
