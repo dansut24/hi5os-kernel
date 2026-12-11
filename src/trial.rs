@@ -28,8 +28,8 @@ static mut DIRECT_ACTIVE:bool=false;
 static mut DIRECT_BACKING:(*mut u8,usize)=(ptr::null_mut(),0);
 static mut DIRECT_API_CALLS:u64=0;
 static mut DIRECT_TIME_CALLS:u64=0;
-const DIRECT_STUB:u64=AUX+0x3800;
-const DIRECT_NAMES:[&str;124]=["GetSystemTimeAsFileTime","GetSystemTimePreciseAsFileTime","GetCurrentProcessId","GetCurrentThreadId","QueryPerformanceCounter","QueryPerformanceFrequency","GetTickCount","GetTickCount64","GetCurrentProcess","GetCurrentThread","InitializeCriticalSectionEx","InitializeCriticalSection","InitializeCriticalSectionAndSpinCount","EnterCriticalSection","TryEnterCriticalSection","LeaveCriticalSection","DeleteCriticalSection","GetLastError","SetLastError","IsProcessorFeaturePresent","FlsAlloc","FlsFree","FlsGetValue","FlsSetValue","TlsAlloc","TlsFree","TlsGetValue","TlsSetValue","VirtualProtect","VirtualAlloc","VirtualFree","VirtualQuery","FlushInstructionCache","GetProcessHeap","HeapAlloc","HeapFree","HeapReAlloc","HeapSize","GetCommandLineA","GetCommandLineW","GetModuleHandleA","GetModuleHandleW","GetStartupInfoA","GetStartupInfoW","GetCurrentProcessorNumber","LoadLibraryExW","LoadLibraryExA","LoadLibraryW","LoadLibraryA","GetProcAddress","FreeLibrary","GetModuleHandleExW","GetModuleHandleExA","ProcessPrng","InitializeSRWLock","AcquireSRWLockExclusive","ReleaseSRWLockExclusive","TryAcquireSRWLockExclusive","AcquireSRWLockShared","ReleaseSRWLockShared","TryAcquireSRWLockShared","InitializeConditionVariable","WakeConditionVariable","WakeAllConditionVariable","SleepConditionVariableSRW","WaitOnAddress","WakeByAddressSingle","WakeByAddressAll","GetStdHandle","SetStdHandle","GetFileType","GetConsoleMode","SetConsoleMode","GetConsoleCP","GetConsoleOutputCP","WriteFile","ReadFile","CloseHandle","CreateFileW","CreateFileA","GetFileSize","GetFileSizeEx","SetFilePointerEx","SetEndOfFile","FlushFileBuffers","GetFileInformationByHandle","GetFileAttributesW","GetFileAttributesA","CreateDirectoryW","RemoveDirectoryW","DeleteFileW","FindFirstFileW","FindNextFileW","FindClose","GetCurrentDirectoryW","GetCurrentDirectoryA","GetTempPathW","GetTempPathA","GetModuleFileNameW","GetModuleFileNameA","GetSystemInfo","GetNativeSystemInfo","GetActiveProcessorCount","GetProcessAffinityMask","GetVersion","GetVersionExW","GetVersionExA","GetEnvironmentVariableW","GetEnvironmentVariableA","GetEnvironmentStringsW","GetEnvironmentStringsA","FreeEnvironmentStringsW","FreeEnvironmentStringsA","GetACP","GetOEMCP","IsValidCodePage","MultiByteToWideChar","WideCharToMultiByte","FlsGetValue2","OutputDebugStringW","OutputDebugStringA","GetLargePageMinimum","GetProcessId","GetThreadId"];
+const DIRECT_STUB:u64=AUX+0x5000;
+const DIRECT_NAMES:[&str;157]=["GetSystemTimeAsFileTime","GetSystemTimePreciseAsFileTime","GetCurrentProcessId","GetCurrentThreadId","QueryPerformanceCounter","QueryPerformanceFrequency","GetTickCount","GetTickCount64","GetCurrentProcess","GetCurrentThread","InitializeCriticalSectionEx","InitializeCriticalSection","InitializeCriticalSectionAndSpinCount","EnterCriticalSection","TryEnterCriticalSection","LeaveCriticalSection","DeleteCriticalSection","GetLastError","SetLastError","IsProcessorFeaturePresent","FlsAlloc","FlsFree","FlsGetValue","FlsSetValue","TlsAlloc","TlsFree","TlsGetValue","TlsSetValue","VirtualProtect","VirtualAlloc","VirtualFree","VirtualQuery","FlushInstructionCache","GetProcessHeap","HeapAlloc","HeapFree","HeapReAlloc","HeapSize","GetCommandLineA","GetCommandLineW","GetModuleHandleA","GetModuleHandleW","GetStartupInfoA","GetStartupInfoW","GetCurrentProcessorNumber","LoadLibraryExW","LoadLibraryExA","LoadLibraryW","LoadLibraryA","GetProcAddress","FreeLibrary","GetModuleHandleExW","GetModuleHandleExA","ProcessPrng","InitializeSRWLock","AcquireSRWLockExclusive","ReleaseSRWLockExclusive","TryAcquireSRWLockExclusive","AcquireSRWLockShared","ReleaseSRWLockShared","TryAcquireSRWLockShared","InitializeConditionVariable","WakeConditionVariable","WakeAllConditionVariable","SleepConditionVariableSRW","WaitOnAddress","WakeByAddressSingle","WakeByAddressAll","GetStdHandle","SetStdHandle","GetFileType","GetConsoleMode","SetConsoleMode","GetConsoleCP","GetConsoleOutputCP","WriteFile","ReadFile","CloseHandle","CreateFileW","CreateFileA","GetFileSize","GetFileSizeEx","SetFilePointerEx","SetEndOfFile","FlushFileBuffers","GetFileInformationByHandle","GetFileAttributesW","GetFileAttributesA","CreateDirectoryW","RemoveDirectoryW","DeleteFileW","FindFirstFileW","FindNextFileW","FindClose","GetCurrentDirectoryW","GetCurrentDirectoryA","GetTempPathW","GetTempPathA","GetModuleFileNameW","GetModuleFileNameA","GetSystemInfo","GetNativeSystemInfo","GetActiveProcessorCount","GetProcessAffinityMask","GetVersion","GetVersionExW","GetVersionExA","GetEnvironmentVariableW","GetEnvironmentVariableA","GetEnvironmentStringsW","GetEnvironmentStringsA","FreeEnvironmentStringsW","FreeEnvironmentStringsA","GetACP","GetOEMCP","IsValidCodePage","MultiByteToWideChar","WideCharToMultiByte","FlsGetValue2","OutputDebugStringW","OutputDebugStringA","GetLargePageMinimum","GetProcessId","GetThreadId","GetCPInfo","GetCPInfoExW","GetCPInfoExA","GetUserDefaultLCID","GetSystemDefaultLCID","GetThreadLocale","GetUserDefaultLangID","GetSystemDefaultLangID","GetUserDefaultLocaleName","GetSystemDefaultLocaleName","GetLocaleInfoW","GetLocaleInfoA","GetLocaleInfoEx","IsValidLocale","IsValidLocaleName","LCMapStringW","LCMapStringEx","CompareStringW","CompareStringEx","CompareStringOrdinal","GetStringTypeW","lstrcmpiA","lstrcmpiW","GetFullPathNameW","GetFullPathNameA","GetWindowsDirectoryW","GetSystemDirectoryW","ExpandEnvironmentStringsW","ExpandEnvironmentStringsA","GetCurrentThreadStackLimits","IsWow64Process","GetDriveTypeW","LocalFree"];
 static mut DIRECT_LOCK_INITS:u64=0;
 static mut DIRECT_LOCK_PEAK:usize=0;
 const DIRECT_FLS_LIMIT:usize=128;
@@ -83,6 +83,7 @@ static mut DIRECT_STD_MODE:[u32;3]=[7,3,3];
 static mut DIRECT_STD_OPEN:[bool;3]=[true;3];
 static mut DIRECT_STD_CALLS:u64=0;
 static mut DIRECT_STD_VALID:u64=0;
+static mut DIRECT_CP_OK:u64=0;
 static mut DIRECT_ENV_BLOCKS:[(u64,bool);16]=[(0,false);16];
 unsafe fn direct_storage_reset(){
     DIRECT_FLS=[DIRECT_EMPTY_STORAGE;DIRECT_FLS_LIMIT];
@@ -2399,7 +2400,10 @@ unsafe fn enter(ip:u64,budget:u64)->u64{
     let mut old=[0u64;16];for i in 0..16{old[i]=pd.add(i+2).read();pd.add(i+2).write((ptr::addr_of!(HEAP_PT)as u64+i as u64*4096)|7);}
     pd.write(ptr::addr_of!(PT0)as u64|7);pd.add(1).write(ptr::addr_of!(PT1)as u64|7);pd.add(18).write(ptr::addr_of!(CODEC_PT)as u64|7);
     if large{pd.add(PE64_LARGE_PD).write(ptr::addr_of!(PE64_LARGE_PT)as u64|7);pd.add(large_data_pd).write((ptr::addr_of!(PE64_LARGE_PT)as u64+4096)|7);}
-    if direct{for i in 0..3{pd.add(DIRECT_PD+i).write((ptr::addr_of!(DIRECT_PT)as u64+i as u64*4096)|7);}asm!("mov cr3,{}",in(reg)shadow,options(nostack,preserves_flags));}
+    if direct{
+        let stub=ptr::addr_of_mut!(PT1.0).cast::<u64>().add(5);
+        stub.write((ptr::addr_of!(DATA.0)as u64+0x5000)|5);
+        for i in 0..3{pd.add(DIRECT_PD+i).write((ptr::addr_of!(DIRECT_PT)as u64+i as u64*4096)|7);}asm!("mov cr3,{}",in(reg)shadow,options(nostack,preserves_flags));}
     flush();
     // Windows x64 entry requires a return address and 32-byte caller home area.
     let sp=TOP-40;
@@ -2415,7 +2419,7 @@ unsafe fn enter(ip:u64,budget:u64)->u64{
     let panel_return=[0x48u8,0x89,0xc1,0xb8,0x04,0x01,0,0,0xcd,0x81,0x0f,0x0b];ptr::copy_nonoverlapping(panel_return.as_ptr(),d.add(0xe80),panel_return.len());
     let dialog_ret=[0x48u8,0x89,0xc1,0xb8,0x05,0x01,0,0,0xcd,0x81,0x0f,0x0b];ptr::copy_nonoverlapping(dialog_ret.as_ptr(),d.add(0xea0),dialog_ret.len());
     H5_TRIAL_STATUS=0;H5_TRIAL_BUDGET=budget;H5_TRIAL_ACTIVE=1;h5_trial_enter(ip,sp);H5_TRIAL_ACTIVE=0;
-    if direct{asm!("mov cr3,{}",in(reg)previous_root,options(nostack,preserves_flags));for i in 0..3{pd.add(DIRECT_PD+i).write(direct_old[i]);}}
+    if direct{asm!("mov cr3,{}",in(reg)previous_root,options(nostack,preserves_flags));ptr::addr_of_mut!(PT1.0).cast::<u64>().add(5).write(0);for i in 0..3{pd.add(DIRECT_PD+i).write(direct_old[i]);}}
     if large{pd.add(PE64_LARGE_PD).write(large_old[0]);pd.add(large_data_pd).write(large_old[1]);}
     pd.write(a);pd.add(1).write(b);pd.add(18).write(codec_old);for i in 0..16{pd.add(i+2).write(old[i]);}flush();set_msr(0xc0000101,oldgs);set_msr(0xc0000100,oldfs);set_msr(0xc0000080,efer);
     asm!("mov cr4,{}",in(reg)cr4,options(nostack));
@@ -3200,7 +3204,7 @@ unsafe fn direct_loader_reset(){
     DIRECT_OTHER_REFS=[1,1];DIRECT_OTHER_PINS=[false,false];
     DIRECT_LOAD_REQUESTS=0;DIRECT_LOAD_SUCCESSES=0;DIRECT_DYNAMIC_SUCCESSES=0;DIRECT_RANDOM_BYTES=0;
     DIRECT_SRW_CALLS=0;DIRECT_SRW_ACQUIRES=0;
-    DIRECT_STD=[3,1,2];DIRECT_STD_MODE=[7,3,3];DIRECT_STD_OPEN=[true;3];DIRECT_STD_CALLS=0;DIRECT_STD_VALID=0;DIRECT_ENV_BLOCKS=[(0,false);16];
+    DIRECT_STD=[3,1,2];DIRECT_STD_MODE=[7,3,3];DIRECT_STD_OPEN=[true;3];DIRECT_STD_CALLS=0;DIRECT_STD_VALID=0;DIRECT_CP_OK=0;DIRECT_ENV_BLOCKS=[(0,false);16];
 }
 unsafe fn direct_loader_fixture()->bool{
     let a=STACK+0x300;let b=STACK+0x340;let w=STACK+0x380;let out=STACK+0x3c0;
@@ -3485,6 +3489,146 @@ unsafe fn direct_app_fixture()->bool{
     }else{ok=false;}
     ptr::write_bytes(p,0,384);DIRECT_STD=[3,1,2];DIRECT_STD_OPEN=[true;3];DIRECT_STD_CALLS=0;DIRECT_STD_VALID=0;direct_set_error(0);ok
 }
+// Bounded invariant/en-US locale. The advertised code pages are exactly
+// those provided by the shared converters; no fabricated DBCS tables.
+unsafe fn direct_cp_info(cp:u32,out:u64,ext:bool,wide:bool)->bool{
+    let Some(cp)=codepage(cp)else{direct_set_error(87);return false;};
+    let n=if ext{if wide{544}else{284}}else{20};
+    let Some(p)=phys(out,n,true)else{direct_set_error(998);return false;};
+    ptr::write_bytes(p,0,n);
+    ptr::write_unaligned(p.cast::<u32>(),if cp==65001{4}else{1});
+    p.add(4).write(b'?');
+    if ext{
+        ptr::write_unaligned(p.add(18).cast::<u16>(),if cp==65001{0xfffd}else{63});
+        ptr::write_unaligned(p.add(20).cast::<u32>(),cp);
+        let name=match cp{1252=>b"1252 (ANSI - Latin I)".as_slice(),437=>b"437 (OEM - United States)",_=>b"65001 (UTF-8)"};
+        for(i,&b)in name.iter().enumerate(){if wide{ptr::write_unaligned(p.add(24+i*2).cast::<u16>(),b as u16);}else{p.add(24+i).write(b);}}
+    }
+    DIRECT_CP_OK+=1;true
+}
+fn direct_lcid(v:u64)->bool{matches!(v as u32,0|0x7f|0x400|0x800|0x409)}
+unsafe fn direct_locale_name(v:u64)->bool{
+    if v==0{return true;} // user default
+    let mut b=[0;86];read_ascii(v,true,&mut b).is_some_and(|n|n==0||b[..n].eq_ignore_ascii_case(b"en-US"))
+}
+fn direct_locale_value(ty:u32)->Option<&'static [u8]>{Some(match ty{
+    1=>b"0409",2=>b"English (United States)",3=>b"ENU",4=>b"English",5=>b"1",6=>b"United States",7=>b"USA",8=>b"United States",9=>b"0409",10=>b"1",11=>b"437",12=>b",",13=>b"0",14=>b".",15=>b",",16=>b"3;0",17=>b"2",18=>b"1",19=>b"0123456789",20=>b"$",21=>b"USD",22=>b".",23=>b",",24=>b"3;0",25|26=>b"2",27|28=>b"0",29=>b"/",30=>b":",31=>b"M/d/yyyy",32=>b"dddd, MMMM d, yyyy",33|34|35|36|37|38|39=>b"0",40=>b"AM",41=>b"PM",0x59=>b"en",0x5a=>b"US",0x5c=>b"en-US",0x1001=>b"English",0x1002=>b"United States",0x1003=>b"h:mm:ss tt",0x1004=>b"1252",0x1005=>b"20000",0x1009=>b"1",0x1010=>b"0",0x100c=>b"1",0x100e=>b"6",_=>return None
+})}
+unsafe fn direct_locale_info(ty:u32,out:u64,cap:u64,wide:bool)->u64{
+    // Return numeric values only for fields with decimal numeric data.
+    if ty&0x40000000!=0{
+        let field=ty&0xffff;
+        let value=if matches!(field,1|9){0x409}else if let Some(v)=direct_locale_value(field){
+            let Ok(s)=core::str::from_utf8(v)else{return 0;};
+            let Ok(n)=s.parse::<u32>()else{direct_set_error(1004);return 0;};n
+        }else{direct_set_error(1004);return 0;};
+        let need=if wide{2}else{4};if cap==0{return need;}
+        if cap<need||!write32(out,value){direct_set_error(122);return 0;}return need;
+    }
+    if ty&!0x8000ffff!=0{direct_set_error(1004);return 0;}
+    let Some(value)=direct_locale_value(ty&0xffff)else{direct_set_error(1004);return 0;};
+    if cap==0{return (value.len()+1)as u64;}
+    if cap<=value.len()as u64{direct_set_error(122);return 0;}
+    let n=direct_string(out,cap,value,wide,false);if n==0{0}else{n+1}
+}
+unsafe fn direct_wide_units(v:u64,count:u64)->Option<alloc::vec::Vec<u16>>{
+    let count=count as u32 as i32;
+    let n=if count==-1{c_len(v,true)?.checked_add(1)?}else if count>0{count as usize}else{return None;};
+    if n>65536{return None;}
+    let p=phys(v,n*2,false)?;
+    Some((0..n).map(|i|ptr::read_unaligned(p.add(i*2).cast::<u16>())).collect())
+}
+unsafe fn direct_map_string(flags:u32,src:u64,count:u64,dst:u64,cap:u64)->u64{
+    // Only case mapping is supported, not linguistic sort keys or
+    // normalization. UTF-16 decode rejects isolated surrogates.
+    let mode=flags&0x300;
+    if !matches!(mode,0x100|0x200)||flags&!0x300!=0{direct_set_error(1004);return 0;}
+    let Some(units)=direct_wide_units(src,count)else{direct_set_error(87);return 0;};
+    let mut result=alloc::vec::Vec::new();
+    for item in core::char::decode_utf16(units){
+        let Ok(ch)=item else{direct_set_error(1113);return 0;};
+        let mapped:alloc::string::String=if mode==0x100{ch.to_lowercase().collect()}else{ch.to_uppercase().collect()};
+        result.extend(mapped.encode_utf16());
+    }
+    if cap==0{return result.len()as u64;}
+    if (cap as u32 as usize)<result.len(){direct_set_error(122);return 0;}
+    let Some(p)=phys(dst,result.len()*2,true)else{direct_set_error(998);return 0;};
+    for(i,c)in result.iter().enumerate(){ptr::write_unaligned(p.add(i*2).cast::<u16>(),*c);}
+    result.len()as u64
+}
+unsafe fn direct_compare(a:u64,an:u64,b:u64,bn:u64,ignore:bool)->u64{
+    let (Some(mut a),Some(mut b))=(direct_wide_units(a,an),direct_wide_units(b,bn))else{direct_set_error(87);return 0;};
+    if an as u32==u32::MAX{a.pop();}if bn as u32==u32::MAX{b.pop();}
+    if ignore{
+        let fold=|s:alloc::vec::Vec<u16>|->Option<alloc::vec::Vec<u16>>{
+            let mut result=alloc::vec::Vec::new();
+            for item in core::char::decode_utf16(s){let c=item.ok()?;let upper:alloc::string::String=c.to_uppercase().collect();result.extend(upper.encode_utf16());}Some(result)
+        };
+        let (Some(x),Some(y))=(fold(a),fold(b))else{direct_set_error(1113);return 0;};a=x;b=y;
+    }
+    match a.cmp(&b){core::cmp::Ordering::Less=>1,core::cmp::Ordering::Equal=>2,core::cmp::Ordering::Greater=>3}
+}
+unsafe fn direct_string_type(kind:u32,src:u64,count:u64,out:u64)->bool{
+    if kind!=1{direct_set_error(1004);return false;}
+    let Some(units)=direct_wide_units(src,count)else{direct_set_error(87);return false;};
+    let Some(p)=phys(out,units.len()*2,true)else{direct_set_error(998);return false;};
+    for(i,&u)in units.iter().enumerate(){
+        let mut flags=0u16;
+        if let Some(c)=char::from_u32(u as u32){
+            flags=0x200; // defined scalar, bounded CTYPE1 classification
+            if c.is_uppercase(){flags|=1;}if c.is_lowercase(){flags|=2;}
+            if c.is_ascii_digit(){flags|=4;}if c.is_whitespace(){flags|=8;}
+            if c.is_ascii_punctuation(){flags|=16;}if c.is_control(){flags|=32;}
+            if c==' '||c=='\t'{flags|=64;}if c.is_ascii_hexdigit(){flags|=128;}if c.is_alphabetic(){flags|=256;}
+        }
+        ptr::write_unaligned(p.add(i*2).cast::<u16>(),flags);
+    }true
+}
+unsafe fn direct_full_path(src:u64,cap:u64,dst:u64,part:u64,wide:bool)->u64{
+    let Some(p)=direct_path(src,wide)else{direct_set_error(123);return 0;};
+    let mut value=alloc::vec::Vec::from(b"C:\\".as_slice());value.extend_from_slice(p.bytes());
+    if cap==0||cap<=value.len()as u64{return (value.len()+1)as u64;}
+    if part!=0&&phys(part,8,true).is_none(){direct_set_error(998);return 0;}
+    let n=direct_string(dst,cap,&value,wide,false);
+    if n!=0&&part!=0{
+        let pos=value.iter().rposition(|&b|b==b'\\').unwrap_or(2)+1;
+        let _=write64(part,if pos==value.len(){0}else{dst+pos as u64*if wide{2}else{1}});
+    }n
+}
+unsafe fn direct_expand_env(src:u64,dst:u64,cap:u64,wide:bool)->u64{
+    let mut b=[0u8;1024];let Some(n)=read_ascii(src,wide,&mut b)else{direct_set_error(87);return 0;};
+    let mut result=alloc::vec::Vec::new();let mut i=0;
+    while i<n{
+        if b[i]==b'%'{
+            if let Some(j)=b[i+1..n].iter().position(|&c|c==b'%'){
+                let end=i+1+j;
+                if let Some((_,v))=DIRECT_ENV.iter().find(|(k,_)|k.eq_ignore_ascii_case(&b[i+1..end])){
+                    result.extend_from_slice(v);i=end+1;continue;
+                }
+                result.extend_from_slice(&b[i..=end]);i=end+1;continue;
+            }
+        }
+        result.push(b[i]);i+=1;
+    }
+    if cap==0||cap<=result.len()as u64{return (result.len()+1)as u64;}
+    let n=direct_string(dst,cap,&result,wide,false);
+    if n==0&&!result.is_empty(){0}else{n+1}
+}
+unsafe fn direct_nls_fixture()->bool{
+    let a=STACK+0x700;let b=a+640;let c=b+128;
+    let Some(p)=phys(a,896,true)else{return false;};ptr::write_bytes(p,0,896);
+    let mut ok=direct_cp_info(1252,a,false,false)&&ptr::read_unaligned(p.cast::<u32>())==1;
+    ok&=direct_cp_info(65001,a,true,true)&&ptr::read_unaligned(p.cast::<u32>())==4&&ptr::read_unaligned(p.add(20).cast::<u32>())==65001;
+    ok&=!direct_cp_info(932,a,false,false)&&LAST==87;
+    ok&=direct_locale_info(0x1004,b,0,true)==5&&direct_locale_info(0x1004,b,5,true)==5;
+    ok&=direct_locale_info(0x40001004,c,2,true)==2&&phys(c,4,false).is_some_and(|q|ptr::read_unaligned(q.cast::<u32>())==1252);
+    ok&=direct_string(b,32,b"aBc",true,false)==3&&direct_map_string(0x200,b,u32::MAX as u64,c,32)==4;
+    ok&=direct_compare(b,u32::MAX as u64,c,u32::MAX as u64,true)==2&&direct_compare(b,3,c,3,false)==3;
+    ok&=direct_string_type(1,b,3,c)&&phys(c,2,false).is_some_and(|q|ptr::read_unaligned(q.cast::<u16>())&0x102==0x102);
+    ok&=direct_string(b,64,b"folder\\name.txt",true,false)==15&&direct_full_path(b,64,c,a,true)==18;
+    ok&=direct_string(b,64,b"%TEMP%file",false,false)==10&&direct_expand_env(b,c,64,false)==8;
+    ptr::write_bytes(p,0,896);DIRECT_CP_OK=0;direct_set_error(0);ok
+}
 unsafe fn direct_dispatch(f:&mut Frame){
     // Only the controlled guest return trampoline can complete a DLL call.
     if DIRECT_ATTACH_ACTIVE&&f.rax==256&&f.rip==AUX+0xe09&&f.cs==0x23&&f.rsp==TOP-32{
@@ -3600,6 +3744,32 @@ unsafe fn direct_dispatch(f:&mut Frame){
         119|120=>{let mut b=[0u8;512];if let Some(n)=read_ascii(x,id==119,&mut b){serial::write("H5K: CHROME64_DEBUG|");serial::line(core::str::from_utf8(&b[..n]).unwrap_or("?"));}true},
         121=>true, // no large physical pages supported
         122|123=>{if x==(if id==122{u64::MAX}else{u64::MAX-1}){f.rax=1;}else{direct_set_error(6);}true},
+        124=>{f.rax=direct_cp_info(x as u32,f.rdx,false,false)as u64;true},
+        125|126=>{if f.rdx==0{f.rax=direct_cp_info(x as u32,f.r8,true,id==125)as u64;}else{direct_set_error(87);}true},
+        127..=131=>{f.rax=0x409;true},
+        132|133=>{if f.rdx>=6{let n=direct_string(x,f.rdx,b"en-US",true,false);if n!=0{f.rax=n+1;}}else{direct_set_error(122);}true},
+        134|135|136=>{if (id==136&&direct_locale_name(x))||(id!=136&&direct_lcid(x)){f.rax=direct_locale_info(f.rdx as u32,f.r8,f.r9,id!=135);}else{direct_set_error(87);}true},
+        137=>{f.rax=(direct_lcid(x)&&matches!(f.rdx as u32,1|2))as u64;true},
+        138=>{f.rax=direct_locale_name(x)as u64;true},
+        139|140=>{if (id==139&&direct_lcid(x))||(id==140&&direct_locale_name(x)&&arg(f,56)==Some(0)&&arg(f,64)==Some(0)&&arg(f,72)==Some(0)){
+            if let (Some(dst),Some(cap))=(arg(f,40),arg(f,48)){f.rax=direct_map_string(f.rdx as u32,f.r8,f.r9,dst,cap);}
+        }else{direct_set_error(87);}true},
+        141|142=>{if ((id==141&&direct_lcid(x))||(id==142&&direct_locale_name(x)&&arg(f,56)==Some(0)&&arg(f,64)==Some(0)&&arg(f,72)==Some(0)))&&f.rdx&!1==0{
+            if let (Some(b),Some(bn))=(arg(f,40),arg(f,48)){f.rax=direct_compare(f.r8,f.r9,b,bn,f.rdx&1!=0);}
+        }else{direct_set_error(1004);}true},
+        143=>{if let Some(ignore)=arg(f,40){f.rax=direct_compare(x,f.rdx,f.r8,f.r9,ignore as u32!=0);}true},
+        144=>{f.rax=direct_string_type(x as u32,f.rdx,f.r8,f.r9)as u64;true},
+        145|146=>{if id==146{let n=direct_compare(x,u32::MAX as u64,f.rdx,u32::MAX as u64,true);if n!=0{f.rax=(n as i32-2)as u32 as u64;}else{f.rax=u32::MAX as u64;}}
+            else{let mut a=[0u8;4096];let mut b=[0u8;4096];if let (Some(an),Some(bn))=(read_ascii(x,false,&mut a),read_ascii(f.rdx,false,&mut b)){
+                a[..an].make_ascii_uppercase();b[..bn].make_ascii_uppercase();f.rax=match a[..an].cmp(&b[..bn]){core::cmp::Ordering::Less=>u32::MAX as u64,core::cmp::Ordering::Equal=>0,_=>1};
+            }else{direct_set_error(87);f.rax=u32::MAX as u64;}}true},
+        147|148=>{f.rax=direct_full_path(x,f.rdx,f.r8,f.r9,id==147);true},
+        149|150=>{f.rax=direct_string(x,f.rdx,if id==149{b"C:\\Windows"}else{b"C:\\Windows\\System32"},true,false);true},
+        151|152=>{f.rax=direct_expand_env(x,f.rdx,f.r8,id==151);true},
+        153=>{if phys(x,8,true).is_some()&&phys(f.rdx,8,true).is_some(){write64(x,STACK);write64(f.rdx,TOP);true}else{false}},
+        154=>{if x==u64::MAX&&write32(f.rdx,0){f.rax=1;}else{direct_set_error(87);}true},
+        155=>{if x==0{f.rax=3;}else{let mut b=[0u8;16];if read_ascii(x,true,&mut b).is_some_and(|n|b[..n].eq_ignore_ascii_case(b"C:\\")){f.rax=3;}else{f.rax=1;}}true},
+        156=>{if x!=0&&(!direct_heap_size(x).is_some()||!release(x)){direct_set_error(6);f.rax=x;}true},
         _=>false
     };
     if !good{serial::write("H5K: CHROME64_API_REJECTED|");serial::line(DIRECT_NAMES[id]);H5_TRIAL_STATUS=4;return;}
@@ -3740,7 +3910,7 @@ unsafe fn direct_elf_stage()->Result<(),&'static str>{
         let d=ptr::addr_of_mut!(DATA.0).cast::<u8>();
         ptr::write_unaligned(d.add(0x1210).cast::<u64>(),base);
         ptr::write_unaligned(d.add(0x1230).cast::<u64>(),DIRECT_HEAP_HANDLE);
-        for id in 0..DIRECT_NAMES.len(){let code=[0xb8u8,id as u8,0,0,0,0xcd,0x81,0xc3];ptr::copy_nonoverlapping(code.as_ptr(),d.add(0x3800+id*16),code.len());}
+        for id in 0..DIRECT_NAMES.len(){let code=[0xb8u8,id as u8,0,0,0,0xcd,0x81,0xc3];ptr::copy_nonoverlapping(code.as_ptr(),d.add(0x5000+id*16),code.len());}
         DIRECT_BACKING=(raw,plan.size as usize);DIRECT_ACTIVE=true;DIRECT_COMPANION_PROBE=true;
         DIRECT_API_CALLS=0;DIRECT_TIME_CALLS=0;DIRECT_LOCK_INITS=0;DIRECT_LOCK_PEAK=0;DIRECT_PROTECT_OK=0;
         let callbacks=direct_static_tls(&plan)?;
@@ -3769,6 +3939,7 @@ unsafe fn direct_elf_stage()->Result<(),&'static str>{
         serial::metric("H5K: CHROME64_ELF_ALLOC_MAX_REQUEST=",DIRECT_VM_MAX_REQUEST);
         serial::metric("H5K: CHROME64_ELF_ALLOC_FAILURES=",DIRECT_VM_FAILURES);
         serial::metric("H5K: CHROME64_ELF_STD_VALID=",DIRECT_STD_VALID);
+        serial::metric("H5K: CHROME64_ELF_CP_OK=",DIRECT_CP_OK);
         let rip=H5_TRIAL_RIP;let fault=H5_TRIAL_FAULT;
         let trap_start=DIRECT_TRAPS+512*16;
         let trap=status==2&&rip==fault&&rip>=trap_start&&rip<trap_start+names.len()as u64*16&&(rip-trap_start)%16==0;
@@ -3776,7 +3947,7 @@ unsafe fn direct_elf_stage()->Result<(),&'static str>{
         if trap{let (dll,name)=&names[((rip-trap_start)/16)as usize];serial::write("H5K: CHROME64_ELF_FIRST_IMPORT|");serial::write(dll);serial::write("|");serial::line(name);}
         else if native{direct_native_fault(raw,plan.size,rip,fault);}
         let pd=ptr::addr_of!(platform::USER_PD.0).cast::<u64>();
-        if !(0..3).all(|i|pd.add(DIRECT_PD+i).read()==0)||!(status==1||trap||native)||DIRECT_SRW_ACQUIRES==0||DIRECT_STD_VALID==0{return Err("Direct companion attach containment/application progression");}
+        if !(0..3).all(|i|pd.add(DIRECT_PD+i).read()==0)||!(status==1||trap||native)||DIRECT_SRW_ACQUIRES==0||DIRECT_STD_VALID==0||DIRECT_CP_OK==0{return Err("Direct companion attach containment/NLS progression");}
         serial::line("H5K: CHROME64_ELF_ATTACH_ATTEMPT_CONTAINED");Ok(())
     })();
     DIRECT_ACTIVE=false;DIRECT_COMPANION_PROBE=false;DIRECT_ATTACH_ACTIVE=false;DIRECT_BACKING=(ptr::null_mut(),0);
@@ -3850,7 +4021,7 @@ pub fn direct_launcher_probe()->bool{unsafe{
                 serial::metric("H5K: CHROME64_RELOCATIONS=",nr as u64);
                 serial::metric("H5K: CHROME64_BOUND_IMPORTS=",bound as u64);
                 serial::metric("H5K: CHROME64_TRAPPED_IMPORTS=",(symbols.len()-bound)as u64);
-                for id in 0..DIRECT_NAMES.len(){let code=[0xb8u8,id as u8,0,0,0,0xcd,0x81,0xc3];ptr::copy_nonoverlapping(code.as_ptr(),d.add(0x3800+id*16),code.len());}
+                for id in 0..DIRECT_NAMES.len(){let code=[0xb8u8,id as u8,0,0,0,0xcd,0x81,0xc3];ptr::copy_nonoverlapping(code.as_ptr(),d.add(0x5000+id*16),code.len());}
                 DIRECT_BACKING=(raw,plan.size as usize);DIRECT_API_CALLS=0;DIRECT_TIME_CALLS=0;
                 if !direct_lock_fixture(){DIRECT_BACKING=(ptr::null_mut(),0);return Err("Direct lock model fixture");}
                 serial::line("H5K: CHROME64_CRITICAL_FIXTURE_OK");
@@ -3876,6 +4047,9 @@ pub fn direct_launcher_probe()->bool{unsafe{
                 DIRECT_ACTIVE=true;let app_ok=direct_app_fixture();DIRECT_ACTIVE=false;
                 if !app_ok{return Err("Direct application runtime fixture");}
                 serial::line("H5K: CHROME64_APP_FIXTURE_OK");
+                DIRECT_ACTIVE=true;let nls_ok=direct_nls_fixture();DIRECT_ACTIVE=false;
+                if !nls_ok{return Err("Direct codepage/locale fixture");}
+                serial::line("H5K: CHROME64_NLS_FIXTURE_OK");
                 DIRECT_ACTIVE=true;let tls=direct_static_tls(&plan);DIRECT_ACTIVE=false;
                 let callbacks=tls?;serial::metric("H5K: CHROME64_LAUNCHER_TLS_CALLBACKS_DEFERRED=",callbacks.len()as u64);
                 serial::metric("H5K: CHROME64_ENTRY_RVA=",plan.entry as u64);
@@ -3899,6 +4073,7 @@ pub fn direct_launcher_probe()->bool{unsafe{
                 serial::metric("H5K: CHROME64_ALLOC_MAX_REQUEST=",DIRECT_VM_MAX_REQUEST);
                 serial::metric("H5K: CHROME64_ALLOC_FAILURES=",DIRECT_VM_FAILURES);
                 serial::metric("H5K: CHROME64_STD_VALID=",DIRECT_STD_VALID);
+                serial::metric("H5K: CHROME64_CP_OK=",DIRECT_CP_OK);
                 let rip=H5_TRIAL_RIP;let fault=H5_TRIAL_FAULT;
                 serial::metric("H5K: CHROME64_STATUS=",status);
                 serial::metric("H5K: CHROME64_RIP=",rip);
@@ -3910,7 +4085,7 @@ pub fn direct_launcher_probe()->bool{unsafe{
                     serial::write("H5K: CHROME64_FIRST_IMPORT|");serial::write(&symbols[i].0);serial::write("|");serial::line(&symbols[i].1);
                 }else if status==2&&native{direct_native_fault(raw,plan.size,rip,fault);}
                 let pd=ptr::addr_of!(platform::USER_PD.0).cast::<u64>();
-                if DIRECT_TIME_CALLS==0||DIRECT_LOCK_INITS==0||DIRECT_FLS_ALLOCS==0||DIRECT_PROTECT_OK==0||DIRECT_LOAD_REQUESTS==0||DIRECT_LOAD_SUCCESSES==0||DIRECT_SRW_ACQUIRES==0||DIRECT_STD_VALID==0||status!=2||!(trap||native)||!(0..3).all(|i|pd.add(DIRECT_PD+i).read()==0){Err("Direct API progression/containment/cleanup")}else{serial::line("H5K: CHROME64_TIME_API_PROGRESSION_OK");serial::line("H5K: CHROME64_CRITICAL_API_PROGRESSION_OK");serial::line("H5K: CHROME64_FLS_API_PROGRESSION_OK");serial::line("H5K: CHROME64_VM_API_PROGRESSION_OK");serial::line("H5K: CHROME64_DLL_REQUEST_PROGRESSION_OK");serial::line("H5K: CHROME64_SYNC_PROGRESSION_OK");serial::line("H5K: CHROME64_APP_PROGRESSION_OK");Ok(())}
+                if DIRECT_TIME_CALLS==0||DIRECT_LOCK_INITS==0||DIRECT_FLS_ALLOCS==0||DIRECT_PROTECT_OK==0||DIRECT_LOAD_REQUESTS==0||DIRECT_LOAD_SUCCESSES==0||DIRECT_SRW_ACQUIRES==0||DIRECT_STD_VALID==0||DIRECT_CP_OK==0||status!=2||!(trap||native)||!(0..3).all(|i|pd.add(DIRECT_PD+i).read()==0){Err("Direct API progression/containment/cleanup")}else{serial::line("H5K: CHROME64_TIME_API_PROGRESSION_OK");serial::line("H5K: CHROME64_CRITICAL_API_PROGRESSION_OK");serial::line("H5K: CHROME64_FLS_API_PROGRESSION_OK");serial::line("H5K: CHROME64_VM_API_PROGRESSION_OK");serial::line("H5K: CHROME64_DLL_REQUEST_PROGRESSION_OK");serial::line("H5K: CHROME64_SYNC_PROGRESSION_OK");serial::line("H5K: CHROME64_APP_PROGRESSION_OK");serial::line("H5K: CHROME64_NLS_PROGRESSION_OK");Ok(())}
             },Err(e)=>Err(e)
         }})();
         DIRECT_ACTIVE=false;DIRECT_BACKING=(ptr::null_mut(),0);
