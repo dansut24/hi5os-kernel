@@ -39,3 +39,8 @@ Direct 04 qualified 22 genuine local IAT bindings. Extend existing user-mode PE6
 ## Direct 06 — genuine launcher entry attempt
 
 Direct 05 synthetic CPL3 mapping qualified. Direct 06 transports only the hash-pinned x64 launcher separately on the CI ESP, verifies it before boot and in guest, stages relocated launcher pages into a separate three-PDE aperture with RX/RO/RW-NX permissions, and traps normal/delay imports without faking API responses. Log first actual native fault or unresolved import, require containment and PDE restoration. Eager ~5 MiB launcher backing, not demand paging or core DLL mapping. CI-only vendor-bearing image not published. No full DLL init, TLS, graphics or browser launch claimed. User requires genuine screenshots once Chrome GUI is achieved: capture original QMP framebuffer PNG/PPM at window, local page, public webpage and download, preserve matching serial logs and commit identity. Never substitute mockups or installer/desktop screenshots. UC Core Three qualified, defer other apps.
+
+
+## Direct 06a — compile correction
+
+Run 48794664081: genuine payload preflight passed; guest compilation failed E0308/E0277 because the usize page-table index was added to a u64 physical address. Convert index explicitly to u64 in PDE construction. Preserve every guest entry, image hash, permission, import trap, containment and cleanup gate. No guest execution evidence from failed Direct 06. 10.6g.24 qualified 664 genuine installer calls, zero terminal CPU exceptions, next InitOnceExecuteOnce. UC Core Three green. Genuine Chrome GUI screenshots remain required only when graphical execution actually succeeds.

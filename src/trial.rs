@@ -2307,7 +2307,7 @@ unsafe fn enter(ip:u64,budget:u64)->u64{
     let mut old=[0u64;16];for i in 0..16{old[i]=pd.add(i+2).read();pd.add(i+2).write((ptr::addr_of!(HEAP_PT)as u64+i as u64*4096)|7);}
     pd.write(ptr::addr_of!(PT0)as u64|7);pd.add(1).write(ptr::addr_of!(PT1)as u64|7);pd.add(18).write(ptr::addr_of!(CODEC_PT)as u64|7);
     if large{pd.add(PE64_LARGE_PD).write(ptr::addr_of!(PE64_LARGE_PT)as u64|7);pd.add(large_data_pd).write((ptr::addr_of!(PE64_LARGE_PT)as u64+4096)|7);}
-    if direct{for i in 0..3{pd.add(DIRECT_PD+i).write((ptr::addr_of!(DIRECT_PT)as u64+i*4096)|7);}}
+    if direct{for i in 0..3{pd.add(DIRECT_PD+i).write((ptr::addr_of!(DIRECT_PT)as u64+i as u64*4096)|7);}}
     flush();
     // Windows x64 entry requires a return address and 32-byte caller home area.
     let sp=TOP-40;

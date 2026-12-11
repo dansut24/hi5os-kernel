@@ -1,7 +1,7 @@
-name: Hi5OS Chrome Direct 06 - genuine x64 payload extraction and native preflight
+name: Hi5OS Chrome Direct 06a - genuine x64 payload extraction and native preflight
 on:
   push:
-    branches: ['lab/hi5os-chrome-direct-06']
+    branches: ['lab/hi5os-chrome-direct-06a']
   workflow_dispatch:
 permissions:
   contents: read
@@ -38,7 +38,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5OS-Chrome-Direct-06-Evidence
+          name: Hi5OS-Chrome-Direct-06a-Evidence
           path: |
             dist/chrome-direct-payload.json
             dist/chrome-direct-native.json
@@ -85,7 +85,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5OS-Chrome-Direct-06-Guest-Evidence
+          name: Hi5OS-Chrome-Direct-06a-Guest-Evidence
           path: dist/boot-*.log
           if-no-files-found: warn
           retention-days: 14
