@@ -1,7 +1,7 @@
-name: Hi5OS UC update foundations A - native policy and release discovery
+name: Hi5OS UC1-2 - multi-application package and dependency inventory
 on:
   push:
-    branches: ['lab/hi5os-uc-update-foundations-a']
+    branches: ['lab/hi5os-uc1-2-inventory']
   workflow_dispatch:
   schedule:
     - cron: '23 5 * * *'
@@ -40,13 +40,13 @@ jobs:
           retention-days: 14
   catalogue-discovery:
     runs-on: ubuntu-24.04
-    timeout-minutes: 8
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
       - name: Install catalogue parser
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends python3-yaml ca-certificates
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends python3-yaml python3-pefile python3-olefile ca-certificates p7zip-full msitools
       - name: Validate discovery and dependency delta fixtures
         run: |
           /usr/bin/python3 scripts/uc_release_catalogue.py
@@ -55,11 +55,20 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: /usr/bin/python3 scripts/uc_release_catalogue.py dist/uc-release-candidates.json
-      - name: Preserve candidate metadata only
+      - name: Retrieve pinned packages and inspect five application payloads
+        run: /usr/bin/python3 scripts/uc_package_inventory.py dist/uc-release-candidates.json "$RUNNER_TEMP/uc-packages" dist
+      - name: Preserve candidate metadata and dependency evidence only
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: Hi5OS-UC-Release-Candidates
-          path: dist/uc-release-candidates.json
+          path: |
+            dist/uc-release-candidates.json
+            dist/uc-inventory-*.json
+            dist/uc-combined-dependencies.json
+
           if-no-files-found: warn
           retention-days: 30
+      - name: Remove vendor package scratch
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/uc-packages"
