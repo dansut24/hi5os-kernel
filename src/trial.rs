@@ -21,6 +21,9 @@ const DIRECT_BASE:u64=BASE+DIRECT_PD as u64*0x200000;
 const DIRECT_TRAPS:u64=BASE+0x3e000000;
 const DIRECT_PIN:[u8;32]=[0x7f,0x26,0xa3,0x70,0x51,0xac,0x79,0x8b,0xbe,0x82,0xb8,0x70,0xf1,0xeb,0x77,0x43,0x63,0x4a,0xe7,0x99,0x02,0xc6,0x35,0xf3,0x02,0x35,0xc9,0x64,0x51,0xb2,0x03,0xd4];
 static mut DIRECT_SOURCE:(*const u8,usize)=(ptr::null(),0);
+static mut DIRECT_ELF_SOURCE:(*const u8,usize)=(ptr::null(),0);
+const DIRECT_ELF_PIN:[u8;32]=[0x70,0x6f,0x75,0xf7,0x5d,0x3d,0x13,0x73,0xdd,0x05,0x8a,0xc3,0x3e,0xe8,0x12,0xe7,0x44,0xbc,0x14,0xd8,0x68,0x4d,0x34,0xff,0xb1,0xa8,0x97,0x6a,0xde,0x5d,0xf2,0x57];
+pub unsafe fn set_direct_elf(p:*const u8,n:usize){DIRECT_ELF_SOURCE=(p,n);}
 static mut DIRECT_ACTIVE:bool=false;
 static mut DIRECT_BACKING:(*mut u8,usize)=(ptr::null_mut(),0);
 static mut DIRECT_API_CALLS:u64=0;
@@ -3080,6 +3083,76 @@ unsafe fn direct_dispatch(f:&mut Frame){
     DIRECT_API_CALLS+=1;
     if DIRECT_API_CALLS<=4096{serial::write("H5K: CHROME64_API_COMPLETED|KERNEL32.dll|");serial::line(DIRECT_NAMES[id]);}
 }
+// Build the actual pinned local DLL's relocated, import-patched page backing
+// in the native kernel. No guest handle or IAT target is exposed until TLS
+// callbacks and DllMain have been executed by a proper process loader.
+unsafe fn direct_elf_stage()->Result<(),&'static str>{
+    let (source,n)=DIRECT_ELF_SOURCE;
+    if source.is_null(){return if n==0{Ok(())}else{Err("Direct companion source")};}
+    if n!=2895512{return Err("Direct companion source length");}
+    let file=core::slice::from_raw_parts(source,n);
+    if crate::update_sha::digest(file)!=DIRECT_ELF_PIN{return Err("Direct companion digest");}
+    let read=|off:u64,out:&mut[u8]|->Result<(),&'static str>{
+        let p=usize::try_from(off).map_err(|_|"Direct companion offset")?;
+        let end=p.checked_add(out.len()).ok_or("Direct companion overflow")?;
+        out.copy_from_slice(file.get(p..end).ok_or("Direct companion read")?);Ok(())
+    };
+    let plan=crate::pe64_pages::Plan::open(n as u64,read)?;
+    if !plan.dll||plan.size!=3137536{return Err("Direct companion geometry");}
+    let base=BASE+44*0x200000;
+    let mut slots=alloc::vec::Vec::new();let mut count=0usize;let mut bound=0usize;let mut invalid=false;
+    let mut add=|dll:&str,s:imports::Symbol<'_>,rva:u32|{
+        if rva%8!=0||!plan.sections.iter().any(|sec|sec.flags&0x40000000!=0&&sec.flags&0x20000000==0&&rva>=sec.rva&&rva.checked_add(8).is_some_and(|e|e<=sec.rva+sec.raw)){invalid=true;return;}
+        let id=match s{imports::Symbol::Name(name)=>direct_api(dll,name),_=>None};
+        let value=if let Some(id)=id{bound+=1;DIRECT_STUB+id as u64*16}else{DIRECT_TRAPS+(512+count as u64)*16};
+        slots.push(crate::pe64_pages::Patch{rva,value});count+=1;
+    };
+    let normal=imports::inspect_slots(file,&mut add)?.functions;
+    let delayed=imports::delay_slots(file,&mut add)?;
+    if invalid||count!=247||normal+delayed!=247{return Err("Direct companion import geometry");}
+    slots.sort_unstable_by_key(|p|p.rva);
+    let mut reloc=plan.relocations(base,read)?;
+    let nr=reloc.len();
+    reloc.retain(|p|slots.binary_search_by_key(&p.rva,|s|s.rva).is_err());
+    let patches=plan.merge_patches(reloc,&slots)?;
+    let layout=alloc::alloc::Layout::from_size_align(plan.size as usize,4096).map_err(|_|"Direct companion layout")?;
+    let raw=alloc::alloc::alloc_zeroed(layout);if raw.is_null(){return Err("Direct companion backing");}
+    let result=(||->Result<(),&'static str>{
+        if raw as u64+plan.size as u64>1<<32{return Err("Direct companion physical range");}
+        let mut mapped=0u64;
+        for rva in (0..plan.size).step_by(4096){
+            if plan.access(rva).is_err(){continue;}
+            if !cpu::writable_identity(raw as u64+rva as u64){return Err("Direct companion page backing");}
+            let page=&mut *raw.add(rva as usize).cast::<[u8;4096]>();
+            plan.relocated_page(rva,page,&patches,read)?;mapped+=1;
+        }
+        for p in &slots{if ptr::read_unaligned(raw.add(p.rva as usize).cast::<u64>())!=p.value{return Err("Direct companion IAT verification");}}
+        for name in ["GetInstallDetailsPayload","IsBrowserProcess","IsExtensionPointDisableSet","SignalChromeElf","SignalInitializeCrashReporting"]{
+            let rva=plan.resolve_export(crate::pe64_pages::ExportSymbol::Name(name),read)?;
+            if plan.access(rva&!4095)?!=crate::pe64_pages::Access::ReadExecute{return Err("Direct companion export permissions");}
+            serial::write("H5K: CHROME64_ELF_EXPORT|");serial::line(name);
+        }
+        // Record the real TLS directory as a dependency, not as completed
+        // initialization. The loader cannot advertise an attached module yet.
+        let (tls,tls_size)=plan.dirs[9];
+        if tls_size!=40||tls.checked_add(tls_size).is_none_or(|e|e>plan.size){return Err("Direct companion TLS directory");}
+        let dir=raw.add(tls as usize);
+        let start=ptr::read_unaligned(dir.cast::<u64>());let end=ptr::read_unaligned(dir.add(8).cast::<u64>());
+        let index=ptr::read_unaligned(dir.add(16).cast::<u64>());let callbacks=ptr::read_unaligned(dir.add(24).cast::<u64>());
+        let image_end=base+plan.size as u64;
+        if start<base||end<start||end>image_end||index<base||index.checked_add(4).is_none_or(|e|e>image_end)||callbacks!=0&&(callbacks<base||callbacks.checked_add(8).is_none_or(|e|e>image_end)){return Err("Direct companion TLS pointers");}
+        serial::metric("H5K: CHROME64_ELF_TLS_TEMPLATE_BYTES=",end-start);
+        serial::metric("H5K: CHROME64_ELF_TLS_CALLBACK_ARRAY=",callbacks);
+        serial::metric("H5K: CHROME64_ELF_ENTRY_RVA=",plan.entry as u64);
+        serial::metric("H5K: CHROME64_ELF_STAGED_PAGES=",mapped);
+        serial::metric("H5K: CHROME64_ELF_RELOCATIONS=",nr as u64);
+        serial::metric("H5K: CHROME64_ELF_BOUND_IMPORTS=",bound as u64);
+        serial::metric("H5K: CHROME64_ELF_TRAPPED_IMPORTS=",(count-bound)as u64);
+        serial::line("H5K: CHROME64_ELF_NATIVE_STAGE_OK");Ok(())
+    })();
+    ptr::write_bytes(raw,0,plan.size as usize);alloc::alloc::dealloc(raw,layout);
+    result
+}
 // Genuine pinned launcher startup diagnostic. No DLL initialization, TLS,
 // scheduler, or full process environment. Trap every unresolved import.
 pub fn direct_launcher_probe()->bool{unsafe{
@@ -3087,6 +3160,7 @@ pub fn direct_launcher_probe()->bool{unsafe{
     if source.is_null(){return n==0;}
     let result=(||->Result<(),&'static str>{
         if !supported()||n==0||n>6*1024*1024{return Err("Direct source/runtime");}
+        direct_elf_stage()?;
         let file=core::slice::from_raw_parts(source,n);
         if crate::update_sha::digest(file)!=DIRECT_PIN{return Err("Direct source digest");}
         let read=|off:u64,out:&mut[u8]|->Result<(),&'static str>{let p=off as usize;out.copy_from_slice(file.get(p..p+out.len()).ok_or("Direct read")?);Ok(())};
