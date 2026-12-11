@@ -1,7 +1,7 @@
-name: Hi5OS Chrome Direct 12b entropy-enabled native TLS and companion execution - genuine x64 payload extraction and native preflight
+name: Hi5OS Chrome Direct 13 native synchronization and companion execution - genuine x64 payload extraction and native preflight
 on:
   push:
-    branches: ['lab/hi5os-chrome-direct-12b']
+    branches: ['lab/hi5os-chrome-direct-13']
   workflow_dispatch:
 permissions:
   contents: read
@@ -38,7 +38,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5OS-Chrome-Direct-12b-Evidence
+          name: Hi5OS-Chrome-Direct-13-Evidence
           path: |
             dist/chrome-direct-payload.json
             dist/chrome-direct-native.json
@@ -98,6 +98,12 @@ jobs:
           tr -d '\r' < dist/boot-512m.log | grep -E 'H5K: CHROME64_RANDOM_BYTES=0x[0-9a-fA-F]*[1-9a-fA-F][0-9a-fA-F]*$'
           grep -F 'H5K: CHROME64_DLL_FIXTURE_OK' dist/boot-512m.log
           grep -F 'H5K: CHROME64_DLL_REQUEST_PROGRESSION_OK' dist/boot-512m.log
+          grep -F 'H5K: CHROME64_SYNC_FIXTURE_OK' dist/boot-512m.log
+          grep -F 'H5K: CHROME64_SYNC_PROGRESSION_OK' dist/boot-512m.log
+          tr -d '\r' < dist/boot-512m.log | grep -E 'H5K: CHROME64_SRW_ACQUIRES=0x[0-9a-fA-F]*[1-9a-fA-F][0-9a-fA-F]*$'
+          tr -d '\r' < dist/boot-512m.log | grep -E 'H5K: CHROME64_ELF_SRW_ACQUIRES=0x[0-9a-fA-F]*[1-9a-fA-F][0-9a-fA-F]*$'
+          grep -F 'H5K: CHROME64_API_COMPLETED|KERNEL32.dll|TryAcquireSRWLockExclusive' dist/boot-512m.log
+          if grep -E 'H5K: CHROME64_(ELF_)?FIRST_IMPORT\|KERNEL32.dll\|TryAcquireSRWLockExclusive' dist/boot-512m.log; then exit 1; fi
           grep -F 'H5K: CHROME64_API_COMPLETED|KERNEL32.dll|LoadLibraryExW' dist/boot-512m.log
           if grep -F 'H5K: CHROME64_FIRST_IMPORT|KERNEL32.dll|LoadLibraryExW' dist/boot-512m.log; then exit 1; fi
           grep -F 'H5K: CHROME64_API_COMPLETED|KERNEL32.dll|VirtualProtect' dist/boot-512m.log
@@ -131,6 +137,12 @@ jobs:
           tr -d '\r' < dist/boot-2048m.log | grep -E 'H5K: CHROME64_RANDOM_BYTES=0x[0-9a-fA-F]*[1-9a-fA-F][0-9a-fA-F]*$'
           grep -F 'H5K: CHROME64_DLL_FIXTURE_OK' dist/boot-2048m.log
           grep -F 'H5K: CHROME64_DLL_REQUEST_PROGRESSION_OK' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_SYNC_FIXTURE_OK' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_SYNC_PROGRESSION_OK' dist/boot-2048m.log
+          tr -d '\r' < dist/boot-2048m.log | grep -E 'H5K: CHROME64_SRW_ACQUIRES=0x[0-9a-fA-F]*[1-9a-fA-F][0-9a-fA-F]*$'
+          tr -d '\r' < dist/boot-2048m.log | grep -E 'H5K: CHROME64_ELF_SRW_ACQUIRES=0x[0-9a-fA-F]*[1-9a-fA-F][0-9a-fA-F]*$'
+          grep -F 'H5K: CHROME64_API_COMPLETED|KERNEL32.dll|TryAcquireSRWLockExclusive' dist/boot-2048m.log
+          if grep -E 'H5K: CHROME64_(ELF_)?FIRST_IMPORT\|KERNEL32.dll\|TryAcquireSRWLockExclusive' dist/boot-2048m.log; then exit 1; fi
           grep -F 'H5K: CHROME64_API_COMPLETED|KERNEL32.dll|LoadLibraryExW' dist/boot-2048m.log
           if grep -F 'H5K: CHROME64_FIRST_IMPORT|KERNEL32.dll|LoadLibraryExW' dist/boot-2048m.log; then exit 1; fi
           grep -F 'H5K: CHROME64_API_COMPLETED|KERNEL32.dll|VirtualProtect' dist/boot-2048m.log
@@ -158,7 +170,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5OS-Chrome-Direct-12b-Guest-Evidence
+          name: Hi5OS-Chrome-Direct-13-Guest-Evidence
           path: |
             dist/boot-*.log
             dist/desktop-*m.png
