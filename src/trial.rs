@@ -4613,7 +4613,7 @@ unsafe fn direct_mapping_fixture()->bool{
         &&direct_mapping_view(h,4,0,0,0)==Err(6)&&direct_mapping_unmap(v2)==Ok(1)
         &&direct_mapping_create(1,0,4,0,4096,0)==Err(50)
         &&direct_mapping_create(u64::MAX,0,4,0,0,0)==Err(87);
-    let h=match direct_mapping_create(u64::MAX,0,4,0,4096,0){Ok(v)=>v,Err(_)=>return false;};
+    let h=match direct_mapping_create(u64::MAX,0,4,0,4096,0){Ok(v)=>v,Err(_)=>return false,};
     let out=STACK+0x1d00;
     ok&=crate::compat_objects::self_test()
         &&direct_duplicate_handle(u64::MAX,h,u64::MAX,out,4,false,0)==Ok(1);
