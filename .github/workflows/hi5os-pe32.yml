@@ -1,7 +1,7 @@
-name: Hi5OS 10.6g.26 native WINMM timer and staged retry
+name: Hi5OS 10.6g.26a WINMM fixture compile correction and staged retry
 on:
   push:
-    branches: ['lab/hi5os-10.6g26-winmm']
+    branches: ['lab/hi5os-10.6g26a-winmm']
   workflow_dispatch:
 permissions:
   contents: read
@@ -468,7 +468,7 @@ jobs:
       - name: Publish qualified manual test candidate (no Google installer bytes)
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5OS-10.6g26-Manual-UTM-VMware
+          name: Hi5OS-10.6g26a-Manual-UTM-VMware
           path: dist/manual/
           if-no-files-found: error
           retention-days: 14
@@ -476,7 +476,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5OS-10.6g26-Installer-Evidence
+          name: Hi5OS-10.6g26a-Installer-Evidence
           path: |
             dist/boot-*.log
             dist/boot-*.cpu-trace.txt

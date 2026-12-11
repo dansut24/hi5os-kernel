@@ -370,13 +370,13 @@ void hi5_entry(void){
     CHECK(of&&of(&retry,once_cb,(void*)0x400,&context)&&context==(void*)0x400&&once_calls==3,170);
     CHECK(!of(0,once_cb,0,0)&&GetLastError()==87,171);
     SetLastError(4321);
-    U before=GetTickCount(),mm=timeGetTime(),after=GetTickCount();
-    CHECK(mm-before<=after-before&&GetLastError()==4321,172);
+    U mm_before=GetTickCount(),mm=timeGetTime(),mm_after=GetTickCount();
+    CHECK(mm-mm_before<=mm_after-mm_before&&GetLastError()==4321,172);
     U winmm=LoadLibraryA("winmm.dll");
     typedef U (__stdcall *TimerFn)(void);
     TimerFn timer=(TimerFn)GetProcAddress(winmm,"timeGetTime");
     CHECK(winmm&&timer&&!GetProcAddress(winmm,"GetProcessHeap")&&GetLastError()==127,173);
-    before=GetTickCount();mm=timer();after=GetTickCount();
-    CHECK(mm-before<=after-before&&FreeLibrary(winmm),174);
+    mm_before=GetTickCount();mm=timer();mm_after=GetTickCount();
+    CHECK(mm-mm_before<=mm_after-mm_before&&FreeLibrary(winmm),174);
     ExitProcess(73);
 }

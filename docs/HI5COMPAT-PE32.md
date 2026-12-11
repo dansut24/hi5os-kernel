@@ -278,3 +278,8 @@ The qualified 10.6g.13 genuine installer completed 158 calls, with 80 peak criti
 ## 10.6g.26 — native WINMM timer
 
 10.6g.25 qualified 799 genuine calls, zero terminal CPU exceptions, actual InitOnce callback returned. First unsupported WINMM.dll timeGetTime. Slot 153 implements 32-bit wrapping milliseconds from the existing 100 Hz PIT (10 ms resolution), zero stdcall arguments, preserves last error. Explicit separate WinMM built-in namespace, real fixture imports WINMM.dll and tests dynamic export isolation and timer consistency with GetTickCount. No multimedia playback, timer period changes or general WinMM coverage. Require fixture and actual installer call completion at all four gates. Qualification pending. Chrome x64 Direct 07 qualified four actual API calls; next critical section init. Screenshots outstanding until GUI.
+
+
+## 10.6g.26a — WINMM fixture compilation correction
+
+Run 48799328182 failed before kernel compilation because the independent C fixture reused `before` and `after`, already declared as Q (64-bit), for U (32-bit) multimedia timer values. Rename both timer test locals and their dynamic-call uses to mm_before/mm_after; preserve wrap-safe comparison and every existing native API, module isolation and four genuine installer gate. No WINMM execution qualification from failed 10.6g.26. Direct 08 run 48799479947 passed both jobs: five genuine x64 calls, one critical-section initialization, next FlsAlloc. Qualified installer remains 10.6g.25 (799 calls, 152 API names, zero terminal faults). No Chrome window or screenshots yet.
