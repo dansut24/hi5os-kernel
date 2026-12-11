@@ -1,7 +1,7 @@
-name: Hi5OS Notepad++ 28 / NT25 - common control window subclassing
+name: Hi5OS Notepad++ 29 / NT26 - native PE menu resources
 on:
   push:
-    branches: ['lab/hi5compat-nt25-window-subclass']
+    branches: ['lab/hi5compat-nt26-window-menus']
   workflow_dispatch:
 permissions:
   contents: read
@@ -33,7 +33,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5OS-NotepadPP-28-Evidence
+          name: Hi5OS-NotepadPP-29-Evidence
           path: |
             dist/notepadpp-compat.json
             dist/notepadpp-reloc-bind.json
@@ -54,7 +54,7 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
-          name: Hi5OS-NotepadPP-28-Evidence
+          name: Hi5OS-NotepadPP-29-Evidence
           path: dist
       - name: Install isolated inventory tools
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends p7zip-full python3-pefile python3-olefile ca-certificates curl
@@ -70,7 +70,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5Compat-Master-Catalogue-28-Evidence
+          name: Hi5Compat-Master-Catalogue-29-Evidence
           path: |
             dist/hi5compat-master-catalogue.json
             dist/compat-family-inventory.json
@@ -126,6 +126,11 @@ jobs:
           grep -F 'H5K: DIRECT_WINDOW_NCCREATE_RETURNED' dist/boot-512m.log
           grep -F 'H5K: NOTEPADPP_WINDOW_PROP_FIXTURE_OK' dist/boot-512m.log
           grep -F 'H5K: NOTEPADPP_SUBCLASS_FIXTURE_OK' dist/boot-512m.log
+          grep -F 'H5K: NOTEPADPP_MENU_FIXTURE_OK' dist/boot-512m.log
+          grep -F 'H5K: DIRECT_MENU_GUEST_OK|GetMenu' dist/boot-512m.log
+          tr -d '\r' < dist/boot-512m.log | grep -E 'H5K: NOTEPADPP_MENU_CALLS=0x[0-9a-fA-F]*[1-9a-fA-F][0-9a-fA-F]*$'
+          if grep -Ei 'H5K: NOTEPADPP_FIRST_IMPORT\|USER32.dll\|GetMenu$' dist/boot-512m.log; then exit 1; fi
+          grep -F 'H5K: NOTEPADPP_MENU_LOADS=' dist/boot-512m.log
           grep -F 'H5K: DIRECT_SUBCLASS_GUEST_CALL|GetWindowSubclass' dist/boot-512m.log
           tr -d '\r' < dist/boot-512m.log | grep -E 'H5K: NOTEPADPP_SUBCLASS_CALLS=0x[0-9a-fA-F]*[1-9a-fA-F][0-9a-fA-F]*$'
           if grep -Ei 'H5K: NOTEPADPP_FIRST_IMPORT\|COMCTL32.dll\|(#411|GetWindowSubclass)' dist/boot-512m.log; then exit 1; fi
@@ -272,7 +277,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5OS-NotepadPP-28-Guest-Evidence
+          name: Hi5OS-NotepadPP-29-Guest-Evidence
           path: |
             dist/boot-512m.log
             dist/desktop-512m.ppm
