@@ -1,7 +1,7 @@
-name: Hi5OS Chrome Direct 12 native TLS and companion execution - genuine x64 payload extraction and native preflight
+name: Hi5OS Chrome Direct 12b entropy-enabled native TLS and companion execution - genuine x64 payload extraction and native preflight
 on:
   push:
-    branches: ['lab/hi5os-chrome-direct-12']
+    branches: ['lab/hi5os-chrome-direct-12b']
   workflow_dispatch:
 permissions:
   contents: read
@@ -38,7 +38,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5OS-Chrome-Direct-12-Evidence
+          name: Hi5OS-Chrome-Direct-12b-Evidence
           path: |
             dist/chrome-direct-payload.json
             dist/chrome-direct-native.json
@@ -80,7 +80,7 @@ jobs:
         run: bash scripts/build.sh
       - name: Qualify CPL3 large sparse image and fault protection at 512 MiB
         run: |
-          python3 scripts/smoke.py --memory 512 --timeout 120 --capture-failure
+          python3 scripts/smoke.py --memory 512 --timeout 120 --capture-failure --cpu qemu64,+rdrand
           grep -F 'H5K: CHROME64_GENUINE_ENTRY_ATTEMPT_OK' dist/boot-512m.log
           grep -F 'H5K: CHROME64_TIME_API_PROGRESSION_OK' dist/boot-512m.log
           grep -F 'H5K: CHROME64_CRITICAL_FIXTURE_OK' dist/boot-512m.log
@@ -93,7 +93,9 @@ jobs:
           grep -F 'H5K: CHROME64_STATIC_TLS_TEMPLATE_OK' dist/boot-512m.log
           grep -F 'H5K: CHROME64_ELF_ATTACH_ATTEMPT_BEGIN' dist/boot-512m.log
           grep -F 'H5K: CHROME64_ELF_ATTACH_ATTEMPT_CONTAINED' dist/boot-512m.log
-          grep -E 'H5K: CHROME64_DLL_SUCCESSES=0x[0-9a-fA-F]*[1-9a-fA-F][0-9a-fA-F]*$' dist/boot-512m.log
+          tr -d '\r' < dist/boot-512m.log | grep -E 'H5K: CHROME64_DLL_SUCCESSES=0x[0-9a-fA-F]*[1-9a-fA-F][0-9a-fA-F]*$'
+          grep -E 'H5K: ENTROPY_(RDRAND|RDSEED)' dist/boot-512m.log
+          tr -d '\r' < dist/boot-512m.log | grep -E 'H5K: CHROME64_RANDOM_BYTES=0x[0-9a-fA-F]*[1-9a-fA-F][0-9a-fA-F]*$'
           grep -F 'H5K: CHROME64_DLL_FIXTURE_OK' dist/boot-512m.log
           grep -F 'H5K: CHROME64_DLL_REQUEST_PROGRESSION_OK' dist/boot-512m.log
           grep -F 'H5K: CHROME64_API_COMPLETED|KERNEL32.dll|LoadLibraryExW' dist/boot-512m.log
@@ -111,7 +113,7 @@ jobs:
       - name: Qualify CPL3 large sparse image and fault protection at 2 GiB
         if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
         run: |
-          python3 scripts/smoke.py --memory 2048 --timeout 120 --capture-failure
+          python3 scripts/smoke.py --memory 2048 --timeout 120 --capture-failure --cpu qemu64,+rdrand
           grep -F 'H5K: CHROME64_GENUINE_ENTRY_ATTEMPT_OK' dist/boot-2048m.log
           grep -F 'H5K: CHROME64_TIME_API_PROGRESSION_OK' dist/boot-2048m.log
           grep -F 'H5K: CHROME64_CRITICAL_FIXTURE_OK' dist/boot-2048m.log
@@ -124,7 +126,9 @@ jobs:
           grep -F 'H5K: CHROME64_STATIC_TLS_TEMPLATE_OK' dist/boot-2048m.log
           grep -F 'H5K: CHROME64_ELF_ATTACH_ATTEMPT_BEGIN' dist/boot-2048m.log
           grep -F 'H5K: CHROME64_ELF_ATTACH_ATTEMPT_CONTAINED' dist/boot-2048m.log
-          grep -E 'H5K: CHROME64_DLL_SUCCESSES=0x[0-9a-fA-F]*[1-9a-fA-F][0-9a-fA-F]*$' dist/boot-2048m.log
+          tr -d '\r' < dist/boot-2048m.log | grep -E 'H5K: CHROME64_DLL_SUCCESSES=0x[0-9a-fA-F]*[1-9a-fA-F][0-9a-fA-F]*$'
+          grep -E 'H5K: ENTROPY_(RDRAND|RDSEED)' dist/boot-2048m.log
+          tr -d '\r' < dist/boot-2048m.log | grep -E 'H5K: CHROME64_RANDOM_BYTES=0x[0-9a-fA-F]*[1-9a-fA-F][0-9a-fA-F]*$'
           grep -F 'H5K: CHROME64_DLL_FIXTURE_OK' dist/boot-2048m.log
           grep -F 'H5K: CHROME64_DLL_REQUEST_PROGRESSION_OK' dist/boot-2048m.log
           grep -F 'H5K: CHROME64_API_COMPLETED|KERNEL32.dll|LoadLibraryExW' dist/boot-2048m.log
@@ -154,7 +158,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5OS-Chrome-Direct-12-Guest-Evidence
+          name: Hi5OS-Chrome-Direct-12b-Guest-Evidence
           path: |
             dist/boot-*.log
             dist/desktop-*m.png
