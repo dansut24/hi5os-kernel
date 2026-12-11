@@ -1,0 +1,80 @@
+{
+  "schema_version": 1,
+  "notes": "Evidence is versioned and scope-limited. A completed call is not proof of a correct result. A passing fixture is not full Windows semantics. Manual application qualification remains separate.",
+  "records": [
+    {
+      "id": "direct22-system-family",
+      "source_commit": "3959e394c2d7cf5835524a27ae1a0cfc9ecac549",
+      "run_id": 48846253373,
+      "app": "Chrome",
+      "dll": "kernel32.dll",
+      "symbols": [
+        "GetProductInfo"
+      ],
+      "status": "genuine_success",
+      "scope": "Genuine launcher returned success on GetProductInfo at 512 MiB and 2 GiB."
+    },
+    {
+      "id": "direct23-security-family",
+      "source_commit": "303fe88e654f1e5c19da5ed4635897fa3b1fb4ea",
+      "run_id": 48849151633,
+      "app": "Chrome",
+      "dll": "advapi32.dll",
+      "symbols": [
+        "InitializeAcl",
+        "IsValidAcl",
+        "AddAccessAllowedAce",
+        "AddAccessDeniedAce",
+        "GetAce",
+        "InitializeSecurityDescriptor",
+        "SetSecurityDescriptorDacl",
+        "GetSecurityDescriptorDacl",
+        "InitializeSid",
+        "EqualSid",
+        "IsValidSid",
+        "GetLengthSid"
+      ],
+      "status": "fixture_pass",
+      "scope": "Bounded guest security structure fixture, not OS access-token or filesystem enforcement."
+    },
+    {
+      "id": "direct23-initialize-acl",
+      "source_commit": "303fe88e654f1e5c19da5ed4635897fa3b1fb4ea",
+      "run_id": 48849151633,
+      "app": "Chrome",
+      "dll": "advapi32.dll",
+      "symbols": [
+        "InitializeAcl"
+      ],
+      "status": "genuine_success",
+      "scope": "Positive shared launcher ACL success counter in both guest memory profiles."
+    },
+    {
+      "id": "direct24-section-fixture",
+      "source_commit": "2286c2415875ca797e9b989f1bb8ddb04fa88f5f",
+      "run_id": 48850739016,
+      "app": "Chrome",
+      "dll": "kernel32.dll",
+      "symbols": [
+        "CreateFileMappingW",
+        "MapViewOfFile",
+        "UnmapViewOfFile",
+        "FlushViewOfFile"
+      ],
+      "status": "fixture_pass",
+      "scope": "Private unnamed section fixtures passed; overall workflow failed on genuine CreateFileMappingW."
+    },
+    {
+      "id": "direct24-mapping-failure",
+      "source_commit": "2286c2415875ca797e9b989f1bb8ddb04fa88f5f",
+      "run_id": 48850739016,
+      "app": "Chrome",
+      "dll": "kernel32.dll",
+      "symbols": [
+        "CreateFileMappingW"
+      ],
+      "status": "genuine_failure",
+      "scope": "Real 128 KiB anonymous pagefile-backed section creation returned failure on both profiles. Do not promote to genuine success."
+    }
+  ]
+}
