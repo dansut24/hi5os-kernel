@@ -407,6 +407,7 @@ unsafe fn heap_base()->u32{(BASE+crate::pe32_heap::START as u64)as u32}
 unsafe fn startup_enabled()->bool{CHROME_ENTRY_ACTIVE||STARTUP_FIXTURE}
 unsafe fn setup_startup_data(image:&mut[u8]){
     use crate::pe32_heap as h;
+    crate::x86_io::startup_vm_reset();
     PROCESS_HEAP=h::Heap::new();ENV_BLOCKS=[0;8];BUILTIN_MODULES=crate::pe32_modules::Modules::new();DYNAMIC_API=[false;API_COUNT];DYNAMIC_BLOCK=None;
     page(PROCESS_DATA,7|NX);
     image[PROCESS_DATA..PROCESS_DATA+PROCESS_COMMAND.len()].copy_from_slice(PROCESS_COMMAND);
@@ -549,10 +550,37 @@ struct StartupRegistryMem;
 impl crate::live_registry::Memory for StartupRegistryMem{
     fn ptr(&self,a:u64,n:usize,w:bool)->Option<*mut u8>{unsafe{startup_io_ptr(u32::try_from(a).ok()?,n,w)}}
 }
+unsafe fn startup_vm_call(id:usize,sp:u64)->Result<u32,u32>{
+    if !startup_enabled(){return Err(50);}
+    let a=stack_arg(sp,1).ok_or(87u32)?;
+    if matches!(id,31|32)&&CHROME_ENTRY_ACTIVE&&!crate::x86_io::startup_vm_address(BASE as u32,a){
+        return sparse_vm_call(id,sp);
+    }
+    let mut args=[0u32;7];
+    for i in 0..crate::x86_io::STACK_BYTES[id-29]as usize/4{args[i]=stack_arg(sp,i+1).ok_or(87u32)?;}
+    if CHROME_ENTRY_ACTIVE&&id==29{
+        serial::metric("H5K: CHROME_VM_ALLOC_ADDRESS=",args[0]as u64);
+        serial::metric("H5K: CHROME_VM_ALLOC_SIZE=",args[1]as u64);
+        serial::metric("H5K: CHROME_VM_ALLOC_TYPE=",args[2]as u64);
+        serial::metric("H5K: CHROME_VM_ALLOC_PROTECTION=",args[3]as u64);
+    }
+    let mut error=0u32;
+    let v=crate::x86_io::dispatch(id as u32,&args,BASE as u32,startup_io_ptr,vm_page,|e|{error=e;put(current_teb()+0x34,e);});
+    if CHROME_ENTRY_ACTIVE{
+        serial::metric("H5K: CHROME_PRIVATE_VM_API=",id as u64);
+        serial::metric("H5K: CHROME_PRIVATE_VM_RESULT=",v as u64);
+        if id==29{
+            serial::metric("H5K: CHROME_VM_ALLOC_RESULT=",v as u64);
+            if v!=0{serial::line("H5K: CHROME_VM_ALLOC_SUCCESS");}
+        }
+        if error!=0{serial::metric("H5K: CHROME_PRIVATE_VM_ERROR=",error as u64);}
+    }
+    Ok(v)
+}
 unsafe fn startup_file_call(id:usize,sp:u64)->Result<u32,u32>{
     if !CHROME_ENTRY_ACTIVE{return Err(50);}
     let mut a=[0u32;7];for i in 0..crate::x86_io::STACK_BYTES[id-29]as usize/4{a[i]=stack_arg(sp,i+1).ok_or(87u32)?;}
-    // VM APIs are intentionally not admitted here: the startup heap owns that arena.
+    // File services are independent of the private VM allocation metadata.
     let v=crate::x86_io::dispatch(id as u32,&a,BASE as u32,startup_io_ptr,vm_page,|e|put(current_teb()+0x34,e));
     serial::metric("H5K: CHROME_FILE_API_ID=",id as u64);serial::metric("H5K: CHROME_FILE_API_RETURN=",v as u64);
     Ok(v)
@@ -596,7 +624,8 @@ unsafe fn startup_call(id:usize,sp:u64)->Result<u32,u32>{
         9|102..=108=>process_startup_call(id,sp),
         10|109..=113=>dynamic_module_call(id,sp),
         96..=101=>heap_call(id,sp),
-        31|32 if CHROME_ENTRY_ACTIVE||SPARSE_VM_FIXTURE=>sparse_vm_call(id,sp),
+        31|32 if SPARSE_VM_FIXTURE=>sparse_vm_call(id,sp),
+        29..=32 if startup_enabled()=>startup_vm_call(id,sp),
         57=>Ok(0xffff_fffe),
         61=>Ok(u32::MAX),
         80..=82=>{
@@ -663,6 +692,7 @@ unsafe fn startup_call(id:usize,sp:u64)->Result<u32,u32>{
     CALLS[id as usize]+=1;
     serial::metric("H5K: PE32_API_ID=",id as u64);
     match id{
+        29..=32 if STARTUP_FIXTURE=>match startup_vm_call(id as usize,sp){Ok(v)=>v,Err(e)=>{put(current_teb()+0x34,e);0}},
         31|32 if SPARSE_VM_FIXTURE=>match sparse_vm_call(id as usize,sp){Ok(v)=>v,Err(e)=>{put(current_teb()+0x34,e);0}},
         9|10 if STARTUP_FIXTURE=>match startup_call(id as usize,sp){Ok(v)=>v,Err(e)=>{put(current_teb()+0x34,e);0}},
         116..=122=>match srw_call(id as usize,sp){Ok(v)=>v,Err(e)=>{put(current_teb()+0x34,e);if !matches!(id,119|120){H5_X86_STATUS=4;}0}},
@@ -1381,12 +1411,12 @@ pub fn installer_startup_probe()->bool{unsafe{
             ptr::write_bytes(ptr::addr_of_mut!(PT).cast::<u64>(),0,PAGE_COUNT);map_pages(&r);setup_env(image);setup_startup_data(image);
             STARTUP_FIXTURE=true;let status=run(r.entry as u64,BASE+TOP as u64-16,300);STARTUP_FIXTURE=false;
             serial::metric("H5K: PE32_INSTALLER_STARTUP_EXIT=",EXIT as u64);
-            if status!=1||EXIT!=73||CALLS[96..114].contains(&0)||CALLS[9]==0||CALLS[10]==0||CALLS[114]==0||CALLS[115]==0||!PROCESS_HEAP.empty()||ENV_BLOCKS.iter().any(|&a|a!=0){return Err("PE32 heap/environment fixture");}
+            if status!=1||EXIT!=73||CALLS[96..114].contains(&0)||CALLS[9]==0||CALLS[10]==0||CALLS[114]==0||CALLS[115]==0||!PROCESS_HEAP.empty()||ENV_BLOCKS.iter().any(|&a|a!=0)||!crate::x86_io::vm_empty()||CALLS[29..33].contains(&0){return Err("PE32 heap/environment/private VM fixture");}
         }Ok(())
     })();
     STARTUP_FIXTURE=false;PROCESS_HEAP=crate::pe32_heap::Heap::new();ENV_BLOCKS=[0;8];
     ptr::write_bytes(BASE as *mut u8,0,WINDOW);ptr::write_bytes(ptr::addr_of_mut!(PT).cast::<u64>(),0,PAGE_COUNT);
-    match result{Ok(())=>{serial::line("H5K: PE32_INSTALLER_STARTUP_APIS_OK");serial::line("H5K: PE32_DYNAMIC_MODULE_APIS_OK");serial::line("H5K: PE32_INSTALLER_CRYPTO_APIS_OK");true},Err(e)=>{serial::line(e);false}}
+    match result{Ok(())=>{serial::line("H5K: PE32_INSTALLER_STARTUP_APIS_OK");serial::line("H5K: PE32_DYNAMIC_MODULE_APIS_OK");serial::line("H5K: PE32_INSTALLER_CRYPTO_APIS_OK");serial::line("H5K: PE32_INSTALLER_PRIVATE_VM_OK");true},Err(e)=>{serial::line(e);false}}
 }}
 // Optional CI-only raw entry test of actual Google code, not an installer run.
 pub fn chrome_entry_probe()->bool{unsafe{
