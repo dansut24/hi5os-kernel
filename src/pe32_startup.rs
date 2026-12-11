@@ -49,6 +49,7 @@ pub fn import(dll:&str,symbol:&str)->Option<(usize,u8)>{
         "InitializeConditionVariable"=>Some((143,4)),
         "WakeConditionVariable"=>Some((144,4)),
         "WakeAllConditionVariable"=>Some((145,4)),
+        "SetUnhandledExceptionFilter"=>Some((146,4)),
         "IsWow64Process"=>Some((123,8)),
         "IsWow64Process2"=>Some((124,12)),
         "GetSystemInfo"=>Some((125,4)),

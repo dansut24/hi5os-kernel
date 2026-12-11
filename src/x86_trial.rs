@@ -23,7 +23,7 @@ static mut PT:[platform::Table;8]=[const {platform::Table([0;512])};8];
 #[no_mangle]static mut H5_X86_FAULT:u64=0;
 #[no_mangle]static mut H5_X86_RIP:u64=0;
 static mut EXIT:u32=0;
-const API_COUNT:usize=146; // 145 public entries plus private action-return gate
+const API_COUNT:usize=147; // 146 public entries plus private action-return gate
 const MSI_RETURN:usize=79;
 const CHROME_TRAPS:usize=0x1c6000;
 const CHROME_ID:u32=0x1000;
@@ -31,6 +31,8 @@ static mut CHROME_ENTRY_ACTIVE:bool=false;
 static mut MANUAL_INSTALL:bool=false;
 static mut CHROME_REPORT:Option<alloc::string::String>=None;
 static mut STARTUP_FIXTURE:bool=false;
+// Process-local top-level exception filter; registration only, no SEH dispatch.
+static mut STARTUP_EXCEPTION_FILTER:u32=0;
 static mut PROCESS_HEAP:crate::pe32_heap::Heap=crate::pe32_heap::Heap::new();
 static mut ENV_BLOCKS:[u32;8]=[0;8];
 static mut BUILTIN_MODULES:crate::pe32_modules::Modules=crate::pe32_modules::Modules::new();
@@ -421,6 +423,7 @@ unsafe fn sparse_vm_call(id:usize,sp:u64)->Result<u32,u32>{
 unsafe fn heap_base()->u32{(BASE+crate::pe32_heap::START as u64)as u32}
 unsafe fn startup_enabled()->bool{CHROME_ENTRY_ACTIVE||STARTUP_FIXTURE}
 unsafe fn setup_startup_data(image:&mut[u8]){
+    STARTUP_EXCEPTION_FILTER=0;
     use crate::pe32_heap as h;
     crate::x86_io::startup_vm_reset();
     PROCESS_HEAP=h::Heap::new();ENV_BLOCKS=[0;8];BUILTIN_MODULES=crate::pe32_modules::Modules::new();DYNAMIC_API=[false;API_COUNT];DYNAMIC_BLOCK=None;
@@ -883,6 +886,30 @@ unsafe fn condition_call(id:usize,sp:u64)->Result<u32,u32>{
         _=>Err(120)
     }
 }
+// Store a validated guest code pointer, never call it in ring zero.
+// This API returns the previous filter; null removes the current filter.
+// Native faults still use the existing contained diagnostic stop until
+// guest EXCEPTION_RECORD/CONTEXT construction and SEH are implemented.
+unsafe fn exception_filter_call(sp:u64)->Result<u32,u32>{
+    if !startup_enabled()||H5_X86_THREADS_ACTIVE!=0||H5_X86_PROCESS_ACTIVE!=0{return Err(50);}
+    let next=stack_arg(sp,1).ok_or(87u32)?;
+    if next!=0{
+        let valid=if CHROME_ENTRY_ACTIVE{
+            crate::pe32_sparse::chrome_executable(next as u64)
+        }else{
+            let off=(next as u64).checked_sub(BASE).filter(|&v|v<pe32::IMAGE_LIMIT as u64).ok_or(87u32)? as usize;
+            let pte=ptr::addr_of!(PT).cast::<u64>().add(off/4096).read();
+            pte&5==5&&pte&NX==0&&pte&2==0
+        };
+        if !valid{return Err(87);}
+    }
+    let previous=STARTUP_EXCEPTION_FILTER;
+    STARTUP_EXCEPTION_FILTER=next;
+    if CHROME_ENTRY_ACTIVE{
+        serial::metric("H5K: CHROME_EXCEPTION_FILTER_REGISTERED=",(next!=0)as u64);
+    }
+    Ok(previous)
+}
 unsafe fn startup_call(id:usize,sp:u64)->Result<u32,u32>{
     match id{
         0 if CHROME_ENTRY_ACTIVE=>{
@@ -936,6 +963,7 @@ unsafe fn startup_call(id:usize,sp:u64)->Result<u32,u32>{
         130..=136=>nls_call(id,sp),
         137..=141=>slist_call(id,sp),
         143..=145=>condition_call(id,sp),
+        146=>exception_filter_call(sp),
         11..=28=>startup_registry_call(id,sp),
         33..=51=>startup_file_call(id,sp),
         _=>Err(120)
@@ -986,6 +1014,7 @@ unsafe fn startup_call(id:usize,sp:u64)->Result<u32,u32>{
         29..=32 if STARTUP_FIXTURE=>match startup_vm_call(id as usize,sp){Ok(v)=>v,Err(e)=>{put(current_teb()+0x34,e);0}},
         31|32 if SPARSE_VM_FIXTURE=>match sparse_vm_call(id as usize,sp){Ok(v)=>v,Err(e)=>{put(current_teb()+0x34,e);0}},
         9|10|57|61 if STARTUP_FIXTURE=>match startup_call(id as usize,sp){Ok(v)=>v,Err(e)=>{put(current_teb()+0x34,e);0}},
+        146 if STARTUP_FIXTURE=>match exception_filter_call(sp){Ok(v)=>v,Err(e)=>{put(current_teb()+0x34,e);H5_X86_STATUS=4;0}},
         143..=145 if STARTUP_FIXTURE=>match condition_call(id as usize,sp){Ok(v)=>v,Err(e)=>{put(current_teb()+0x34,e);H5_X86_STATUS=4;0}},
         142 if STARTUP_FIXTURE=>match startup_call(142,sp){Ok(v)=>v,Err(e)=>{put(current_teb()+0x34,e);H5_X86_STATUS=4;0}},
         137..=141 if STARTUP_FIXTURE=>match slist_call(id as usize,sp){Ok(v)=>v,Err(e)=>{put(current_teb()+0x34,e);H5_X86_STATUS=4;0}},
@@ -1712,12 +1741,12 @@ pub fn installer_startup_probe()->bool{unsafe{
             STARTUP_FIXTURE=true;let status=run(fixture_entry,BASE+TOP as u64-16,300);STARTUP_FIXTURE=false;
             if read(STATIC_TLS_DONE)!=1||read(STATIC_TLS_DATA)!=0xabcdef01{return Err("PE32 static TLS fixture failed");}
             serial::metric("H5K: PE32_INSTALLER_STARTUP_EXIT=",EXIT as u64);
-            if status!=1||EXIT!=73||CALLS[96..114].contains(&0)||CALLS[9]==0||CALLS[10]==0||CALLS[114]==0||CALLS[115]==0||!PROCESS_HEAP.empty()||ENV_BLOCKS.iter().any(|&a|a!=0)||!crate::x86_io::vm_empty()||CALLS[29..33].contains(&0)||CALLS[123..146].contains(&0)||CALLS[62]==0||CALLS[63]==0{return Err("PE32 heap/environment/private VM/architecture fixture");}
+            if status!=1||EXIT!=73||CALLS[96..114].contains(&0)||CALLS[9]==0||CALLS[10]==0||CALLS[114]==0||CALLS[115]==0||!PROCESS_HEAP.empty()||ENV_BLOCKS.iter().any(|&a|a!=0)||!crate::x86_io::vm_empty()||CALLS[29..33].contains(&0)||CALLS[123..147].contains(&0)||CALLS[62]==0||CALLS[63]==0{return Err("PE32 heap/environment/private VM/architecture fixture");}
         }Ok(())
     })();
-    STARTUP_FIXTURE=false;PROCESS_HEAP=crate::pe32_heap::Heap::new();ENV_BLOCKS=[0;8];
+    STARTUP_FIXTURE=false;STARTUP_EXCEPTION_FILTER=0;PROCESS_HEAP=crate::pe32_heap::Heap::new();ENV_BLOCKS=[0;8];
     ptr::write_bytes(BASE as *mut u8,0,WINDOW);ptr::write_bytes(ptr::addr_of_mut!(PT).cast::<u64>(),0,PAGE_COUNT);
-    match result{Ok(())=>{serial::line("H5K: PE32_INSTALLER_STARTUP_APIS_OK");serial::line("H5K: PE32_DYNAMIC_MODULE_APIS_OK");serial::line("H5K: PE32_INSTALLER_CRYPTO_APIS_OK");serial::line("H5K: PE32_INSTALLER_PRIVATE_VM_OK");serial::line("H5K: PE32_INSTALLER_ARCHITECTURE_OK");serial::line("H5K: PE32_INSTALLER_STARTUP_INFO_OK");serial::line("H5K: PE32_INSTALLER_NLS_OK");serial::line("H5K: PE32_INSTALLER_SLIST_OK");serial::line("H5K: PE32_INSTALLER_PRECISE_TIME_COMPAT_OK");serial::line("H5K: PE32_INSTALLER_STATIC_TLS_OK");serial::line("H5K: PE32_INSTALLER_CONDITION_EMPTY_OK");true},Err(e)=>{serial::line(e);false}}
+    match result{Ok(())=>{serial::line("H5K: PE32_INSTALLER_STARTUP_APIS_OK");serial::line("H5K: PE32_DYNAMIC_MODULE_APIS_OK");serial::line("H5K: PE32_INSTALLER_CRYPTO_APIS_OK");serial::line("H5K: PE32_INSTALLER_PRIVATE_VM_OK");serial::line("H5K: PE32_INSTALLER_ARCHITECTURE_OK");serial::line("H5K: PE32_INSTALLER_STARTUP_INFO_OK");serial::line("H5K: PE32_INSTALLER_NLS_OK");serial::line("H5K: PE32_INSTALLER_SLIST_OK");serial::line("H5K: PE32_INSTALLER_PRECISE_TIME_COMPAT_OK");serial::line("H5K: PE32_INSTALLER_STATIC_TLS_OK");serial::line("H5K: PE32_INSTALLER_CONDITION_EMPTY_OK");serial::line("H5K: PE32_INSTALLER_EXCEPTION_FILTER_OK");true},Err(e)=>{serial::line(e);false}}
 }}
 // Optional CI-only raw entry test of actual Google code, not an installer run.
 pub fn chrome_entry_probe()->bool{unsafe{
@@ -1803,7 +1832,7 @@ pub fn chrome_entry_probe()->bool{unsafe{
         if sparse::chrome_full_available(){serial::line("H5K: CHROME_FULL_INSTALLER_EXECUTION_ATTEMPT_OK");}
         Ok(())
     })();
-    CHROME_ENTRY_ACTIVE=false;H5_X86_SPARSE_ACTIVE=0;
+    CHROME_ENTRY_ACTIVE=false;H5_X86_SPARSE_ACTIVE=0;STARTUP_EXCEPTION_FILTER=0;
     CRITICAL=crate::pe32_critical::Table::new();CRITICAL_WAIT=[0;THREADS];SRW=crate::pe32_srw::Table::new();SRW_WAIT=[None;THREADS];
     FLS=crate::pe32_fls::Table::new();PROCESS_HEAP=crate::pe32_heap::Heap::new();ENV_BLOCKS=[0;8];BUILTIN_MODULES=crate::pe32_modules::Modules::new();DYNAMIC_API=[false;API_COUNT];DYNAMIC_BLOCK=None;
     sparse::clear();crate::x86_io::reset();if !MANUAL_INSTALL{REG=None;}

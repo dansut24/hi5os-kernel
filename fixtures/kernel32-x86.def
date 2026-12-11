@@ -122,3 +122,4 @@ _GetSystemTimePreciseAsFileTime@4
 _InitializeConditionVariable@4
 _WakeConditionVariable@4
 _WakeAllConditionVariable@4
+_SetUnhandledExceptionFilter@4

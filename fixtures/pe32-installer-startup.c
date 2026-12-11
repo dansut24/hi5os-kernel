@@ -23,6 +23,8 @@ API void GetSystemTimePreciseAsFileTime(void*);
 API void InitializeConditionVariable(void*);
 API void WakeConditionVariable(void*);
 API void WakeAllConditionVariable(void*);
+typedef int (__stdcall *ExceptionFilter)(void*);
+API ExceptionFilter SetUnhandledExceptionFilter(ExceptionFilter);
 API U GetACP(void);
 API U GetOEMCP(void);
 API int IsValidCodePage(U);
@@ -63,6 +65,8 @@ typedef U (__stdcall *FlsFn)(void*);
 static const W kernel[]={ 'k','e','r','n','e','l','3','2','.','d','l','l',0 };
 static const W fibers[]={ 'a','p','i','-','m','s','-','w','i','n','-','c','o','r','e','-','f','i','b','e','r','s','-','l','1','-','1','-','1','.','d','l','l',0 };
 #define CHECK(x,n) do{if(!(x)){ExitProcess(n);return;}}while(0)
+static int __stdcall filter_a(void* p){return p!=0;}
+static int __stdcall filter_b(void* p){return p==0;}
 void hi5_entry(void){
     U h=GetProcessHeap();
     CHECK(h&&HeapValidate(h,0,0),1);
@@ -262,5 +266,13 @@ void hi5_entry(void){
     CvFn wake_all=(CvFn)GetProcAddress(kernel_mod,"WakeAllConditionVariable");
     CHECK(wake_all,121);wake_all(&cv_static);
     CHECK(cv_static==0&&cv_guard[0]==0xfeedfaceU&&cv_guard[2]==0xfeedfaceU&&GetLastError()==4321,122);
+    SetLastError(4321);
+    CHECK(SetUnhandledExceptionFilter(filter_a)==0,123);
+    CHECK(SetUnhandledExceptionFilter(filter_b)==filter_a,124);
+    CHECK(SetUnhandledExceptionFilter(0)==filter_b,125);
+    CHECK(SetUnhandledExceptionFilter(0)==0&&GetLastError()==4321,126);
+    typedef ExceptionFilter (__stdcall *SetFilterFn)(ExceptionFilter);
+    SetFilterFn sf=(SetFilterFn)GetProcAddress(kernel_mod,"SetUnhandledExceptionFilter");
+    CHECK(sf&&sf(filter_a)==0&&sf(0)==filter_a&&GetLastError()==4321,127);
     ExitProcess(73);
 }
