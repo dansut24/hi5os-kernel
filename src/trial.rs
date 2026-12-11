@@ -4404,13 +4404,32 @@ unsafe fn direct_mapping_reset(){
 unsafe fn direct_mapping_create(file:u64,sa:u64,prot:u32,high:u32,low:u32,name:u64)->Result<u64,u32>{
     serial::metric("H5K: DIRECT_SECTION_FILE=",file);serial::metric("H5K: DIRECT_SECTION_PROTECT=",prot as u64);
     serial::metric("H5K: DIRECT_SECTION_SIZE=",((high as u64)<<32)|low as u64);
+    serial::metric("H5K: DIRECT_SECTION_NAMED=",(name!=0)as u64);
+    serial::metric("H5K: DIRECT_SECTION_SECURITY=",(sa!=0)as u64);
     if file!=u64::MAX||name!=0{return Err(50);}
     if !matches!(prot,2|4){return Err(50);}
     if sa!=0{
         let p=phys(sa,24,false).ok_or(998u32)?;
         if ptr::read_unaligned(p.cast::<u32>())!=24{return Err(87);}
-        // No inherited handles or custom DACL: do not silently ignore policy.
-        if ptr::read_unaligned(p.add(8).cast::<u64>())!=0||ptr::read_unaligned(p.add(16).cast::<u32>())!=0{return Err(50);}
+        let sd=ptr::read_unaligned(p.add(8).cast::<u64>());
+        let inherit=ptr::read_unaligned(p.add(16).cast::<u32>());
+        serial::metric("H5K: DIRECT_SECTION_INHERIT=",inherit as u64);
+        if inherit!=0{return Err(50);}
+        // Private unnamed section, creator receives original handle. An empty
+        // DACL denies future opens; no named, duplicated or inherited handles
+        // are supported by this section implementation. Reject any other DACL
+        // or security owner/group/SACL policy instead of silently ignoring it.
+        if sd!=0{
+            let p=phys(sd,40,false).ok_or(998u32)?;
+            let ctl=ptr::read_unaligned(p.add(2).cast::<u16>());
+            serial::metric("H5K: DIRECT_SECTION_SD_CONTROL=",ctl as u64);
+            if *p!=1||ctl&!0x000c!=0||ctl&4==0{return Err(50);}
+            if [8,16,24].iter().any(|&i|ptr::read_unaligned(p.add(i).cast::<u64>())!=0){return Err(50);}
+            let acl=ptr::read_unaligned(p.add(32).cast::<u64>());
+            let (_,_,count,_)=direct_acl_info(acl).ok_or(1336u32)?;
+            serial::metric("H5K: DIRECT_SECTION_DACL_ACE_COUNT=",count as u64);
+            if count!=0{return Err(50);}
+        }
     }
     if high!=0||low==0{return Err(87);}
     let n=low as usize;
@@ -4487,6 +4506,13 @@ unsafe fn direct_mapping_overlap(v:u64,n:u64)->bool{
     (&*ptr::addr_of!(DIRECT_MAPPINGS)).iter().any(|m|m.view!=0&&v<m.view+m.len.div_ceil(4096)as u64*4096&&end>m.view)
 }
 unsafe fn direct_mapping_fixture()->bool{
+    let a=STACK+0x1c00;let sd=a+32;let acl=a+80;
+    let Some(p)=phys(a,128,true)else{return false;};ptr::write_bytes(p,0,128);
+    if !write32(a,24)||!write64(a+8,sd)||direct_sd_init(sd,1)!=Ok(1)||direct_acl_init(acl,32,2)!=Ok(1)||direct_sd_set(sd,true,acl,false)!=Ok(1){return false;}
+    let h=match direct_mapping_create(u64::MAX,a,4,0,131072,0){Ok(v)=>v,Err(_)=>return false};
+    if direct_mapping_close(h)!=Some(true)||!write32(a+16,1)||direct_mapping_create(u64::MAX,a,4,0,4096,0)!=Err(50){return false;}
+    if !write32(a+16,0)||direct_sd_set(sd,true,0,false)!=Ok(1)||direct_mapping_create(u64::MAX,a,4,0,4096,0)!=Err(1336){return false;}
+    ptr::write_bytes(p,0,128);
     let h=match direct_mapping_create(u64::MAX,0,4,0,8192,0){Ok(v)=>v,Err(_)=>return false};
     let v=match direct_mapping_view(h,2,0,0,0){Ok(v)=>v,Err(_)=>return false};
     let mut ok=phys(v,8,false).is_some_and(|p|ptr::read_unaligned(p.cast::<u64>())==0)
@@ -4692,7 +4718,7 @@ unsafe fn direct_dispatch(f:&mut Frame){
         246=>{if let Some(p)=phys(x,8,false){f.rax=direct_system_fields(f.rdx,ptr::read_unaligned(p.cast::<u64>()))as u64;}else{direct_set_error(998);}true},
         247=>{f.rax=direct_fields_filetime(x,f.rdx)as u64;true},
         248..=259=>{match direct_security_call(id,x,f.rdx,f.r8,f.r9){Ok(v)=>{f.rax=v;if id==248&&v==1{DIRECT_ACL_OK+=1;}},Err(e)=>direct_set_error(e)}true},
-        260|261=>{let result=match (arg(f,40),arg(f,48)){(Some(low),Some(name))=>direct_mapping_create(x,f.rdx,f.r8 as u32,f.r9 as u32,low as u32,name),_=>Err(998)};match result{Ok(v)=>f.rax=v,Err(e)=>direct_set_error(e)}true},
+        260|261=>{let result=match (arg(f,40),arg(f,48)){(Some(low),Some(name))=>direct_mapping_create(x,f.rdx,f.r8 as u32,f.r9 as u32,low as u32,name),_=>Err(998)};match result{Ok(v)=>f.rax=v,Err(e)=>{serial::metric("H5K: DIRECT_SECTION_ERROR=",e as u64);direct_set_error(e)}}true},
         262=>{let result=arg(f,40).ok_or(998u32).and_then(|n|direct_mapping_view(x,f.rdx as u32,f.r8 as u32,f.r9 as u32,n));match result{Ok(v)=>f.rax=v,Err(e)=>direct_set_error(e)}true},
         263|264=>{let result=if id==263{direct_mapping_unmap(x)}else{direct_mapping_flush(x,f.rdx)};match result{Ok(v)=>f.rax=v,Err(e)=>direct_set_error(e)}true},
         _=>false
