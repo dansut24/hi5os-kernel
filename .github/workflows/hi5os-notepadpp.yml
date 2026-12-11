@@ -111,7 +111,7 @@ jobs:
       - name: Attempt genuine CPL3 execution at 512 MiB
         run: |
           set -euo pipefail
-          python3 scripts/smoke.py --memory 512 --timeout 120 --capture-failure --capture-editor-attempt --cpu qemu64,+rdrand
+          python3 scripts/smoke.py --memory 512 --timeout 180 --capture-failure --capture-editor-attempt --cpu qemu64,+rdrand
           grep -F 'H5K: NOTEPADPP_SOURCE_VERIFIED' dist/boot-512m.log
           grep -F 'H5K: NOTEPADPP_NATIVE_EXECUTION_CONTAINED' dist/boot-512m.log
           grep -F 'H5K: NOTEPADPP_MODULE_LOOKUP_FIXTURE_OK' dist/boot-512m.log
@@ -127,6 +127,9 @@ jobs:
           grep -F 'H5K: NOTEPADPP_CONFIG_READ_BYTES=' dist/boot-512m.log
           grep -F 'H5K: NOTEPADPP_TZ_FIXTURE_OK' dist/boot-512m.log
           grep -F 'H5K: NOTEPADPP_EXCEPTION_FIXTURE_OK' dist/boot-512m.log
+          grep -F 'H5K: NOTEPADPP_ENTRY_BUDGET_TICKS=0x00000000000005dc' dist/boot-512m.log
+          grep -F 'H5K: NOTEPADPP_ENTRY_ELAPSED_TICKS=' dist/boot-512m.log
+          if grep -F 'H5K: NOTEPADPP_ENTRY_WATCHDOG_EXPIRED' dist/boot-512m.log; then exit 1; fi
           grep -F 'H5K: NOTEPADPP_HEAP_GROWTH_FIXTURE_OK' dist/boot-512m.log
           grep -F 'H5K: NOTEPADPP_HEAP_FIXTURE_RECORDS=0x0000000000001800' dist/boot-512m.log
           grep -F 'H5K: NOTEPADPP_HEAP_LIVE_RECORDS=' dist/boot-512m.log

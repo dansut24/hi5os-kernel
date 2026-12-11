@@ -106,6 +106,10 @@ h5_timer_not_x86:
     jne h5_timer_done
     dec qword ptr [rip + H5_TRIAL_BUDGET]
     jnz h5_timer_done
+    push rax
+    mov rax,[rsp+8]
+    mov [rip+H5_TRIAL_RIP],rax
+    pop rax
     mov qword ptr [rip + H5_TRIAL_STATUS], 3
     jmp h5_trial_return
 h5_timer_done:

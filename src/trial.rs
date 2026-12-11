@@ -7094,8 +7094,15 @@ unsafe fn native_editor_probe()->bool{
                 if !direct_exception_fixture(DIRECT_BASE+plan.entry as u64){return Err("Editor exception record fixture");}
                 serial::line("H5K: NOTEPADPP_EXCEPTION_FIXTURE_OK");
                 if !direct_threads_start(){return Err("Editor thread initialization");}
+                // Full startup parses substantial XML and runs real C++.
+                // Keep a finite guest watchdog, separate from fixture budgets.
+                const EDITOR_BOOT_TICKS:u64=1500;
                 serial::line("H5K: NOTEPADPP_GENUINE_ENTRY_BEGIN");
-                status=enter(DIRECT_BASE+plan.entry as u64,100);
+                serial::metric("H5K: NOTEPADPP_ENTRY_BUDGET_TICKS=",EDITOR_BOOT_TICKS);
+                let start=platform::ticks();
+                status=enter(DIRECT_BASE+plan.entry as u64,EDITOR_BOOT_TICKS);
+                serial::metric("H5K: NOTEPADPP_ENTRY_ELAPSED_TICKS=",platform::ticks().saturating_sub(start));
+                if status==3{serial::line("H5K: NOTEPADPP_ENTRY_WATCHDOG_EXPIRED");}
             }
             let rip=H5_TRIAL_RIP;let fault=H5_TRIAL_FAULT;
             serial::write("H5K: NOTEPADPP_STOP_PHASE|");serial::line(phase);
