@@ -140,6 +140,7 @@ pub fn api(dll:&str,name:&str)->Option<usize>{
     "SetDefaultDllDirectories"|"_SetDefaultDllDirectories@4"=>147,
     "GetVersionExA"|"_GetVersionExA@4"=>148,
     "GetVersionExW"|"_GetVersionExW@4"=>149,
+    "GetProductInfo"|"_GetProductInfo@20"=>150,
     _=>return None})}
 #[derive(Clone,Copy)]pub enum Symbol<'a>{Name(&'a str),Ordinal(u16)}
 pub fn declared_size(b:&[u8])->R<usize>{if b.get(..2)!=Some(b"MZ"){return Err("PE32 DOS header");}let p=u32at(b,60)?as usize;let n=u32at(b,p.checked_add(80).ok_or("PE32 offset")?)?as usize;if n==0||n>IMAGE_LIMIT||n%4096!=0{return Err("PE32 arena image size");}Ok(n)}

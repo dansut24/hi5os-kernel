@@ -126,3 +126,4 @@ _SetUnhandledExceptionFilter@4
 _SetDefaultDllDirectories@4
 _GetVersionExA@4
 _GetVersionExW@4
+_GetProductInfo@20

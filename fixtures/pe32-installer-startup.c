@@ -34,6 +34,7 @@ API U WaitForSingleObject(U,U);
 API int CloseHandle(U);
 API int GetVersionExA(void*);
 API int GetVersionExW(void*);
+API int GetProductInfo(U,U,U,U,U*);
 API U GetACP(void);
 API U GetOEMCP(void);
 API int IsValidCodePage(U);
@@ -324,5 +325,14 @@ void hi5_entry(void){
     typedef int (__stdcall *VersionFn)(void*);
     VersionFn vfn=(VersionFn)GetProcAddress(kernel_mod,"GetVersionExW");
     vw[1]=284;CHECK(vfn&&vfn(vw+1),150);
+    U product[3]={0xfeedfaceU,~0U,0xfeedfaceU};
+    SetLastError(4321);
+    CHECK(GetProductInfo(10,0,0,0,product+1)&&product[1]==0x30&&GetLastError()==4321,153);
+    CHECK(product[0]==0xfeedfaceU&&product[2]==0xfeedfaceU,154);
+    CHECK(!GetProductInfo(5,0,0,0,product+1)&&product[1]==0&&GetLastError()==87,155);
+    CHECK(!GetProductInfo(10,0,0,0,0)&&GetLastError()==87,156);
+    typedef int (__stdcall *ProductFn)(U,U,U,U,U*);
+    ProductFn pf=(ProductFn)GetProcAddress(kernel_mod,"GetProductInfo");
+    CHECK(pf&&pf(6,1,1,0,product+1)&&product[1]==0x30,157);
     ExitProcess(73);
 }

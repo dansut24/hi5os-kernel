@@ -258,3 +258,8 @@ The qualified 10.6g.13 genuine installer completed 158 calls, with 80 peak criti
 ## 10.6g.22a — freestanding fixture correction
 
 10.6g.22 stopped at fixture linking: compiler-generated _memset for zero-initialized version buffers was unresolved in the CRT-free test. Replace aggregate zero-initialization with volatile nonzero prefill and explicitly verify cleared service-pack/reserved bytes. No change to version APIs, compatibility profile or prior qualification gates. Runtime qualification remains pending. Direct 04 independently qualified 22 application-local import bindings.
+
+
+## 10.6g.23 — product compatibility profile
+
+10.6g.22a qualified 631 calls, peak 86 critical sections, no terminal CPU exception. First unsupported import GetProductInfo. Slot 150 implements bounded client compatibility product query with stdcall 20-byte cleanup, checked output span, PRODUCT_PROFESSIONAL 0x30 for supported version inputs and explicit not-host identity marker. Not a Windows license or comprehensive edition support. Fixture checks output canaries, invalid input, last error and dynamic export; four genuine installer gates retained and extended. 150 implemented, 149 previously qualified. Installation completion outstanding.
