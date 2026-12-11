@@ -26,6 +26,7 @@ mod update_sha;
 mod update;
 mod power;
 mod compat;
+mod compat_objects;
 mod imports;
 mod relocate;
 mod trial;
