@@ -87,6 +87,54 @@
       ],
       "status": "genuine_success",
       "scope": "Positive shared mapping success counter at 512 MiB and 2 GiB with a validated restrictive empty DACL for a private unnamed pagefile-backed section. Not evidence of named, file-backed or cross-process mappings."
+    },
+    {
+      "id": "direct25-duplicate",
+      "source_commit": "bcd4ab0bc5026a5047cb66d05dd4f9de58c39dd1",
+      "run_id": 48854398358,
+      "app": "Chrome",
+      "dll": "kernel32.dll",
+      "symbols": [
+        "DuplicateHandle"
+      ],
+      "status": "genuine_success",
+      "scope": "Positive same-process section duplicate counter on both RAM profiles."
+    },
+    {
+      "id": "notepad04-module",
+      "source_commit": "bcd4ab0bc5026a5047cb66d05dd4f9de58c39dd1",
+      "run_id": 48854398410,
+      "app": "Notepad++",
+      "dll": "kernel32.dll",
+      "symbols": [
+        "RtlPcToFileHeader"
+      ],
+      "status": "genuine_success",
+      "scope": "Two positive module identification results during genuine editor startup at 512 MiB."
+    },
+    {
+      "id": "notepad05-brush",
+      "source_commit": "0c1452a2c185654051545da3dcb023d0cf57855c",
+      "run_id": 48856224617,
+      "app": "Notepad++",
+      "dll": "gdi32.dll",
+      "symbols": [
+        "CreateSolidBrush"
+      ],
+      "status": "genuine_success",
+      "scope": "72 successful brush creations at 512 MiB; not proof of rendering."
+    },
+    {
+      "id": "direct26-once",
+      "source_commit": "0c1452a2c185654051545da3dcb023d0cf57855c",
+      "run_id": 48856224549,
+      "app": "Chrome",
+      "dll": "kernel32.dll",
+      "symbols": [
+        "InitOnceExecuteOnce"
+      ],
+      "status": "genuine_success",
+      "scope": "Six synchronous initialisation successes in each guest profile; no contended wait claim."
     }
   ]
 }
