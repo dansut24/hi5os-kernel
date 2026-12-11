@@ -103,3 +103,6 @@ _IsWow64Process@8
 _IsWow64Process2@12
 _GetSystemInfo@4
 _GetNativeSystemInfo@4
+_GetStartupInfoA@4
+_GetStartupInfoW@4
+_GetStdHandle@4
