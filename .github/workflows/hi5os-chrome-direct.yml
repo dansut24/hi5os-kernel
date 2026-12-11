@@ -1,7 +1,7 @@
-name: Hi5OS Chrome Direct 18b combined process lock capacity correction - genuine x64 payload extraction and native preflight
+name: Hi5OS Chrome Direct 19 WINMM and genuine main engine attach - genuine x64 payload extraction and native preflight
 on:
   push:
-    branches: ['lab/hi5os-chrome-direct-18b']
+    branches: ['lab/hi5os-chrome-direct-19']
   workflow_dispatch:
 permissions:
   contents: read
@@ -38,7 +38,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5OS-Chrome-Direct-18b-Evidence
+          name: Hi5OS-Chrome-Direct-19-Evidence
           path: |
             dist/chrome-direct-payload.json
             dist/chrome-direct-native.json
@@ -75,6 +75,11 @@ jobs:
           test "${#elf[@]}" -eq 1
           cp "${elf[0]}" "$RUNNER_TEMP/chrome_elf.dll"
           echo "HI5_CHROME_DIRECT_ELF=$RUNNER_TEMP/chrome_elf.dll" >> "$GITHUB_ENV"
+          mapfile -t core < <(find "$root/Chrome-bin" -type f -name chrome.dll)
+          test "${#core[@]}" -eq 1
+          cp "${core[0]}" "$RUNNER_TEMP/chrome.dll"
+          test "$(stat -c %s "$RUNNER_TEMP/chrome.dll")" -eq 319090328
+          echo "847cb36fb876de2a49d90bb61533eec0d2b98e9f2db82f922a655a6d370035f8  $RUNNER_TEMP/chrome.dll" | sha256sum -c -
       - name: Compile cumulative kernel with separate pinned launcher diagnostic media
         id: compile
         run: bash scripts/build.sh
@@ -113,6 +118,11 @@ jobs:
           grep -F 'H5K: CHROME64_SHARED_CPL3_BOTH_IMAGES_OK' dist/boot-512m.log
           grep -F 'H5K: CHROME64_SHARED_TLS_SLOTS_OK' dist/boot-512m.log
           grep -F 'H5K: CHROME64_SHARED_ATTEMPT_CONTAINED' dist/boot-512m.log
+          grep -F 'H5K: CHROME64_WINMM_FIXTURE_OK' dist/boot-512m.log
+          grep -F 'H5K: CHROME64_API_COMPLETED|WINMM.dll|timeGetTime' dist/boot-512m.log
+          tr -d '\r' < dist/boot-512m.log | grep -E 'H5K: CHROME64_SHARED_TIMER_CALLS=0x[0-9a-fA-F]*[1-9a-fA-F][0-9a-fA-F]*$'
+          if grep -Ei 'H5K: CHROME64_SHARED_FIRST_IMPORT\|WINMM.dll\|timeGetTime' dist/boot-512m.log; then exit 1; fi
+          grep -F 'H5K: CHROME64_CORE_SOURCE_ABSENT_LOW_MEMORY_PROFILE' dist/boot-512m.log
           grep -F 'H5K: CHROME64_REGISTRY_FAMILY_FIXTURE_OK' dist/boot-512m.log
           grep -F 'H5K: CHROME64_LOCK_256_LIFECYCLE_OK' dist/boot-512m.log
           grep -F 'H5K: CHROME64_ELF_DLLMAIN_RETURNED_TRUE' dist/boot-512m.log
@@ -163,7 +173,19 @@ jobs:
       - name: Qualify CPL3 large sparse image and fault protection at 2 GiB
         if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
         run: |
-          python3 scripts/smoke.py --memory 2048 --timeout 120 --capture-failure --cpu qemu64,+rdrand
+          # Recreate a larger, private ESP only after the 512 MiB regression.
+          # The EFI kernel and both small binaries are byte-identical.
+          rm -f dist/hi5os-v0.3.4.img
+          truncate -s 512M dist/hi5os-v0.3.4.img
+          mkfs.vfat -F 32 -n HI5OS dist/hi5os-v0.3.4.img
+          mmd -i dist/hi5os-v0.3.4.img ::/EFI ::/EFI/BOOT
+          mcopy -i dist/hi5os-v0.3.4.img dist/BOOTX64.EFI dist/BASE.EFI ::/EFI/BOOT/
+          mcopy -i dist/hi5os-v0.3.4.img "$RUNNER_TEMP/chrome.exe" ::/EFI/BOOT/CHROMEX64.EXE
+          mcopy -i dist/hi5os-v0.3.4.img "$RUNNER_TEMP/chrome_elf.dll" ::/EFI/BOOT/CHROMELF.DLL
+          mcopy -i dist/hi5os-v0.3.4.img "$RUNNER_TEMP/chrome.dll" ::/EFI/BOOT/CHROMCOR.DLL
+          mcopy -s -i dist/hi5os-v0.3.4.img dist/7zip-notices ::/7ZIP-NOTICES
+          mcopy -s -i dist/hi5os-v0.3.4.img dist/hi5-js-notices ::/HI5-JS-NOTICES
+          python3 scripts/smoke.py --memory 2048 --timeout 240 --capture-failure --cpu qemu64,+rdrand
           grep -F 'H5K: CHROME64_GENUINE_ENTRY_ATTEMPT_OK' dist/boot-2048m.log
           grep -F 'H5K: CHROME64_TIME_API_PROGRESSION_OK' dist/boot-2048m.log
           grep -F 'H5K: CHROME64_CRITICAL_FIXTURE_OK' dist/boot-2048m.log
@@ -196,6 +218,17 @@ jobs:
           grep -F 'H5K: CHROME64_SHARED_CPL3_BOTH_IMAGES_OK' dist/boot-2048m.log
           grep -F 'H5K: CHROME64_SHARED_TLS_SLOTS_OK' dist/boot-2048m.log
           grep -F 'H5K: CHROME64_SHARED_ATTEMPT_CONTAINED' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_WINMM_FIXTURE_OK' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_API_COMPLETED|WINMM.dll|timeGetTime' dist/boot-2048m.log
+          tr -d '\r' < dist/boot-2048m.log | grep -E 'H5K: CHROME64_SHARED_TIMER_CALLS=0x[0-9a-fA-F]*[1-9a-fA-F][0-9a-fA-F]*$'
+          if grep -Ei 'H5K: CHROME64_SHARED_FIRST_IMPORT\|WINMM.dll\|timeGetTime' dist/boot-2048m.log; then exit 1; fi
+          grep -F 'H5K: CHROME64_CORE_SOURCE_VERIFIED' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_CORE_NATIVE_STAGE_OK' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_CORE_LOCAL_IAT_BOUND=0x0000000000000011' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_CORE_CPL3_THREE_IMAGES_OK' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_CORE_TLS_SLOT_OK' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_CORE_CONTROLLED_ATTACH_ATTEMPT' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_CORE_ATTEMPT_CONTAINED' dist/boot-2048m.log
           grep -F 'H5K: CHROME64_REGISTRY_FAMILY_FIXTURE_OK' dist/boot-2048m.log
           grep -F 'H5K: CHROME64_LOCK_256_LIFECYCLE_OK' dist/boot-2048m.log
           grep -F 'H5K: CHROME64_ELF_DLLMAIN_RETURNED_TRUE' dist/boot-2048m.log
@@ -258,7 +291,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5OS-Chrome-Direct-18b-Guest-Evidence
+          name: Hi5OS-Chrome-Direct-19-Guest-Evidence
           path: |
             dist/boot-*.log
             dist/desktop-*m.png
@@ -267,4 +300,4 @@ jobs:
           retention-days: 14
       - name: Remove vendor-bearing media and scratch
         if: always()
-        run: rm -rf "$RUNNER_TEMP/chrome-direct" "$RUNNER_TEMP/chrome.msi" "$RUNNER_TEMP/chrome.exe" "$RUNNER_TEMP/chrome_elf.dll" dist/hi5os-v0.3.4.img
+        run: rm -rf "$RUNNER_TEMP/chrome-direct" "$RUNNER_TEMP/chrome.msi" "$RUNNER_TEMP/chrome.exe" "$RUNNER_TEMP/chrome_elf.dll" "$RUNNER_TEMP/chrome.dll" dist/hi5os-v0.3.4.img
