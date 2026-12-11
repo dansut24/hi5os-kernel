@@ -308,7 +308,16 @@ unsafe fn critical_call(id:usize,sp:u64)->Result<u32,u32>{
     let p=startup_writable(a,crate::pe32_critical::BYTES).ok_or(87u32)?;
     let tid=(current_thread()+1)as u32;
     match id{
-        85..=87=>{let e=CRITICAL.init(a,spin,flags)?;critical_mirror(p,e);Ok(if id==85{0}else{1})},
+        85..=87=>{
+            let e=match CRITICAL.init(a,spin,flags){
+                Ok(e)=>e,
+                Err(e)=>{
+                    if CHROME_ENTRY_ACTIVE{serial::metric("H5K: CHROME_CRITICAL_INIT_ERROR=",e as u64);serial::metric("H5K: CHROME_CRITICAL_ACTIVE=",CRITICAL.active()as u64);}
+                    return Err(e);
+                }
+            };
+            critical_mirror(p,e);Ok(if id==85{0}else{1})
+        },
         88|89=>match CRITICAL.enter(a,tid)?{
             Some(e)=>{critical_mirror(p,e);Ok(if id==88{0}else{1})},
             None=>if id==89{Ok(0)}else{Err(1131)}
@@ -1367,9 +1376,10 @@ pub fn critical_probe()->bool{unsafe{
             code[2..6].copy_from_slice(&target.to_le_bytes());image[TRAMP..TRAMP+code.len()].copy_from_slice(&code);
             H5_X86_THREADS_ACTIVE=1;let status=run(r.entry as u64,BASE+TOP as u64-16,300);H5_X86_THREADS_ACTIVE=0;
             serial::metric("H5K: PE32_CRITICAL_EXIT=",EXIT as u64);
+            serial::metric("H5K: PE32_CRITICAL_PEAK=",CRITICAL.peak()as u64);
             serial::metric("H5K: PE32_CRITICAL_WAKES=",CRITICAL_WAKES as u64);serial::metric("H5K: PE32_SRW_WAKES=",SRW_WAKES as u64);
             if status!=1||EXIT!=73||CURRENT!=0||TH[1].state!=DONE||TH[1].exit!=41||TH[1].handle||
-                !CRITICAL.empty()||CRITICAL_WAIT.iter().any(|&a|a!=0)||CRITICAL_WAKES!=1||CALLS[85..92].contains(&0)||TH[2].state!=DONE||TH[2].exit!=42||TH[2].handle||!SRW.empty()||SRW_WAIT.iter().any(|a|a.is_some())||SRW_WAKES!=2||CALLS[116..123].contains(&0){
+                !CRITICAL.empty()||CRITICAL.peak()!=256||CRITICAL_WAIT.iter().any(|&a|a!=0)||CRITICAL_WAKES!=1||CALLS[85..92].contains(&0)||TH[2].state!=DONE||TH[2].exit!=42||TH[2].handle||!SRW.empty()||SRW_WAIT.iter().any(|a|a.is_some())||SRW_WAKES!=2||CALLS[116..123].contains(&0){
                 return Err("PE32 native critical section qualification");
             }
         }Ok(())
@@ -1377,7 +1387,7 @@ pub fn critical_probe()->bool{unsafe{
     H5_X86_THREADS_ACTIVE=0;TH=[EMPTY_THREAD;THREADS];CURRENT=0;SWITCHES=0;
     CRITICAL=crate::pe32_critical::Table::new();CRITICAL_WAIT=[0;THREADS];SRW=crate::pe32_srw::Table::new();SRW_WAIT=[None;THREADS];
     ptr::write_bytes(BASE as *mut u8,0,WINDOW);ptr::write_bytes(ptr::addr_of_mut!(PT).cast::<u64>(),0,PAGE_COUNT);
-    match result{Ok(())=>{serial::line("H5K: PE32_CRITICAL_SECTIONS_OK");serial::line("H5K: PE32_SRW_LOCKS_OK");true},Err(e)=>{serial::line(e);false}}
+    match result{Ok(())=>{serial::line("H5K: PE32_CRITICAL_SECTIONS_OK");serial::line("H5K: PE32_CRITICAL_CAPACITY_OK");serial::line("H5K: PE32_SRW_LOCKS_OK");true},Err(e)=>{serial::line(e);false}}
 }}
 pub fn fls_probe()->bool{unsafe{
     const EXE:&[u8]=include_bytes!("../target/hi5-fixture/pe32-fls.exe");
@@ -1499,6 +1509,8 @@ pub fn chrome_entry_probe()->bool{unsafe{
         asm!("push {}","popfq",in(reg)flags);
         let resident=sparse::resident();
         let completions=CHROME_SERVICED.iter().map(|&v|v as u64).sum::<u64>();
+        serial::metric("H5K: CHROME_CRITICAL_PEAK=",CRITICAL.peak()as u64);
+        if CRITICAL.peak()>64{serial::line("H5K: CHROME_CRITICAL_BEYOND_64_OK");}
         serial::metric("H5K: CHROME_RAW_STATUS=",status);serial::metric("H5K: CHROME_RAW_RIP=",H5_X86_RIP);
         serial::metric("H5K: CHROME_RAW_FAULT=",H5_X86_FAULT);serial::metric("H5K: CHROME_RAW_RESIDENT=",resident as u64);
         if resident==0||resident!=sparse::faults(){return Err("No genuine Chrome code page mapped");}
