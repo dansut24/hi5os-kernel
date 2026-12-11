@@ -24,6 +24,7 @@ mod hi5archive;
 mod update_format;
 mod update_sha;
 mod update;
+mod app_update;
 mod power;
 mod compat;
 mod imports;

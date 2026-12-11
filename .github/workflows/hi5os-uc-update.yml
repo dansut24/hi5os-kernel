@@ -1,0 +1,65 @@
+name: Hi5OS UC update foundations - native policy and release discovery
+on:
+  push:
+    branches: ['lab/hi5os-uc-update-foundations']
+  workflow_dispatch:
+  schedule:
+    - cron: '23 5 * * *'
+permissions:
+  contents: read
+concurrency:
+  group: hi5os-uc-update-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  native-policy:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install native build and VM tools
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils ovmf mtools dosfstools python3-pil fonts-dejavu-core clang lld p7zip-full python3-pefile python3-olefile python3-cryptography ca-certificates curl msitools
+      - name: Prepare Rust target
+        run: rustup target add x86_64-unknown-uefi
+      - name: Qualify application update policy
+        run: |
+          rustc +stable --edition=2021 -O --test scripts/app_update_host.rs -o "$RUNNER_TEMP/app-update"
+          "$RUNNER_TEMP/app-update" --nocapture
+      - name: Compile vendor-free cumulative Hi5OS
+        run: bash scripts/build.sh
+      - name: Qualify native application policy and existing 512 MiB boot regressions
+        run: python3 scripts/smoke.py --memory 512 --timeout 120
+      - name: Preserve evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Hi5OS-UC-Update-Native-Evidence
+          path: dist/boot-512m.log
+          if-no-files-found: warn
+          retention-days: 14
+  catalogue-discovery:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install catalogue parser
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends python3-yaml ca-certificates
+      - name: Validate discovery and dependency delta fixtures
+        run: |
+          /usr/bin/python3 scripts/uc_release_catalogue.py
+          python3 scripts/uc_dependency_delta.py
+      - name: Discover all five Windows application release candidates
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: /usr/bin/python3 scripts/uc_release_catalogue.py dist/uc-release-candidates.json
+      - name: Preserve candidate metadata only
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Hi5OS-UC-Release-Candidates
+          path: dist/uc-release-candidates.json
+          if-no-files-found: warn
+          retention-days: 30

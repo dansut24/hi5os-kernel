@@ -1,0 +1,24 @@
+# Hi5Compat unified qualification and Hi5Update application programme
+
+Approved project direction: general-purpose Windows compatibility on the proprietary Hi5OS kernel, not app-specific workarounds. Preserve Hi5Browser/Hi5Office as native defaults. Hi5Windows managed Microsoft Windows deployment is a separate future initiative.
+
+## Qualification matrix
+- Chrome: browser, networking, security, child processes, graphics, MSI.
+- LibreOffice: desktop/printing/fonts/clipboard, document processing, MSI.
+- VLC: audio/video, codecs, graphics, plugins, EXE.
+- PowerShell 7: .NET, process/terminal automation, MSI.
+- 7-Zip: retain original pinned GUI/CLI regression and qualify current vendor releases separately.
+
+UC1–2: retrieve authorized packages into isolated CI scratch, verify publisher and immutable hashes, inventory real executable and DLL normal/delay imports, deduplicate requirements across architectures and compare releases. Prioritize reusable implementations. Do not repin the existing Chrome regression silently. UC3–12: subsystem qualification, actual install/launch/function/uninstall for each app, compatibility manager and dependency isolation.
+
+## Update policy
+UC13 release discovery and UC14 dependency-delta foundations are implemented in the initial lab branch. Discovery uses an immutable revision of Microsoft's community WinGet package manifests as metadata, restricts the selected source to vendor-specific HTTPS origins, and records candidates as unverified; expected SHA256 is not proof of publisher authenticity. Live publisher signature validation, payload download/inventory of all five apps and signed qualification results are mandatory follow-ups. No release from discovery is automatically deployed. The current pinned Chrome installer tests remain independent.
+
+The native Rust application policy model is called by the kernel's boot self-test and qualified separately on host. It requires exact release digest, compatibility ABI, verified source/publisher/digest, install/launch/functional/update/rollback evidence, allowed release channel and policy approval. Older versions and same-version changed payloads are held. Security-deadline failure is explicit; do not deploy unqualified software or silently leave vulnerable versions indefinitely. Recovery only permits exact previously qualified, nonrevoked, ABI-compatible releases; otherwise quarantine. This is a model only, not authentication, a persistent journal or actual installation.
+
+UC15: real multi-version VM qualification (including in-place upgrade and profile preservation). UC16: integrate signed catalogue ingestion and Hi5Update GUI with the native policy. UC17: persistent transaction journal, atomic staging, interrupted update recovery and disk-space checks. UC18: Hi5Central tenant approval, deployment rings, maintenance windows, device compliance. UC19: vulnerability advisory correlation, security deadline/escalation, revoke/block unsafe releases and avoid insecure rollback. UC20: stable/preview/development compatibility and application channels. Home defaults automatic qualified security updates; Business adds tenant-controlled policies. Respect vendor licenses, no redistribution of binaries unless authorized, no permanent secrets in catalogues. Support vendor updaters only when qualified and coordinated with policy.
+
+The workflow declares a daily discovery schedule; GitHub scheduled runs only activate on the default branch. This lab branch is push/manual triggered and does not activate ongoing production monitoring. Merge only qualified changes. No Hi5Central VPS modifications, no production deployment, no existing VM changes.
+
+## Current baselines
+Installer 10.6g.21 qualified: 630 genuine completed calls, 147 API names, next GetVersionExW; corrective 10.6g.22a in qualification at branch creation. Direct 04 qualified 22 local IAT bindings and 1,014,412 relocations, guest mapping/initialization outstanding. This separate update lab starts on the qualified installer baseline to avoid importing an unqualified change. Merge both tracks later.
