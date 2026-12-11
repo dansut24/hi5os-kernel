@@ -5,11 +5,13 @@ pub const FIRST:usize=85;
 pub const NAMES:[&str;7]=["InitializeCriticalSection","InitializeCriticalSectionAndSpinCount","InitializeCriticalSectionEx","EnterCriticalSection","TryEnterCriticalSection","LeaveCriticalSection","DeleteCriticalSection"];
 pub const STACK_BYTES:[u8;7]=[4,8,12,4,4,4,4];
 pub const BYTES:usize=24;
-const LIMIT:usize=64;
+use alloc::vec::Vec;
+pub const LIMIT:usize=4096;
+const GROW:usize=64;
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
 pub struct Entry{pub addr:u32,pub owner:u32,pub depth:u32,pub spin:u32}
 const EMPTY:Entry=Entry{addr:0,owner:0,depth:0,spin:0};
-pub struct Table{entries:[Entry;LIMIT]}
+pub struct Table{entries:Vec<Entry>,active:usize,peak:usize}
 impl Entry{
     pub fn words(self)->[u32;6]{
         // No debug block or kernel semaphore exposed. LockCount -1 when unlocked.
@@ -17,13 +19,19 @@ impl Entry{
     }
 }
 impl Table{
-    pub const fn new()->Self{Self{entries:[EMPTY;LIMIT]}}
+    pub const fn new()->Self{Self{entries:Vec::new(),active:0,peak:0}}
     fn index(&self,p:u32)->Result<usize,u32>{if p==0{return Err(87);}self.entries.iter().position(|e|e.addr==p).ok_or(87)}
     pub fn init(&mut self,p:u32,spin:u32,flags:u32)->Result<Entry,u32>{
         if p==0||p%4!=0||p.checked_add(BYTES as u32).is_none()||flags&!0x01000000!=0{return Err(87);}
         if self.entries.iter().any(|e|e.addr!=0&&p<e.addr+BYTES as u32&&e.addr<p+BYTES as u32){return Err(87);}
-        let i=self.entries.iter().position(|e|e.addr==0).ok_or(8u32)?;
-        let e=Entry{addr:p,owner:0,depth:0,spin};self.entries[i]=e;Ok(e)
+        let i=if let Some(i)=self.entries.iter().position(|e|e.addr==0){i}else{
+            let old=self.entries.len();
+            if old>=LIMIT{return Err(8);}
+            let grow=GROW.min(LIMIT-old);
+            self.entries.try_reserve_exact(grow).map_err(|_|8u32)?;
+            self.entries.resize(old+grow,EMPTY);old
+        };
+        let e=Entry{addr:p,owner:0,depth:0,spin};self.entries[i]=e;self.active+=1;self.peak=self.peak.max(self.active);Ok(e)
     }
     pub fn get(&self,p:u32)->Result<Entry,u32>{Ok(self.entries[self.index(p)?])}
     pub fn enter(&mut self,p:u32,tid:u32)->Result<Option<Entry>,u32>{
@@ -40,9 +48,11 @@ impl Table{
     }
     pub fn delete(&mut self,p:u32)->Result<(),u32>{
         let i=self.index(p)?;if self.entries[i].depth!=0{return Err(170);}
-        self.entries[i]=EMPTY;Ok(())
+        self.entries[i]=EMPTY;self.active-=1;Ok(())
     }
-    pub fn empty(&self)->bool{self.entries.iter().all(|e|e.addr==0)}
+    pub fn empty(&self)->bool{self.active==0}
+    pub fn active(&self)->usize{self.active}
+    pub fn peak(&self)->usize{self.peak}
     pub fn owns(&self,tid:u32)->bool{self.entries.iter().any(|e|e.owner==tid)}
 }
 pub fn self_test()->bool{
@@ -53,5 +63,8 @@ pub fn self_test()->bool{
     if t.leave(p,1).map(|e|e.depth)!=Ok(1)||t.enter(p,2)!=Ok(None)||t.leave(p,1).map(|e|e.owner)!=Ok(0)||t.enter(p,2).ok().flatten().map(|e|e.owner)!=Some(2){return false;}
     if t.leave(p,2).is_err()||t.delete(p).is_err()||t.get(p)!=Err(87)||!t.empty(){return false;}
     for i in 0..LIMIT{if t.init(p+i as u32*32,0,0).is_err(){return false;}}
-    t.init(0x4000,0,0)==Err(8)
+    if t.active()!=LIMIT||t.peak()!=LIMIT||t.init(0x40000,0,0)!=Err(8){return false;}
+    if t.delete(p+64*32).is_err()||t.init(0x40000,0,0).is_err(){return false;}
+    for i in 0..LIMIT{if i!=64&&t.delete(p+i as u32*32).is_err(){return false;}}
+    t.delete(0x40000).is_ok()&&t.empty()&&t.peak()==LIMIT
 }
