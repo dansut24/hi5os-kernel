@@ -15,7 +15,16 @@ API U WaitForSingleObject(U,U);
 API int CloseHandle(U);
 API void Sleep(U);
 API U GetLastError(void);
+API void InitializeSRWLock(U*);
+API void AcquireSRWLockExclusive(U*);
+API void AcquireSRWLockShared(U*);
+API unsigned char TryAcquireSRWLockExclusive(U*);
+API unsigned char TryAcquireSRWLockShared(U*);
+API void ReleaseSRWLockExclusive(U*);
+API void ReleaseSRWLockShared(U*);
+API void SetLastError(U);
 static CS section,other;
+static U rw,static_rw;
 static volatile U phase;
 #define CHECK(x,n) do{if(!(x)){ExitProcess(n);return;}}while(0)
 static U __stdcall worker(void *p){
@@ -27,6 +36,15 @@ static U __stdcall worker(void *p){
     LeaveCriticalSection(&section);
     LeaveCriticalSection(&section);
     phase=4;return 41;
+}
+static U __stdcall rw_worker(void *p){
+    if(p!=&rw||phase!=5||TryAcquireSRWLockShared(&rw)||TryAcquireSRWLockExclusive(&rw))return 51;
+    phase=6;AcquireSRWLockShared(&rw);
+    if(phase!=7||TryAcquireSRWLockExclusive(&rw))return 52;
+    phase=8;ReleaseSRWLockShared(&rw);
+    AcquireSRWLockExclusive(&rw);
+    if(phase!=9||TryAcquireSRWLockExclusive(&rw))return 53;
+    ReleaseSRWLockExclusive(&rw);phase=10;return 42;
 }
 void hi5_entry(void){
     U tid=0;phase=0;
@@ -55,5 +73,24 @@ void hi5_entry(void){
     CHECK(!TryEnterCriticalSection(&section)&&GetLastError()==87,17);
     CHECK(InitializeCriticalSectionEx(&section,0,0),18);
     DeleteCriticalSection(&section);
+    CHECK(TryAcquireSRWLockExclusive(&static_rw),20);
+    SetLastError(543);
+    CHECK(!TryAcquireSRWLockExclusive(&static_rw)&&GetLastError()==543,21);
+    ReleaseSRWLockExclusive(&static_rw);
+    CHECK(static_rw==0&&TryAcquireSRWLockShared(&static_rw),22);
+    ReleaseSRWLockShared(&static_rw);
+    CHECK(!TryAcquireSRWLockShared((U*)1)&&GetLastError()==87,23);
+    InitializeSRWLock(&rw);
+    AcquireSRWLockExclusive(&rw);
+    h=CreateThread(0,0,rw_worker,&rw,0,&tid);
+    CHECK(h&&tid==3,24);
+    phase=5;Sleep(0);
+    CHECK(phase==6,25);
+    phase=7;ReleaseSRWLockExclusive(&rw);
+    CHECK(TryAcquireSRWLockShared(&rw)&&!TryAcquireSRWLockExclusive(&rw),26);
+    Sleep(0);CHECK(phase==8,27);
+    phase=9;ReleaseSRWLockShared(&rw);
+    CHECK(WaitForSingleObject(h,0xffffffffU)==0&&phase==10&&rw==0,28);
+    CHECK(CloseHandle(h),29);
     ExitProcess(73);
 }
