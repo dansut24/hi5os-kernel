@@ -4395,11 +4395,12 @@ unsafe fn direct_elf_stage()->Result<(),&'static str>{
 // Full-backed, high-memory diagnostic only. The original core stays in
 // firmware-reserved read-only source pages and is never published. Stage
 // a relocated image with checked W^X permissions and exact IAT binding.
-// This is a separate controlled attach after the combined launcher stop,
-// not a claim that its LoadLibrary request has returned or been resumed.
-unsafe fn direct_core_probe(elf:&crate::pe64_pages::Plan,elf_file:&[u8])->Result<(),&'static str>{
+// Preinitialise the verified engine before the genuine launcher entry.
+// Keep it mapped across the launch attempt. No claim of demand loading,
+// arbitrary DLL search, detach or complete process-loader semantics.
+unsafe fn direct_core_probe(elf:&crate::pe64_pages::Plan,elf_file:&[u8],launch:impl FnOnce()->u64)->Result<(u64,bool),&'static str>{
     let (src,n)=DIRECT_CORE_SOURCE;
-    if src.is_null(){return if n==0{Ok(())}else{Err("Core source invalid")};}
+    if src.is_null(){return if n==0{Ok((launch(),false))}else{Err("Core source invalid")};}
     if n!=319090328||!DIRECT_SHARED_ATTACHED||!DIRECT_ACTIVE||!DIRECT_SHARED_ACTIVE{return Err("Core source/shared prerequisite");}
     let file=core::slice::from_raw_parts(src,n);
     let pin:[u8;32]=[0x84,0x7c,0xb3,0x6f,0xb8,0x76,0xde,0x2a,0x49,0xd9,0x0b,0xb6,0x15,0x33,0xee,0xc0,0xd2,0xb9,0x8e,0x9f,0x2d,0xb8,0x2f,0x92,0x2a,0x65,0x5a,0x6d,0x37,0x00,0x35,0xf8];
@@ -4443,7 +4444,7 @@ unsafe fn direct_core_probe(elf:&crate::pe64_pages::Plan,elf_file:&[u8])->Result
     let layout=alloc::alloc::Layout::from_size_align(plan.size as usize,4096).map_err(|_|"Core layout")?;
     let raw=alloc::alloc::alloc_zeroed(layout);
     if raw.is_null(){return Err("Core full-backed allocation");}
-    let result=(||->Result<(),&'static str>{
+    let result=(||->Result<(u64,bool),&'static str>{
         if raw as u64+plan.size as u64>1<<32{return Err("Core backing physical range");}
         ptr::write_bytes(ptr::addr_of_mut!(DIRECT_CORE_PT).cast::<u64>(),0,DIRECT_CORE_PDS*512);
         let mut mapped=0u64;
@@ -4507,9 +4508,33 @@ unsafe fn direct_core_probe(elf:&crate::pe64_pages::Plan,elf_file:&[u8])->Result
         let pd=ptr::addr_of!(platform::USER_PD.0).cast::<u64>();
         if cpu::cr3()!=root||!(0..DIRECT_CORE_PDS).all(|i|pd.add(DIRECT_CORE_PD+i).read()==0)||!(0..3).all(|i|pd.add(DIRECT_PD+i).read()==0)||!(0..2).all(|i|pd.add(DIRECT_SHARED_PD+i).read()==0){return Err("Core mapping restoration");}
         if !(status==1||trap||native){return Err("Core attach containment");}
-        serial::line("H5K: CHROME64_CORE_ATTEMPT_CONTAINED");Ok(())
+        serial::line("H5K: CHROME64_CORE_ATTEMPT_CONTAINED");
+        if status!=1||EXIT==0||phase!="DllMain"{return Err("Core attach must return true before launcher");}
+        DIRECT_CORE_ATTACHED=true;DIRECT_CORE_REFS=1;
+        let main=plan.resolve_export(crate::pe64_pages::ExportSymbol::Name("ChromeMain"),read)?;
+        if !direct_callback_valid(DIRECT_CORE_BASE+main as u64){return Err("Core ChromeMain export RX");}
+        serial::metric("H5K: CHROME64_CORE_CHROMEMAIN_PREFLIGHT_RVA=",main as u64);
+        // Actual Windows LoadLibrary and GetProcAddress calls from the
+        // launcher can now see the real, successfully attached module.
+        DIRECT_CORE_LOADS=0;DIRECT_CORE_MAIN_RESOLVED=0;DIRECT_CORE_LAUNCH_CALLS=0;
+        DIRECT_CORE_LAUNCH_ACTIVE=true;
+        serial::line("H5K: CHROME64_CORE_LIVE_LAUNCH_ATTEMPT");
+        let launch_status=launch();
+        DIRECT_CORE_LAUNCH_ACTIVE=false;
+        let rip=H5_TRIAL_RIP;let fault=H5_TRIAL_FAULT;
+        let core_trap=launch_status==2&&rip==fault&&rip>=trap_start&&rip<trap_start+names.len()as u64*16&&(rip-trap_start)%16==0;
+        let core_native=launch_status==2&&rip>=DIRECT_CORE_BASE&&rip<DIRECT_CORE_BASE+plan.size as u64;
+        if core_trap{let (dll,name)=&names[((rip-trap_start)/16)as usize];serial::write("H5K: CHROME64_CORE_LIVE_FIRST_IMPORT|");serial::write(dll);serial::write("|");serial::line(name);}
+        if core_native{serial::metric("H5K: CHROME64_CORE_LIVE_NATIVE_RIP=",rip);serial::metric("H5K: CHROME64_CORE_LIVE_NATIVE_FAULT=",fault);}
+        serial::metric("H5K: CHROME64_CORE_LIVE_STATUS=",launch_status);
+        serial::metric("H5K: CHROME64_CORE_LIVE_LOADS=",DIRECT_CORE_LOADS);
+        serial::metric("H5K: CHROME64_CORE_LIVE_CHROMEMAIN_RESOLVED=",DIRECT_CORE_MAIN_RESOLVED);
+        serial::metric("H5K: CHROME64_CORE_LIVE_API_CALLS=",DIRECT_CORE_LAUNCH_CALLS);
+        if cpu::cr3()!=root||!(0..DIRECT_CORE_PDS).all(|i|pd.add(DIRECT_CORE_PD+i).read()==0){return Err("Core live launch mapping restoration");}
+        serial::line("H5K: CHROME64_CORE_LIVE_LAUNCH_RETURNED_CONTAINED");
+        Ok((launch_status,core_trap||core_native))
     })();
-    DIRECT_ATTACH_ACTIVE=false;DIRECT_CORE_ACTIVE=false;DIRECT_CORE_BACKING=(ptr::null_mut(),0);
+    DIRECT_ATTACH_ACTIVE=false;DIRECT_CORE_LAUNCH_ACTIVE=false;DIRECT_CORE_ATTACHED=false;DIRECT_CORE_REFS=0;DIRECT_CORE_PIN=false;DIRECT_CORE_ACTIVE=false;DIRECT_CORE_BACKING=(ptr::null_mut(),0);
     ptr::write_bytes(ptr::addr_of_mut!(DIRECT_CORE_PT).cast::<u64>(),0,DIRECT_CORE_PDS*512);
     ptr::write_bytes(raw,0,plan.size as usize);alloc::alloc::dealloc(raw,layout);
     result
@@ -4601,7 +4626,7 @@ unsafe fn direct_shared_probe(
         let vec=AUX+0x40000;
         if !phys(vec,16,false).is_some_and(|p|ptr::read_unaligned(p.cast::<u64>())==AUX+0x41000&&ptr::read_unaligned(p.add(8).cast::<u64>())==AUX+0x42000){return Err("Shared TLS vector");}
         serial::line("H5K: CHROME64_SHARED_TLS_SLOTS_OK");
-        let mut status=1;let mut completed=0;let mut phase="companion TLS";
+        let mut status=1;let mut completed=0;let mut phase="companion TLS";let mut core_stop=false;
         for target in elf_callbacks{
             status=direct_attach_at(DIRECT_SHARED_BASE,target);
             if status!=1{break;}completed+=1;
@@ -4635,7 +4660,10 @@ unsafe fn direct_shared_probe(
                 if status==1{
                     phase="launcher entry";
                     serial::line("H5K: CHROME64_SHARED_LAUNCHER_ENTRY_ATTEMPT");
-                    H5_TRIAL_RIP=0;H5_TRIAL_FAULT=0;status=enter(DIRECT_BASE+launcher.entry as u64,100);
+                    let outcome=direct_core_probe(&elf,file,||{
+                        H5_TRIAL_RIP=0;H5_TRIAL_FAULT=0;enter(DIRECT_BASE+launcher.entry as u64,100)
+                    })?;
+                    status=outcome.0;core_stop=outcome.1;
                 }
             }else if status==1{serial::line("H5K: CHROME64_SHARED_DLLMAIN_RETURNED_FALSE");}
         }
@@ -4643,6 +4671,7 @@ unsafe fn direct_shared_probe(
         serial::metric("H5K: CHROME64_SHARED_STATUS=",status);
         serial::metric("H5K: CHROME64_SHARED_APIS=",DIRECT_API_CALLS);
         serial::metric("H5K: CHROME64_SHARED_TIMER_CALLS=",DIRECT_TIMER_CALLS);
+        serial::metric("H5K: CHROME64_SHARED_CWD_CALLS=",DIRECT_CWD_CALLS);
         serial::metric("H5K: CHROME64_SHARED_CRITICAL_PEAK=",DIRECT_LOCK_PEAK as u64);
         serial::metric("H5K: CHROME64_SHARED_CRITICAL_INITS=",DIRECT_LOCK_INITS);
         serial::metric("H5K: CHROME64_SHARED_LOCK_LIMIT=",LOCK_LIMIT as u64);
@@ -4658,10 +4687,10 @@ unsafe fn direct_shared_probe(
         else if status==2&&native{serial::metric("H5K: CHROME64_SHARED_NATIVE_RIP=",rip);serial::metric("H5K: CHROME64_SHARED_NATIVE_FAULT=",fault);}
         let pd=ptr::addr_of!(platform::USER_PD.0).cast::<u64>();
         if cpu::cr3()!=root||!(0..3).all(|i|pd.add(DIRECT_PD+i).read()==0)||!(0..2).all(|i|pd.add(DIRECT_SHARED_PD+i).read()==0){return Err("Shared mapping restoration");}
-        if !(status==1||status==2&&(elf_trap||exe_trap||native)){return Err("Shared attach containment");}
+        if !(status==1||status==2&&(elf_trap||exe_trap||native||core_stop)){return Err("Shared attach containment");}
         serial::line("H5K: CHROME64_SHARED_ATTEMPT_CONTAINED");
-        if DIRECT_TIMER_CALLS==0{return Err("Shared WINMM progression");}
-        direct_core_probe(&elf,file)?;Ok(())
+        if DIRECT_TIMER_CALLS==0||DIRECT_CWD_CALLS==0{return Err("Shared WINMM/current-directory progression");}
+        Ok(())
     })();
     DIRECT_ACTIVE=false;DIRECT_SHARED_ACTIVE=false;DIRECT_SHARED_ATTACHED=false;DIRECT_ATTACH_ACTIVE=false;
     DIRECT_BACKING=(ptr::null_mut(),0);DIRECT_SHARED_BACKING=(ptr::null_mut(),0);
