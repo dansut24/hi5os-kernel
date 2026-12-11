@@ -101,6 +101,11 @@ jobs:
           test "${#exe[@]}" -eq 1
           echo "5518ad65f576b993c48da1878bda83a62f7a101d246aefab472379ca8800390c  ${exe[0]}" | sha256sum -c -
           echo "HI5_NATIVE_EDITOR=${exe[0]}" >> "$GITHUB_ENV"
+      - name: Preflight original XML resource inventory
+        run: |
+          set -euo pipefail
+          python3 scripts/notepadpp_resources.py "$HI5_NATIVE_EDITOR" "$RUNNER_TEMP/npp-resources.preflight.pak" "$RUNNER_TEMP/npp-resources.preflight.meta"
+          rm -f "$RUNNER_TEMP/npp-resources.preflight.pak" "$RUNNER_TEMP/npp-resources.preflight.meta"
       - name: Compile shared native runtime
         run: bash scripts/build.sh
       - name: Attempt genuine CPL3 execution at 512 MiB
@@ -120,7 +125,8 @@ jobs:
           grep -F 'H5K: NOTEPADPP_SHELL_FIXTURE_OK' dist/boot-512m.log
           grep -F 'H5K: NOTEPADPP_FILE_FAMILY_FIXTURE_OK' dist/boot-512m.log
           grep -F 'H5K: NOTEPADPP_RESOURCE_PACK_VERIFIED' dist/boot-512m.log
-          grep -F 'H5K: NOTEPADPP_RESOURCE_STAGED|config.model.xml' dist/boot-512m.log
+          grep -F 'H5K: NOTEPADPP_RESOURCE_STAGED|langs.model.xml' dist/boot-512m.log
+          python3 scripts/notepadpp_resources.py --verify-guest target/hi5-fixture/native-editor-resources.pak dist/boot-512m.log
           if grep -Ei 'H5K: NOTEPADPP_FIRST_IMPORT\|USER32.dll\|MessageBoxW' dist/boot-512m.log; then exit 1; fi
           if tr -d '\r' < dist/boot-512m.log | grep -Eq 'H5K: NOTEPADPP_COPY_ATTEMPTS=0x[0-9a-fA-F]*[1-9a-fA-F][0-9a-fA-F]*$'; then
             grep -E 'H5K: DIRECT_COPYFILE_GUEST_(OK|ERROR=)' dist/boot-512m.log
