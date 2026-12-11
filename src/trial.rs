@@ -5687,7 +5687,7 @@ unsafe fn direct_dwm_api(id:usize,x:u64,y:u64,z:u64,n:u64)->Result<(),u32>{
             match y as u32{
                 9 if n as u32==16=>{
                     let p=phys(z,16,true).ok_or(DWM_INVALID)?;
-                    let rect=[r[0],r[1],r[0].saturating_add(r[2]),r[1].saturating_add(r[3])];
+                    let rect=r; // screen_rect already returns left/top/right/bottom
                     for (i,v) in rect.iter().enumerate(){ptr::write_unaligned(p.add(i*4).cast::<i32>(),*v);}Ok(())
                 },
                 14 if n as u32==4=>{if write32(z,0){Ok(())}else{Err(DWM_INVALID)}}, // no cloaking on this desktop
