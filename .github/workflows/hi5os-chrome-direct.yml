@@ -1,7 +1,7 @@
-name: Hi5OS Chrome Direct 20 filesystem family and live engine handoff - genuine x64 payload extraction and native preflight
+name: Hi5OS Chrome Direct 21 VERSION resource family and live engine handoff - genuine x64 payload extraction and native preflight
 on:
   push:
-    branches: ['lab/hi5os-chrome-direct-20']
+    branches: ['lab/hi5os-chrome-direct-21']
   workflow_dispatch:
 permissions:
   contents: read
@@ -34,17 +34,20 @@ jobs:
         run: /usr/bin/python3 scripts/chrome_direct_reloc_probe.py "$RUNNER_TEMP/chrome-direct" dist/chrome-direct-payload.json dist/chrome-direct-relocs.json
       - name: Bind native file-backed local exports into caller IAT pages
         run: /usr/bin/python3 scripts/chrome_direct_bind_probe.py "$RUNNER_TEMP/chrome-direct" dist/chrome-direct-payload.json dist/chrome-direct-relocs.json dist/chrome-direct-bindings.json
+      - name: Generate exact unresolved API-family checklist
+        run: python3 scripts/compat_family_inventory.py dist/chrome-direct-payload.json dist/compat-family-inventory.json
       - name: Publish metadata and hashes only
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5OS-Chrome-Direct-20-Evidence
+          name: Hi5OS-Chrome-Direct-21-Evidence
           path: |
             dist/chrome-direct-payload.json
             dist/chrome-direct-native.json
             dist/chrome-direct-pages.json
             dist/chrome-direct-relocs.json
             dist/chrome-direct-bindings.json
+            dist/compat-family-inventory.json
           if-no-files-found: warn
           retention-days: 14
       - name: Remove extracted vendor files
@@ -120,6 +123,11 @@ jobs:
           grep -F 'H5K: CHROME64_SHARED_ATTEMPT_CONTAINED' dist/boot-512m.log
           grep -F 'H5K: CHROME64_WINMM_FIXTURE_OK' dist/boot-512m.log
           grep -F 'H5K: CHROME64_FILESYSTEM_FAMILY_FIXTURE_OK' dist/boot-512m.log
+          grep -F 'H5K: CHROME64_VERSION_FAMILY_FIXTURE_OK' dist/boot-512m.log
+          grep -F 'H5K: CHROME64_API_COMPLETED|VERSION.dll|GetFileVersionInfoSizeW' dist/boot-512m.log
+          tr -d '\r' < dist/boot-512m.log | grep -E 'H5K: CHROME64_SHARED_VERSION_CALLS=0x[0-9a-fA-F]*[1-9a-fA-F][0-9a-fA-F]*$'
+          grep -F 'H5K: CHROME64_SHARED_VERSION_SUCCESSES=' dist/boot-512m.log
+          if grep -Ei 'H5K: CHROME64_SHARED_FIRST_IMPORT\|VERSION.dll\|GetFileVersionInfoSizeW' dist/boot-512m.log; then exit 1; fi
           grep -F 'H5K: CHROME64_API_COMPLETED|KERNEL32.dll|SetCurrentDirectoryW' dist/boot-512m.log
           tr -d '\r' < dist/boot-512m.log | grep -E 'H5K: CHROME64_SHARED_CWD_CALLS=0x[0-9a-fA-F]*[1-9a-fA-F][0-9a-fA-F]*$'
           if grep -Ei 'H5K: CHROME64_SHARED_FIRST_IMPORT\|KERNEL32.dll\|SetCurrentDirectoryW' dist/boot-512m.log; then exit 1; fi
@@ -224,6 +232,11 @@ jobs:
           grep -F 'H5K: CHROME64_SHARED_ATTEMPT_CONTAINED' dist/boot-2048m.log
           grep -F 'H5K: CHROME64_WINMM_FIXTURE_OK' dist/boot-2048m.log
           grep -F 'H5K: CHROME64_FILESYSTEM_FAMILY_FIXTURE_OK' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_VERSION_FAMILY_FIXTURE_OK' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_API_COMPLETED|VERSION.dll|GetFileVersionInfoSizeW' dist/boot-2048m.log
+          tr -d '\r' < dist/boot-2048m.log | grep -E 'H5K: CHROME64_SHARED_VERSION_CALLS=0x[0-9a-fA-F]*[1-9a-fA-F][0-9a-fA-F]*$'
+          grep -F 'H5K: CHROME64_SHARED_VERSION_SUCCESSES=' dist/boot-2048m.log
+          if grep -Ei 'H5K: CHROME64_SHARED_FIRST_IMPORT\|VERSION.dll\|GetFileVersionInfoSizeW' dist/boot-2048m.log; then exit 1; fi
           grep -F 'H5K: CHROME64_API_COMPLETED|KERNEL32.dll|SetCurrentDirectoryW' dist/boot-2048m.log
           tr -d '\r' < dist/boot-2048m.log | grep -E 'H5K: CHROME64_SHARED_CWD_CALLS=0x[0-9a-fA-F]*[1-9a-fA-F][0-9a-fA-F]*$'
           if grep -Ei 'H5K: CHROME64_SHARED_FIRST_IMPORT\|KERNEL32.dll\|SetCurrentDirectoryW' dist/boot-2048m.log; then exit 1; fi
@@ -307,7 +320,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5OS-Chrome-Direct-20-Guest-Evidence
+          name: Hi5OS-Chrome-Direct-21-Guest-Evidence
           path: |
             dist/boot-*.log
             dist/desktop-*m.png
