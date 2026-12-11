@@ -23,7 +23,13 @@ static mut PT:[platform::Table;8]=[const {platform::Table([0;512])};8];
 #[no_mangle]static mut H5_X86_FAULT:u64=0;
 #[no_mangle]static mut H5_X86_RIP:u64=0;
 static mut EXIT:u32=0;
-const API_COUNT:usize=152; // 151 public entries plus private action-return gate
+const API_COUNT:usize=153; // 152 public entries plus private action-return gate
+const ONCE_API:usize=152;
+const ONCE_GATE_ID:u32=0xf00;
+const ONCE_GATE:usize=pe32::SHIM+0xf00;
+#[derive(Clone,Copy)]
+struct OncePending{once:u32,output:u32,sp:u64,caller:u32}
+static mut ONCE_PENDING:Option<OncePending>=None;
 const MSI_RETURN:usize=79;
 const CHROME_TRAPS:usize=0x1c6000;
 const CHROME_ID:u32=0x1000;
@@ -240,8 +246,9 @@ h5_x86_sys:
     mov ecx,eax
     mov rdx,[rsp+32]
     mov r8,[rsp+8]
+    lea r9,[rsp+8]
     sub rsp,32
-    call h5_x86_dispatch
+    call h5_x86_dispatch_frame
     add rsp,40
     cmp qword ptr [rip+H5_X86_STATUS],0
     jne h5_x86_return
@@ -1110,6 +1117,75 @@ unsafe fn startup_call(id:usize,sp:u64)->Result<u32,u32>{
         _=>Err(120)
     }
 }
+// Dedicated single-thread InitOnce callback continuation. The guest callback
+// runs in CPL3 with stdcall arguments; its result, not a synthetic success,
+// commits the one-time state. Other APIs continue through the usual dispatcher.
+unsafe fn once_complete_count(){
+    if CHROME_ENTRY_ACTIVE{
+        CHROME_SERVICED[ONCE_API]+=1;
+        serial::line("H5K: CHROME_API_COMPLETED|KERNEL32.dll|InitOnceExecuteOnce");
+    }else{CALLS[ONCE_API]+=1;}
+}
+unsafe fn once_read(a:u32)->Option<u32>{Some(ptr::read_unaligned(startup_read(a,4)?.cast::<u32>()))}
+unsafe fn once_write(a:u32,v:u32)->bool{
+    if let Some(p)=startup_writable(a,4){ptr::write_unaligned(p.cast::<u32>(),v);true}else{false}
+}
+unsafe fn once_error(e:u32)->u32{put(current_teb()+0x34,e);0}
+unsafe fn once_start(sp:u64,frame:*mut u64)->u32{
+    if !startup_enabled()||H5_X86_THREADS_ACTIVE!=0||H5_X86_PROCESS_ACTIVE!=0{return once_error(50);}
+    let (Some(caller),Some(once),Some(cb),Some(param),Some(output))=(stack_arg(sp,0),stack_arg(sp,1),stack_arg(sp,2),stack_arg(sp,3),stack_arg(sp,4))else{return once_error(87);};
+    if caller==0||!fls_callback_valid(caller)||once==0||once%4!=0||startup_writable(once,4).is_none()||
+       (output!=0&&(output%4!=0||output.abs_diff(once)<4||startup_writable(output,4).is_none())){return once_error(87);}
+    let Some(state)=once_read(once)else{return once_error(87);};
+    if state&3==2{
+        if output!=0&&!once_write(output,state&!3){return once_error(87);}
+        once_complete_count();return 1;
+    }
+    if state==1||ONCE_PENDING.is_some(){return once_error(50);}
+    if state!=0||cb==0||!fls_callback_valid(cb){return once_error(87);}
+    let Some(newsp)=sp.checked_sub(20).filter(|v|*v>=BASE+STACK as u64)else{return once_error(87);};
+    if sp+20>BASE+TOP as u64{return once_error(87);}
+    let lo=newsp;let hi=sp+20;
+    if [once,output].iter().any(|&a|a!=0&&(a as u64)<hi&&(a as u64)+4>lo){return once_error(87);}
+    let Some(dst)=startup_writable(newsp as u32,20)else{return once_error(87);};
+    if !once_write(once,1){return once_error(87);}
+    for(i,v)in [(BASE+ONCE_GATE as u64)as u32,once,param,(sp-4)as u32,0].into_iter().enumerate(){
+        ptr::write_unaligned(dst.add(i*4).cast::<u32>(),v);
+    }
+    ONCE_PENDING=Some(OncePending{once,output,sp,caller});
+    frame.write(cb as u64);frame.add(3).write(newsp);
+    0
+}
+unsafe fn once_finish(sp:u64,rip:u64,frame:*mut u64)->u32{
+    let Some(p)=ONCE_PENDING else{H5_X86_STATUS=4;return 0;};
+    if !startup_enabled()||rip!=BASE+ONCE_GATE as u64+8||sp!=p.sp-8||!fls_callback_valid(p.caller){
+        H5_X86_STATUS=4;return 0;
+    }
+    let (Some(result),Some(context))=(stack_arg(sp,0),stack_arg(sp,1))else{H5_X86_STATUS=4;return 0;};
+    if once_read(p.once)!=Some(1)||startup_writable(p.once,4).is_none()||
+       (p.output!=0&&startup_writable(p.output,4).is_none()){H5_X86_STATUS=4;return 0;}
+    let ok=result!=0&&context&3==0;
+    if !once_write(p.once,if ok{context|2}else{0}){H5_X86_STATUS=4;return 0;}
+    if ok&&p.output!=0&&!once_write(p.output,context){H5_X86_STATUS=4;return 0;}
+    if result!=0&&!ok{put(current_teb()+0x34,87);}
+    ONCE_PENDING=None;
+    frame.write(p.caller as u64);frame.add(3).write(p.sp+20);
+    if ok{if CHROME_ENTRY_ACTIVE{serial::line("H5K: CHROME_INIT_ONCE_CALLBACK_RETURNED");}}
+    once_complete_count();
+    ok as u32
+}
+#[no_mangle]extern "efiapi" fn h5_x86_dispatch_frame(id:u32,sp:u64,rip:u64,frame:*mut u64)->u32{unsafe{
+    if id==ONCE_GATE_ID{return once_finish(sp,rip,frame);}
+    let exact_shim=id==ONCE_API as u32&&rip==BASE+(pe32::SHIM+ONCE_API*16+7)as u64;
+    let allowed=if CHROME_ENTRY_ACTIVE{
+        if exact_shim&&DYNAMIC_API[ONCE_API]{true}
+        else if let Some(index)=id.checked_sub(CHROME_ID).map(|v|v as usize).filter(|&i|i<crate::pe32_sparse::CHROME_TRAP_COUNT){
+            rip==BASE+(CHROME_TRAPS+index*16+7)as u64&&crate::pe32_sparse::chrome_import(index).and_then(|(d,s)|crate::pe32_startup::import(d,s)).is_some_and(|(a,_)|a==ONCE_API)
+        }else{false}
+    }else{STARTUP_FIXTURE&&exact_shim};
+    if allowed{return once_start(sp,frame);}
+    h5_x86_dispatch(id,sp,rip)
+}}
 #[no_mangle]extern "efiapi" fn h5_x86_dispatch(id:u32,sp:u64,rip:u64)->u32{unsafe{
     if CHROME_ENTRY_ACTIVE{
         // Dynamic exports use the existing RX shim page. Only previously
@@ -1888,12 +1964,12 @@ pub fn installer_startup_probe()->bool{unsafe{
             STARTUP_FIXTURE=true;let status=run(fixture_entry,BASE+TOP as u64-16,300);STARTUP_FIXTURE=false;
             if read(STATIC_TLS_DONE)!=1||read(STATIC_TLS_DATA)!=0xabcdef01{return Err("PE32 static TLS fixture failed");}
             serial::metric("H5K: PE32_INSTALLER_STARTUP_EXIT=",EXIT as u64);
-            if status!=1||EXIT!=73||CALLS[96..114].contains(&0)||CALLS[9]==0||CALLS[10]==0||CALLS[114]==0||CALLS[115]==0||!PROCESS_HEAP.empty()||ENV_BLOCKS.iter().any(|&a|a!=0)||!crate::x86_io::vm_empty()||CALLS[29..33].contains(&0)||CALLS[123..152].contains(&0)||CALLS[64..68].contains(&0)||CALLS[54]==0||CALLS[37]==0||!SYNC.closed()||CALLS[62]==0||CALLS[63]==0{return Err("PE32 heap/environment/private VM/architecture fixture");}
+            if status!=1||EXIT!=73||CALLS[96..114].contains(&0)||CALLS[9]==0||CALLS[10]==0||CALLS[114]==0||CALLS[115]==0||!PROCESS_HEAP.empty()||ENV_BLOCKS.iter().any(|&a|a!=0)||!crate::x86_io::vm_empty()||CALLS[29..33].contains(&0)||CALLS[123..153].contains(&0)||ONCE_PENDING.is_some()||CALLS[64..68].contains(&0)||CALLS[54]==0||CALLS[37]==0||!SYNC.closed()||CALLS[62]==0||CALLS[63]==0{return Err("PE32 heap/environment/private VM/architecture fixture");}
         }Ok(())
     })();
     STARTUP_FIXTURE=false;STARTUP_EXCEPTION_FILTER=0;SYNC=SyncTable::new();PROCESS_HEAP=crate::pe32_heap::Heap::new();ENV_BLOCKS=[0;8];
     ptr::write_bytes(BASE as *mut u8,0,WINDOW);ptr::write_bytes(ptr::addr_of_mut!(PT).cast::<u64>(),0,PAGE_COUNT);
-    match result{Ok(())=>{serial::line("H5K: PE32_INSTALLER_STARTUP_APIS_OK");serial::line("H5K: PE32_DYNAMIC_MODULE_APIS_OK");serial::line("H5K: PE32_INSTALLER_CRYPTO_APIS_OK");serial::line("H5K: PE32_INSTALLER_PRIVATE_VM_OK");serial::line("H5K: PE32_INSTALLER_ARCHITECTURE_OK");serial::line("H5K: PE32_INSTALLER_STARTUP_INFO_OK");serial::line("H5K: PE32_INSTALLER_NLS_OK");serial::line("H5K: PE32_INSTALLER_SLIST_OK");serial::line("H5K: PE32_INSTALLER_PRECISE_TIME_COMPAT_OK");serial::line("H5K: PE32_INSTALLER_STATIC_TLS_OK");serial::line("H5K: PE32_INSTALLER_CONDITION_EMPTY_OK");serial::line("H5K: PE32_INSTALLER_EXCEPTION_FILTER_OK");serial::line("H5K: PE32_INSTALLER_DLL_SEARCH_POLICY_OK");serial::line("H5K: PE32_INSTALLER_EVENTS_OK");serial::line("H5K: PE32_INSTALLER_VERSION_PROFILE_OK");serial::line("H5K: PE32_INSTALLER_PRODUCT_PROFILE_OK");serial::line("H5K: PE32_INSTALLER_TOPOLOGY_OK");true},Err(e)=>{serial::line(e);false}}
+    match result{Ok(())=>{serial::line("H5K: PE32_INSTALLER_STARTUP_APIS_OK");serial::line("H5K: PE32_DYNAMIC_MODULE_APIS_OK");serial::line("H5K: PE32_INSTALLER_CRYPTO_APIS_OK");serial::line("H5K: PE32_INSTALLER_PRIVATE_VM_OK");serial::line("H5K: PE32_INSTALLER_ARCHITECTURE_OK");serial::line("H5K: PE32_INSTALLER_STARTUP_INFO_OK");serial::line("H5K: PE32_INSTALLER_NLS_OK");serial::line("H5K: PE32_INSTALLER_SLIST_OK");serial::line("H5K: PE32_INSTALLER_PRECISE_TIME_COMPAT_OK");serial::line("H5K: PE32_INSTALLER_STATIC_TLS_OK");serial::line("H5K: PE32_INSTALLER_CONDITION_EMPTY_OK");serial::line("H5K: PE32_INSTALLER_EXCEPTION_FILTER_OK");serial::line("H5K: PE32_INSTALLER_DLL_SEARCH_POLICY_OK");serial::line("H5K: PE32_INSTALLER_EVENTS_OK");serial::line("H5K: PE32_INSTALLER_VERSION_PROFILE_OK");serial::line("H5K: PE32_INSTALLER_PRODUCT_PROFILE_OK");serial::line("H5K: PE32_INSTALLER_TOPOLOGY_OK");serial::line("H5K: PE32_INSTALLER_INIT_ONCE_OK");true},Err(e)=>{serial::line(e);false}}
 }}
 // Optional CI-only raw entry test of actual Google code, not an installer run.
 pub fn chrome_entry_probe()->bool{unsafe{
@@ -2110,7 +2186,8 @@ unsafe fn map_pages(r:&pe32::Image){
 unsafe fn setup_env(image:&mut[u8]){
     page(pe32::SHIM,5);for off in [TEB,PEB]{page(off,7|NX);}
     for off in (STACK..TOP).step_by(4096){page(off,7|NX);}
-    for i in 0..API_COUNT{let p=pe32::SHIM+i*16;let stack=if i<11{[4,0,4,0,0,0,4,8,4,4,8][i]}else{if i<29{let k=i-11;let op=if k<16{k/2}else{k-8};(crate::live_registry::argc(op)*4)as u8}else if i<52{crate::x86_io::STACK_BYTES[i-29]}else if i<59{THREAD_STACK_BYTES[i-52]}else if i<64{PROCESS_STACK_BYTES[i-59]}else if i<75{SYNC_STACK_BYTES[i-64]}else if i<79{crate::msi_native::STACK_BYTES[i-75]}else if i==79{4}else if i<85{crate::pe32_startup::STACK_BYTES[i-80]}else if i<92{crate::pe32_critical::STACK_BYTES[i-85]}else if i<96{crate::pe32_fls::STACK_BYTES[i-92]}else if i<102{crate::pe32_heap::STACK_BYTES[i-96]}else if i<109{crate::pe32_startup::PROCESS_STACK[i-102]}else if i<114{crate::pe32_modules::STACK_BYTES[i-109]}else if i<116{[4,8][i-114]}else if i<123{4}else if i<127{[8,12,4,4][i-123]}else if i<130{4}else if i<137{[0,0,4,8,8,24,32][i-130]}else if i<142{[4,8,4,4,4][i-137]}else if i==150{20}else if i==151{12}else{4}};let code=[0xb8,i as u8,0,0,0,0xcd,VECTOR as u8,0xc2,stack,0];image[p..p+code.len()].copy_from_slice(&code);}
+    for i in 0..API_COUNT{let p=pe32::SHIM+i*16;let stack=if i<11{[4,0,4,0,0,0,4,8,4,4,8][i]}else{if i<29{let k=i-11;let op=if k<16{k/2}else{k-8};(crate::live_registry::argc(op)*4)as u8}else if i<52{crate::x86_io::STACK_BYTES[i-29]}else if i<59{THREAD_STACK_BYTES[i-52]}else if i<64{PROCESS_STACK_BYTES[i-59]}else if i<75{SYNC_STACK_BYTES[i-64]}else if i<79{crate::msi_native::STACK_BYTES[i-75]}else if i==79{4}else if i<85{crate::pe32_startup::STACK_BYTES[i-80]}else if i<92{crate::pe32_critical::STACK_BYTES[i-85]}else if i<96{crate::pe32_fls::STACK_BYTES[i-92]}else if i<102{crate::pe32_heap::STACK_BYTES[i-96]}else if i<109{crate::pe32_startup::PROCESS_STACK[i-102]}else if i<114{crate::pe32_modules::STACK_BYTES[i-109]}else if i<116{[4,8][i-114]}else if i<123{4}else if i<127{[8,12,4,4][i-123]}else if i<130{4}else if i<137{[0,0,4,8,8,24,32][i-130]}else if i<142{[4,8,4,4,4][i-137]}else if i==150{20}else if i==151{12}else if i==ONCE_API{16}else{4}};let code=[0xb8,i as u8,0,0,0,0xcd,VECTOR as u8,0xc2,stack,0];image[p..p+code.len()].copy_from_slice(&code);}
+    let gate=[0x50u8,0xb8,0x00,0x0f,0,0,0xcd,VECTOR as u8,0x0f,0x0b];image[ONCE_GATE..ONCE_GATE+gate.len()].copy_from_slice(&gate);
     put(TEB+0x04,(BASE+TOP as u64)as u32);put(TEB+0x08,(BASE+STACK as u64)as u32);
     put(TEB+0x18,(BASE+TEB as u64)as u32);put(TEB+0x20,1);put(TEB+0x24,1);put(TEB+0x30,(BASE+PEB as u64)as u32);put(PEB+8,BASE as u32);
 }
@@ -2142,7 +2219,7 @@ unsafe fn run(ip:u64,sp:u64,budget:u64)->u64{
         wrmsr(0xc0000080,efer);asm!("mov cr4,{}",in(reg)cr4,options(nostack));asm!("push {}","popfq",in(reg)flags);return 9;
     };
     let fx=ptr::addr_of_mut!(H5_X86_GUEST_FX.0).cast::<u8>();ptr::write_bytes(fx,0,512);ptr::write_unaligned(fx.cast::<u16>(),0x037f);ptr::write_unaligned(fx.add(24).cast::<u32>(),0x1f80);
-    H5_X86_STATUS=0;H5_X86_BUDGET=budget;H5_X86_RIP=0;H5_X86_FAULT=0;EXIT=0;CALLS=[0;API_COUNT];CRITICAL=crate::pe32_critical::Table::new();CRITICAL_WAIT=[0;THREADS];CRITICAL_WAKES=0;SRW=crate::pe32_srw::Table::new();SRW_WAIT=[None;THREADS];SRW_WAKES=0;FLS=crate::pe32_fls::Table::new();TLS_MASK=0;for i in 0..32{put(TLS_SLOTS+i*4,0);}
+    ONCE_PENDING=None;H5_X86_STATUS=0;H5_X86_BUDGET=budget;H5_X86_RIP=0;H5_X86_FAULT=0;EXIT=0;CALLS=[0;API_COUNT];CRITICAL=crate::pe32_critical::Table::new();CRITICAL_WAIT=[0;THREADS];CRITICAL_WAKES=0;SRW=crate::pe32_srw::Table::new();SRW_WAIT=[None;THREADS];SRW_WAKES=0;FLS=crate::pe32_fls::Table::new();TLS_MASK=0;for i in 0..32{put(TLS_SLOTS+i*4,0);}
     // Prevent legacy SYSENTER from entering any firmware-configured ring-zero target.
     let sep=__cpuid(1).edx&(1<<11)!=0;let sysenter=if sep{let v=msr(0x174);wrmsr(0x174,0);v}else{0};
     H5_X86_ACTIVE=1;h5_x86_enter(ip,sp);H5_X86_ACTIVE=0;

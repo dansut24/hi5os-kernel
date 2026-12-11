@@ -1,7 +1,7 @@
-name: Hi5OS 10.6g.24 processor topology and staged retry
+name: Hi5OS 10.6g.25 real InitOnce callbacks and staged retry
 on:
   push:
-    branches: ['lab/hi5os-10.6g24-topology']
+    branches: ['lab/hi5os-10.6g25-initonce']
   workflow_dispatch:
 permissions:
   contents: read
@@ -106,6 +106,10 @@ jobs:
           grep -F 'H5K: PE32_INSTALLER_VERSION_PROFILE_OK' dist/boot-512m.log
           grep -F 'H5K: PE32_INSTALLER_PRODUCT_PROFILE_OK' dist/boot-512m.log
           grep -F 'H5K: PE32_INSTALLER_TOPOLOGY_OK' dist/boot-512m.log
+          grep -F 'H5K: PE32_INSTALLER_INIT_ONCE_OK' dist/boot-512m.log
+          grep -F 'H5K: CHROME_API_COMPLETED|KERNEL32.dll|InitOnceExecuteOnce' dist/boot-512m.log
+          grep -F 'H5K: CHROME_INIT_ONCE_CALLBACK_RETURNED' dist/boot-512m.log
+          if grep -F 'H5K: CHROME_FIRST_IMPORT|KERNEL32.dll|InitOnceExecuteOnce' dist/boot-512m.log; then echo 'Previous InitOnce blocker recurred' >&2; exit 1; fi
           grep -F 'H5K: CHROME_API_COMPLETED|KERNEL32.dll|GetLogicalProcessorInformationEx' dist/boot-512m.log
           if grep -F 'H5K: CHROME_FIRST_IMPORT|KERNEL32.dll|GetLogicalProcessorInformationEx' dist/boot-512m.log; then echo 'Previous topology blocker recurred' >&2; exit 1; fi
           grep -F 'H5K: CHROME_API_COMPLETED|KERNEL32.dll|GetProductInfo' dist/boot-512m.log
@@ -215,6 +219,10 @@ jobs:
           grep -F 'H5K: PE32_INSTALLER_VERSION_PROFILE_OK' dist/boot-2048m.log
           grep -F 'H5K: PE32_INSTALLER_PRODUCT_PROFILE_OK' dist/boot-2048m.log
           grep -F 'H5K: PE32_INSTALLER_TOPOLOGY_OK' dist/boot-2048m.log
+          grep -F 'H5K: PE32_INSTALLER_INIT_ONCE_OK' dist/boot-2048m.log
+          grep -F 'H5K: CHROME_API_COMPLETED|KERNEL32.dll|InitOnceExecuteOnce' dist/boot-2048m.log
+          grep -F 'H5K: CHROME_INIT_ONCE_CALLBACK_RETURNED' dist/boot-2048m.log
+          if grep -F 'H5K: CHROME_FIRST_IMPORT|KERNEL32.dll|InitOnceExecuteOnce' dist/boot-2048m.log; then echo 'Previous InitOnce blocker recurred' >&2; exit 1; fi
           grep -F 'H5K: CHROME_API_COMPLETED|KERNEL32.dll|GetLogicalProcessorInformationEx' dist/boot-2048m.log
           if grep -F 'H5K: CHROME_FIRST_IMPORT|KERNEL32.dll|GetLogicalProcessorInformationEx' dist/boot-2048m.log; then echo 'Previous topology blocker recurred' >&2; exit 1; fi
           grep -F 'H5K: CHROME_API_COMPLETED|KERNEL32.dll|GetProductInfo' dist/boot-2048m.log
@@ -337,6 +345,10 @@ jobs:
           grep -F 'H5K: PE32_INSTALLER_VERSION_PROFILE_OK' dist/hi5compat10-installer.log
           grep -F 'H5K: PE32_INSTALLER_PRODUCT_PROFILE_OK' dist/hi5compat10-installer.log
           grep -F 'H5K: PE32_INSTALLER_TOPOLOGY_OK' dist/hi5compat10-installer.log
+          grep -F 'H5K: PE32_INSTALLER_INIT_ONCE_OK' dist/hi5compat10-installer.log
+          grep -F 'H5K: CHROME_API_COMPLETED|KERNEL32.dll|InitOnceExecuteOnce' dist/hi5compat10-installer.log
+          grep -F 'H5K: CHROME_INIT_ONCE_CALLBACK_RETURNED' dist/hi5compat10-installer.log
+          if grep -F 'H5K: CHROME_FIRST_IMPORT|KERNEL32.dll|InitOnceExecuteOnce' dist/hi5compat10-installer.log; then echo 'Previous InitOnce blocker recurred' >&2; exit 1; fi
           grep -F 'H5K: CHROME_API_COMPLETED|KERNEL32.dll|GetLogicalProcessorInformationEx' dist/hi5compat10-installer.log
           if grep -F 'H5K: CHROME_FIRST_IMPORT|KERNEL32.dll|GetLogicalProcessorInformationEx' dist/hi5compat10-installer.log; then echo 'Previous topology blocker recurred' >&2; exit 1; fi
           grep -F 'H5K: CHROME_API_COMPLETED|KERNEL32.dll|GetProductInfo' dist/hi5compat10-installer.log
@@ -397,6 +409,10 @@ jobs:
           grep -F 'H5K: PE32_INSTALLER_VERSION_PROFILE_OK' dist/hi5compat10-installer-reopen.log
           grep -F 'H5K: PE32_INSTALLER_PRODUCT_PROFILE_OK' dist/hi5compat10-installer-reopen.log
           grep -F 'H5K: PE32_INSTALLER_TOPOLOGY_OK' dist/hi5compat10-installer-reopen.log
+          grep -F 'H5K: PE32_INSTALLER_INIT_ONCE_OK' dist/hi5compat10-installer-reopen.log
+          grep -F 'H5K: CHROME_API_COMPLETED|KERNEL32.dll|InitOnceExecuteOnce' dist/hi5compat10-installer-reopen.log
+          grep -F 'H5K: CHROME_INIT_ONCE_CALLBACK_RETURNED' dist/hi5compat10-installer-reopen.log
+          if grep -F 'H5K: CHROME_FIRST_IMPORT|KERNEL32.dll|InitOnceExecuteOnce' dist/hi5compat10-installer-reopen.log; then echo 'Previous InitOnce blocker recurred' >&2; exit 1; fi
           grep -F 'H5K: CHROME_API_COMPLETED|KERNEL32.dll|GetLogicalProcessorInformationEx' dist/hi5compat10-installer-reopen.log
           if grep -F 'H5K: CHROME_FIRST_IMPORT|KERNEL32.dll|GetLogicalProcessorInformationEx' dist/hi5compat10-installer-reopen.log; then echo 'Previous topology blocker recurred' >&2; exit 1; fi
           grep -F 'H5K: CHROME_API_COMPLETED|KERNEL32.dll|GetProductInfo' dist/hi5compat10-installer-reopen.log
@@ -440,7 +456,7 @@ jobs:
       - name: Publish qualified manual test candidate (no Google installer bytes)
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5OS-10.6g24-Manual-UTM-VMware
+          name: Hi5OS-10.6g25-Manual-UTM-VMware
           path: dist/manual/
           if-no-files-found: error
           retention-days: 14
@@ -448,7 +464,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5OS-10.6g24-Installer-Evidence
+          name: Hi5OS-10.6g25-Installer-Evidence
           path: |
             dist/boot-*.log
             dist/boot-*.cpu-trace.txt

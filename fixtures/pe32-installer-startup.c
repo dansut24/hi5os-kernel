@@ -36,6 +36,8 @@ API int GetVersionExA(void*);
 API int GetVersionExW(void*);
 API int GetProductInfo(U,U,U,U,U*);
 API int GetLogicalProcessorInformationEx(U,void*,U*);
+typedef int (__stdcall *OnceCallback)(U*,void*,void**);
+API int InitOnceExecuteOnce(U*,OnceCallback,void*,void**);
 API U GetACP(void);
 API U GetOEMCP(void);
 API int IsValidCodePage(U);
@@ -78,6 +80,14 @@ static const W fibers[]={ 'a','p','i','-','m','s','-','w','i','n','-','c','o','r
 #define CHECK(x,n) do{if(!(x)){ExitProcess(n);return;}}while(0)
 static int __stdcall filter_a(void* p){return p!=0;}
 static int __stdcall filter_b(void* p){return p==0;}
+static volatile U once_calls;
+static int __stdcall once_cb(U* once,void* param,void** context){
+    if(!once||!context)return 0;
+    once_calls++;
+    if((U)param==1){SetLastError(123);return 0;}
+    *context=param;
+    return 1;
+}
 void hi5_entry(void){
     U h=GetProcessHeap();
     CHECK(h&&HeapValidate(h,0,0),1);
@@ -349,5 +359,13 @@ void hi5_entry(void){
     U pos=0,seen=0;while(pos<topolen){U *rec=topo+1+pos/4;CHECK(rec[1]>=44&&rec[1]<=topolen-pos&&(rec[1]&3)==0,164);if(rec[0]<=4)seen|=1U<<rec[0];pos+=rec[1];}
     CHECK(pos==topolen&&(seen&27)==27&&topo[257]==0xfeedfaceU,165);
     topolen=9;CHECK(!tf(99,topo+1,&topolen)&&GetLastError()==87&&topolen==9,166);
+    U once=0,retry=0;void* context=0;
+    CHECK(InitOnceExecuteOnce(&once,once_cb,(void*)0x100,&context)&&context==(void*)0x100&&once_calls==1,167);
+    context=0;CHECK(InitOnceExecuteOnce(&once,once_cb,(void*)0x200,&context)&&context==(void*)0x100&&once_calls==1,168);
+    CHECK(!InitOnceExecuteOnce(&retry,once_cb,(void*)1,0)&&GetLastError()==123&&retry==0&&once_calls==2,169);
+    typedef int (__stdcall *OnceFn)(U*,OnceCallback,void*,void**);
+    OnceFn of=(OnceFn)GetProcAddress(kernel_mod,"InitOnceExecuteOnce");
+    CHECK(of&&of(&retry,once_cb,(void*)0x400,&context)&&context==(void*)0x400&&once_calls==3,170);
+    CHECK(!of(0,once_cb,0,0)&&GetLastError()==87,171);
     ExitProcess(73);
 }
