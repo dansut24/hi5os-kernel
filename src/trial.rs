@@ -5675,6 +5675,9 @@ unsafe fn direct_thread_exit(f:&mut Frame,code:u32){
 // path, but keep direct-process class registrations isolated.
 static mut DIRECT_DESKTOP:crate::winwindow::Desktop=crate::winwindow::Desktop::new();
 static mut DIRECT_CLASS_INFO:[[u8;80];16]=[[0;80];16];
+#[derive(Clone,Copy)]struct DirectWindowExtra{hwnd:u64,len:usize,bytes:[u8;4096]}
+const EMPTY_WINDOW_EXTRA:DirectWindowExtra=DirectWindowExtra{hwnd:0,len:0,bytes:[0;4096]};
+static mut DIRECT_WINDOW_EXTRA:[DirectWindowExtra;32]=[EMPTY_WINDOW_EXTRA;32];
 static mut DIRECT_DC:crate::compat_dc::Table=crate::compat_dc::Table::new();
 static mut DIRECT_DISPLAY:(u32,u32)=(0,0);
 static mut DIRECT_CAPTURE_FB:Option<crate::boot::Framebuffer>=None;
@@ -5689,7 +5692,7 @@ unsafe fn direct_user_reset(){
     DIRECT_WINDOW_LONG_OK=0;DIRECT_WINDOW_PROP_OK=0;(&mut *ptr::addr_of_mut!(DIRECT_WINDOW_PROPS)).clear();
     DIRECT_GUI_RESOURCES=[DIRECT_EMPTY_GUI_RESOURCE;128];DIRECT_GUI_RESOURCE_OK=0;
     DIRECT_DESKTOP=crate::winwindow::Desktop::new();
-    DIRECT_CLASS_INFO=[[0;80];16];
+    DIRECT_CLASS_INFO=[[0;80];16];DIRECT_WINDOW_EXTRA=[EMPTY_WINDOW_EXTRA;32];
     (&mut *ptr::addr_of_mut!(DIRECT_DC)).clear();
     DIRECT_GETDC_OK=0;DIRECT_CLASS_OK=0;DIRECT_STRING_OK=0;DIRECT_WINDOW_OK=0;DIRECT_WINDOW_TAIL_CALLS=0;DIRECT_CREATE_DEPTH=0;DIRECT_CREATES=[DIRECT_EMPTY_CREATE;8];
 }
@@ -6084,7 +6087,13 @@ unsafe fn direct_window_begin(f:&mut Frame,rect:[i32;4],class:u64,title:u64,styl
     ptr::write_unaligned(p.add(16).cast::<u64>(),menu);
     let desk=&mut *ptr::addr_of_mut!(DIRECT_DESKTOP);
     let Some(h)=desk.create_sync(atom,parent,rect)else{if own_menu{(&mut *ptr::addr_of_mut!(DIRECT_MENUS)).destroy(menu);}return Err(1400);};
-    if let Some(slot)=DIRECT_WINDOW_OWNERS.iter_mut().find(|v|v.0==0){*slot=(h,DIRECT_THREAD_CURRENT);}else{desk.discard_tree(h);if own_menu{(&mut *ptr::addr_of_mut!(DIRECT_MENUS)).destroy(menu);}return Err(8);}
+    if let Some(slot)=(&*ptr::addr_of!(DIRECT_WINDOW_OWNERS)).iter().position(|v|v.0==0){
+        DIRECT_WINDOW_OWNERS[slot]=(h,DIRECT_THREAD_CURRENT);
+        let info=&DIRECT_CLASS_INFO[atom as usize-1];
+        let n=u32::from_le_bytes([info[20],info[21],info[22],info[23]])as usize;
+        if n>4096{desk.discard_tree(h);if own_menu{(&mut *ptr::addr_of_mut!(DIRECT_MENUS)).destroy(menu);}direct_prune_window_owners();return Err(87);}
+        DIRECT_WINDOW_EXTRA[slot]=DirectWindowExtra{hwnd:h,len:n,..EMPTY_WINDOW_EXTRA};
+    }else{desk.discard_tree(h);if own_menu{(&mut *ptr::addr_of_mut!(DIRECT_MENUS)).destroy(menu);}return Err(8);}
     if !desk.configure(h,style&!0x10000000,ex,menu){desk.discard_tree(h);if own_menu{(&mut *ptr::addr_of_mut!(DIRECT_MENUS)).destroy(menu);}direct_prune_window_owners();return Err(1400);}
     DIRECT_CREATES[DIRECT_CREATE_DEPTH]=DirectCreate{handle:h,proc,sp:f.rsp,rip:f.rip,callback_sp:sp,at,phase:1,visible:style&0x10000000!=0,owned_menu:if own_menu{menu}else{0}};
     DIRECT_CREATE_DEPTH+=1;
@@ -6118,6 +6127,14 @@ unsafe fn direct_window_long(id:usize,h:u64,index:i32,value:u64)->Result<u64,u32
     let desk=&mut *ptr::addr_of_mut!(DIRECT_DESKTOP);
     if desk.rect(h).is_none(){return Err(1400);}
     let set=matches!(id,426|427|430|431);let wide_ptr=id<=427;
+    if index>=0{
+        let slot=(&mut *ptr::addr_of_mut!(DIRECT_WINDOW_EXTRA)).iter_mut().find(|v|v.hwnd==h).ok_or(1413u32)?;
+        let at=index as usize;let width=if wide_ptr{8}else{4};
+        if at.checked_add(width).is_none_or(|end|end>slot.len){return Err(1413);}
+        let mut b=[0u8;8];b[..width].copy_from_slice(&slot.bytes[at..at+width]);
+        if set{slot.bytes[at..at+width].copy_from_slice(&value.to_le_bytes()[..width]);}
+        return Ok(u64::from_le_bytes(b));
+    }
     if !matches!(index,-4|-6|-8|-12|-16|-20|-21){return Err(1413);}
     if !wide_ptr&&matches!(index,-4|-6|-8|-12|-21){return Err(1413);}
     if !set{
@@ -6471,9 +6488,13 @@ unsafe fn direct_window_fixture(entry:u64)->bool{
     // A real nested child creation, with the parent callback still active.
     // Exercise the exact tail-call dispatch boundary and reject a forged
     // stack location before running the genuine child callback return.
+    DIRECT_CLASS_INFO[atom as usize-1][20..24].copy_from_slice(&8u32.to_le_bytes());
     let mut child=Frame{rip:entry,rsp:zs-40,..EMPTY_THREAD_FRAME};
     ok&=direct_window_begin(&mut child,[0,0,100,100],atom as u64,0,0x40000000,0,zh,9,DIRECT_BASE,0).is_ok();
     let ch=child.rcx;let cs=child.rsp;
+    ok&=direct_window_long(424,ch,0,0)==Ok(0)&&direct_window_long(426,ch,0,0x123456789abcdef0)==Ok(0)
+        &&direct_window_long(424,ch,0,0)==Ok(0x123456789abcdef0)&&direct_window_long(424,ch,1,0)==Err(1413)
+        &&direct_window_long(424,zh,0,0)==Err(1413)&&direct_window_long(428,ch,4,0)==Ok(0x12345678);
     ok&=direct_window_tail_return(DIRECT_WINDOW_RETURN,cs)
         &&!direct_window_tail_return(DIRECT_WINDOW_RETURN,cs+8)
         &&!direct_window_tail_return(DIRECT_WINDOW_RETURN,zs)
@@ -6516,7 +6537,7 @@ unsafe fn direct_messages_reset(){
 unsafe fn direct_prune_window_owners(){
     (&mut *ptr::addr_of_mut!(DIRECT_SUBCLASSES)).retain(|s|(&*ptr::addr_of!(DIRECT_DESKTOP)).rect(s.hwnd).is_some());
     (&mut *ptr::addr_of_mut!(DIRECT_WINDOW_PROPS)).retain(|p|(&*ptr::addr_of!(DIRECT_DESKTOP)).rect(p.hwnd).is_some());
-    for v in &mut *ptr::addr_of_mut!(DIRECT_WINDOW_OWNERS){if v.0!=0&&(&*ptr::addr_of!(DIRECT_DESKTOP)).rect(v.0).is_none(){*v=(0,0);}}
+    for(i,v)in (&mut *ptr::addr_of_mut!(DIRECT_WINDOW_OWNERS)).iter_mut().enumerate(){if v.0!=0&&(&*ptr::addr_of!(DIRECT_DESKTOP)).rect(v.0).is_none(){*v=(0,0);DIRECT_WINDOW_EXTRA[i]=EMPTY_WINDOW_EXTRA;}}
 }
 unsafe fn direct_window_owner(h:u64)->Option<usize>{
     if h==0||(&*ptr::addr_of!(DIRECT_DESKTOP)).rect(h).is_none(){return None;}
