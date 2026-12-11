@@ -76,6 +76,7 @@ def main():
     parser.add_argument('--timeout', type=int, default=60)
     parser.add_argument('--interactive', action='store_true')
     parser.add_argument('--cpu-trace', action='store_true', help='retain bounded QEMU exception trace tail')
+    parser.add_argument('--capture-failure', action='store_true', help='retain actual QMP framebuffer if boot qualification fails')
     parser.add_argument('--storage-image', type=pathlib.Path)
     parser.add_argument('--storage-phase', choices=['create','reopen','recover','archive-create','archive-reopen','registry-create','registry-reopen'])
     parser.add_argument('--account-phase', choices=['create','reopen'])
@@ -745,6 +746,26 @@ def main():
                 time.sleep(.2)
             raise RuntimeError('Timed out waiting for kernel-ready marker')
         finally:
+            if args.capture_failure and proc.poll() is None:
+                # Capture the current real framebuffer even if a qualification gate failed.
+                # Never replace the original exception with a screenshot transport error.
+                try:
+                    with socket.socket(socket.AF_UNIX) as shot_sock:
+                        shot_sock.settimeout(3)
+                        shot_sock.connect(qmp)
+                        shot_stream=shot_sock.makefile('rwb')
+                        json.loads(shot_stream.readline())
+                        def shot_call(name, arguments=None):
+                            shot_stream.write((json.dumps({'execute':name, **({'arguments':arguments} if arguments else {})})+'\n').encode())
+                            shot_stream.flush()
+                            while True:
+                                reply=json.loads(shot_stream.readline())
+                                if 'error' in reply:raise RuntimeError(reply['error'])
+                                if 'return' in reply:return reply['return']
+                        shot_call('qmp_capabilities')
+                        shot_call('screendump',{'filename':str(ROOT/'dist'/f'chrome-direct-final-{args.memory}m.ppm')})
+                except Exception as error:
+                    print(f'Framebuffer capture unavailable: {error}',flush=True)
             if proc.poll() is None:
                 proc.terminate()
                 try: proc.wait(timeout=5)
