@@ -1,7 +1,7 @@
-name: Hi5OS Notepad++ 18 / NT15 - genuine first-chance C++ language handler calls
+name: Hi5OS Notepad++ 19 / NT16 - BCrypt hashing and provider lifecycle
 on:
   push:
-    branches: ['lab/hi5compat-nt15-language-handlers']
+    branches: ['lab/hi5compat-nt16-bcrypt-hash']
   workflow_dispatch:
 permissions:
   contents: read
@@ -33,7 +33,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5OS-NotepadPP-18-Evidence
+          name: Hi5OS-NotepadPP-19-Evidence
           path: |
             dist/notepadpp-compat.json
             dist/notepadpp-reloc-bind.json
@@ -54,7 +54,7 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
-          name: Hi5OS-NotepadPP-18-Evidence
+          name: Hi5OS-NotepadPP-19-Evidence
           path: dist
       - name: Install isolated inventory tools
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends p7zip-full python3-pefile python3-olefile ca-certificates curl
@@ -70,7 +70,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5Compat-Master-Catalogue-18-Evidence
+          name: Hi5Compat-Master-Catalogue-19-Evidence
           path: |
             dist/hi5compat-master-catalogue.json
             dist/compat-family-inventory.json
@@ -127,6 +127,10 @@ jobs:
           grep -F 'H5K: NOTEPADPP_CONFIG_READ_BYTES=' dist/boot-512m.log
           grep -F 'H5K: NOTEPADPP_TZ_FIXTURE_OK' dist/boot-512m.log
           grep -F 'H5K: NOTEPADPP_EXCEPTION_FIXTURE_OK' dist/boot-512m.log
+          grep -F 'H5K: NOTEPADPP_CNG_FIXTURE_OK' dist/boot-512m.log
+          grep -F 'H5K: DIRECT_CNG_GUEST_OK|BCryptOpenAlgorithmProvider' dist/boot-512m.log
+          grep -F 'H5K: NOTEPADPP_CNG_OK=' dist/boot-512m.log
+          if grep -Ei 'H5K: NOTEPADPP_FIRST_IMPORT\|bcrypt.dll\|BCryptOpenAlgorithmProvider' dist/boot-512m.log; then exit 1; fi
           grep -F 'H5K: NOTEPADPP_ENTRY_BUDGET_TICKS=0x00000000000005dc' dist/boot-512m.log
           grep -F 'H5K: NOTEPADPP_ENTRY_ELAPSED_TICKS=' dist/boot-512m.log
           if grep -F 'H5K: NOTEPADPP_ENTRY_WATCHDOG_EXPIRED' dist/boot-512m.log; then exit 1; fi
@@ -226,7 +230,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5OS-NotepadPP-18-Guest-Evidence
+          name: Hi5OS-NotepadPP-19-Guest-Evidence
           path: |
             dist/boot-512m.log
             dist/desktop-512m.ppm

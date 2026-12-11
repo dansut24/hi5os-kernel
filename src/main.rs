@@ -23,6 +23,7 @@ mod hi5fs;
 mod hi5archive;
 mod update_format;
 mod update_sha;
+mod compat_hash;
 mod update;
 mod power;
 mod compat;
