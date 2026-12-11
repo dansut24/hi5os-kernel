@@ -70,7 +70,14 @@ with tempfile.TemporaryDirectory() as tmp:
         for attr,delay in (("DIRECTORY_ENTRY_IMPORT",False),("DIRECTORY_ENTRY_DELAY_IMPORT",True)):
             for dll in getattr(pe,attr,[]):
                 for imp in dll.imports:
-                    name=imp.name.decode("ascii") if imp.name else "#"+str(imp.ordinal)
+                    # pefile may annotate ordinal imports with a known export name.
+                    # Compare the encoded PE identity, not its optional annotation.
+                    if imp.import_by_ordinal:
+                        assert imp.ordinal is not None, "Ordinal import missing ordinal"
+                        name="#"+str(imp.ordinal)
+                    else:
+                        assert imp.name is not None, "Named import missing name"
+                        name=imp.name.decode("ascii")
                     expected[(dll.dll.decode("ascii").lower(),name,imp.address-pe.OPTIONAL_HEADER.ImageBase,delay)]+=1
         result=subprocess.run([str(exe),str(p)],text=True,capture_output=True,check=True,timeout=90)
         actual=collections.Counter()
@@ -88,6 +95,7 @@ with tempfile.TemporaryDirectory() as tmp:
         meta.update({"total_imports":sum(expected.values()),"exact_native_import_match":complete,"families":dict(sorted(families.items())),
                      "imports":records,"missing_in_both":missing,
                      "unparsed":[{"dll":d,"symbol":n,"iat_rva":r,"delay":dl,"count":c} for (d,n,r,dl),c in (expected-actual).items()],
+                     "unexpected_native":[{"dll":d,"symbol":n,"iat_rva":r,"delay":dl,"count":c} for (d,n,r,dl),c in (actual-expected).items()],
                      "native_parser_output":result.stdout.splitlines()[:1]+[l for l in result.stdout.splitlines() if l.startswith(("NORMAL|","DELAY|"))]})
         if p==primary[0]:
             page=subprocess.run([str(page_exe),str(p)],text=True,capture_output=True,timeout=90)
@@ -98,6 +106,8 @@ with tempfile.TemporaryDirectory() as tmp:
         report["modules"][rel]=meta
         output.write_text(json.dumps(report,indent=2)+"\n")
         print(rel,meta["total_imports"],"native match",complete,"unrecognized both",len(missing),flush=True)
+        if not complete:
+            print("Parser status:",meta["native_parser_output"],"expected-only:",meta["unparsed"][:10],"native-only:",meta["unexpected_native"][:10],flush=True)
         pe.close()
 primary_report=report["modules"][primary[0].relative_to(root).as_posix()]
 assert primary_report["machine"]=="0x8664"
