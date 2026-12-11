@@ -5691,7 +5691,7 @@ unsafe fn direct_user_reset(){
     DIRECT_DESKTOP=crate::winwindow::Desktop::new();
     DIRECT_CLASS_INFO=[[0;80];16];
     (&mut *ptr::addr_of_mut!(DIRECT_DC)).clear();
-    DIRECT_GETDC_OK=0;DIRECT_CLASS_OK=0;DIRECT_STRING_OK=0;DIRECT_WINDOW_OK=0;DIRECT_CREATE_DEPTH=0;DIRECT_CREATES=[DIRECT_EMPTY_CREATE;8];
+    DIRECT_GETDC_OK=0;DIRECT_CLASS_OK=0;DIRECT_STRING_OK=0;DIRECT_WINDOW_OK=0;DIRECT_WINDOW_TAIL_CALLS=0;DIRECT_CREATE_DEPTH=0;DIRECT_CREATES=[DIRECT_EMPTY_CREATE;8];
 }
 // The resource object retains the genuine PE group and selected image RVA.
 // Rendering/decoding and file-based image loading are separate services.
@@ -6468,8 +6468,26 @@ unsafe fn direct_window_fixture(entry:u64)->bool{
         &&direct_window_long(424,zh,-6,0)==Ok(DIRECT_BASE)
         &&direct_window_long(426,zh,-4,1)==Err(87)
         &&direct_window_long(424,0,-21,0)==Err(1400);
+    // A real nested child creation, with the parent callback still active.
+    // Exercise the exact tail-call dispatch boundary and reject a forged
+    // stack location before running the genuine child callback return.
+    let mut child=Frame{rip:entry,rsp:zs-40,..EMPTY_THREAD_FRAME};
+    ok&=direct_window_begin(&mut child,[0,0,100,100],atom as u64,0,0x40000000,0,zh,9,DIRECT_BASE,0).is_ok();
+    let ch=child.rcx;let cs=child.rsp;
+    ok&=direct_window_tail_return(DIRECT_WINDOW_RETURN,cs)
+        &&!direct_window_tail_return(DIRECT_WINDOW_RETURN,cs+8)
+        &&!direct_window_tail_return(DIRECT_WINDOW_RETURN,zs)
+        &&!direct_window_tail_return(DIRECT_MSG_RETURN,cs);
+    let saved_calls=DIRECT_API_CALLS;
+    child.rax=321;child.rip=DIRECT_STUB+321*16+7;child.rdx=0x81;
+    direct_dispatch(&mut child);
+    ok&=child.rax==1&&DIRECT_WINDOW_TAIL_CALLS==1;
+    child.rsp=cs+8;ok&=direct_window_return(&mut child,1)&&child.rdx==1;
+    child.rsp=cs+8;ok&=direct_window_return(&mut child,0)&&child.rax==ch&&DIRECT_CREATE_DEPTH==1;
+    DIRECT_API_CALLS=saved_calls;
     z.rsp=zs+8;ok&=direct_window_return(&mut z,1)&&z.rdx==1;
-    z.rsp=zs+8;ok&=direct_window_return(&mut z,0)&&z.rax==zh&&DIRECT_CREATE_DEPTH==0;
+    z.rsp=zs+8;ok&=direct_window_return(&mut z,0)&&z.rax==zh&&DIRECT_CREATE_DEPTH==0&&!direct_window_tail_return(DIRECT_WINDOW_RETURN,zs);
+    if ok{serial::line("H5K: DIRECT_NESTED_WINDOW_TAIL_FIXTURE_OK");}
     if ok{serial::line("H5K: DIRECT_ZERO_WINDOW_FIXTURE_OK");}
     DIRECT_WINDOW_FIXTURE=false;direct_user_reset();direct_set_error(0);ok
 }
@@ -7137,10 +7155,20 @@ unsafe fn direct_exception_fixture(entry:u64)->bool{
     let ok=ok&&a!=0&&b!=0&&a!=b&&DIRECT_VEH[0].0==b&&direct_veh_remove(a)&&direct_veh_remove(b)&&!direct_veh_remove(b);
     ptr::write_bytes(p,0,16);direct_exception_reset();ok
 }
+// Optimized guest WNDPROCs can tail-call DefWindowProc. A legitimate
+// tail-call keeps the controlled callback's return address on its exact
+// stack slot. Permit only the currently active matching callback frame,
+// not arbitrary jumps to a trampoline or general executable stub pages.
+static mut DIRECT_WINDOW_TAIL_CALLS:u64=0;
+unsafe fn direct_window_tail_return(ret:u64,sp:u64)->bool{
+    if ret!=DIRECT_WINDOW_RETURN||DIRECT_CREATE_DEPTH==0{return false;}
+    let c=DIRECT_CREATES[DIRECT_CREATE_DEPTH-1];
+    sp==c.callback_sp&&direct_window_owner(c.handle)==Some(DIRECT_THREAD_CURRENT)
+}
 unsafe fn direct_dispatch(f:&mut Frame){
     if f.rax==507&&f.rip==DIRECT_EXCEPTION_RETURN+10{if !direct_exception_return(f){H5_TRIAL_STATUS=4;}return;}
     if f.rax==508&&f.rip==DIRECT_MSG_RETURN+10{if !direct_message_return(f){H5_TRIAL_STATUS=4;}return;}
-    if f.rax==509&&f.rip==DIRECT_WINDOW_RETURN+10{let value=f.rcx;if !direct_window_return(f,value){H5_TRIAL_STATUS=4;}return;}
+    if f.rax==509&&f.rip==DIRECT_WINDOW_RETURN+10{let value=f.rcx;if !direct_window_return(f,value){serial::line("H5K: DIRECT_WINDOW_RETURN_INVALID");serial::metric("H5K: DIRECT_WINDOW_RETURN_STACK=",f.rsp);H5_TRIAL_RIP=f.rip;H5_TRIAL_STATUS=4;}return;}
     if NATIVE_EDITOR_ACTIVE&&DIRECT_THREAD_CURRENT!=0&&!DIRECT_THREADS[DIRECT_THREAD_CURRENT].started{DIRECT_THREADS[DIRECT_THREAD_CURRENT].started=true;DIRECT_THREAD_EXECUTED+=1;serial::line("H5K: DIRECT_THREAD_GUEST_EXECUTED");}
     if f.rax==510&&f.rip==DIRECT_THREAD_RETURN+9{let (_,top)=direct_thread_bounds();if DIRECT_THREAD_CURRENT==0||f.rsp!=top-32||f.cs!=0x23{H5_TRIAL_STATUS=4;}else{let code=f.rcx as u32;direct_thread_exit(f,code);}return;}
     if f.rax==511&&f.rip==DIRECT_ONCE_RETURN+9{if !direct_once_return(f){H5_TRIAL_STATUS=4;}return;}
@@ -7154,7 +7182,18 @@ unsafe fn direct_dispatch(f:&mut Frame){
         H5_TRIAL_STATUS=4;return;
     }
     let Some(ret)=phys(f.rsp,8,false).map(|p|ptr::read_unaligned(p.cast::<u64>()))else{H5_TRIAL_STATUS=4;return;};
-    if ret==0||!direct_callback_valid(ret)&&!(DIRECT_THREAD_CURRENT!=0&&ret==DIRECT_THREAD_RETURN){H5_TRIAL_STATUS=4;return;}
+    let window_tail=direct_window_tail_return(ret,f.rsp);
+    if ret==0||!direct_callback_valid(ret)&&!(DIRECT_THREAD_CURRENT!=0&&ret==DIRECT_THREAD_RETURN)&&!window_tail{
+        serial::write("H5K: DIRECT_API_INVALID_RETURN|");serial::line(DIRECT_NAMES[id]);
+        serial::metric("H5K: DIRECT_API_RETURN_ADDRESS=",ret);
+        serial::metric("H5K: DIRECT_API_RETURN_STACK=",f.rsp);
+        serial::metric("H5K: DIRECT_API_CREATE_DEPTH=",DIRECT_CREATE_DEPTH as u64);
+        H5_TRIAL_RIP=f.rip;H5_TRIAL_FAULT=ret;H5_TRIAL_STATUS=4;return;
+    }
+    if window_tail{
+        DIRECT_WINDOW_TAIL_CALLS+=1;
+        serial::write("H5K: DIRECT_WINDOW_TAIL_CALL|");serial::line(DIRECT_NAMES[id]);
+    }
     if DIRECT_CORE_LAUNCH_ACTIVE&&ret>=DIRECT_CORE_BASE&&ret-DIRECT_CORE_BASE<DIRECT_CORE_BACKING.1 as u64{
         if DIRECT_CORE_LAUNCH_CALLS==0{serial::line("H5K: CHROME64_CORE_API_FROM_LAUNCHER_OK");}
         DIRECT_CORE_LAUNCH_CALLS+=1;
@@ -7353,7 +7392,7 @@ unsafe fn direct_dispatch(f:&mut Frame){
         296..=311=>{match direct_user_call(id,x,f.rdx){Ok(v)=>{f.rax=v;if id==296&&v!=0{DIRECT_GETDC_OK+=1;}if matches!(id,300|301)&&v!=0{DIRECT_CLASS_OK+=1;}},Err(e)=>{if matches!(id,306|307|309){f.rax=u32::MAX as u64;}direct_set_error(e);}}true},
         312..=319=>{match direct_lstr(id,x,f.rdx,f.r8){Ok(v)=>{f.rax=v;if id==312&&v!=0{DIRECT_STRING_OK+=1;}},Err(e)=>direct_set_error(e)}true},
         320=>{f.rax=x;match direct_create_window(f){Ok(())=>return,Err(e)=>{f.rax=0;direct_set_error(e)}}true},
-        321..=327=>{match direct_window_query(id,x,f.rdx,f.r8){Ok(v)=>f.rax=v,Err(e)=>{direct_set_error(e);if id==321&&e==50{H5_TRIAL_STATUS=4;return;}}}true},
+        321..=327=>{match direct_window_query(id,x,f.rdx,f.r8){Ok(v)=>f.rax=v,Err(e)=>{direct_set_error(e);if id==321&&e==50{serial::metric("H5K: DIRECT_DEFAULT_WINDOW_MESSAGE_UNSUPPORTED=",f.rdx);H5_TRIAL_RIP=f.rip;H5_TRIAL_STATUS=4;return;}}}true},
         328..=341=>{match direct_message_call(id,f,x){Ok(Some(v))=>f.rax=v,Ok(None)=>return,Err(e)=>{direct_set_error(e);if matches!(id,336|337){f.rax=u32::MAX as u64;}if e==120{serial::line("H5K: DIRECT_MESSAGE_UNSUPPORTED");H5_TRIAL_STATUS=4;return;}}}true},
         342|343=>{match direct_mutex_create(x,f.rdx as u32!=0,f.r8,id==343,DIRECT_THREAD_CURRENT){
             Ok((h,e))=>{f.rax=h;direct_set_error(e);DIRECT_MUTEX_OK+=1;serial::line("H5K: DIRECT_MUTEX_GUEST_CREATED");},
@@ -8114,6 +8153,7 @@ unsafe fn native_editor_probe()->bool{
             serial::metric("H5K: NOTEPADPP_SUBCLASS_CALLS=",DIRECT_SUBCLASS_CALLS);
             serial::metric("H5K: NOTEPADPP_MENU_CALLS=",DIRECT_MENU_CALLS);
             serial::metric("H5K: NOTEPADPP_MENU_LOADS=",DIRECT_MENU_LOADS);
+            serial::metric("H5K: NOTEPADPP_WINDOW_TAIL_CALLS=",DIRECT_WINDOW_TAIL_CALLS);
             serial::metric("H5K: NOTEPADPP_THREAD_CAPACITY=",DIRECT_THREAD_LIMIT as u64);
             serial::metric("H5K: NOTEPADPP_REGISTER_MESSAGE_OK=",DIRECT_MSG_REGISTER_OK);
             serial::metric("H5K: NOTEPADPP_MESSAGES_DELIVERED=",DIRECT_MSG_DELIVERED);
