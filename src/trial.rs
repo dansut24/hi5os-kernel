@@ -5074,6 +5074,8 @@ static mut DIRECT_DESKTOP:crate::winwindow::Desktop=crate::winwindow::Desktop::n
 static mut DIRECT_CLASS_INFO:[[u8;80];16]=[[0;80];16];
 static mut DIRECT_DC:crate::compat_dc::Table=crate::compat_dc::Table::new();
 static mut DIRECT_DISPLAY:(u32,u32)=(0,0);
+static mut DIRECT_CAPTURE_FB:Option<crate::boot::Framebuffer>=None;
+pub fn set_direct_capture(fb:crate::boot::Framebuffer){unsafe{DIRECT_CAPTURE_FB=Some(fb);}}
 static mut DIRECT_GETDC_OK:u64=0;
 static mut DIRECT_CLASS_OK:u64=0;
 pub fn set_direct_display(width:u32,height:u32){unsafe{DIRECT_DISPLAY=(width,height);}}
@@ -5358,6 +5360,7 @@ unsafe fn direct_register_message(at:u64,wide:bool)->Result<u64,u32>{
     if at==0{return Err(87);}
     let step=if wide{2}else{1};
     let mut name=alloc::vec::Vec::new();
+    name.try_reserve_exact(255).map_err(|_|8u32)?;
     for i in 0..256usize{
         let p=phys(at.checked_add((i*step)as u64).ok_or(998u32)?,step,false).ok_or(998u32)?;
         let ch=if wide{ptr::read_unaligned(p.cast::<u16>())}else{let c=*p;if c>=128{return Err(1113);}c as u16};
@@ -6191,6 +6194,35 @@ unsafe fn direct_shared_probe(
 
 // Pinned editor diagnostic: production PE planner and shared direct resolver.
 // No native host execution or synthetic window; unsupported imports trap.
+
+// The screenshot is a real boot diagnostic, not a mock application window.
+// Hold it briefly after genuine guest execution and before image cleanup so
+// QMP can record the framebuffer even when no GUI is available.
+unsafe fn direct_editor_capture(status:u64,blocker:Option<(&str,&str)>){
+    let Some(fb)=DIRECT_CAPTURE_FB else{return;};
+    let mut screen=crate::display::Screen::new(fb);
+    screen.note("NOTEPAD++ - GENUINE X64 LAUNCH ATTEMPT");
+    screen.note("HI5COMPAT DIAGNOSTICS - NOT THE EDITOR UI");
+    screen.number("API CALLS: ",DIRECT_API_CALLS);
+    screen.number("WORKER THREADS EXECUTED: ",DIRECT_THREAD_EXECUTED);
+    screen.number("WINDOW CLASSES: ",DIRECT_CLASS_OK);
+    screen.number("WINDOW OBJECTS: ",DIRECT_WINDOW_OK);
+    screen.number("REGISTERED MESSAGE CALLS: ",DIRECT_MSG_REGISTER_OK);
+    screen.number("GUEST STOP STATUS: ",status);
+    if let Some((dll,name))=blocker{
+        screen.note("NEXT UNSUPPORTED IMPORT:");
+        let dll=dll.to_ascii_uppercase();let name=name.to_ascii_uppercase();
+        screen.note(&dll);screen.note(&name);
+    }
+    if DIRECT_WINDOW_OK==0{screen.note("NO APPLICATION WINDOW CREATED");}
+    else{screen.note("WINDOW OBJECT CREATED - RENDERING UNQUALIFIED");}
+    serial::line("H5K: NOTEPADPP_ATTEMPT_FRAMEBUFFER_READY");
+    let start=platform::ticks();
+    // PIT is installed before the PE guest probes. Use a bounded hold.
+    while platform::ticks().wrapping_sub(start)<300{platform::wait_tick();}
+    serial::line("H5K: NOTEPADPP_ATTEMPT_FRAMEBUFFER_END");
+}
+
 unsafe fn native_editor_probe()->bool{
     let (src,n)=NATIVE_EDITOR_SOURCE;
     if src.is_null(){return n==0;}
@@ -6302,6 +6334,8 @@ unsafe fn native_editor_probe()->bool{
                 let i=((rip-DIRECT_TRAPS)/16)as usize;
                 serial::write("H5K: NOTEPADPP_FIRST_IMPORT|");serial::write(&symbols[i].0);serial::write("|");serial::line(&symbols[i].1);
             }else if status==2&&native{direct_native_fault(raw,plan.size,rip,fault);}
+            let blocker=if status==2&&trap{let i=((rip-DIRECT_TRAPS)/16)as usize;Some((symbols[i].0.as_str(),symbols[i].1.as_str()))}else{None};
+            direct_editor_capture(status,blocker);
             let pd=ptr::addr_of!(platform::USER_PD.0).cast::<u64>();
             if cpu::cr3()!=root||!(0..5).all(|i|pd.add(DIRECT_PD+i).read()==0){return Err("Editor mapping restoration");}
             if !(status==1||status==2&&(trap||native)){return Err("Editor unexpected stop");}
