@@ -176,6 +176,10 @@ def main():
                                     assert b'CHROME_MANUAL_ATTEMPT_OK' in tail
                                 else:
                                     command('mount',b'HI5FS_MOUNTED')
+                                    # Re-run the exact same staged installer, without importing again.
+                                    tail=command('chromeinstall',b'CHROME_MANUAL_REPORT_SAVED',timeout=1200)
+                                    assert b'CHROME_MANUAL_SOURCE_VERIFIED' in tail and b'CHROME_MANUAL_ATTEMPT_OK' in tail
+                                    assert b'CHROME_API_COMPLETED|KERNEL32.dll|TryAcquireSRWLockExclusive' in tail
                                 command('msistatus chrome',b'COMPAT102_MSI_ABSENT')
                                 command('open wincompat/chrome/installer-attempt.txt',b'HI5FS_FILE_READ')
                                 command('check',b'HI5FS_CHECK_OK',timeout=900)
