@@ -35,6 +35,7 @@ mod pe32_pages;
 mod pe32_sparse;
 mod pe32_startup;
 mod pe32_critical;
+mod pe32_srw;
 mod pe32_fls;
 mod pe32_heap;
 mod pe32_modules;
