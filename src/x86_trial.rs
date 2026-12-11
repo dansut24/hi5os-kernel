@@ -23,7 +23,7 @@ static mut PT:[platform::Table;8]=[const {platform::Table([0;512])};8];
 #[no_mangle]static mut H5_X86_FAULT:u64=0;
 #[no_mangle]static mut H5_X86_RIP:u64=0;
 static mut EXIT:u32=0;
-const API_COUNT:usize=130; // 129 public entries plus private action-return gate
+const API_COUNT:usize=137; // 136 public entries plus private action-return gate
 const MSI_RETURN:usize=79;
 const CHROME_TRAPS:usize=0x1c6000;
 const CHROME_ID:u32=0x1000;
@@ -550,7 +550,7 @@ unsafe fn loader_error(id:usize,e:u32)->Option<u32>{
     // Do not treat an absent required module as successfully loaded.
     if matches!(id,9|10|106|109..=113)&&matches!(e,6|8|87|126|127){
         put(current_teb()+0x34,e);Some(0)
-    }else if matches!(id,62|63|123|124)&&matches!(e,6|87){put(current_teb()+0x34,e);Some(0)}else{None}
+    }else if matches!(id,132..=136)&&matches!(e,87|122|1004|1113){put(current_teb()+0x34,e);Some(0)}else if matches!(id,62|63|123|124)&&matches!(e,6|87){put(current_teb()+0x34,e);Some(0)}else{None}
 }
 unsafe fn startup_io_ptr(a:u32,n:usize,w:bool)->Option<*mut u8>{
     if w{startup_writable(a,n)}else{startup_read(a,n).map(|p|p as *mut u8)}
@@ -682,6 +682,96 @@ unsafe fn launch_info_call(id:usize,sp:u64)->Result<u32,u32>{
         _=>Err(120)
     }
 }
+
+// PE32 NLS profile matches the existing native PE64 runtime: Windows-1252,
+// OEM 437 and UTF-8. Other code pages and unsupported flags fail explicitly.
+const CP437:[u16;128]=[0xc7,0xfc,0xe9,0xe2,0xe4,0xe0,0xe5,0xe7,0xea,0xeb,0xe8,0xef,0xee,0xec,0xc4,0xc5,0xc9,0xe6,0xc6,0xf4,0xf6,0xf2,0xfb,0xf9,0xff,0xd6,0xdc,0xa2,0xa3,0xa5,0x20a7,0x192,0xe1,0xed,0xf3,0xfa,0xf1,0xd1,0xaa,0xba,0xbf,0x2310,0xac,0xbd,0xbc,0xa1,0xab,0xbb,0x2591,0x2592,0x2593,0x2502,0x2524,0x2561,0x2562,0x2556,0x2555,0x2563,0x2551,0x2557,0x255d,0x255c,0x255b,0x2510,0x2514,0x2534,0x252c,0x251c,0x2500,0x253c,0x255e,0x255f,0x255a,0x2554,0x2569,0x2566,0x2560,0x2550,0x256c,0x2567,0x2568,0x2564,0x2565,0x2559,0x2558,0x2552,0x2553,0x256b,0x256a,0x2518,0x250c,0x2588,0x2584,0x258c,0x2590,0x2580,0x3b1,0xdf,0x393,0x3c0,0x3a3,0x3c3,0xb5,0x3c4,0x3a6,0x398,0x3a9,0x3b4,0x221e,0x3c6,0x3b5,0x2229,0x2261,0xb1,0x2265,0x2264,0x2320,0x2321,0xf7,0x2248,0xb0,0x2219,0xb7,0x221a,0x207f,0xb2,0x25a0,0xa0];
+const CP1252:[u16;32]=[0x20ac,0x81,0x201a,0x192,0x201e,0x2026,0x2020,0x2021,0x2c6,0x2030,0x160,0x2039,0x152,0x8d,0x17d,0x8f,0x90,0x2018,0x2019,0x201c,0x201d,0x2022,0x2013,0x2014,0x2dc,0x2122,0x161,0x203a,0x153,0x9d,0x17e,0x178];
+fn codepage(cp:u32)->Option<u32>{match cp{0|3|1252=>Some(1252),1|437=>Some(437),65001=>Some(65001),_=>None}}
+fn legacy_decode(cp:u32,v:u8)->u16{
+    if cp==437&&v>=128{CP437[(v-128)as usize]}else if cp==1252&&(128..160).contains(&v){CP1252[(v-128)as usize]}else{v as u16}
+}
+fn legacy_encode(cp:u32,c:char)->Option<u8>{
+    let v=c as u32;if v<128{return Some(v as u8);}
+    if cp==437{CP437.iter().position(|n|*n as u32==v).map(|i|(128+i)as u8)}
+    else if (160..=255).contains(&v){Some(v as u8)}else{CP1252.iter().position(|n|*n as u32==v).map(|i|(128+i)as u8)}
+}
+fn nls_overlap(a:u32,n:usize,b:u32,m:usize)->bool{
+    (a as u64)<b as u64+m as u64&&(b as u64)<a as u64+n as u64
+}
+unsafe fn nls_count(a:u32,count:u32,step:usize)->Result<usize,u32>{
+    if a==0{return Err(87);}
+    if count==u32::MAX{
+        for i in 0..65536usize{
+            let p=startup_read(a.checked_add((i*step)as u32).ok_or(87u32)?,step).ok_or(87u32)?;
+            if if step==1{*p==0}else{ptr::read_unaligned(p.cast::<u16>())==0}{return Ok(i+1);}
+        }return Err(87);
+    }
+    if count==0||count>65536{return Err(87);}Ok(count as usize)
+}
+unsafe fn nls_call(id:usize,sp:u64)->Result<u32,u32>{
+    if !startup_enabled(){return Err(50);}
+    if id==130{
+        if CHROME_ENTRY_ACTIVE{serial::line("H5K: CHROME_ANSI_CODEPAGE_OK");}
+        return Ok(1252);
+    }
+    if id==131{return Ok(437);}
+    let arg=|i|stack_arg(sp,i).ok_or(87u32);
+    let raw=arg(1)?;
+    if id==132{return Ok(matches!(raw,1252|437|65001)as u32);}
+    let cp=codepage(raw).ok_or(87u32)?;
+    if id==133{
+        let p=startup_writable(arg(2)?,20).ok_or(87u32)?;
+        ptr::write_bytes(p,0,20);
+        ptr::write_unaligned(p.cast::<u32>(),if cp==65001{4}else{1});
+        *p.add(4)=b'?';return Ok(1);
+    }
+    if id==134{let _=arg(2)?;return Ok(0);} // no DBCS page in this profile
+    let flags=arg(2)?;let src=arg(3)?;let wide=id==136;
+    if id!=135&&!wide{return Err(120);}
+    if (!wide&&flags&!8!=0)||(wide&&cp==65001&&flags&!0x80!=0)||(wide&&cp!=65001&&flags&!0x400!=0){return Err(1004);}
+    let n=nls_count(src,arg(4)?,if wide{2}else{1})?;
+    let dst=arg(5)?;let cap=arg(6)? as i32;
+    if cap<0{return Err(87);}
+    let input_len=n*if wide{2}else{1};
+    let p=startup_read(src,input_len).ok_or(87u32)?;
+    if !wide{
+        let bytes=core::slice::from_raw_parts(p,n);
+        let out:alloc::vec::Vec<u16>=if cp==65001{
+            match core::str::from_utf8(bytes){
+                Ok(s)=>s.encode_utf16().collect(),
+                Err(_) if flags&8!=0=>return Err(1113),
+                Err(_)=>alloc::string::String::from_utf8_lossy(bytes).encode_utf16().collect()
+            }
+        }else{bytes.iter().map(|&v|legacy_decode(cp,v)).collect()};
+        if cap==0{return Ok(out.len()as u32);}
+        if (cap as usize)<out.len(){return Err(122);}
+        if nls_overlap(src,input_len,dst,out.len()*2){return Err(87);}
+        let q=startup_writable(dst,out.len()*2).ok_or(87u32)?;
+        for(i,&v)in out.iter().enumerate(){ptr::write_unaligned(q.add(i*2).cast::<u16>(),v);}
+        return Ok(out.len()as u32);
+    }
+    let default=arg(7)?;let used=arg(8)?;
+    if cp==65001&&(default!=0||used!=0){return Err(87);}
+    let fallback=if default==0{b'?'}else{*startup_read(default,1).ok_or(87u32)?};
+    let mut out=alloc::vec::Vec::<u8>::new();let mut substituted=false;
+    for item in core::char::decode_utf16((0..n).map(|i|ptr::read_unaligned(p.add(i*2).cast::<u16>()))){
+        let c=match item{Ok(c)=>c,Err(_) if cp==65001&&flags&0x80!=0=>return Err(1113),Err(_)=>core::char::REPLACEMENT_CHARACTER};
+        if cp==65001{let mut buf=[0u8;4];out.extend_from_slice(c.encode_utf8(&mut buf).as_bytes());}
+        else if let Some(v)=legacy_encode(cp,c){out.push(v);}else{out.push(fallback);substituted=true;}
+    }
+    if cap!=0&&(cap as usize)<out.len(){return Err(122);}
+    if used!=0&&(nls_overlap(src,input_len,used,4)||(cap!=0&&nls_overlap(dst,out.len(),used,4))){return Err(87);}
+    let u=if used==0{None}else{Some(startup_writable(used,4).ok_or(87u32)?)};
+    if cap!=0{
+        if nls_overlap(src,input_len,dst,out.len()){return Err(87);}
+        let q=startup_writable(dst,out.len()).ok_or(87u32)?;
+        ptr::copy_nonoverlapping(out.as_ptr(),q,out.len());
+    }
+    if let Some(u)=u{ptr::write_unaligned(u.cast::<u32>(),substituted as u32);}
+    Ok(out.len()as u32)
+}
+
 unsafe fn startup_call(id:usize,sp:u64)->Result<u32,u32>{
     match id{
         0 if CHROME_ENTRY_ACTIVE=>{
@@ -723,6 +813,7 @@ unsafe fn startup_call(id:usize,sp:u64)->Result<u32,u32>{
         116..=122=>srw_call(id,sp),
         62|63|123..=126=>architecture_call(id,sp),
         127..=129=>launch_info_call(id,sp),
+        130..=136=>nls_call(id,sp),
         11..=28=>startup_registry_call(id,sp),
         33..=51=>startup_file_call(id,sp),
         _=>Err(120)
@@ -773,6 +864,7 @@ unsafe fn startup_call(id:usize,sp:u64)->Result<u32,u32>{
         29..=32 if STARTUP_FIXTURE=>match startup_vm_call(id as usize,sp){Ok(v)=>v,Err(e)=>{put(current_teb()+0x34,e);0}},
         31|32 if SPARSE_VM_FIXTURE=>match sparse_vm_call(id as usize,sp){Ok(v)=>v,Err(e)=>{put(current_teb()+0x34,e);0}},
         9|10|57|61 if STARTUP_FIXTURE=>match startup_call(id as usize,sp){Ok(v)=>v,Err(e)=>{put(current_teb()+0x34,e);0}},
+        130..=136 if STARTUP_FIXTURE=>match nls_call(id as usize,sp){Ok(v)=>v,Err(e)=>{put(current_teb()+0x34,e);0}},
         127..=129 if STARTUP_FIXTURE=>match launch_info_call(id as usize,sp){Ok(v)=>v,Err(e)=>{put(current_teb()+0x34,e);H5_X86_STATUS=4;0}},
         62|63|123..=126 if STARTUP_FIXTURE=>match architecture_call(id as usize,sp){Ok(v)=>v,Err(e)=>{put(current_teb()+0x34,e);if matches!(id,125|126){H5_X86_STATUS=4;}0}},
         116..=122=>match srw_call(id as usize,sp){Ok(v)=>v,Err(e)=>{put(current_teb()+0x34,e);if !matches!(id,119|120){H5_X86_STATUS=4;}0}},
@@ -1492,12 +1584,12 @@ pub fn installer_startup_probe()->bool{unsafe{
             ptr::write_bytes(ptr::addr_of_mut!(PT).cast::<u64>(),0,PAGE_COUNT);map_pages(&r);setup_env(image);setup_startup_data(image);
             STARTUP_FIXTURE=true;let status=run(r.entry as u64,BASE+TOP as u64-16,300);STARTUP_FIXTURE=false;
             serial::metric("H5K: PE32_INSTALLER_STARTUP_EXIT=",EXIT as u64);
-            if status!=1||EXIT!=73||CALLS[96..114].contains(&0)||CALLS[9]==0||CALLS[10]==0||CALLS[114]==0||CALLS[115]==0||!PROCESS_HEAP.empty()||ENV_BLOCKS.iter().any(|&a|a!=0)||!crate::x86_io::vm_empty()||CALLS[29..33].contains(&0)||CALLS[123..130].contains(&0)||CALLS[62]==0||CALLS[63]==0{return Err("PE32 heap/environment/private VM/architecture fixture");}
+            if status!=1||EXIT!=73||CALLS[96..114].contains(&0)||CALLS[9]==0||CALLS[10]==0||CALLS[114]==0||CALLS[115]==0||!PROCESS_HEAP.empty()||ENV_BLOCKS.iter().any(|&a|a!=0)||!crate::x86_io::vm_empty()||CALLS[29..33].contains(&0)||CALLS[123..137].contains(&0)||CALLS[62]==0||CALLS[63]==0{return Err("PE32 heap/environment/private VM/architecture fixture");}
         }Ok(())
     })();
     STARTUP_FIXTURE=false;PROCESS_HEAP=crate::pe32_heap::Heap::new();ENV_BLOCKS=[0;8];
     ptr::write_bytes(BASE as *mut u8,0,WINDOW);ptr::write_bytes(ptr::addr_of_mut!(PT).cast::<u64>(),0,PAGE_COUNT);
-    match result{Ok(())=>{serial::line("H5K: PE32_INSTALLER_STARTUP_APIS_OK");serial::line("H5K: PE32_DYNAMIC_MODULE_APIS_OK");serial::line("H5K: PE32_INSTALLER_CRYPTO_APIS_OK");serial::line("H5K: PE32_INSTALLER_PRIVATE_VM_OK");serial::line("H5K: PE32_INSTALLER_ARCHITECTURE_OK");serial::line("H5K: PE32_INSTALLER_STARTUP_INFO_OK");true},Err(e)=>{serial::line(e);false}}
+    match result{Ok(())=>{serial::line("H5K: PE32_INSTALLER_STARTUP_APIS_OK");serial::line("H5K: PE32_DYNAMIC_MODULE_APIS_OK");serial::line("H5K: PE32_INSTALLER_CRYPTO_APIS_OK");serial::line("H5K: PE32_INSTALLER_PRIVATE_VM_OK");serial::line("H5K: PE32_INSTALLER_ARCHITECTURE_OK");serial::line("H5K: PE32_INSTALLER_STARTUP_INFO_OK");serial::line("H5K: PE32_INSTALLER_NLS_OK");true},Err(e)=>{serial::line(e);false}}
 }}
 // Optional CI-only raw entry test of actual Google code, not an installer run.
 pub fn chrome_entry_probe()->bool{unsafe{
@@ -1699,7 +1791,7 @@ unsafe fn map_pages(r:&pe32::Image){
 unsafe fn setup_env(image:&mut[u8]){
     page(pe32::SHIM,5);for off in [TEB,PEB]{page(off,7|NX);}
     for off in (STACK..TOP).step_by(4096){page(off,7|NX);}
-    for i in 0..API_COUNT{let p=pe32::SHIM+i*16;let stack=if i<11{[4,0,4,0,0,0,4,8,4,4,8][i]}else{if i<29{let k=i-11;let op=if k<16{k/2}else{k-8};(crate::live_registry::argc(op)*4)as u8}else if i<52{crate::x86_io::STACK_BYTES[i-29]}else if i<59{THREAD_STACK_BYTES[i-52]}else if i<64{PROCESS_STACK_BYTES[i-59]}else if i<75{SYNC_STACK_BYTES[i-64]}else if i<79{crate::msi_native::STACK_BYTES[i-75]}else if i==79{4}else if i<85{crate::pe32_startup::STACK_BYTES[i-80]}else if i<92{crate::pe32_critical::STACK_BYTES[i-85]}else if i<96{crate::pe32_fls::STACK_BYTES[i-92]}else if i<102{crate::pe32_heap::STACK_BYTES[i-96]}else if i<109{crate::pe32_startup::PROCESS_STACK[i-102]}else if i<114{crate::pe32_modules::STACK_BYTES[i-109]}else if i<116{[4,8][i-114]}else if i<123{4}else if i<127{[8,12,4,4][i-123]}else{4}};let code=[0xb8,i as u8,0,0,0,0xcd,VECTOR as u8,0xc2,stack,0];image[p..p+code.len()].copy_from_slice(&code);}
+    for i in 0..API_COUNT{let p=pe32::SHIM+i*16;let stack=if i<11{[4,0,4,0,0,0,4,8,4,4,8][i]}else{if i<29{let k=i-11;let op=if k<16{k/2}else{k-8};(crate::live_registry::argc(op)*4)as u8}else if i<52{crate::x86_io::STACK_BYTES[i-29]}else if i<59{THREAD_STACK_BYTES[i-52]}else if i<64{PROCESS_STACK_BYTES[i-59]}else if i<75{SYNC_STACK_BYTES[i-64]}else if i<79{crate::msi_native::STACK_BYTES[i-75]}else if i==79{4}else if i<85{crate::pe32_startup::STACK_BYTES[i-80]}else if i<92{crate::pe32_critical::STACK_BYTES[i-85]}else if i<96{crate::pe32_fls::STACK_BYTES[i-92]}else if i<102{crate::pe32_heap::STACK_BYTES[i-96]}else if i<109{crate::pe32_startup::PROCESS_STACK[i-102]}else if i<114{crate::pe32_modules::STACK_BYTES[i-109]}else if i<116{[4,8][i-114]}else if i<123{4}else if i<127{[8,12,4,4][i-123]}else if i<130{4}else{[0,0,4,8,8,24,32][i-130]}};let code=[0xb8,i as u8,0,0,0,0xcd,VECTOR as u8,0xc2,stack,0];image[p..p+code.len()].copy_from_slice(&code);}
     put(TEB+0x04,(BASE+TOP as u64)as u32);put(TEB+0x08,(BASE+STACK as u64)as u32);
     put(TEB+0x18,(BASE+TEB as u64)as u32);put(TEB+0x20,1);put(TEB+0x24,1);put(TEB+0x30,(BASE+PEB as u64)as u32);put(PEB+8,BASE as u32);
 }

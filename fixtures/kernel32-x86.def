@@ -106,3 +106,10 @@ _GetNativeSystemInfo@4
 _GetStartupInfoA@4
 _GetStartupInfoW@4
 _GetStdHandle@4
+_GetACP@0
+_GetOEMCP@0
+_IsValidCodePage@4
+_GetCPInfo@8
+_IsDBCSLeadByteEx@8
+_MultiByteToWideChar@24
+_WideCharToMultiByte@32
