@@ -2910,7 +2910,8 @@ unsafe fn direct_heap_realloc(v:u64,n:u64,flags:u32)->u64{
 // implemented Kernel32 facade; it is not a mapped Windows DLL image.
 // Other modules, API-set contracts and arbitrary paths fail explicitly.
 fn direct_module_name(s:&[u8])->u64{
-    if s.eq_ignore_ascii_case(b"chrome.exe")&&!unsafe{DIRECT_COMPANION_PROBE}||s.eq_ignore_ascii_case(b"chrome_elf.dll")&&unsafe{DIRECT_COMPANION_PROBE}{DIRECT_BASE}
+    let companion=unsafe{DIRECT_COMPANION_PROBE};
+    if s.eq_ignore_ascii_case(b"chrome.exe")&&!companion||s.eq_ignore_ascii_case(b"chrome_elf.dll")&&companion{DIRECT_BASE}
     else if s.eq_ignore_ascii_case(b"kernel32.dll")||s.eq_ignore_ascii_case(b"kernel32"){DIRECT_KERNEL32_HANDLE}
     else if s.eq_ignore_ascii_case(b"kernelbase.dll")||s.eq_ignore_ascii_case(b"kernelbase")||s.eq_ignore_ascii_case(b"api-ms-win-core-fibers-l1-1-2")||s.eq_ignore_ascii_case(b"api-ms-win-core-fibers-l1-1-2.dll"){DIRECT_KERNELBASE_HANDLE}
     else if s.eq_ignore_ascii_case(b"bcryptprimitives.dll")||s.eq_ignore_ascii_case(b"bcryptprimitives"){DIRECT_BCRYPT_HANDLE}
@@ -3025,7 +3026,7 @@ unsafe fn direct_loader_fixture()->bool{
     ok&=!direct_module_ex(3,w,out,true)&&!direct_module_ex(2,w,u64::MAX,true);
     ptr::write_bytes(p,0,192);ptr::copy_nonoverlapping(b"chrome.dll\0".as_ptr(),p,11);
     ok&=direct_library(a,false,0,0)==0&&LAST==126;
-    ptr::write_bytes(p,0,192);ptr::copy_nonoverlapping(b"api-ms-win-core-fibers-l1-1-2\0".as_ptr(),p,29);
+    ptr::write_bytes(p,0,192);ptr::copy_nonoverlapping(b"api-ms-win-core-fibers-l1-1-2\0".as_ptr(),p,30);
     ptr::copy_nonoverlapping(b"FlsAlloc\0".as_ptr(),p.add(64),9);
     ok&=direct_library(a,false,0,0x800)==DIRECT_KERNELBASE_HANDLE&&direct_proc(DIRECT_KERNELBASE_HANDLE,b)==DIRECT_STUB+20*16;
     ok&=direct_free_library(DIRECT_KERNELBASE_HANDLE)&&DIRECT_OTHER_REFS[0]==1;
@@ -3133,9 +3134,65 @@ unsafe fn direct_dispatch(f:&mut Frame){
     DIRECT_API_CALLS+=1;
     if DIRECT_API_CALLS<=4096{serial::write("H5K: CHROME64_API_COMPLETED|");serial::write(if id==53{"bcryptprimitives.dll|"}else{"KERNEL32.dll|"});serial::line(DIRECT_NAMES[id]);}
 }
-// Build the actual pinned local DLL's relocated, import-patched page backing
-// in the native kernel. No guest handle or IAT target is exposed until TLS
-// callbacks and DllMain have been executed by a proper process loader.
+// Initialize the genuine static TLS template in the isolated single-thread
+// address space. Validate all callback addresses against guest RX pages.
+unsafe fn direct_static_tls(plan:&crate::pe64_pages::Plan)->Result<alloc::vec::Vec<u64>,&'static str>{
+    let (rva,size)=plan.dirs[9];
+    let vector=AUX+0x40000;let block=AUX+0x41000;
+    let vecp=phys(vector,4096,true).ok_or("Direct TLS vector")?;
+    let blockp=phys(block,4096,true).ok_or("Direct TLS block")?;
+    ptr::write_bytes(vecp,0,4096);ptr::write_bytes(blockp,0,4096);
+    if !write64(ENV+0x58,vector){return Err("Direct TLS TEB");}
+    if size==0{return Ok(alloc::vec::Vec::new());}
+    if size!=40{return Err("Direct TLS directory size");}
+    let p=phys(DIRECT_BASE+rva as u64,40,false).ok_or("Direct TLS directory read")?;
+    let start=ptr::read_unaligned(p.cast::<u64>());let end=ptr::read_unaligned(p.add(8).cast::<u64>());
+    let index=ptr::read_unaligned(p.add(16).cast::<u64>());let callbacks=ptr::read_unaligned(p.add(24).cast::<u64>());
+    let zero=ptr::read_unaligned(p.add(32).cast::<u32>())as u64;
+    let n=end.checked_sub(start).ok_or("Direct TLS template geometry")?;
+    let image_end=DIRECT_BASE+plan.size as u64;
+    if start<DIRECT_BASE||end>image_end||index<DIRECT_BASE||index.checked_add(4).is_none_or(|v|v>image_end)||n.checked_add(zero).is_none_or(|v|v>4096){return Err("Direct TLS image span");}
+    if n!=0{let src=phys(start,n as usize,false).ok_or("Direct TLS template access")?;ptr::copy_nonoverlapping(src,blockp,n as usize);}
+    if !write32(index,0)||!write64(vector,block){return Err("Direct TLS index/vector write");}
+    let mut list=alloc::vec::Vec::new();
+    if callbacks!=0{
+        for i in 0..64u64{
+            let at=callbacks.checked_add(i*8).ok_or("Direct TLS callback offset")?;
+            if at<DIRECT_BASE||at.checked_add(8).is_none_or(|v|v>image_end){return Err("Direct TLS callback range");}
+            let ptr=phys(at,8,false).ok_or("Direct TLS callback access")?;
+            let target=ptr::read_unaligned(ptr.cast::<u64>());
+            if target==0{break;}
+            if !direct_callback_valid(target)||i==63{return Err("Direct TLS callback target/limit");}
+            list.push(target);
+        }
+    }
+    serial::metric("H5K: CHROME64_STATIC_TLS_BYTES=",n+zero);
+    serial::metric("H5K: CHROME64_STATIC_TLS_CALLBACKS=",list.len()as u64);
+    serial::line("H5K: CHROME64_STATIC_TLS_TEMPLATE_OK");Ok(list)
+}
+unsafe fn direct_attach_call(target:u64)->u64{
+    // Windows x64 process attach: (image base, DLL_PROCESS_ATTACH, NULL).
+    // Execute from a guest RX trampoline, not from kernel mode.
+    let mut code=alloc::vec![0x48u8,0xb9];code.extend_from_slice(&DIRECT_BASE.to_le_bytes());
+    code.extend_from_slice(&[0xba,1,0,0,0,0x45,0x31,0xc0,0x48,0xb8]);
+    code.extend_from_slice(&target.to_le_bytes());
+    code.extend_from_slice(&[0x48,0x83,0xec,0x28,0xff,0xd0,0x48,0x83,0xc4,0x28,0xc3]);
+    ptr::copy_nonoverlapping(code.as_ptr(),ptr::addr_of_mut!(DATA.0).cast::<u8>().add(0x3f00),code.len());
+    H5_TRIAL_RIP=0;H5_TRIAL_FAULT=0;EXIT=0;DIRECT_ATTACH_ACTIVE=true;
+    let status=enter(AUX+0x3f00,100);
+    DIRECT_ATTACH_ACTIVE=false;status
+}
+unsafe fn direct_native_fault(raw:*mut u8,size:u32,rip:u64,fault:u64){
+    serial::metric("H5K: CHROME64_NATIVE_FAULT_RVA=",rip-DIRECT_BASE);
+    serial::metric("H5K: CHROME64_NATIVE_FAULT_ADDRESS=",fault);
+    if rip>=DIRECT_BASE&&rip-DIRECT_BASE+16<=size as u64{
+        let p=raw.add((rip-DIRECT_BASE)as usize);
+        serial::metric("H5K: CHROME64_NATIVE_FAULT_BYTES_LO=",ptr::read_unaligned(p.cast::<u64>()));
+        serial::metric("H5K: CHROME64_NATIVE_FAULT_BYTES_HI=",ptr::read_unaligned(p.add(8).cast::<u64>()));
+    }
+}
+// Reuse the proven direct CPL3 aperture for an isolated companion attach
+// attempt before the separate launcher probe. No live DLL handle is advertised.
 unsafe fn direct_elf_stage()->Result<(),&'static str>{
     let (source,n)=DIRECT_ELF_SOURCE;
     if source.is_null(){return if n==0{Ok(())}else{Err("Direct companion source")};}
@@ -3149,11 +3206,14 @@ unsafe fn direct_elf_stage()->Result<(),&'static str>{
     };
     let plan=crate::pe64_pages::Plan::open(n as u64,read)?;
     if !plan.dll||plan.size!=3137536{return Err("Direct companion geometry");}
-    let base=BASE+44*0x200000;
+    let base=DIRECT_BASE;
+    let mut names:alloc::vec::Vec<(alloc::string::String,alloc::string::String)>=alloc::vec::Vec::new();
     let mut slots=alloc::vec::Vec::new();let mut count=0usize;let mut bound=0usize;let mut invalid=false;
     let mut add=|dll:&str,s:imports::Symbol<'_>,rva:u32|{
         if rva%8!=0||!plan.sections.iter().any(|sec|sec.flags&0x40000000!=0&&sec.flags&0x20000000==0&&rva>=sec.rva&&rva.checked_add(8).is_some_and(|e|e<=sec.rva+sec.raw)){invalid=true;return;}
-        let id=match s{imports::Symbol::Name(name)=>direct_api(dll,name),_=>None};
+        let name=match s{imports::Symbol::Name(v)=>alloc::string::String::from(v),imports::Symbol::Ordinal(v)=>alloc::format!("#{}",v)};
+        let id=direct_api(dll,&name);
+        names.push((alloc::string::String::from(dll),name));
         let value=if let Some(id)=id{bound+=1;DIRECT_STUB+id as u64*16}else{DIRECT_TRAPS+(512+count as u64)*16};
         slots.push(crate::pe64_pages::Patch{rva,value});count+=1;
     };
@@ -3169,12 +3229,18 @@ unsafe fn direct_elf_stage()->Result<(),&'static str>{
     let raw=alloc::alloc::alloc_zeroed(layout);if raw.is_null(){return Err("Direct companion backing");}
     let result=(||->Result<(),&'static str>{
         if raw as u64+plan.size as u64>1<<32{return Err("Direct companion physical range");}
+        reset();direct_vm_reset();direct_loader_reset();
+        ptr::write_bytes(ptr::addr_of_mut!(HEAP_DATA.0).cast::<u8>(),0,HEAP_BYTES);
+        ptr::write_bytes(ptr::addr_of_mut!(DIRECT_PT).cast::<u64>(),0,1536);
         let mut mapped=0u64;
         for rva in (0..plan.size).step_by(4096){
             if plan.access(rva).is_err(){continue;}
             if !cpu::writable_identity(raw as u64+rva as u64){return Err("Direct companion page backing");}
             let page=&mut *raw.add(rva as usize).cast::<[u8;4096]>();
-            plan.relocated_page(rva,page,&patches,read)?;mapped+=1;
+            let access=plan.relocated_page(rva,page,&patches,read)?;
+            let flags=match access{crate::pe64_pages::Access::Read=>5|NX,crate::pe64_pages::Access::ReadWrite=>7|NX,crate::pe64_pages::Access::ReadExecute=>5};
+            ptr::addr_of_mut!(DIRECT_PT).cast::<u64>().add(rva as usize/4096).write((raw as u64+rva as u64)|flags);
+            mapped+=1;
         }
         for p in &slots{if ptr::read_unaligned(raw.add(p.rva as usize).cast::<u64>())!=p.value{return Err("Direct companion IAT verification");}}
         for name in ["GetInstallDetailsPayload","IsBrowserProcess","IsExtensionPointDisableSet","SignalChromeElf","SignalInitializeCrashReporting"]{
@@ -3198,9 +3264,47 @@ unsafe fn direct_elf_stage()->Result<(),&'static str>{
         serial::metric("H5K: CHROME64_ELF_RELOCATIONS=",nr as u64);
         serial::metric("H5K: CHROME64_ELF_BOUND_IMPORTS=",bound as u64);
         serial::metric("H5K: CHROME64_ELF_TRAPPED_IMPORTS=",(count-bound)as u64);
-        serial::line("H5K: CHROME64_ELF_NATIVE_STAGE_OK");Ok(())
+        serial::line("H5K: CHROME64_ELF_NATIVE_STAGE_OK");
+        let d=ptr::addr_of_mut!(DATA.0).cast::<u8>();
+        ptr::write_unaligned(d.add(0x1210).cast::<u64>(),base);
+        ptr::write_unaligned(d.add(0x1230).cast::<u64>(),DIRECT_HEAP_HANDLE);
+        for id in 0..DIRECT_NAMES.len(){let code=[0xb8u8,id as u8,0,0,0,0xcd,0x81,0xc3];ptr::copy_nonoverlapping(code.as_ptr(),d.add(0x3800+id*16),code.len());}
+        DIRECT_BACKING=(raw,plan.size as usize);DIRECT_ACTIVE=true;DIRECT_COMPANION_PROBE=true;
+        DIRECT_API_CALLS=0;DIRECT_TIME_CALLS=0;DIRECT_LOCK_INITS=0;DIRECT_LOCK_PEAK=0;DIRECT_PROTECT_OK=0;
+        let callbacks=direct_static_tls(&plan)?;
+        let mut completed=0u64;let mut status=1u64;let mut phase="TLS";
+        serial::line("H5K: CHROME64_ELF_ATTACH_ATTEMPT_BEGIN");
+        for target in callbacks{
+            serial::metric("H5K: CHROME64_ELF_TLS_CALLBACK_RVA=",target-base);
+            status=direct_attach_call(target);
+            if status!=1{break;}
+            completed+=1;
+        }
+        if status==1{
+            phase="DllMain";
+            serial::line("H5K: CHROME64_ELF_DLLMAIN_ATTEMPT");
+            status=direct_attach_call(base+plan.entry as u64);
+            if status==1&&EXIT!=0{serial::line("H5K: CHROME64_ELF_DLLMAIN_RETURNED_TRUE");}
+            else if status==1{serial::line("H5K: CHROME64_ELF_DLLMAIN_RETURNED_FALSE");}
+        }
+        serial::write("H5K: CHROME64_ELF_STOP_PHASE|");serial::line(phase);
+        serial::metric("H5K: CHROME64_ELF_TLS_CALLBACKS_COMPLETED=",completed);
+        serial::metric("H5K: CHROME64_ELF_ATTACH_STATUS=",status);
+        serial::metric("H5K: CHROME64_ELF_ATTACH_APIS=",DIRECT_API_CALLS);
+        let rip=H5_TRIAL_RIP;let fault=H5_TRIAL_FAULT;
+        let trap_start=DIRECT_TRAPS+512*16;
+        let trap=status==2&&rip==fault&&rip>=trap_start&&rip<trap_start+names.len()as u64*16&&(rip-trap_start)%16==0;
+        let native=status==2&&rip>=base&&rip<base+plan.size as u64;
+        if trap{let (dll,name)=&names[((rip-trap_start)/16)as usize];serial::write("H5K: CHROME64_ELF_FIRST_IMPORT|");serial::write(dll);serial::write("|");serial::line(name);}
+        else if native{direct_native_fault(raw,plan.size,rip,fault);}
+        let pd=ptr::addr_of!(platform::USER_PD.0).cast::<u64>();
+        if !(0..3).all(|i|pd.add(DIRECT_PD+i).read()==0)||!(status==1||trap||native){return Err("Direct companion attach containment");}
+        serial::line("H5K: CHROME64_ELF_ATTACH_ATTEMPT_CONTAINED");Ok(())
     })();
+    DIRECT_ACTIVE=false;DIRECT_COMPANION_PROBE=false;DIRECT_ATTACH_ACTIVE=false;DIRECT_BACKING=(ptr::null_mut(),0);
+    ptr::write_bytes(ptr::addr_of_mut!(DIRECT_PT).cast::<u64>(),0,1536);
     ptr::write_bytes(raw,0,plan.size as usize);alloc::alloc::dealloc(raw,layout);
+    direct_vm_reset();direct_loader_reset();ptr::write_bytes(ptr::addr_of_mut!(HEAP_DATA.0).cast::<u8>(),0,HEAP_BYTES);reset();
     result
 }
 // Genuine pinned launcher startup diagnostic. No DLL initialization, TLS,
@@ -3285,6 +3389,8 @@ pub fn direct_launcher_probe()->bool{unsafe{
                 let loader_ok=direct_loader_fixture();DIRECT_ACTIVE=false;
                 if !loader_ok{DIRECT_BACKING=(ptr::null_mut(),0);return Err("Direct module loader model fixture");}
                 serial::line("H5K: CHROME64_DLL_FIXTURE_OK");
+                DIRECT_ACTIVE=true;let tls=direct_static_tls(&plan);DIRECT_ACTIVE=false;
+                let callbacks=tls?;serial::metric("H5K: CHROME64_LAUNCHER_TLS_CALLBACKS_DEFERRED=",callbacks.len()as u64);
                 serial::metric("H5K: CHROME64_ENTRY_RVA=",plan.entry as u64);
                 DIRECT_ACTIVE=true;
                 let status=enter(entry,100);
@@ -3297,6 +3403,7 @@ pub fn direct_launcher_probe()->bool{unsafe{
                 serial::metric("H5K: CHROME64_DLL_REQUESTS=",DIRECT_LOAD_REQUESTS);
                 serial::metric("H5K: CHROME64_DLL_SUCCESSES=",DIRECT_LOAD_SUCCESSES);
                 serial::metric("H5K: CHROME64_DYNAMIC_SUCCESSES=",DIRECT_DYNAMIC_SUCCESSES);
+                serial::metric("H5K: CHROME64_RANDOM_BYTES=",DIRECT_RANDOM_BYTES);
                 let rip=H5_TRIAL_RIP;let fault=H5_TRIAL_FAULT;
                 serial::metric("H5K: CHROME64_STATUS=",status);
                 serial::metric("H5K: CHROME64_RIP=",rip);
@@ -3306,9 +3413,9 @@ pub fn direct_launcher_probe()->bool{unsafe{
                 if status==2&&trap{
                     let i=((rip-DIRECT_TRAPS)/16)as usize;
                     serial::write("H5K: CHROME64_FIRST_IMPORT|");serial::write(&symbols[i].0);serial::write("|");serial::line(&symbols[i].1);
-                }else if status==2&&native{serial::metric("H5K: CHROME64_NATIVE_FAULT_RVA=",rip-DIRECT_BASE);}
+                }else if status==2&&native{direct_native_fault(raw,plan.size,rip,fault);}
                 let pd=ptr::addr_of!(platform::USER_PD.0).cast::<u64>();
-                if DIRECT_TIME_CALLS==0||DIRECT_LOCK_INITS==0||DIRECT_FLS_ALLOCS==0||DIRECT_PROTECT_OK==0||DIRECT_LOAD_REQUESTS==0||status!=2||!(trap||native)||!(0..3).all(|i|pd.add(DIRECT_PD+i).read()==0){Err("Direct API progression/containment/cleanup")}else{serial::line("H5K: CHROME64_TIME_API_PROGRESSION_OK");serial::line("H5K: CHROME64_CRITICAL_API_PROGRESSION_OK");serial::line("H5K: CHROME64_FLS_API_PROGRESSION_OK");serial::line("H5K: CHROME64_VM_API_PROGRESSION_OK");serial::line("H5K: CHROME64_DLL_REQUEST_PROGRESSION_OK");Ok(())}
+                if DIRECT_TIME_CALLS==0||DIRECT_LOCK_INITS==0||DIRECT_FLS_ALLOCS==0||DIRECT_PROTECT_OK==0||DIRECT_LOAD_REQUESTS==0||DIRECT_LOAD_SUCCESSES==0||status!=2||!(trap||native)||!(0..3).all(|i|pd.add(DIRECT_PD+i).read()==0){Err("Direct API progression/containment/cleanup")}else{serial::line("H5K: CHROME64_TIME_API_PROGRESSION_OK");serial::line("H5K: CHROME64_CRITICAL_API_PROGRESSION_OK");serial::line("H5K: CHROME64_FLS_API_PROGRESSION_OK");serial::line("H5K: CHROME64_VM_API_PROGRESSION_OK");serial::line("H5K: CHROME64_DLL_REQUEST_PROGRESSION_OK");Ok(())}
             },Err(e)=>Err(e)
         }})();
         ptr::write_bytes(ptr::addr_of_mut!(DIRECT_PT).cast::<u64>(),0,1536);
