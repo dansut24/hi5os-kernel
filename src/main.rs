@@ -33,6 +33,7 @@ mod pe32;
 mod pe32_plan;
 mod pe32_pages;
 mod pe64_pages;
+mod win_version;
 mod pe32_sparse;
 mod pe32_startup;
 mod pe32_critical;
