@@ -86,6 +86,14 @@ pub fn on_stack(info:BootInfo)->! {
     serial::line("H5K: POWER_MODEL_OK");crate::power::report();
     if !crate::winwindow::self_test(){fail(&mut screen,"WINDOW_OBJECT_TEST");}
     serial::line("H5K: WINDOW_OBJECT_TEST_OK");
+    if !crate::win_token::self_test(){fail(&mut screen,"SECURITY2_TOKEN_POLICY_TEST");}
+    serial::line("H5K: SECURITY2_TOKEN_POLICY_OK");
+    if !crate::win_graphics2::self_test(){fail(&mut screen,"GRAPHICS2_OWNED_SURFACE_TEST");}
+    serial::line("H5K: GRAPHICS2_OWNED_SURFACE_OK");
+    if !crate::win_loader::self_test(){fail(&mut screen,"LOADER2_SCHEDULED_PE64_TEST");}
+    serial::line("H5K: LOADER2_SCHEDULED_PE64_OK");
+    if !crate::compat_families::self_test(crate::win_loader::FIXTURE){fail(&mut screen,"COMPAT_FAMILY_INVENTORY_TEST");}
+    serial::line("H5K: COMPAT_FAMILY_INVENTORY_OK");
     if !crate::msi::self_test(){fail(&mut screen,"MSI_CONTAINER_TEST");}
     serial::line("H5K: MSI_CONTAINER_TEST_OK");
     if !crate::compat::self_test(){fail(&mut screen,"COMPAT_FORMAT_TEST");}
