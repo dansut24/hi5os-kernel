@@ -1,7 +1,7 @@
-name: Hi5OS Notepad++ 23 / NT20 - security identifiers and restricted access tokens
+name: Hi5OS Notepad++ 24 / NT21 - fail-closed trust provider boundary
 on:
   push:
-    branches: ['lab/hi5compat-nt20-security-tokens']
+    branches: ['lab/hi5compat-nt21-trust-provider']
   workflow_dispatch:
 permissions:
   contents: read
@@ -33,7 +33,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5OS-NotepadPP-23-Evidence
+          name: Hi5OS-NotepadPP-24-Evidence
           path: |
             dist/notepadpp-compat.json
             dist/notepadpp-reloc-bind.json
@@ -54,7 +54,7 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
-          name: Hi5OS-NotepadPP-23-Evidence
+          name: Hi5OS-NotepadPP-24-Evidence
           path: dist
       - name: Install isolated inventory tools
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends p7zip-full python3-pefile python3-olefile ca-certificates curl
@@ -70,7 +70,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5Compat-Master-Catalogue-23-Evidence
+          name: Hi5Compat-Master-Catalogue-24-Evidence
           path: |
             dist/hi5compat-master-catalogue.json
             dist/compat-family-inventory.json
@@ -132,6 +132,10 @@ jobs:
           grep -F 'H5K: NOTEPADPP_COLOR_FIXTURE_OK' dist/boot-512m.log
           grep -F 'H5K: NOTEPADPP_DISPLAY_FIXTURE_OK' dist/boot-512m.log
           grep -F 'H5K: NOTEPADPP_SECURITY_TOKEN_FIXTURE_OK' dist/boot-512m.log
+          grep -F 'H5K: NOTEPADPP_TRUST_FIXTURE_OK' dist/boot-512m.log
+          grep -F 'H5K: DIRECT_TRUST_GUEST_CALL|WinVerifyTrust' dist/boot-512m.log
+          tr -d '\r' < dist/boot-512m.log | grep -E 'H5K: NOTEPADPP_TRUST_REFUSALS=0x[0-9a-fA-F]*[1-9a-fA-F][0-9a-fA-F]*$'
+          if grep -Ei 'H5K: NOTEPADPP_FIRST_IMPORT\|WINTRUST.dll\|WinVerifyTrust' dist/boot-512m.log; then exit 1; fi
           grep -F 'H5K: DIRECT_TOKEN_GUEST_OK|AllocateAndInitializeSid' dist/boot-512m.log
           tr -d '\r' < dist/boot-512m.log | grep -E 'H5K: NOTEPADPP_SECURITY_TOKEN_OK=0x[0-9a-fA-F]*[1-9a-fA-F][0-9a-fA-F]*$'
           if grep -Ei 'H5K: NOTEPADPP_FIRST_IMPORT\|ADVAPI32.dll\|AllocateAndInitializeSid' dist/boot-512m.log; then exit 1; fi
@@ -248,7 +252,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5OS-NotepadPP-23-Guest-Evidence
+          name: Hi5OS-NotepadPP-24-Guest-Evidence
           path: |
             dist/boot-512m.log
             dist/desktop-512m.ppm
