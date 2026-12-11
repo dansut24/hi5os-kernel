@@ -56,7 +56,8 @@ clang --target=i686-pc-windows-msvc -ffreestanding -fno-stack-protector -fno-bui
 lld-link /dll /noentry /nodefaultlib /dynamicbase /base:0x10000000 /machine:x86 /safeseh:no /timestamp:0 '/export:Hi5Action=_Hi5Action@4' /out:target/hi5-fixture/pe32-msi-action.dll target/hi5-fixture/pe32-msi-action.obj target/hi5-fixture/kernel32-x86.lib target/hi5-fixture/msi-x86.lib
 python3 scripts/pe32_msi_fixture.py target/hi5-fixture/pe32-msi-action.dll
 clang --target=i686-pc-windows-msvc -ffreestanding -fno-stack-protector -fno-builtin -O1 -c fixtures/pe32-installer-startup.c -o target/hi5-fixture/pe32-installer-startup.obj
-lld-link /entry:hi5_entry /subsystem:console /nodefaultlib /dynamicbase /base:0x400000 /machine:x86 /safeseh:no /timestamp:0 /out:target/hi5-fixture/pe32-installer-startup.exe target/hi5-fixture/pe32-installer-startup.obj target/hi5-fixture/kernel32-x86.lib
+lld-link /lib /def:fixtures/winmm-x86.def /machine:x86 /out:target/hi5-fixture/winmm-x86.lib
+lld-link /entry:hi5_entry /subsystem:console /nodefaultlib /dynamicbase /base:0x400000 /machine:x86 /safeseh:no /timestamp:0 /out:target/hi5-fixture/pe32-installer-startup.exe target/hi5-fixture/pe32-installer-startup.obj target/hi5-fixture/kernel32-x86.lib target/hi5-fixture/winmm-x86.lib
 clang --target=i686-pc-windows-msvc -ffreestanding -fno-stack-protector -fno-builtin -O1 -c fixtures/pe32-fls.c -o target/hi5-fixture/pe32-fls.obj
 lld-link /entry:hi5_entry /subsystem:console /nodefaultlib /dynamicbase /base:0x400000 /machine:x86 /safeseh:no /timestamp:0 /out:target/hi5-fixture/pe32-fls.exe target/hi5-fixture/pe32-fls.obj target/hi5-fixture/kernel32-x86.lib
 clang --target=i686-pc-windows-msvc -ffreestanding -fno-stack-protector -fno-builtin -O1 -c fixtures/pe32-critical.c -o target/hi5-fixture/pe32-critical.obj

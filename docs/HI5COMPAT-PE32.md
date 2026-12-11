@@ -273,3 +273,8 @@ The qualified 10.6g.13 genuine installer completed 158 calls, with 80 peak criti
 ## 10.6g.25 — real InitOnceExecuteOnce callbacks
 
 10.6g.24 qualified 664 genuine calls, 151 API names, zero terminal CPU exceptions. First unsupported InitOnceExecuteOnce. Add slot 152 with stdcall 16-byte ABI and private validated RX completion gate. Single-thread diagnostic only: checked guest stack/callback/state/output, actual CPL3 callback executes, commit returned context only after success, failure resets state for retry, already-initialized context reused. Recursive or overlapping in-progress initialization rejected, no general concurrent waiting or nested initialization yet. Ordinary API dispatch unchanged. Fixture tests success, reuse, retry, actual callback calls, dynamic lookup and invalid pointers. Genuine installer must return from actual callback in four gates. Qualification pending. Direct 06a qualified genuine x64 entry, first GetSystemTimeAsFileTime; Direct 07 in development. No browser window yet.
+
+
+## 10.6g.26 — native WINMM timer
+
+10.6g.25 qualified 799 genuine calls, zero terminal CPU exceptions, actual InitOnce callback returned. First unsupported WINMM.dll timeGetTime. Slot 153 implements 32-bit wrapping milliseconds from the existing 100 Hz PIT (10 ms resolution), zero stdcall arguments, preserves last error. Explicit separate WinMM built-in namespace, real fixture imports WINMM.dll and tests dynamic export isolation and timer consistency with GetTickCount. No multimedia playback, timer period changes or general WinMM coverage. Require fixture and actual installer call completion at all four gates. Qualification pending. Chrome x64 Direct 07 qualified four actual API calls; next critical section init. Screenshots outstanding until GUI.

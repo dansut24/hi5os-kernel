@@ -2,6 +2,8 @@ typedef unsigned int U;
 typedef unsigned short W;
 #define API __declspec(dllimport) __stdcall
 API void ExitProcess(U);
+API U timeGetTime(void);
+API U GetTickCount(void);
 API U GetCurrentProcess(void);
 API U GetCurrentProcessId(void);
 API U GetProcessId(U);
@@ -367,5 +369,14 @@ void hi5_entry(void){
     OnceFn of=(OnceFn)GetProcAddress(kernel_mod,"InitOnceExecuteOnce");
     CHECK(of&&of(&retry,once_cb,(void*)0x400,&context)&&context==(void*)0x400&&once_calls==3,170);
     CHECK(!of(0,once_cb,0,0)&&GetLastError()==87,171);
+    SetLastError(4321);
+    U before=GetTickCount(),mm=timeGetTime(),after=GetTickCount();
+    CHECK(mm-before<=after-before&&GetLastError()==4321,172);
+    U winmm=LoadLibraryA("winmm.dll");
+    typedef U (__stdcall *TimerFn)(void);
+    TimerFn timer=(TimerFn)GetProcAddress(winmm,"timeGetTime");
+    CHECK(winmm&&timer&&!GetProcAddress(winmm,"GetProcessHeap")&&GetLastError()==127,173);
+    before=GetTickCount();mm=timer();after=GetTickCount();
+    CHECK(mm-before<=after-before&&FreeLibrary(winmm),174);
     ExitProcess(73);
 }

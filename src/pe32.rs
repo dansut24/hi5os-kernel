@@ -20,6 +20,7 @@ pub fn api(dll:&str,name:&str)->Option<usize>{
         let n=name.strip_prefix('_').unwrap_or(name);let n=n.split('@').next()?;
         return ["MsiGetPropertyA","MsiGetPropertyW","MsiSetPropertyA","MsiSetPropertyW"].iter().position(|v|*v==n).map(|i|75+i);
     }
+    if dll.eq_ignore_ascii_case("winmm.dll"){return matches!(name,"timeGetTime"|"_timeGetTime@0").then_some(153);}
     if dll.eq_ignore_ascii_case("bcryptprimitives.dll"){return matches!(name,"ProcessPrng"|"_ProcessPrng@8").then_some(115);}
     if !dll.eq_ignore_ascii_case("kernel32.dll"){return None;}Some(match name{
     "ExitProcess"|"_ExitProcess@4"=>0,"GetCurrentProcessId"|"_GetCurrentProcessId@0"=>1,

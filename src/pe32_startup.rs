@@ -10,6 +10,7 @@ pub fn filetime(epoch:u64,ticks:u64)->Option<u64>{
 }
 pub fn tick_count(ticks:u64)->u32{ticks.wrapping_mul(10)as u32}
 pub fn import(dll:&str,symbol:&str)->Option<(usize,u8)>{
+    if dll.eq_ignore_ascii_case("winmm.dll"){return (symbol=="timeGetTime").then_some((153,0));}
     if dll.eq_ignore_ascii_case("bcryptprimitives.dll"){return (symbol=="ProcessPrng").then_some((115,8));}
     if dll.eq_ignore_ascii_case("advapi32.dll"){
         let id=crate::pe32::api(dll,symbol)?;
