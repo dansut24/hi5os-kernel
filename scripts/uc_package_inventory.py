@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """Hash-pinned, metadata-only package analysis in disposable CI scratch.
 No Windows application execution, no release promotion or publisher trust claim."""
-import hashlib,json,pathlib,re,subprocess,sys,urllib.parse,urllib.request
+import hashlib,json,pathlib,re,subprocess,sys,urllib.parse,urllib.request,resource,csv,io,os,stat
 import pefile
 from uc_release_catalogue import APPS,safe_url
 from uc_dependency_delta import collect,compare
 MAX_DOWNLOAD=512*1024**2
 MAX_EXPANDED=2*1024**3
-MAX_FILES=20000
+MAX_FILES=100000 # Large office suites include many locale and help files
 CHROME_URL="https://dl.google.com/dl/chrome/install/googlechromestandaloneenterprise64.msi"
 CHROME_EMBEDDED_PIN="cf56f362007a61886934db6569d3b96b20a8147256dad5c8d79cadd77b621f0f"
 # Reviewed direct mirror roots, not a wildcard redirect allowlist.
@@ -113,35 +113,105 @@ def safe_name(name):
     return bool(name) and all(p not in {"",".",".."} and ":" not in p and not any(ord(c)<32 for c in p) for p in parts)
 def run(*args):
     return subprocess.run(list(map(str,args)),check=True,capture_output=True,text=True,timeout=300).stdout
+def validate_msi_names(listing):
+    names=[s for s in listing.splitlines() if s.strip()]
+    if not names:raise ValueError("MSI file list empty")
+    if len(names)>MAX_FILES:raise ValueError(f"MSI file count {len(names)} exceeds {MAX_FILES}")
+    normalized=[]
+    for name in names:
+        # GLib path construction may leave benign current-directory components.
+        # Never accept parent traversal, absolute paths or Windows drive/ADS syntax.
+        parts=name.replace("\\","/").split("/")
+        if not name or name.startswith(("/","\\")) or any(not x or x==".." or ":" in x or any(ord(c)<32 for c in x) for x in parts):
+            raise ValueError("Unsafe MSI path "+repr(name)[:240])
+        clean="/".join(x for x in parts if x!=".")
+        if not clean or not safe_name(clean):raise ValueError("Unsafe normalized MSI path "+repr(name)[:240])
+        normalized.append(clean)
+    return normalized
+def msi_declared_sizes(table):
+    rows=list(csv.reader(io.StringIO(table),delimiter="\t",quoting=csv.QUOTE_NONE))
+    if len(rows)<4 or "FileSize" not in rows[0]:raise ValueError("MSI File table schema")
+    ix=rows[0].index("FileSize")
+    total=0
+    if len(rows)-3>MAX_FILES:raise ValueError("MSI File table row limit")
+    for row in rows[3:]:
+        if len(row)!=len(rows[0]) or not re.fullmatch(r"\d+",row[ix]):raise ValueError("Invalid MSI FileSize")
+        total+=int(row[ix])
+        if total>MAX_EXPANDED:raise ValueError("MSI declared expanded size limit")
+    return len(rows)-3,total
+def validate_archive_listing(listing,allow_unknown=False):
+    names=[];size=0;unknown=0
+    for record in re.split(r"\r?\n\r?\n",listing.strip()):
+        fields=dict(s.split(" = ",1) for s in record.splitlines() if " = " in s)
+        if "Path" not in fields:continue
+        name=fields["Path"]
+        if not safe_name(name) or fields.get("Symbolic Link") or fields.get("Hard Link") or fields.get("Encrypted","-") not in {"-",""} or fields.get("Attributes","").startswith("l"):
+            raise ValueError("Unsafe archive member "+repr(name)[:240])
+        names.append(name)
+        value=fields.get("Size","").strip()
+        if value=="":
+            if not allow_unknown and fields.get("Folder")!="+":raise ValueError("Archive size missing: "+repr(name)[:240])
+            unknown+=1
+        elif re.fullmatch(r"\d+",value):
+            size+=int(value)
+        else:raise ValueError("Invalid archive member size "+repr(value)[:100])
+        if size>MAX_EXPANDED or len(names)>MAX_FILES:raise ValueError("Archive geometry exceeds limit")
+    if not names or len(set(n.replace("\\","/").casefold() for n in names))!=len(names):
+        raise ValueError("Archive empty or duplicate paths")
+    return names,size,unknown
+def bounded_run(*args):
+    def limits():
+        resource.setrlimit(resource.RLIMIT_FSIZE,(MAX_EXPANDED,MAX_EXPANDED))
+        resource.setrlimit(resource.RLIMIT_CORE,(0,0))
+    r=subprocess.run(list(map(str,args)),capture_output=True,text=True,timeout=300,preexec_fn=limits)
+    if r.returncode:raise ValueError("Extractor failed: "+str(r.returncode)+" "+r.stderr[-600:]+" "+r.stdout[-600:])
+    return r.stdout
 def extract(src,root):
     root.mkdir()
     if src.suffix==".msi":
-        names=[s.strip() for s in run("msiextract","-l",src).splitlines() if s.strip()]
-        if not names or len(names)>MAX_FILES or not all(safe_name(n) for n in names):
-            raise ValueError("Unsafe MSI file list")
-        # msiextract reads database/cabinets and never executes custom actions.
-        run("msiextract","-C",root,src)
+        names=validate_msi_names(run("msiextract","-l",src))
+        count,total=msi_declared_sizes(run("msiinfo","export",src,"File"))
+        if count!=len(names):raise ValueError(f"MSI list/table count mismatch: {len(names)} vs {count}")
+        print("UC_MSI_PREFLIGHT_OK",src.name,count,"files",total,"declared bytes",flush=True)
+        # MSI cabinet extraction never executes custom actions.
+        bounded_run("msiextract","-C",root,src)
     else:
         listing=run("7z","l","-slt","-ba",src)
-        names=[];size=0
-        for record in re.split(r"\r?\n\r?\n",listing.strip()):
-            fields=dict(s.split(" = ",1) for s in record.splitlines() if " = " in s)
-            if "Path" not in fields:continue
-            name=fields["Path"]
-            if not safe_name(name) or fields.get("Symbolic Link") or fields.get("Hard Link") or fields.get("Encrypted","-") not in {"-",""} or fields.get("Attributes","").startswith("l"):
-                raise ValueError("Unsafe archive member "+name)
-            names.append(name);size+=int(fields.get("Size","0"))
-        if not names or len(names)>MAX_FILES or size>MAX_EXPANDED or len(set(n.replace("\\","/").casefold() for n in names))!=len(names):
-            raise ValueError("Archive geometry or duplicate names")
-        run("7z","x","-y",f"-o{root}",src)
+        # NSIS solid compression does not always expose individual file sizes.
+        # Accept unknown sizes only for a positively identified NSIS container.
+        header=run("7z","l","-slt",src).split("----------",1)[0]
+        nsis=bool(re.search(r"(?m)^Type = Nsis\s*$",header))
+        names,size,unknown=validate_archive_listing(listing,nsis)
+        print("UC_ARCHIVE_PREFLIGHT_OK",src.name,len(names),"members",size,"known bytes",unknown,"unknown sizes",flush=True)
+        if unknown and not nsis:raise ValueError("Unknown sizes require NSIS")
+        bounded_run("7z","x","-y",f"-o{root}",src)
     files=[];total=0
     for p in root.rglob("*"):
-        if p.is_symlink() or not p.resolve().is_relative_to(root.resolve()):raise ValueError("Unsafe extraction result")
-        if p.is_file():
-            total+=p.stat().st_size;files.append(p)
+        info=p.lstat()
+        if not p.resolve().is_relative_to(root.resolve()) or not (stat.S_ISDIR(info.st_mode) or stat.S_ISREG(info.st_mode)):
+            raise ValueError("Unsafe extraction result "+repr(str(p))[:240])
+        if stat.S_ISREG(info.st_mode):
+            if info.st_nlink!=1:raise ValueError("Unexpected extracted hard link")
+            total+=info.st_size;files.append(p)
             if total>MAX_EXPANDED or len(files)>MAX_FILES:raise ValueError("Expanded package limit")
     if not files:raise ValueError("No files extracted")
+    print("UC_EXTRACTED_GEOMETRY_OK",src.name,len(files),total,flush=True)
     return files
+def extraction_self_test():
+    assert validate_msi_names("Program Files/./LibreOffice/program/soffice.exe\n") == ["Program Files/LibreOffice/program/soffice.exe"]
+    for bad in ["/etc/passwd","a/../b","C:/x","a//b"]:
+        try:validate_msi_names(bad)
+        except ValueError:pass
+        else:raise AssertionError("Unsafe MSI member accepted")
+    table="File\tFileSize\r\ns72\ti4\r\nFile\tFile\r\nf1\t123\r\nf2\t456\r\n"
+    assert msi_declared_sizes(table)==(2,579)
+    nsis="Path = vlc.exe\nSize = \n\nPath = libvlc.dll\nSize = 123\n"
+    assert validate_archive_listing(nsis,True)==(["vlc.exe","libvlc.dll"],123,1)
+    for listing,unknown in [(nsis,False),("Path = ../escape\nSize = \n",True),("Path = a\nSize = -1\n",True)]:
+        try:validate_archive_listing(listing,unknown)
+        except ValueError:pass
+        else:raise AssertionError("Unsafe archive listing accepted")
+    print("UC_EXTRACTION_FIXTURES_OK")
 def pe_inventory(p,rel):
     m=pefile.PE(str(p),fast_load=True)
     try:
@@ -182,7 +252,7 @@ def main(catalogue,work,dist):
                 data["hash_scope"]="pinned embedded installer only; outer MSI observed, not pinned or authenticated"
                 print("UC_CHROME_EMBEDDED_HASH_OK",CHROME_EMBEDDED_PIN,flush=True)
             else:
-                root=work/(app+"-payload");files=extract(src,root);modules={}
+                root=pathlib.Path(os.environ.get("UC_EXTRACT_ROOT",str(work)))/(app+"-payload");files=extract(src,root);modules={}
                 if APPS[app][1]=="exe":modules["$installer"]=pe_inventory(src,"$installer")
                 for p in sorted(files):
                     if p.suffix.lower() not in {".exe",".dll",".bin",".pyd"}:continue
@@ -204,6 +274,9 @@ def main(catalogue,work,dist):
             summary["apps"][app]={"status":"blocked","reason":str(e)[:500]}
             print("UC_PACKAGE_INVENTORY_BLOCKED",app,str(e)[:500],flush=True)
         (dist/"uc-inventory-summary.json").write_text(json.dumps(summary,indent=2))
+        if app!="chrome" and os.environ.get("UC_EXTRACT_ROOT"):
+            import shutil
+            shutil.rmtree(pathlib.Path(os.environ["UC_EXTRACT_ROOT"])/(app+"-payload"),ignore_errors=True)
     merged=compare({},collect(good))
     merged["scope"]="static dependency inventory, architecture and delay status preserved"
     (dist/"uc-combined-dependencies.json").write_text(json.dumps(merged,indent=2))
@@ -211,4 +284,5 @@ def main(catalogue,work,dist):
     assert len(good)==len(APPS),"Incomplete inventory; no qualification or update approval"
 if __name__=="__main__":
     route_self_test()
+    extraction_self_test()
     if len(sys.argv)>1:main(*map(pathlib.Path,sys.argv[1:4]))

@@ -1,7 +1,7 @@
-name: Hi5OS UC1-2 B - multi-application package and dependency inventory
+name: Hi5OS UC1-2 C - multi-application package and dependency inventory
 on:
   push:
-    branches: ['lab/hi5os-uc1-2-inventory-b']
+    branches: ['lab/hi5os-uc1-2-inventory-c']
   workflow_dispatch:
   schedule:
     - cron: '23 5 * * *'
@@ -57,7 +57,15 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: /usr/bin/python3 scripts/uc_release_catalogue.py dist/uc-release-candidates.json
       - name: Retrieve pinned packages and inspect five application payloads
-        run: /usr/bin/python3 scripts/uc_package_inventory.py dist/uc-release-candidates.json "$RUNNER_TEMP/uc-packages" dist
+        shell: bash
+        run: |
+          set -euo pipefail
+          scratch="$RUNNER_TEMP/uc-bounded-extract"
+          mkdir -p "$scratch"
+          sudo mount -t tmpfs -o "size=2147483648,nr_inodes=150000,nosuid,nodev,noexec,uid=$(id -u),gid=$(id -g),mode=0700" tmpfs "$scratch"
+          trap 'sudo umount "$scratch"' EXIT
+          export UC_EXTRACT_ROOT="$scratch"
+          /usr/bin/python3 scripts/uc_package_inventory.py dist/uc-release-candidates.json "$RUNNER_TEMP/uc-packages" dist
       - name: Preserve candidate metadata and dependency evidence only
         if: always()
         uses: actions/upload-artifact@v4
