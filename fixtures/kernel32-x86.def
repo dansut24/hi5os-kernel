@@ -124,3 +124,5 @@ _WakeConditionVariable@4
 _WakeAllConditionVariable@4
 _SetUnhandledExceptionFilter@4
 _SetDefaultDllDirectories@4
+_GetVersionExA@4
+_GetVersionExW@4

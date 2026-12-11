@@ -51,6 +51,8 @@ pub fn import(dll:&str,symbol:&str)->Option<(usize,u8)>{
         "WakeAllConditionVariable"=>Some((145,4)),
         "SetUnhandledExceptionFilter"=>Some((146,4)),
         "SetDefaultDllDirectories"=>Some((147,4)),
+        "GetVersionExA"=>Some((148,4)),
+        "GetVersionExW"=>Some((149,4)),
         "CreateEventA"=>Some((64,16)),
         "CreateEventW"=>Some((65,16)),
         "SetEvent"=>Some((66,4)),

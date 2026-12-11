@@ -248,3 +248,8 @@ The qualified 10.6g.13 genuine installer completed 158 calls, with 80 peak criti
 ## 10.6g.21 — installer event objects
 
 10.6g.20 qualified with 579 completed calls, 86 peak critical sections, zero terminal CPU exceptions. First blocker CreateEventW. Reuse existing PE32 synchronization object table and API IDs 64–67, 54 and 37 for isolated startup event creation, set/reset, nonblocking polls and close. Manual/auto-reset and initial states preserved; named/security-attribute events and blocked waits remain restricted. Reset table between sessions, independent tests and four real completion gates. API name count remains 147; expand qualification scope instead of double-counting existing APIs. MSI completion not yet demonstrated.
+
+
+## 10.6g.22 — explicit installer Windows ABI target
+
+10.6g.21 qualified with 630 calls, 86 peak critical sections, 2 event objects created, zero terminal CPU exceptions. First unsupported import GetVersionExW. Add slots 148/149 for A/W structures (basic and extended), checked writable spans, zero service pack, workstation, last-error behavior, dynamic export and independent canaries. Explicit session target Windows 10 22H2 ABI (10.0.19045); not the Hi5OS host identity, not a guarantee of comprehensive Windows compatibility. Existing older PE64 fixture version profile stays unchanged. All four real installer gates require the API completion. 149 implemented, 147 previously qualified. MSI extraction/installation unproven.

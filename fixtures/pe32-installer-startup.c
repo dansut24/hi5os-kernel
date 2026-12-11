@@ -32,6 +32,8 @@ API int SetEvent(U);
 API int ResetEvent(U);
 API U WaitForSingleObject(U,U);
 API int CloseHandle(U);
+API int GetVersionExA(void*);
+API int GetVersionExW(void*);
 API U GetACP(void);
 API U GetOEMCP(void);
 API int IsValidCodePage(U);
@@ -301,5 +303,19 @@ void hi5_entry(void){
     CHECK(WaitForSingleObject(em,1)==~0U&&GetLastError()==50,140);
     CHECK(!CreateEventA(0,0,0,"named")&&GetLastError()==50,141);
     CHECK(CloseHandle(em)&&CloseHandle(ea)&&!SetEvent(em)&&GetLastError()==6,142);
+    U va[41]={0},vw[73]={0};
+    va[0]=0xfeedfaceU;va[1]=156;va[40]=0xfeedfaceU;
+    vw[0]=0xfeedfaceU;vw[1]=284;vw[72]=0xfeedfaceU;
+    SetLastError(4321);
+    CHECK(GetVersionExA(va+1)&&GetVersionExW(vw+1)&&GetLastError()==4321,143);
+    CHECK(va[2]==10&&va[3]==0&&va[4]==19045&&va[5]==2&&vw[2]==10&&vw[3]==0&&vw[4]==19045&&vw[5]==2,144);
+    CHECK(((unsigned char*)(va+1))[154]==1&&((unsigned char*)(vw+1))[282]==1,145);
+    CHECK(va[0]==0xfeedfaceU&&va[40]==0xfeedfaceU&&vw[0]==0xfeedfaceU&&vw[72]==0xfeedfaceU,146);
+    vw[1]=276;CHECK(GetVersionExW(vw+1),147);
+    va[1]=148;CHECK(GetVersionExA(va+1),148);
+    va[1]=5;CHECK(!GetVersionExA(va+1)&&GetLastError()==87&&va[1]==5,149);
+    typedef int (__stdcall *VersionFn)(void*);
+    VersionFn vfn=(VersionFn)GetProcAddress(kernel_mod,"GetVersionExW");
+    vw[1]=284;CHECK(vfn&&vfn(vw+1),150);
     ExitProcess(73);
 }

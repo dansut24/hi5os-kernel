@@ -1,7 +1,7 @@
-name: Hi5OS 10.6g.21 initial-thread events and staged retry
+name: Hi5OS 10.6g.22 explicit Windows version profile and staged retry
 on:
   push:
-    branches: ['lab/hi5os-10.6g21-events']
+    branches: ['lab/hi5os-10.6g22-version']
   workflow_dispatch:
 permissions:
   contents: read
@@ -103,6 +103,10 @@ jobs:
           grep -F 'H5K: PE32_INSTALLER_EXCEPTION_FILTER_OK' dist/boot-512m.log
           grep -F 'H5K: PE32_INSTALLER_DLL_SEARCH_POLICY_OK' dist/boot-512m.log
           grep -F 'H5K: PE32_INSTALLER_EVENTS_OK' dist/boot-512m.log
+          grep -F 'H5K: PE32_INSTALLER_VERSION_PROFILE_OK' dist/boot-512m.log
+          grep -F 'H5K: CHROME_API_COMPLETED|KERNEL32.dll|GetVersionExW' dist/boot-512m.log
+          grep -F 'H5K: CHROME_WINDOWS_COMPAT_PROFILE|10.0.19045|NOT_HOST_OS' dist/boot-512m.log
+          if grep -F 'H5K: CHROME_FIRST_IMPORT|KERNEL32.dll|GetVersionExW' dist/boot-512m.log; then echo 'Previous version query blocker recurred' >&2; exit 1; fi
           grep -F 'H5K: CHROME_API_COMPLETED|KERNEL32.dll|CreateEventW' dist/boot-512m.log
           grep -F 'H5K: CHROME_EVENT_CREATED=' dist/boot-512m.log
           if grep -F 'H5K: CHROME_FIRST_IMPORT|KERNEL32.dll|CreateEventW' dist/boot-512m.log; then echo 'Previous event blocker recurred' >&2; exit 1; fi
@@ -201,6 +205,10 @@ jobs:
           grep -F 'H5K: PE32_INSTALLER_EXCEPTION_FILTER_OK' dist/boot-2048m.log
           grep -F 'H5K: PE32_INSTALLER_DLL_SEARCH_POLICY_OK' dist/boot-2048m.log
           grep -F 'H5K: PE32_INSTALLER_EVENTS_OK' dist/boot-2048m.log
+          grep -F 'H5K: PE32_INSTALLER_VERSION_PROFILE_OK' dist/boot-2048m.log
+          grep -F 'H5K: CHROME_API_COMPLETED|KERNEL32.dll|GetVersionExW' dist/boot-2048m.log
+          grep -F 'H5K: CHROME_WINDOWS_COMPAT_PROFILE|10.0.19045|NOT_HOST_OS' dist/boot-2048m.log
+          if grep -F 'H5K: CHROME_FIRST_IMPORT|KERNEL32.dll|GetVersionExW' dist/boot-2048m.log; then echo 'Previous version query blocker recurred' >&2; exit 1; fi
           grep -F 'H5K: CHROME_API_COMPLETED|KERNEL32.dll|CreateEventW' dist/boot-2048m.log
           grep -F 'H5K: CHROME_EVENT_CREATED=' dist/boot-2048m.log
           if grep -F 'H5K: CHROME_FIRST_IMPORT|KERNEL32.dll|CreateEventW' dist/boot-2048m.log; then echo 'Previous event blocker recurred' >&2; exit 1; fi
@@ -312,6 +320,10 @@ jobs:
           grep -F 'H5K: PE32_INSTALLER_EXCEPTION_FILTER_OK' dist/hi5compat10-installer.log
           grep -F 'H5K: PE32_INSTALLER_DLL_SEARCH_POLICY_OK' dist/hi5compat10-installer.log
           grep -F 'H5K: PE32_INSTALLER_EVENTS_OK' dist/hi5compat10-installer.log
+          grep -F 'H5K: PE32_INSTALLER_VERSION_PROFILE_OK' dist/hi5compat10-installer.log
+          grep -F 'H5K: CHROME_API_COMPLETED|KERNEL32.dll|GetVersionExW' dist/hi5compat10-installer.log
+          grep -F 'H5K: CHROME_WINDOWS_COMPAT_PROFILE|10.0.19045|NOT_HOST_OS' dist/hi5compat10-installer.log
+          if grep -F 'H5K: CHROME_FIRST_IMPORT|KERNEL32.dll|GetVersionExW' dist/hi5compat10-installer.log; then echo 'Previous version query blocker recurred' >&2; exit 1; fi
           grep -F 'H5K: CHROME_API_COMPLETED|KERNEL32.dll|CreateEventW' dist/hi5compat10-installer.log
           grep -F 'H5K: CHROME_EVENT_CREATED=' dist/hi5compat10-installer.log
           if grep -F 'H5K: CHROME_FIRST_IMPORT|KERNEL32.dll|CreateEventW' dist/hi5compat10-installer.log; then echo 'Previous event blocker recurred' >&2; exit 1; fi
@@ -361,6 +373,10 @@ jobs:
           grep -F 'H5K: PE32_INSTALLER_EXCEPTION_FILTER_OK' dist/hi5compat10-installer-reopen.log
           grep -F 'H5K: PE32_INSTALLER_DLL_SEARCH_POLICY_OK' dist/hi5compat10-installer-reopen.log
           grep -F 'H5K: PE32_INSTALLER_EVENTS_OK' dist/hi5compat10-installer-reopen.log
+          grep -F 'H5K: PE32_INSTALLER_VERSION_PROFILE_OK' dist/hi5compat10-installer-reopen.log
+          grep -F 'H5K: CHROME_API_COMPLETED|KERNEL32.dll|GetVersionExW' dist/hi5compat10-installer-reopen.log
+          grep -F 'H5K: CHROME_WINDOWS_COMPAT_PROFILE|10.0.19045|NOT_HOST_OS' dist/hi5compat10-installer-reopen.log
+          if grep -F 'H5K: CHROME_FIRST_IMPORT|KERNEL32.dll|GetVersionExW' dist/hi5compat10-installer-reopen.log; then echo 'Previous version query blocker recurred' >&2; exit 1; fi
           grep -F 'H5K: CHROME_API_COMPLETED|KERNEL32.dll|CreateEventW' dist/hi5compat10-installer-reopen.log
           grep -F 'H5K: CHROME_EVENT_CREATED=' dist/hi5compat10-installer-reopen.log
           if grep -F 'H5K: CHROME_FIRST_IMPORT|KERNEL32.dll|CreateEventW' dist/hi5compat10-installer-reopen.log; then echo 'Previous event blocker recurred' >&2; exit 1; fi
@@ -396,7 +412,7 @@ jobs:
       - name: Publish qualified manual test candidate (no Google installer bytes)
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5OS-10.6g21-Manual-UTM-VMware
+          name: Hi5OS-10.6g22-Manual-UTM-VMware
           path: dist/manual/
           if-no-files-found: error
           retention-days: 14
@@ -404,7 +420,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5OS-10.6g21-Installer-Evidence
+          name: Hi5OS-10.6g22-Installer-Evidence
           path: |
             dist/boot-*.log
             dist/boot-*.cpu-trace.txt
