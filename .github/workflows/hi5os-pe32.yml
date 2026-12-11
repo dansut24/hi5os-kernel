@@ -1,7 +1,7 @@
-name: Hi5OS 10.6g.11 private installer virtual memory and staged retry
+name: Hi5OS 10.6g.12 architecture queries and staged installer retry
 on:
   push:
-    branches: ['lab/hi5os-10.6g11-vm']
+    branches: ['lab/hi5os-10.6g12-system']
   workflow_dispatch:
 permissions:
   contents: read
@@ -71,6 +71,10 @@ jobs:
           grep -F 'H5K: PE32_SRW_WAKES=0x0000000000000002' dist/boot-512m.log
           grep -F 'H5K: CHROME_API_COMPLETED|KERNEL32.dll|TryAcquireSRWLockExclusive' dist/boot-512m.log
           grep -F 'H5K: PE32_INSTALLER_PRIVATE_VM_OK' dist/boot-512m.log
+          grep -F 'H5K: PE32_INSTALLER_ARCHITECTURE_OK' dist/boot-512m.log
+          grep -F 'H5K: CHROME_API_COMPLETED|KERNEL32.dll|IsWow64Process' dist/boot-512m.log
+          grep -F 'H5K: CHROME_ARCH_X86_ON_X64_OK' dist/boot-512m.log
+          if grep -F 'H5K: CHROME_FIRST_IMPORT|KERNEL32.dll|IsWow64Process' dist/boot-512m.log; then echo 'Previous architecture query blocker recurred' >&2; exit 1; fi
           grep -F 'H5K: CHROME_VM_ALLOC_SUCCESS' dist/boot-512m.log
           if grep -F 'H5K: CHROME_FIRST_IMPORT|KERNEL32.dll|VirtualAlloc' dist/boot-512m.log; then echo 'Previous VirtualAlloc blocker recurred' >&2; exit 1; fi
           if grep -F 'H5K: CHROME_FIRST_IMPORT|KERNEL32.dll|TryAcquireSRWLockExclusive' dist/boot-512m.log; then echo 'Previous SRW blocker recurred' >&2; exit 1; fi
@@ -99,7 +103,7 @@ jobs:
           grep -F 'H5K: CHROME_API_COMPLETED|KERNEL32.dll|IsProcessorFeaturePresent' dist/boot-512m.log
           grep -F 'H5K: CHROME_API_COMPLETED|KERNEL32.dll|GetSystemTimeAsFileTime' dist/boot-512m.log
           grep -F 'H5K: PE32_CHROME_ENTRY_DIAGNOSTIC_OK' dist/boot-512m.log
-          grep -E 'H5K: CHROME_(RAW_|FIRST_IMPORT|NATIVE_CODE_REACHED|API_COMPLETED|STARTUP_API_COMPLETIONS|PROCESSOR_FEATURE_|FLS_|VM_|DLL_REQUEST|DYNAMIC_|API_RETURNED_ERROR|API_UNSUPPORTED_ERROR|PRNG_BYTES|VM_ALLOC_|PRIVATE_VM_|FILE_API_|REGISTRY_API_|NATIVE_FAULT_RVA|BOOTSTRAP_EXIT)' dist/boot-512m.log
+          grep -E 'H5K: CHROME_(RAW_|FIRST_IMPORT|NATIVE_CODE_REACHED|API_COMPLETED|STARTUP_API_COMPLETIONS|PROCESSOR_FEATURE_|FLS_|VM_|DLL_REQUEST|DYNAMIC_|API_RETURNED_ERROR|API_UNSUPPORTED_ERROR|PRNG_BYTES|ARCH_|SYSTEM_INFO_|VM_ALLOC_|PRIVATE_VM_|FILE_API_|REGISTRY_API_|NATIVE_FAULT_RVA|BOOTSTRAP_EXIT)' dist/boot-512m.log
       - name: 2 GiB complete original Chrome installer source execution attempt
         run: |
           set -euo pipefail
@@ -127,6 +131,10 @@ jobs:
           grep -F 'H5K: PE32_SRW_WAKES=0x0000000000000002' dist/boot-2048m.log
           grep -F 'H5K: CHROME_API_COMPLETED|KERNEL32.dll|TryAcquireSRWLockExclusive' dist/boot-2048m.log
           grep -F 'H5K: PE32_INSTALLER_PRIVATE_VM_OK' dist/boot-2048m.log
+          grep -F 'H5K: PE32_INSTALLER_ARCHITECTURE_OK' dist/boot-2048m.log
+          grep -F 'H5K: CHROME_API_COMPLETED|KERNEL32.dll|IsWow64Process' dist/boot-2048m.log
+          grep -F 'H5K: CHROME_ARCH_X86_ON_X64_OK' dist/boot-2048m.log
+          if grep -F 'H5K: CHROME_FIRST_IMPORT|KERNEL32.dll|IsWow64Process' dist/boot-2048m.log; then echo 'Previous architecture query blocker recurred' >&2; exit 1; fi
           grep -F 'H5K: CHROME_VM_ALLOC_SUCCESS' dist/boot-2048m.log
           if grep -F 'H5K: CHROME_FIRST_IMPORT|KERNEL32.dll|VirtualAlloc' dist/boot-2048m.log; then echo 'Previous VirtualAlloc blocker recurred' >&2; exit 1; fi
           if grep -F 'H5K: CHROME_FIRST_IMPORT|KERNEL32.dll|TryAcquireSRWLockExclusive' dist/boot-2048m.log; then echo 'Previous SRW blocker recurred' >&2; exit 1; fi
@@ -155,7 +163,7 @@ jobs:
           grep -F 'H5K: CHROME_API_COMPLETED|KERNEL32.dll|IsProcessorFeaturePresent' dist/boot-2048m.log
           grep -F 'H5K: CHROME_API_COMPLETED|KERNEL32.dll|GetSystemTimeAsFileTime' dist/boot-2048m.log
           grep -F 'H5K: PE32_CHROME_ENTRY_DIAGNOSTIC_OK' dist/boot-2048m.log
-          grep -E 'H5K: CHROME_(RAW_|FIRST_IMPORT|NATIVE_CODE_REACHED|API_COMPLETED|STARTUP_API_COMPLETIONS|PROCESSOR_FEATURE_|FLS_|VM_|DLL_REQUEST|DYNAMIC_|API_RETURNED_ERROR|API_UNSUPPORTED_ERROR|PRNG_BYTES|VM_ALLOC_|PRIVATE_VM_|FILE_API_|REGISTRY_API_|NATIVE_FAULT_RVA|BOOTSTRAP_EXIT)' dist/boot-2048m.log
+          grep -E 'H5K: CHROME_(RAW_|FIRST_IMPORT|NATIVE_CODE_REACHED|API_COMPLETED|STARTUP_API_COMPLETIONS|PROCESSOR_FEATURE_|FLS_|VM_|DLL_REQUEST|DYNAMIC_|API_RETURNED_ERROR|API_UNSUPPORTED_ERROR|PRNG_BYTES|ARCH_|SYSTEM_INFO_|VM_ALLOC_|PRIVATE_VM_|FILE_API_|REGISTRY_API_|NATIVE_FAULT_RVA|BOOTSTRAP_EXIT)' dist/boot-2048m.log
       - name: Native Hi5FS persistent installer writes, demand execution and cold boot persistence
         run: |
           set -euo pipefail
@@ -196,6 +204,10 @@ jobs:
           grep -F 'H5K: CHROME_MANUAL_REPORT_SAVED' dist/hi5compat10-installer.log
           grep -F 'H5K: CHROME_API_COMPLETED|KERNEL32.dll|TryAcquireSRWLockExclusive' dist/hi5compat10-installer.log
           grep -F 'H5K: PE32_INSTALLER_PRIVATE_VM_OK' dist/hi5compat10-installer.log
+          grep -F 'H5K: PE32_INSTALLER_ARCHITECTURE_OK' dist/hi5compat10-installer.log
+          grep -F 'H5K: CHROME_API_COMPLETED|KERNEL32.dll|IsWow64Process' dist/hi5compat10-installer.log
+          grep -F 'H5K: CHROME_ARCH_X86_ON_X64_OK' dist/hi5compat10-installer.log
+          if grep -F 'H5K: CHROME_FIRST_IMPORT|KERNEL32.dll|IsWow64Process' dist/hi5compat10-installer.log; then echo 'Previous architecture query blocker recurred' >&2; exit 1; fi
           grep -F 'H5K: CHROME_VM_ALLOC_SUCCESS' dist/hi5compat10-installer.log
           if grep -F 'H5K: CHROME_FIRST_IMPORT|KERNEL32.dll|VirtualAlloc' dist/hi5compat10-installer.log; then echo 'Previous VirtualAlloc blocker recurred' >&2; exit 1; fi
           python3 scripts/smoke.py --cpu qemu64,+rdrand --memory 2048 --timeout 180 --storage-image "$disk" --compat-phase installer-reopen --cpu-trace
@@ -203,6 +215,10 @@ jobs:
           grep -F 'H5K: CHROME_MANUAL_REPORT_SAVED' dist/hi5compat10-installer-reopen.log
           grep -F 'H5K: CHROME_API_COMPLETED|KERNEL32.dll|TryAcquireSRWLockExclusive' dist/hi5compat10-installer-reopen.log
           grep -F 'H5K: PE32_INSTALLER_PRIVATE_VM_OK' dist/hi5compat10-installer-reopen.log
+          grep -F 'H5K: PE32_INSTALLER_ARCHITECTURE_OK' dist/hi5compat10-installer-reopen.log
+          grep -F 'H5K: CHROME_API_COMPLETED|KERNEL32.dll|IsWow64Process' dist/hi5compat10-installer-reopen.log
+          grep -F 'H5K: CHROME_ARCH_X86_ON_X64_OK' dist/hi5compat10-installer-reopen.log
+          if grep -F 'H5K: CHROME_FIRST_IMPORT|KERNEL32.dll|IsWow64Process' dist/hi5compat10-installer-reopen.log; then echo 'Previous architecture query blocker recurred' >&2; exit 1; fi
           grep -F 'H5K: CHROME_VM_ALLOC_SUCCESS' dist/hi5compat10-installer-reopen.log
           if grep -F 'H5K: CHROME_FIRST_IMPORT|KERNEL32.dll|VirtualAlloc' dist/hi5compat10-installer-reopen.log; then echo 'Previous VirtualAlloc blocker recurred' >&2; exit 1; fi
           test "$before" = "$(head -c 16777216 "$disk" | sha256sum)"
@@ -219,7 +235,7 @@ jobs:
       - name: Publish qualified manual test candidate (no Google installer bytes)
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5OS-10.6g11-Manual-UTM-VMware
+          name: Hi5OS-10.6g12-Manual-UTM-VMware
           path: dist/manual/
           if-no-files-found: error
           retention-days: 14
@@ -227,7 +243,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5OS-10.6g11-Installer-Evidence
+          name: Hi5OS-10.6g12-Installer-Evidence
           path: |
             dist/boot-*.log
             dist/boot-*.cpu-trace.txt
