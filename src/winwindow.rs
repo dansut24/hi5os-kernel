@@ -22,7 +22,7 @@ impl Desktop{
         self.create_mode(atom,parent,rect,false)
     }
     fn create_mode(&mut self,atom:u16,parent:u64,rect:[i32;4],queued:bool)->Option<u64>{
-        if atom==0||!self.classes.iter().any(|c|c.atom==atom)||parent!=0&&self.window(parent).is_none()||rect[2]<0||rect[3]<0||parent==0&&(rect[2]==0||rect[3]==0)||rect[2]>16384||rect[3]>16384||self.len==128{return None;}
+        if atom==0||!self.classes.iter().any(|c|c.atom==atom)||parent!=0&&self.window(parent).is_none()||rect[2]<0||rect[3]<0||rect[2]>16384||rect[3]>16384||self.len==128{return None;}
         let i=self.windows.iter().position(|w|w.handle==0)?;let h=self.next;self.next=self.next.checked_add(1)?;
         self.windows[i]=Window{handle:h,atom,parent,rect,visible:false,..WINDOW};if queued{self.post(Message{hwnd:h,id:1,wparam:0,lparam:0});}Some(h)
     }
@@ -80,6 +80,10 @@ impl Desktop{
 pub fn self_test()->bool{
     let mut d=Desktop::new();let Some(a)=d.register(b"Hi5Window",0x1000)else{return false;};
     if d.register(b"hi5window",0x2000).is_some(){return false;}
+    // Win32 permits an initially zero-sized top-level window that is
+    // positioned and sized by the application later.
+    let Some(z)=d.create_sync(a,0,[0,0,0,0])else{return false;};
+    if d.rect(z)!=Some([0,0,0,0])||d.visible(z)||!d.move_window(z,10,20,320,240)||d.screen_rect(z)!=Some([10,20,330,260])||!d.destroy(z)||d.create_sync(a,0,[0,0,-1,0]).is_some(){return false;}
     let Some(h)=d.create(a,0,[0,0,320,240])else{return false;};
     let Some(child)=d.create(a,h,[1,1,20,20])else{return false;};
     if d.procedure(h)!=Some(0x1000)||d.rect(h)!=Some([0,0,320,240])||d.destroy(h)||!d.show(h,true){return false;}
