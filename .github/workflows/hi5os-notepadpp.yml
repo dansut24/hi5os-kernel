@@ -1,7 +1,7 @@
-name: Hi5OS Notepad++ 09 / NT06 - bounded strings and native window creation
+name: Hi5OS Notepad++ 10 / NT07 - native messaging and launch framebuffer evidence
 on:
   push:
-    branches: ['lab/hi5compat-nt06-editor-window']
+    branches: ['lab/hi5compat-nt07-editor-messaging']
   workflow_dispatch:
 permissions:
   contents: read
@@ -33,7 +33,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5OS-NotepadPP-09-Evidence
+          name: Hi5OS-NotepadPP-10-Evidence
           path: |
             dist/notepadpp-compat.json
             dist/notepadpp-reloc-bind.json
@@ -54,7 +54,7 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
-          name: Hi5OS-NotepadPP-09-Evidence
+          name: Hi5OS-NotepadPP-10-Evidence
           path: dist
       - name: Install isolated inventory tools
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends p7zip-full python3-pefile python3-olefile ca-certificates curl
@@ -70,7 +70,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5Compat-Master-Catalogue-09-Evidence
+          name: Hi5Compat-Master-Catalogue-10-Evidence
           path: |
             dist/hi5compat-master-catalogue.json
             dist/compat-family-inventory.json
@@ -106,7 +106,7 @@ jobs:
       - name: Attempt genuine CPL3 execution at 512 MiB
         run: |
           set -euo pipefail
-          python3 scripts/smoke.py --memory 512 --timeout 120 --capture-failure --cpu qemu64,+rdrand
+          python3 scripts/smoke.py --memory 512 --timeout 120 --capture-failure --capture-editor-attempt --cpu qemu64,+rdrand
           grep -F 'H5K: NOTEPADPP_SOURCE_VERIFIED' dist/boot-512m.log
           grep -F 'H5K: NOTEPADPP_NATIVE_EXECUTION_CONTAINED' dist/boot-512m.log
           grep -F 'H5K: NOTEPADPP_MODULE_LOOKUP_FIXTURE_OK' dist/boot-512m.log
@@ -115,6 +115,11 @@ jobs:
           grep -F 'H5K: NOTEPADPP_USER32_DC_FIXTURE_OK' dist/boot-512m.log
           grep -F 'H5K: NOTEPADPP_LSTR_FIXTURE_OK' dist/boot-512m.log
           grep -F 'H5K: NOTEPADPP_WINDOW_STATE_FIXTURE_OK' dist/boot-512m.log
+          grep -F 'H5K: NOTEPADPP_MESSAGE_FIXTURE_OK' dist/boot-512m.log
+          tr -d '\r' < dist/boot-512m.log | grep -E 'H5K: NOTEPADPP_REGISTER_MESSAGE_OK=0x[0-9a-fA-F]*[1-9a-fA-F][0-9a-fA-F]*$'
+          grep -F 'H5K: DIRECT_REGISTERED_MESSAGE_ID=' dist/boot-512m.log
+          if grep -Ei 'H5K: NOTEPADPP_FIRST_IMPORT\|USER32.dll\|RegisterWindowMessageW' dist/boot-512m.log; then exit 1; fi
+          test -s dist/notepadpp-attempt-512m.ppm
           grep -F 'H5K: CHROME64_API_COMPLETED|KERNEL32.dll|lstrcpynA' dist/boot-512m.log
           tr -d '\r' < dist/boot-512m.log | grep -E 'H5K: NOTEPADPP_LSTR_OK=0x[0-9a-fA-F]*[1-9a-fA-F][0-9a-fA-F]*$'
           if grep -Ei 'H5K: NOTEPADPP_FIRST_IMPORT\|KERNEL32.dll\|lstrcpynA' dist/boot-512m.log; then exit 1; fi
@@ -147,14 +152,26 @@ jobs:
           grep -F 'H5K: NOTEPADPP_STATUS=' dist/boot-512m.log
           grep -F 'H5K: NOTEPADPP_MAPPED_PAGES=' dist/boot-512m.log
           test -s dist/desktop-512m.ppm
+      - name: Convert actual launch attempt framebuffer to PNG
+        if: always()
+        run: |
+          /usr/bin/python3 - <<'PY'
+          from pathlib import Path
+          from PIL import Image
+          for path in Path('dist').glob('notepadpp-attempt-*m.ppm'):
+              with Image.open(path) as im:
+                  im.save(path.with_suffix('.png'))
+          PY
       - name: Publish diagnostics only
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5OS-NotepadPP-09-Guest-Evidence
+          name: Hi5OS-NotepadPP-10-Guest-Evidence
           path: |
             dist/boot-512m.log
             dist/desktop-512m.ppm
+            dist/notepadpp-attempt-512m.ppm
+            dist/notepadpp-attempt-512m.png
           if-no-files-found: warn
           retention-days: 14
       - name: Remove private diagnostic image and vendor files
