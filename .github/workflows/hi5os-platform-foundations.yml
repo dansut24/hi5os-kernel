@@ -1,0 +1,96 @@
+name: Hi5OS Platform Foundations 01 - Runtime Graphics Security Compat Loader
+on:
+  push:
+    branches: ['lab/hi5os-platform-foundations-01']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: hi5os-platform-foundations-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  platform-guest:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - memory: 512
+            cpus: 1
+          - memory: 2048
+            cpus: 4
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install native build and VM tools
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils ovmf mtools dosfstools python3-pil fonts-dejavu-core clang lld p7zip-full python3-pefile python3-olefile python3-cryptography ca-certificates curl msitools
+      - name: Prepare Rust target
+        run: rustup target add x86_64-unknown-uefi
+      - name: Build cumulative vendor-free platform image
+        run: bash scripts/build.sh
+      - name: Qualify platform foundations
+        run: |
+          python3 scripts/smoke.py --memory ${{ matrix.memory }} --smp ${{ matrix.cpus }} --timeout 180 --capture-failure --cpu qemu64,+rdrand
+          log=dist/boot-${{ matrix.memory }}m.log
+          for gate in SECURITY2_TOKEN_POLICY_OK GRAPHICS2_OWNED_SURFACE_OK LOADER2_SCHEDULED_PE64_OK COMPAT_FAMILY_INVENTORY_OK SECURITY2_SCHEDULED_CROSS_PRINCIPAL_DENIAL_OK RUNTIME3_PE64_TWO_PROCESSES_FOUR_THREADS_OK; do
+            grep -F "H5K: $gate" "$log"
+          done
+          grep -F 'H5K: RUNTIME3_PE64_SCHEDULED_PREEMPTIONS=' "$log"
+          grep -F 'H5K: RUNTIME3_PE64_SCHEDULED_SWITCHES=' "$log"
+      - name: Convert qualified platform media for VMware
+        if: matrix.memory == 2048
+        run: |
+          qemu-img convert -f raw -O vmdk -o subformat=monolithicSparse dist/hi5os-v0.3.4.img dist/hi5os-platform-01.vmdk
+          sha256sum dist/hi5os-platform-01.vmdk > dist/hi5os-platform-01.vmdk.sha256
+      - name: Upload qualified VMware disk
+        if: matrix.memory == 2048
+        uses: actions/upload-artifact@v4
+        with:
+          name: Hi5OS-Platform-01-VMware
+          path: |
+            dist/hi5os-platform-01.vmdk
+            dist/hi5os-platform-01.vmdk.sha256
+          if-no-files-found: error
+          retention-days: 14
+      - name: Preserve actual boot and framebuffer evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Hi5OS-Platform-01-Evidence-${{ matrix.memory }}
+          path: |
+            dist/boot-*.log
+            dist/desktop-*.ppm
+            dist/*failure*.ppm
+          if-no-files-found: warn
+          retention-days: 14
+  import-inventory:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install isolated extraction tools
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends p7zip-full python3-pefile python3-olefile ca-certificates curl
+      - name: Extract pinned browser without running installer
+        run: |
+          mkdir -p dist
+          curl --fail --show-error --silent --location --proto '=https' --proto-redir '=https' --max-filesize 268435456 --retry 2 --max-time 300 'https://dl.google.com/dl/chrome/install/googlechromestandaloneenterprise64.msi' -o "$RUNNER_TEMP/chrome.msi"
+          /usr/bin/python3 scripts/chrome_direct_extract.py "$RUNNER_TEMP/chrome.msi" "$RUNNER_TEMP/chrome-direct" dist/chrome-direct-payload.json
+      - name: Generate exact family checklist
+        run: python3 scripts/compat_family_inventory.py dist/chrome-direct-payload.json dist/compat-family-inventory.json
+      - name: Preserve metadata only
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Hi5OS-Platform-01-Compat-Families
+          path: |
+            dist/compat-family-inventory.json
+            dist/chrome-direct-payload.json
+          if-no-files-found: warn
+          retention-days: 14
+      - name: Remove vendor files
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/chrome-direct" "$RUNNER_TEMP/chrome.msi"
