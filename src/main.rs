@@ -27,6 +27,7 @@ mod update;
 mod power;
 mod compat;
 mod compat_objects;
+mod compat_gdi;
 mod imports;
 mod relocate;
 mod trial;
