@@ -5798,10 +5798,13 @@ unsafe fn direct_menu_load(module:u64,id:u16)->Result<u64,u32>{
     let(raw,size)=if module==DIRECT_BASE||module==0{DIRECT_BACKING}else if module==DIRECT_CORE_BASE&&DIRECT_CORE_ATTACHED{DIRECT_CORE_BACKING}else if module==DIRECT_SHARED_BASE&&DIRECT_SHARED_ATTACHED{DIRECT_SHARED_BACKING}else{return Err(6);};
     if raw.is_null()||size==0{return Err(6);}
     let b=core::slice::from_raw_parts(raw,size);
+    serial::metric("H5K: DIRECT_MENU_RESOURCE_REQUEST=",id as u64);
     let(off,len)=image_resource(b,4,id).ok_or(1814u32)?;
     let data=b.get(off..off.checked_add(len).ok_or(13u32)?).ok_or(13u32)?;
+    serial::metric("H5K: DIRECT_MENU_RESOURCE_LENGTH=",len as u64);
+    serial::metric("H5K: DIRECT_MENU_RESOURCE_VERSION=",u16at(data,0).unwrap_or(0xffff)as u64);
     let m=&mut *ptr::addr_of_mut!(DIRECT_MENUS);
-    let h=m.load(data).ok_or(13u32)?;
+    let h=match m.load(data){Some(h)=>h,None=>{serial::line("H5K: DIRECT_MENU_RESOURCE_PARSE_FAILED");return Err(13);}};
     DIRECT_MENU_LOADS+=1;serial::metric("H5K: DIRECT_MENU_RESOURCE_ID=",id as u64);
     serial::metric("H5K: DIRECT_MENU_RESOURCE_ITEMS=",m.count(h).unwrap_or(0)as u64);Ok(h)
 }
@@ -5836,8 +5839,8 @@ unsafe fn direct_menu_api(id:usize,f:&Frame)->Result<u64,u32>{
         450=>{if direct_menu_in_use(x,0)||!m.destroy(x){Err(1401)}else{Ok(1)}},
         454|455=>{
             let flags=y as u32;
-            if flags&!0x0b7b!=0||flags&0x104!=0{return Err(50);}
-            let popup=flags&0x10!=0;let mut i=Item{typ:flags&0x0b60,state:flags&0x0b,id:if popup{0}else{z as u32},sub:if popup{z}else{0},..EMPTY};
+            if flags&!0x4b7b!=0||flags&0x104!=0{return Err(50);}
+            let popup=flags&0x10!=0;let mut i=Item{typ:flags&0x4b60,state:flags&0x0b,id:if popup{0}else{z as u32},sub:if popup{z}else{0},..EMPTY};
             if popup&&direct_menu_in_use(z,0){return Err(1401);}
             if flags&0x800==0{
                 if w==0{return Err(87);}
@@ -5876,10 +5879,15 @@ unsafe fn direct_menu_fixture(entry:u64)->bool{
     let mut ok=direct_menu_api(442,&f)==Ok(0);
     let(raw,size)=DIRECT_BACKING;if raw.is_null(){return false;}
     let bytes=core::slice::from_raw_parts(raw,size);
-    let Some(id)=(1..=4096u16).find(|&id|image_resource(bytes,4,id).is_some())else{return false;};
-    let Ok(menu)=direct_menu_load(DIRECT_BASE,id)else{return false;};
+    // Pinned Notepad++ IDR_M30_MENU (1500), verified in the upstream resource definitions.
+    let id=1500u16;
+    if image_resource(bytes,4,id).is_none(){serial::line("H5K: DIRECT_MENU_MAIN_RESOURCE_MISSING");return false;}
+    let menu=match direct_menu_load(DIRECT_BASE,id){Ok(h)=>h,Err(e)=>{serial::metric("H5K: DIRECT_MENU_FIXTURE_LOAD_ERROR=",e as u64);return false;}};
     ok&=direct_menu_set(h,menu)==Ok(1)&&direct_menu_api(442,&f)==Ok(menu);
-    f.rcx=menu;ok&=direct_menu_api(445,&f).is_ok_and(|n|n>0)&&direct_menu_api(450,&f)==Err(1401);
+    f.rcx=menu;ok&=direct_menu_api(445,&f).is_ok_and(|n|n>=13)&&direct_menu_api(450,&f)==Err(1401);
+    // File and Language must be actual nonempty submenus of the vendor menu.
+    for index in [0u32,5]{f.rdx=index as u64;ok&=direct_menu_api(444,&f).is_ok_and(|h|h!=0&&(&*ptr::addr_of!(DIRECT_MENUS)).count(h).is_some_and(|n|n>0));}
+    serial::metric("H5K: DIRECT_MENU_FIXTURE_VENDOR_OK=",ok as u64);
     ok&=direct_menu_set(h,0)==Ok(1)&&direct_menu_api(450,&f)==Ok(1)&&direct_menu_api(453,&f)==Ok(0);
     f.rcx=0;let Ok(root)=direct_menu_api(448,&f)else{return false;};
     let Ok(sub)=direct_menu_api(449,&f)else{return false;};
@@ -5890,6 +5898,7 @@ unsafe fn direct_menu_fixture(entry:u64)->bool{
     f.rdx=42;f.r8=8;ok&=direct_menu_api(458,&f)==Ok(0)&&direct_menu_api(447,&f)==Ok(8);
     f.rcx=root;ok&=direct_menu_api(450,&f)==Ok(1);f.rcx=sub;ok&=direct_menu_api(453,&f)==Ok(0);
     ok&=direct_api("USER32.dll","GetMenu")==Some(442)&&direct_api("KERNEL32.dll","GetMenu").is_none();
+    serial::metric("H5K: DIRECT_MENU_FIXTURE_MUTATION_OK=",ok as u64);
     direct_user_reset();ptr::write_bytes(p,0,128);ok
 }
 unsafe fn direct_register_class(at:u64,ex:bool)->Result<u64,u32>{
