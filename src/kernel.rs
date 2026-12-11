@@ -14,6 +14,7 @@ fn fail(screen:&mut Option<Screen>,reason:&str)->! {
     halt()
 }
 pub fn on_stack(info:BootInfo)->! {
+    if let Some(fb)=info.framebuffer{crate::trial::set_direct_display(fb.width as u32,fb.height as u32);}
     let mut screen=info.framebuffer.map(Screen::new);
     if let Some(s)=&mut screen {s.ok("UEFI HANDOFF: PASS");}
     if !cpu::stack_ok() {fail(&mut screen,"STACK_CHECK");}
