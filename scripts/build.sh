@@ -6,6 +6,17 @@ for tool in cargo mkfs.vfat mmd mcopy clang lld-link curl; do command -v "$tool"
 /usr/bin/python3 scripts/hybrid_browser_fonts.py
 /usr/bin/python3 scripts/shell_art.py
 mkdir -p target/hi5-fixture
+if [ -n "${HI5_NATIVE_EDITOR:-}" ]; then
+    python3 - "$HI5_NATIVE_EDITOR" <<'PY'
+import hashlib,pathlib,struct,sys
+b=pathlib.Path(sys.argv[1]).read_bytes()
+h=hashlib.sha256(b).digest()
+assert len(b)==8594928 and h.hex()=="5518ad65f576b993c48da1878bda83a62f7a101d246aefab472379ca8800390c"
+pathlib.Path("target/hi5-fixture/native-editor.meta").write_bytes(struct.pack("<I",len(b))+h)
+PY
+else
+    : > target/hi5-fixture/native-editor.meta
+fi
 if [ -n "${HI5_CHROME_DIRECT_LAUNCHER:-}" ]; then
     python3 - "$HI5_CHROME_DIRECT_LAUNCHER" <<'PY'
 import hashlib,pathlib,struct,sys
@@ -189,6 +200,9 @@ mkfs.vfat -F 32 -n HI5OS dist/hi5os-v0.3.4.img
 mmd -i dist/hi5os-v0.3.4.img ::/EFI ::/EFI/BOOT
 mcopy -i dist/hi5os-v0.3.4.img dist/BOOTX64.EFI ::/EFI/BOOT/BOOTX64.EFI
 mcopy -i dist/hi5os-v0.3.4.img dist/BASE.EFI ::/EFI/BOOT/BASE.EFI
+if [ -n "${HI5_NATIVE_EDITOR:-}" ]; then
+    mcopy -i dist/hi5os-v0.3.4.img "$HI5_NATIVE_EDITOR" ::/EFI/BOOT/NPPX64.EXE
+fi
 if [ -n "${HI5_CHROME_DIRECT_LAUNCHER:-}" ]; then
     mcopy -i dist/hi5os-v0.3.4.img "$HI5_CHROME_DIRECT_LAUNCHER" ::/EFI/BOOT/CHROMEX64.EXE
 fi
