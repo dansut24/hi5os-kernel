@@ -26,7 +26,7 @@ static mut DIRECT_BACKING:(*mut u8,usize)=(ptr::null_mut(),0);
 static mut DIRECT_API_CALLS:u64=0;
 static mut DIRECT_TIME_CALLS:u64=0;
 const DIRECT_STUB:u64=AUX+0x3800;
-const DIRECT_NAMES:[&str;28]=["GetSystemTimeAsFileTime","GetSystemTimePreciseAsFileTime","GetCurrentProcessId","GetCurrentThreadId","QueryPerformanceCounter","QueryPerformanceFrequency","GetTickCount","GetTickCount64","GetCurrentProcess","GetCurrentThread","InitializeCriticalSectionEx","InitializeCriticalSection","InitializeCriticalSectionAndSpinCount","EnterCriticalSection","TryEnterCriticalSection","LeaveCriticalSection","DeleteCriticalSection","GetLastError","SetLastError","IsProcessorFeaturePresent","FlsAlloc","FlsFree","FlsGetValue","FlsSetValue","TlsAlloc","TlsFree","TlsGetValue","TlsSetValue"];
+const DIRECT_NAMES:[&str;45]=["GetSystemTimeAsFileTime","GetSystemTimePreciseAsFileTime","GetCurrentProcessId","GetCurrentThreadId","QueryPerformanceCounter","QueryPerformanceFrequency","GetTickCount","GetTickCount64","GetCurrentProcess","GetCurrentThread","InitializeCriticalSectionEx","InitializeCriticalSection","InitializeCriticalSectionAndSpinCount","EnterCriticalSection","TryEnterCriticalSection","LeaveCriticalSection","DeleteCriticalSection","GetLastError","SetLastError","IsProcessorFeaturePresent","FlsAlloc","FlsFree","FlsGetValue","FlsSetValue","TlsAlloc","TlsFree","TlsGetValue","TlsSetValue","VirtualProtect","VirtualAlloc","VirtualFree","VirtualQuery","FlushInstructionCache","GetProcessHeap","HeapAlloc","HeapFree","HeapReAlloc","HeapSize","GetCommandLineA","GetCommandLineW","GetModuleHandleA","GetModuleHandleW","GetStartupInfoA","GetStartupInfoW","GetCurrentProcessorNumber"];
 static mut DIRECT_LOCK_INITS:u64=0;
 static mut DIRECT_LOCK_PEAK:usize=0;
 const DIRECT_FLS_LIMIT:usize=128;
@@ -36,6 +36,13 @@ const DIRECT_EMPTY_STORAGE:DirectStorage=DirectStorage{used:false,value:0,callba
 static mut DIRECT_FLS:[DirectStorage;DIRECT_FLS_LIMIT]=[DIRECT_EMPTY_STORAGE;DIRECT_FLS_LIMIT];
 static mut DIRECT_TLS:[DirectStorage;DIRECT_TLS_LIMIT]=[DIRECT_EMPTY_STORAGE;DIRECT_TLS_LIMIT];
 static mut DIRECT_FLS_ALLOCS:u64=0;
+const DIRECT_VM_BASE:u64=HEAP+16*1024*1024;
+const DIRECT_VM_PAGES:usize=4096;
+const DIRECT_HEAP_HANDLE:u64=0x48450001;
+#[derive(Clone,Copy)]struct DirectRegion{base:u64,pages:usize,protect:u32}
+const DIRECT_EMPTY_REGION:DirectRegion=DirectRegion{base:0,pages:0,protect:0};
+static mut DIRECT_REGIONS:[DirectRegion;64]=[DIRECT_EMPTY_REGION;64];
+static mut DIRECT_PROTECT_OK:u64=0;
 unsafe fn direct_storage_reset(){
     DIRECT_FLS=[DIRECT_EMPTY_STORAGE;DIRECT_FLS_LIMIT];
     DIRECT_TLS=[DIRECT_EMPTY_STORAGE;DIRECT_TLS_LIMIT];
@@ -618,7 +625,15 @@ unsafe fn phys(v:u64,n:usize,write:bool)->Option<*mut u8>{
             return Some(raw.add(start));
         }
     }
-    if v>=HEAP&&end<=HEAP_END{return Some(ptr::addr_of_mut!(HEAP_DATA.0).cast::<u8>().add((v-HEAP)as usize));}
+    if v>=HEAP&&end<=HEAP_END{
+        if DIRECT_ACTIVE{
+            let table=ptr::addr_of!(HEAP_PT).cast::<u64>();
+            for i in ((v-HEAP)/4096)as usize..=((end-HEAP-1)/4096)as usize{
+                let e=table.add(i).read();if e&5!=5||write&&e&2==0{return None;}
+            }
+        }
+        return Some(ptr::addr_of_mut!(HEAP_DATA.0).cast::<u8>().add((v-HEAP)as usize));
+    }
     let (base,table,raw)=if v>=BASE&&end<=BASE+IMAGE_SIZE as u64{(BASE,ptr::addr_of!(PT0.0).cast::<u64>(),ptr::addr_of_mut!(IMAGE.0).cast::<u8>())}
         else if v>=CODEC_BASE&&end<=CODEC_BASE+CODEC_SIZE as u64{(CODEC_BASE,ptr::addr_of!(CODEC_PT.0).cast::<u64>(),ptr::addr_of_mut!(CODEC_IMAGE.0).cast::<u8>())}
         else if v>=AUX&&end<=AUX+LIMIT as u64{(AUX,ptr::addr_of!(PT1.0).cast::<u64>(),ptr::addr_of_mut!(DATA.0).cast::<u8>())}else{return None;};
@@ -657,7 +672,7 @@ unsafe fn allocate_aligned(n:usize,align:u64)->u64{
     }
     let Some(i)=blocks.iter().position(|b|b.at==0)else{serial::metric("H5K: TRIAL_ALLOC_RECORDS_EXHAUSTED=",n as u64);return 0;};
     let Some(at)=NEXT.checked_add(align-1).map(|v|v&!(align-1))else{return 0;};
-    if at.checked_add(n as u64).map_or(true,|x|x>HEAP_END){serial::metric("H5K: TRIAL_ALLOC_OOM_BYTES=",n as u64);return 0;}
+    if at.checked_add(n as u64).map_or(true,|x|x>if DIRECT_ACTIVE{DIRECT_VM_BASE}else{HEAP_END}){serial::metric("H5K: TRIAL_ALLOC_OOM_BYTES=",n as u64);return 0;}
     if at>NEXT{if let Some(j)=blocks.iter().enumerate().find(|(j,b)|*j!=i&&b.at==0).map(|(j,_)|j){blocks[j]=Block{at:NEXT,len:(at-NEXT)as usize,used:false};}}
     NEXT=at+n as u64;blocks[i]=Block{at,len:n,used:true};at
 }
@@ -2737,6 +2752,166 @@ unsafe fn direct_storage_fixture(entry:u64)->bool{
     direct_set_error(0);
     ok
 }
+// Direct VM aperture shares only the upper 16 MiB of the existing isolated
+// trial heap backing. Reserve/commit state lives in kernel-owned records.
+// No writable-executable mappings, host handles, kernel addresses or guard pages.
+fn direct_page_flags(prot:u32)->Option<u64>{match prot{
+    1=>Some(NX),2=>Some(5|NX),4=>Some(7|NX),0x10|0x20=>Some(5),_=>None
+}}
+fn direct_page_prot(e:u64)->u32{
+    if e&1==0{1}else if e&NX==0{0x20}else if e&2!=0{4}else{2}
+}
+unsafe fn direct_vm_pte(v:u64)->Option<*mut u64>{
+    if v>=DIRECT_VM_BASE&&v<HEAP_END{
+        Some(ptr::addr_of_mut!(HEAP_PT).cast::<u64>().add(((v-HEAP)/4096)as usize))
+    }else if v>=DIRECT_BASE&&v-DIRECT_BASE<DIRECT_BACKING.1 as u64{
+        Some(ptr::addr_of_mut!(DIRECT_PT).cast::<u64>().add(((v-DIRECT_BASE)/4096)as usize))
+    }else{None}
+}
+fn direct_page_span(v:u64,n:u64)->Option<(u64,u64)>{
+    if n==0{return None;}
+    let start=v&!4095;let end=v.checked_add(n)?.checked_add(4095)?&!4095;
+    if end<=start||end-start>32*1024*1024{return None;}Some((start,end))
+}
+unsafe fn direct_region(v:u64,end:u64)->Option<usize>{
+    (&*ptr::addr_of!(DIRECT_REGIONS)).iter().position(|r|r.base!=0&&v>=r.base&&end<=r.base+r.pages as u64*4096)
+}
+unsafe fn direct_vm_reset(){
+    DIRECT_REGIONS=[DIRECT_EMPTY_REGION;64];
+    let table=ptr::addr_of_mut!(HEAP_PT).cast::<u64>();
+    ptr::write_bytes(table.add(((DIRECT_VM_BASE-HEAP)/4096)as usize),0,DIRECT_VM_PAGES);
+    ptr::write_bytes(ptr::addr_of_mut!(HEAP_DATA.0).cast::<u8>().add((DIRECT_VM_BASE-HEAP)as usize),0,16*1024*1024);
+}
+unsafe fn direct_protect(v:u64,n:u64,prot:u32,out:u64)->bool{
+    let Some(flags)=direct_page_flags(prot)else{direct_set_error(87);return false;};
+    let Some((start,end))=direct_page_span(v,n)else{direct_set_error(87);return false;};
+    let Some(outp)=phys(out,4,true)else{direct_set_error(998);return false;};
+    let image=start>=DIRECT_BASE&&end<=DIRECT_BASE+DIRECT_BACKING.1 as u64;
+    if !image&&direct_region(start,end).is_none(){direct_set_error(487);return false;}
+    let Some(first)=direct_vm_pte(start)else{direct_set_error(487);return false;};
+    let old=direct_page_prot(first.read());
+    for page in (start..end).step_by(4096){
+        let Some(p)=direct_vm_pte(page)else{direct_set_error(487);return false;};
+        if p.read()&0x000ffffffffff000==0{direct_set_error(487);return false;}
+    }
+    ptr::write_unaligned(outp.cast::<u32>(),old);
+    for page in (start..end).step_by(4096){
+        let p=direct_vm_pte(page).unwrap();p.write((p.read()&0x000ffffffffff000)|flags);
+    }
+    flush();DIRECT_PROTECT_OK+=1;true
+}
+unsafe fn direct_virtual_alloc(v:u64,n:u64,kind:u32,prot:u32)->u64{
+    let Some(flags)=direct_page_flags(prot)else{direct_set_error(87);return 0;};
+    if kind&!0x3000!=0||kind&0x3000==0||n==0||n>16*1024*1024{direct_set_error(87);return 0;}
+    let reserve=kind&0x2000!=0||v==0;
+    let commit=kind&0x1000!=0;
+    let Some((_,rounded))=direct_page_span(0,n)else{direct_set_error(87);return 0;};
+    let (start,end)=if reserve{
+        if v!=0&&v&0xffff!=0{direct_set_error(487);return 0;}
+        let table=&mut *ptr::addr_of_mut!(DIRECT_REGIONS);
+        let Some(slot)=table.iter().position(|r|r.base==0)else{direct_set_error(8);return 0;};
+        let fits=|at:u64|at>=DIRECT_VM_BASE&&at.checked_add(rounded).is_some_and(|end|end<=HEAP_END&&table.iter().all(|r|r.base==0||end<=r.base||at>=r.base+r.pages as u64*4096));
+        let at=if v!=0{if !fits(v){direct_set_error(487);return 0;}v}else{
+            let Some(at)=(DIRECT_VM_BASE..HEAP_END).step_by(65536).find(|at|fits(*at))else{direct_set_error(8);return 0;};at
+        };
+        table[slot]=DirectRegion{base:at,pages:(rounded/4096)as usize,protect:prot};
+        (at,at+rounded)
+    }else{
+        let Some((start,end))=direct_page_span(v,n)else{direct_set_error(87);return 0;};
+        if direct_region(start,end).is_none(){direct_set_error(487);return 0;}(start,end)
+    };
+    if commit{
+        let raw=ptr::addr_of_mut!(HEAP_DATA.0).cast::<u8>();
+        for page in (start..end).step_by(4096){
+            let p=direct_vm_pte(page).unwrap();
+            if p.read()==0{
+                let backing=raw.add((page-HEAP)as usize);ptr::write_bytes(backing,0,4096);
+                p.write(backing as u64|flags);
+            }
+        }
+        flush();
+    }
+    start
+}
+unsafe fn direct_virtual_free(v:u64,n:u64,kind:u32)->bool{
+    let (start,end,i)=if kind==0x8000&&n==0{
+        let Some(i)=direct_region(v,v)else{direct_set_error(487);return false;};
+        let r=DIRECT_REGIONS[i];if r.base!=v{direct_set_error(487);return false;}(v,v+r.pages as u64*4096,i)
+    }else if kind==0x4000{
+        let Some((start,end))=direct_page_span(v,n)else{direct_set_error(87);return false;};
+        let Some(i)=direct_region(start,end)else{direct_set_error(487);return false;};(start,end,i)
+    }else{direct_set_error(87);return false;};
+    let raw=ptr::addr_of_mut!(HEAP_DATA.0).cast::<u8>();
+    for page in (start..end).step_by(4096){
+        direct_vm_pte(page).unwrap().write(0);ptr::write_bytes(raw.add((page-HEAP)as usize),0,4096);
+    }
+    if kind==0x8000{DIRECT_REGIONS[i]=DIRECT_EMPTY_REGION;}
+    flush();true
+}
+unsafe fn direct_virtual_query(v:u64,out:u64,n:u64)->u64{
+    if n<48{direct_set_error(87);return 0;}
+    let Some(p)=phys(out,48,true)else{direct_set_error(998);return 0;};
+    let page=v&!4095;
+    let (base,limit,alloc,ap,typ)=if page>=DIRECT_BASE&&page<DIRECT_BASE+DIRECT_BACKING.1 as u64{
+        (DIRECT_BASE,DIRECT_BASE+DIRECT_BACKING.1 as u64,DIRECT_BASE,0x20u32,0x1000000u32)
+    }else if let Some(i)=direct_region(page,page+4096){
+        let r=DIRECT_REGIONS[i];(r.base,r.base+r.pages as u64*4096,r.base,r.protect,0x20000)
+    }else if page>=DIRECT_VM_BASE&&page<HEAP_END{
+        let mut low=DIRECT_VM_BASE;let mut high=HEAP_END;
+        for r in &*ptr::addr_of!(DIRECT_REGIONS){if r.base!=0{
+            let end=r.base+r.pages as u64*4096;if end<=page{low=low.max(end);}else if r.base>page{high=high.min(r.base);}
+        }}
+        (low,high,0,0,0)
+    }else{direct_set_error(87);return 0;};
+    let state_at=|at:u64|{let e=direct_vm_pte(at).map(|p|p.read()).unwrap_or(0);if alloc==0{(0x10000u32,0u32)}else if e==0{(0x2000,0)}else{(0x1000,direct_page_prot(e))}};
+    let (state,prot)=state_at(page);let mut start=page;let mut end=page+4096;
+    while start>base&&state_at(start-4096)==(state,prot){start-=4096;}
+    while end<limit&&state_at(end)==(state,prot){end+=4096;}
+    ptr::write_bytes(p,0,48);ptr::write_unaligned(p.cast::<u64>(),start);ptr::write_unaligned(p.add(8).cast::<u64>(),alloc);
+    ptr::write_unaligned(p.add(16).cast::<u32>(),ap);ptr::write_unaligned(p.add(24).cast::<u64>(),end-start);
+    ptr::write_unaligned(p.add(32).cast::<u32>(),state);ptr::write_unaligned(p.add(36).cast::<u32>(),prot);ptr::write_unaligned(p.add(40).cast::<u32>(),typ);48
+}
+unsafe fn direct_heap_size(v:u64)->Option<usize>{(&*ptr::addr_of!(BLOCKS)).iter().find(|b|b.used&&b.at==v&&v<DIRECT_VM_BASE).map(|b|b.len)}
+unsafe fn direct_heap_alloc(n:u64)->u64{
+    if n>16*1024*1024{return 0;}
+    let at=allocate(n as usize);
+    if at!=0{let len=direct_heap_size(at).unwrap();if let Some(p)=phys(at,len,true){ptr::write_bytes(p,0,len);}else{release(at);return 0;}}
+    at
+}
+unsafe fn direct_heap_realloc(v:u64,n:u64,flags:u32)->u64{
+    let Some(old)=direct_heap_size(v)else{return 0;};
+    if n<=old as u64{return v;}
+    if flags&0x10!=0{return 0;}
+    let at=direct_heap_alloc(n);if at==0{return 0;}
+    let (Some(src),Some(dst))=(phys(v,old,false),phys(at,old,true))else{release(at);return 0;};
+    ptr::copy_nonoverlapping(src,dst,old);release(v);at
+}
+unsafe fn direct_module(v:u64,wide:bool)->u64{
+    if v==0{return DIRECT_BASE;}
+    let mut b=[0u8;128];if let Some(n)=read_ascii(v,wide,&mut b){
+        if b[..n].eq_ignore_ascii_case(b"chrome.exe"){return DIRECT_BASE;}
+    }
+    direct_set_error(126);0
+}
+unsafe fn direct_vm_fixture()->bool{
+    let out=STACK+0x200;let info=STACK+0x210;
+    let at=direct_virtual_alloc(0,8192,0x2000,4);
+    let mut ok=at==DIRECT_VM_BASE&&phys(at,1,true).is_none();
+    ok&=direct_virtual_query(at,info,48)==48&&phys(info+32,4,false).is_some_and(|p|ptr::read_unaligned(p.cast::<u32>())==0x2000);
+    ok&=direct_virtual_alloc(at,8192,0x1000,4)==at&&write64(at,0x12345678);
+    ok&=direct_protect(at+10,8,2,out)&&phys(out,4,false).is_some_and(|p|ptr::read_unaligned(p.cast::<u32>())==4);
+    ok&=phys(at,1,false).is_some()&&phys(at,1,true).is_none()&&phys(at+4096,1,true).is_some();
+    ok&=!direct_protect(at,4096,0x40,out)&&!direct_protect(at,4096,4,u64::MAX);
+    ok&=direct_protect(at,4096,1,out)&&phys(at,1,false).is_none();
+    ok&=direct_protect(at,4096,4,out)&&phys(at,8,false).is_some_and(|p|ptr::read_unaligned(p.cast::<u64>())==0x12345678);
+    ok&=direct_virtual_free(at,4096,0x4000)&&phys(at,1,false).is_none();
+    ok&=direct_virtual_alloc(at,4096,0x1000,4)==at&&phys(at,8,false).is_some_and(|p|ptr::read_unaligned(p.cast::<u64>())==0);
+    ok&=!direct_virtual_free(at+4096,0,0x8000)&&direct_virtual_free(at,0,0x8000)&&phys(at,1,false).is_none();
+    let h=direct_heap_alloc(32);ok&=h!=0&&write64(h,0x98765432);
+    let h2=direct_heap_realloc(h,128,0);ok&=h2!=0&&phys(h2,8,false).is_some_and(|p|ptr::read_unaligned(p.cast::<u64>())==0x98765432);
+    ok&=direct_heap_size(h).is_none()&&direct_heap_size(h2).is_some_and(|n|n>=128)&&release(h2);
+    DIRECT_PROTECT_OK=0;direct_set_error(0);direct_vm_reset();ok
+}
 unsafe fn direct_dispatch(f:&mut Frame){
     let id=f.rax as usize;
     if id>=DIRECT_NAMES.len()||f.rip!=DIRECT_STUB+id as u64*16+7||f.cs!=0x23||
@@ -2771,6 +2946,23 @@ unsafe fn direct_dispatch(f:&mut Frame){
         18=>{direct_set_error(x as u32);true},
         19=>{f.rax=processor_feature(x as u32)as u64;true},
         20..=27=>{if let Some(v)=direct_storage(id<24,((id-20)%4)as u8,x,f.rdx){f.rax=v;true}else{false}},
+        28=>{serial::metric("H5K: CHROME64_PROTECT_ADDRESS=",x);serial::metric("H5K: CHROME64_PROTECT_SIZE=",f.rdx);serial::metric("H5K: CHROME64_PROTECT_FLAGS=",f.r8);f.rax=direct_protect(x,f.rdx,f.r8 as u32,f.r9)as u64;true},
+        29=>{f.rax=direct_virtual_alloc(x,f.rdx,f.r8 as u32,f.r9 as u32);true},
+        30=>{f.rax=direct_virtual_free(x,f.rdx,f.r8 as u32)as u64;true},
+        31=>{f.rax=direct_virtual_query(x,f.rdx,f.r8);true},
+        32=>{if x==u64::MAX&&(f.rdx==0||f.r8!=0&&usize::try_from(f.r8).ok().and_then(|n|phys(f.rdx,n,false)).is_some()){
+            core::arch::x86_64::__cpuid(0);f.rax=1;
+        }else{direct_set_error(87);}true},
+        33=>{f.rax=DIRECT_HEAP_HANDLE;true},
+        34=>{if x==DIRECT_HEAP_HANDLE&&f.rdx&!8==0{f.rax=direct_heap_alloc(f.r8);if f.rax==0{direct_set_error(8);}}else{direct_set_error(87);}true},
+        35=>{if x==DIRECT_HEAP_HANDLE&&f.rdx==0&&direct_heap_size(f.r8).is_some(){f.rax=release(f.r8)as u64;}else{direct_set_error(87);}true},
+        36=>{if x==DIRECT_HEAP_HANDLE&&f.rdx&!0x18==0{f.rax=direct_heap_realloc(f.r8,f.r9,f.rdx as u32);if f.rax==0{direct_set_error(8);}}else{direct_set_error(87);}true},
+        37=>{f.rax=if x==DIRECT_HEAP_HANDLE&&f.rdx==0{direct_heap_size(f.r8).map(|n|n as u64).unwrap_or(u64::MAX)}else{u64::MAX};true},
+        38=>{f.rax=AUX+0x1500;true},
+        39=>{f.rax=AUX+0x1400;true},
+        40|41=>{f.rax=direct_module(x,id==41);true},
+        42|43=>{if let Some(p)=phys(x,104,true){ptr::write_bytes(p,0,104);ptr::write_unaligned(p.cast::<u32>(),104);true}else{false}},
+        44=>{f.rax=0;true}, // one emulated diagnostic CPU
         _=>false
     };
     if !good{serial::write("H5K: CHROME64_API_REJECTED|");serial::line(DIRECT_NAMES[id]);H5_TRIAL_STATUS=4;return;}
@@ -2848,6 +3040,12 @@ pub fn direct_launcher_probe()->bool{unsafe{
                 let entry=DIRECT_BASE+plan.entry as u64;
                 if !direct_storage_fixture(entry){DIRECT_BACKING=(ptr::null_mut(),0);return Err("Direct FLS/TLS model fixture");}
                 serial::line("H5K: CHROME64_STORAGE_FIXTURE_OK");
+                ptr::write_bytes(ptr::addr_of_mut!(HEAP_DATA.0).cast::<u8>(),0,HEAP_BYTES);
+                direct_vm_reset();DIRECT_ACTIVE=true;
+                let vm_ok=direct_vm_fixture();DIRECT_ACTIVE=false;
+                if !vm_ok{DIRECT_BACKING=(ptr::null_mut(),0);return Err("Direct VM/heap model fixture");}
+                ptr::write_unaligned(d.add(0x1230).cast::<u64>(),DIRECT_HEAP_HANDLE);
+                serial::line("H5K: CHROME64_VM_HEAP_FIXTURE_OK");
                 serial::metric("H5K: CHROME64_ENTRY_RVA=",plan.entry as u64);
                 DIRECT_ACTIVE=true;
                 let status=enter(entry,100);
@@ -2856,6 +3054,7 @@ pub fn direct_launcher_probe()->bool{unsafe{
                 serial::metric("H5K: CHROME64_CRITICAL_INITS=",DIRECT_LOCK_INITS);
                 serial::metric("H5K: CHROME64_CRITICAL_PEAK=",DIRECT_LOCK_PEAK as u64);
                 serial::metric("H5K: CHROME64_FLS_ALLOCS=",DIRECT_FLS_ALLOCS);
+                serial::metric("H5K: CHROME64_PROTECT_SUCCESSES=",DIRECT_PROTECT_OK);
                 let rip=H5_TRIAL_RIP;let fault=H5_TRIAL_FAULT;
                 serial::metric("H5K: CHROME64_STATUS=",status);
                 serial::metric("H5K: CHROME64_RIP=",rip);
@@ -2867,11 +3066,11 @@ pub fn direct_launcher_probe()->bool{unsafe{
                     serial::write("H5K: CHROME64_FIRST_IMPORT|");serial::write(&symbols[i].0);serial::write("|");serial::line(&symbols[i].1);
                 }else if status==2&&native{serial::metric("H5K: CHROME64_NATIVE_FAULT_RVA=",rip-DIRECT_BASE);}
                 let pd=ptr::addr_of!(platform::USER_PD.0).cast::<u64>();
-                if DIRECT_TIME_CALLS==0||DIRECT_LOCK_INITS==0||DIRECT_FLS_ALLOCS==0||status!=2||!(trap||native)||!(0..3).all(|i|pd.add(DIRECT_PD+i).read()==0){Err("Direct API progression/containment/cleanup")}else{serial::line("H5K: CHROME64_TIME_API_PROGRESSION_OK");serial::line("H5K: CHROME64_CRITICAL_API_PROGRESSION_OK");serial::line("H5K: CHROME64_FLS_API_PROGRESSION_OK");Ok(())}
+                if DIRECT_TIME_CALLS==0||DIRECT_LOCK_INITS==0||DIRECT_FLS_ALLOCS==0||DIRECT_PROTECT_OK==0||status!=2||!(trap||native)||!(0..3).all(|i|pd.add(DIRECT_PD+i).read()==0){Err("Direct API progression/containment/cleanup")}else{serial::line("H5K: CHROME64_TIME_API_PROGRESSION_OK");serial::line("H5K: CHROME64_CRITICAL_API_PROGRESSION_OK");serial::line("H5K: CHROME64_FLS_API_PROGRESSION_OK");serial::line("H5K: CHROME64_VM_API_PROGRESSION_OK");Ok(())}
             },Err(e)=>Err(e)
         }})();
         ptr::write_bytes(ptr::addr_of_mut!(DIRECT_PT).cast::<u64>(),0,1536);
-        ptr::write_bytes(raw,0,plan.size as usize);alloc::alloc::dealloc(raw,layout);reset();
+        ptr::write_bytes(raw,0,plan.size as usize);alloc::alloc::dealloc(raw,layout);direct_vm_reset();ptr::write_bytes(ptr::addr_of_mut!(HEAP_DATA.0).cast::<u8>(),0,HEAP_BYTES);reset();
         execution?;
         serial::line("H5K: CHROME64_GENUINE_ENTRY_ATTEMPT_OK");Ok(())
     })();
