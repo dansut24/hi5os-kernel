@@ -3247,6 +3247,42 @@ unsafe fn direct_vm_fixture()->bool{
     ok&=direct_heap_size(h).is_none()&&direct_heap_size(h2).is_some_and(|n|n>=128)&&release(h2);
     DIRECT_PROTECT_OK=0;direct_set_error(0);direct_vm_reset();ok
 }
+// Exercise the large reservation in the actual CPU page tables, not just
+// the kernel's bookkeeping. The RX trampoline writes and reads the high
+// committed page from CPL3 and returns through the exact existing exit gate.
+unsafe fn direct_high_fixture()->bool{
+    let span=64u64*1024*1024*1024;
+    let fixed=0x0000200000000000u64;
+    let at=direct_virtual_alloc(fixed,span,0x2000,1);
+    let info=STACK+0x210;let out=STACK+0x200;
+    let target=at+0x200000;
+    let root=cpu::cr3();
+    let mut ok=at==fixed&&DIRECT_HIGH_RAW.is_null()&&DIRECT_HIGH_USED==0&&phys(at,1,false).is_none();
+    ok&=direct_virtual_query(at,info,48)==48&&phys(info+24,8,false).is_some_and(|p|ptr::read_unaligned(p.cast::<u64>())==span);
+    ok&=direct_virtual_alloc(target,8192,0x1000,4)==target&&DIRECT_HIGH_COMMITS==2;
+    if ok{
+        let mut code=alloc::vec![0x48u8,0xb8];code.extend_from_slice(&target.to_le_bytes());
+        // mov dword ptr [rax],0x13579bdf; mov eax,[rax]; ret
+        code.extend_from_slice(&[0xc7,0x00,0xdf,0x9b,0x57,0x13,0x8b,0x00,0xc3]);
+        ptr::copy_nonoverlapping(code.as_ptr(),ptr::addr_of_mut!(DATA.0).cast::<u8>().add(0x3f00),code.len());
+        DIRECT_ATTACH_ACTIVE=true;EXIT=0;
+        let status=enter(AUX+0x3f00,100);
+        DIRECT_ATTACH_ACTIVE=false;
+        ok&=status==1&&EXIT==0x13579bdf&&cpu::cr3()==root&&phys(target,4,false).is_some_and(|p|ptr::read_unaligned(p.cast::<u32>())==0x13579bdf);
+        serial::metric("H5K: CHROME64_HIGH_CPL3_STATUS=",status);
+        if ok{serial::line("H5K: CHROME64_HIGH_CPL3_RW_OK");}
+    }
+    ok&=direct_protect(target,4096,2,out)&&phys(target,1,true).is_none()&&phys(target+4096,1,true).is_some();
+    ok&=direct_virtual_query(target,info,48)==48&&phys(info+32,4,false).is_some_and(|p|ptr::read_unaligned(p.cast::<u32>())==0x1000);
+    ok&=direct_virtual_query(target+8192,info,48)==48&&phys(info+24,8,false).is_some_and(|p|ptr::read_unaligned(p.cast::<u64>())==span-0x202000);
+    ok&=direct_virtual_free(target,8192,0x4000)&&phys(target,1,false).is_none();
+    ok&=direct_virtual_alloc(target,4096,0x1000,4)==target&&phys(target,8,false).is_some_and(|p|ptr::read_unaligned(p.cast::<u64>())==0);
+    ok&=direct_virtual_free(at,0,0x8000)&&phys(target,1,false).is_none();
+    let top=direct_virtual_alloc(0,span,0x102000,1);
+    ok&=top==DIRECT_HIGH_END-span&&direct_virtual_free(top,0,0x8000);
+    serial::metric("H5K: CHROME64_HIGH_FIXTURE_RESERVATION_BYTES=",span);
+    direct_vm_reset();DIRECT_PROTECT_OK=0;direct_set_error(0);ok
+}
 unsafe fn direct_prng(v:u64,n:u64)->bool{
     if n==0{return true;}
     if n>65536{return false;}
@@ -3671,9 +3707,13 @@ pub fn direct_launcher_probe()->bool{unsafe{
                 DIRECT_ACTIVE=true;let sync_ok=direct_sync_fixture();DIRECT_ACTIVE=false;
                 if !sync_ok{return Err("Direct SRW/condition/address fixture");}
                 serial::line("H5K: CHROME64_SYNC_FIXTURE_OK");
+                DIRECT_ACTIVE=true;let high_ok=direct_high_fixture();DIRECT_ACTIVE=false;
+                if !high_ok{return Err("Direct high sparse VM fixture");}
+                serial::line("H5K: CHROME64_HIGH_VM_FIXTURE_OK");
                 DIRECT_ACTIVE=true;let tls=direct_static_tls(&plan);DIRECT_ACTIVE=false;
                 let callbacks=tls?;serial::metric("H5K: CHROME64_LAUNCHER_TLS_CALLBACKS_DEFERRED=",callbacks.len()as u64);
                 serial::metric("H5K: CHROME64_ENTRY_RVA=",plan.entry as u64);
+                H5_TRIAL_RIP=0;H5_TRIAL_FAULT=0;
                 DIRECT_ACTIVE=true;
                 let status=enter(entry,100);
                 DIRECT_ACTIVE=false;DIRECT_BACKING=(ptr::null_mut(),0);
