@@ -17,6 +17,11 @@ PY
 else
     : > target/hi5-fixture/native-editor.meta
 fi
+if [ -n "${HI5_NATIVE_EDITOR:-}" ]; then
+    python3 scripts/notepadpp_resources.py "$HI5_NATIVE_EDITOR" target/hi5-fixture/native-editor-resources.pak target/hi5-fixture/native-editor-resources.meta
+else
+    : > target/hi5-fixture/native-editor-resources.meta
+fi
 if [ -n "${HI5_CHROME_DIRECT_LAUNCHER:-}" ]; then
     python3 - "$HI5_CHROME_DIRECT_LAUNCHER" <<'PY'
 import hashlib,pathlib,struct,sys
@@ -202,6 +207,7 @@ mcopy -i dist/hi5os-v0.3.4.img dist/BOOTX64.EFI ::/EFI/BOOT/BOOTX64.EFI
 mcopy -i dist/hi5os-v0.3.4.img dist/BASE.EFI ::/EFI/BOOT/BASE.EFI
 if [ -n "${HI5_NATIVE_EDITOR:-}" ]; then
     mcopy -i dist/hi5os-v0.3.4.img "$HI5_NATIVE_EDITOR" ::/EFI/BOOT/NPPX64.EXE
+    mcopy -i dist/hi5os-v0.3.4.img target/hi5-fixture/native-editor-resources.pak ::/EFI/BOOT/NPPRES.PAK
 fi
 if [ -n "${HI5_CHROME_DIRECT_LAUNCHER:-}" ]; then
     mcopy -i dist/hi5os-v0.3.4.img "$HI5_CHROME_DIRECT_LAUNCHER" ::/EFI/BOOT/CHROMEX64.EXE

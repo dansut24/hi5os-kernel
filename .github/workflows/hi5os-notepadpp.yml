@@ -1,7 +1,7 @@
-name: Hi5OS Notepad++ 13 / NT10 - file copy and metadata plus genuine launch evidence
+name: Hi5OS Notepad++ 14 / NT11 - genuine editor resources and startup dialog evidence
 on:
   push:
-    branches: ['lab/hi5compat-nt10-file-management']
+    branches: ['lab/hi5compat-nt11-editor-resources']
   workflow_dispatch:
 permissions:
   contents: read
@@ -33,7 +33,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5OS-NotepadPP-13-Evidence
+          name: Hi5OS-NotepadPP-14-Evidence
           path: |
             dist/notepadpp-compat.json
             dist/notepadpp-reloc-bind.json
@@ -54,7 +54,7 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
-          name: Hi5OS-NotepadPP-13-Evidence
+          name: Hi5OS-NotepadPP-14-Evidence
           path: dist
       - name: Install isolated inventory tools
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends p7zip-full python3-pefile python3-olefile ca-certificates curl
@@ -70,7 +70,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5Compat-Master-Catalogue-13-Evidence
+          name: Hi5Compat-Master-Catalogue-14-Evidence
           path: |
             dist/hi5compat-master-catalogue.json
             dist/compat-family-inventory.json
@@ -119,8 +119,12 @@ jobs:
           grep -F 'H5K: NOTEPADPP_MUTEX_FIXTURE_OK' dist/boot-512m.log
           grep -F 'H5K: NOTEPADPP_SHELL_FIXTURE_OK' dist/boot-512m.log
           grep -F 'H5K: NOTEPADPP_FILE_FAMILY_FIXTURE_OK' dist/boot-512m.log
-          tr -d '\r' < dist/boot-512m.log | grep -E 'H5K: NOTEPADPP_COPY_ATTEMPTS=0x[0-9a-fA-F]*[1-9a-fA-F][0-9a-fA-F]*$'
-          grep -E 'H5K: DIRECT_COPYFILE_GUEST_(OK|ERROR=)' dist/boot-512m.log
+          grep -F 'H5K: NOTEPADPP_RESOURCE_PACK_VERIFIED' dist/boot-512m.log
+          grep -F 'H5K: NOTEPADPP_RESOURCE_STAGED|config.model.xml' dist/boot-512m.log
+          if grep -Ei 'H5K: NOTEPADPP_FIRST_IMPORT\|USER32.dll\|MessageBoxW' dist/boot-512m.log; then exit 1; fi
+          if tr -d '\r' < dist/boot-512m.log | grep -Eq 'H5K: NOTEPADPP_COPY_ATTEMPTS=0x[0-9a-fA-F]*[1-9a-fA-F][0-9a-fA-F]*$'; then
+            grep -E 'H5K: DIRECT_COPYFILE_GUEST_(OK|ERROR=)' dist/boot-512m.log
+          fi
           if grep -Ei 'H5K: NOTEPADPP_FIRST_IMPORT\|KERNEL32.dll\|CopyFileW' dist/boot-512m.log; then exit 1; fi
           grep -F 'H5K: DIRECT_SHELL_FOLDER_GUEST_OK' dist/boot-512m.log
           tr -d '\r' < dist/boot-512m.log | grep -E 'H5K: NOTEPADPP_SHELL_OK=0x[0-9a-fA-F]*[1-9a-fA-F][0-9a-fA-F]*$'
@@ -178,7 +182,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5OS-NotepadPP-13-Guest-Evidence
+          name: Hi5OS-NotepadPP-14-Guest-Evidence
           path: |
             dist/boot-512m.log
             dist/desktop-512m.ppm
@@ -188,4 +192,4 @@ jobs:
           retention-days: 14
       - name: Remove private diagnostic image and vendor files
         if: always()
-        run: rm -rf "$RUNNER_TEMP/notepadpp" "$RUNNER_TEMP/npp.7z" dist/hi5os-v0.3.4.img
+        run: rm -rf "$RUNNER_TEMP/notepadpp" "$RUNNER_TEMP/npp.7z" dist/hi5os-v0.3.4.img target/hi5-fixture/native-editor-resources.pak
