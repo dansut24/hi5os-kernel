@@ -4074,6 +4074,155 @@ unsafe fn direct_elf_stage()->Result<(),&'static str>{
 }
 // Genuine pinned launcher startup diagnostic. No DLL initialization, TLS,
 // scheduler, or full process environment. Trap every unresolved import.
+// Independent two-image process attempt after the isolated regression
+// probes. No publication of a live DLL export until DllMain returns TRUE.
+unsafe fn direct_shared_probe(
+    launcher:&crate::pe64_pages::Plan,launcher_raw:*mut u8,launcher_file:&[u8],
+    launcher_patches:&[crate::pe64_pages::Patch],
+    symbols:&[(alloc::string::String,alloc::string::String,u32)]
+)->Result<(),&'static str>{
+    let (src,n)=DIRECT_ELF_SOURCE;
+    if src.is_null()||n!=2895512{return Err("Shared companion source");}
+    let file=core::slice::from_raw_parts(src,n);
+    if crate::update_sha::digest(file)!=DIRECT_ELF_PIN{return Err("Shared companion hash");}
+    let read=|off:u64,out:&mut[u8]|->Result<(),&'static str>{
+        let p=usize::try_from(off).map_err(|_|"Shared companion offset")?;
+        let end=p.checked_add(out.len()).ok_or("Shared companion overflow")?;
+        out.copy_from_slice(file.get(p..end).ok_or("Shared companion read")?);Ok(())
+    };
+    let exe_read=|off:u64,out:&mut[u8]|->Result<(),&'static str>{
+        let p=usize::try_from(off).map_err(|_|"Shared launcher offset")?;
+        let end=p.checked_add(out.len()).ok_or("Shared launcher overflow")?;
+        out.copy_from_slice(launcher_file.get(p..end).ok_or("Shared launcher read")?);Ok(())
+    };
+    let elf=crate::pe64_pages::Plan::open(n as u64,read)?;
+    if !elf.dll||elf.size!=3137536{return Err("Shared companion geometry");}
+    let mut names:alloc::vec::Vec<(alloc::string::String,alloc::string::String)>=alloc::vec::Vec::new();
+    let mut slots=alloc::vec::Vec::new();let mut invalid=false;
+    let mut add=|dll:&str,s:imports::Symbol<'_>,rva:u32|{
+        if rva%8!=0||!elf.sections.iter().any(|sec|sec.flags&0x40000000!=0&&sec.flags&0x20000000==0&&rva>=sec.rva&&rva.checked_add(8).is_some_and(|e|e<=sec.rva+sec.raw)){invalid=true;return;}
+        let name=match s{imports::Symbol::Name(v)=>alloc::string::String::from(v),imports::Symbol::Ordinal(v)=>alloc::format!("#{}",v)};
+        let at=names.len();
+        let value=direct_api(dll,&name).map(|i|DIRECT_STUB+i as u64*16).unwrap_or(DIRECT_TRAPS+(512+at as u64)*16);
+        names.push((alloc::string::String::from(dll),name));slots.push(crate::pe64_pages::Patch{rva,value});
+    };
+    let normal=imports::inspect_slots(file,&mut add)?.functions;
+    let delay=imports::delay_slots(file,&mut add)?;
+    if invalid||normal+delay!=247||names.len()!=247{return Err("Shared companion imports");}
+    slots.sort_unstable_by_key(|p|p.rva);
+    let mut rel=elf.relocations(DIRECT_SHARED_BASE,read)?;
+    rel.retain(|p|slots.binary_search_by_key(&p.rva,|s|s.rva).is_err());
+    let patches=elf.merge_patches(rel,&slots)?;
+    let layout=alloc::alloc::Layout::from_size_align(elf.size as usize,4096).map_err(|_|"Shared companion layout")?;
+    let raw=alloc::alloc::alloc_zeroed(layout);if raw.is_null(){return Err("Shared companion backing");}
+    let result=(||->Result<(),&'static str>{
+        if raw as u64+elf.size as u64>1<<32{return Err("Shared physical range");}
+        reset();direct_vm_reset();direct_loader_reset();
+        ptr::write_bytes(ptr::addr_of_mut!(HEAP_DATA.0).cast::<u8>(),0,HEAP_BYTES);
+        ptr::write_bytes(ptr::addr_of_mut!(DIRECT_PT).cast::<u64>(),0,1536);
+        ptr::write_bytes(ptr::addr_of_mut!(DIRECT_SHARED_PT).cast::<u64>(),0,1024);
+        ptr::write_bytes(launcher_raw,0,launcher.size as usize);
+        for rva in (0..launcher.size).step_by(4096){
+            if launcher.access(rva).is_err(){continue;}
+            let p=launcher_raw.add(rva as usize);if !cpu::writable_identity(p as u64){return Err("Shared launcher backing");}
+            let access=launcher.relocated_page(rva,&mut *p.cast::<[u8;4096]>(),launcher_patches,exe_read)?;
+            let flags=match access{crate::pe64_pages::Access::Read=>5|NX,crate::pe64_pages::Access::ReadWrite=>7|NX,crate::pe64_pages::Access::ReadExecute=>5};
+            ptr::addr_of_mut!(DIRECT_PT).cast::<u64>().add(rva as usize/4096).write(p as u64|flags);
+        }
+        let mut mapped=0u64;
+        for rva in (0..elf.size).step_by(4096){
+            if elf.access(rva).is_err(){continue;}
+            let p=raw.add(rva as usize);if !cpu::writable_identity(p as u64){return Err("Shared companion backing page");}
+            let access=elf.relocated_page(rva,&mut *p.cast::<[u8;4096]>(),&patches,read)?;
+            let flags=match access{crate::pe64_pages::Access::Read=>5|NX,crate::pe64_pages::Access::ReadWrite=>7|NX,crate::pe64_pages::Access::ReadExecute=>5};
+            ptr::addr_of_mut!(DIRECT_SHARED_PT).cast::<u64>().add(rva as usize/4096).write(p as u64|flags);mapped+=1;
+        }
+        for p in &slots{if ptr::read_unaligned(raw.add(p.rva as usize).cast::<u64>())!=p.value{return Err("Shared companion IAT");}}
+        let d=ptr::addr_of_mut!(DATA.0).cast::<u8>();
+        ptr::write_unaligned(d.add(0x1210).cast::<u64>(),DIRECT_BASE);
+        ptr::write_unaligned(d.add(0x1230).cast::<u64>(),DIRECT_HEAP_HANDLE);
+        ptr::write_bytes(d.add(0x1400),0,512);
+        for(i,c)in "chrome.exe".encode_utf16().enumerate(){ptr::write_unaligned(d.add(0x1400+i*2).cast::<u16>(),c);}
+        ptr::write_unaligned(d.add(0x1370).cast::<u16>(),20);ptr::write_unaligned(d.add(0x1372).cast::<u16>(),22);
+        ptr::copy_nonoverlapping(b"chrome.exe\0".as_ptr(),d.add(0x1500),11);
+        for id in 0..DIRECT_NAMES.len(){let code=[0xb8u8,id as u8,0,0,0,0xcd,0x81,0xc3];ptr::copy_nonoverlapping(code.as_ptr(),d.add(0x5000+id*16),code.len());}
+        DIRECT_BACKING=(launcher_raw,launcher.size as usize);DIRECT_SHARED_BACKING=(raw,elf.size as usize);
+        DIRECT_ACTIVE=true;DIRECT_SHARED_ACTIVE=true;DIRECT_SHARED_ATTACHED=false;DIRECT_COMPANION_PROBE=false;
+        DIRECT_API_CALLS=0;DIRECT_TIME_CALLS=0;DIRECT_LOCK_INITS=0;DIRECT_LOCK_PEAK=0;DIRECT_PROTECT_OK=0;
+        // A real CPL3 read of both genuine PE signatures in one address space.
+        let mut code=alloc::vec![0x48u8,0xb8];code.extend_from_slice(&DIRECT_BASE.to_le_bytes());
+        code.extend_from_slice(&[0x0f,0xb7,0x08,0x48,0xb8]);code.extend_from_slice(&DIRECT_SHARED_BASE.to_le_bytes());
+        code.extend_from_slice(&[0x0f,0xb7,0x00,0xc1,0xe1,0x10,0x09,0xc8,0xc3]);
+        ptr::copy_nonoverlapping(code.as_ptr(),d.add(0x3700),code.len());
+        let root=cpu::cr3();DIRECT_ATTACH_ACTIVE=true;EXIT=0;let test=enter(AUX+0x3700,100);DIRECT_ATTACH_ACTIVE=false;
+        if test!=1||EXIT!=0x5a4d5a4d||cpu::cr3()!=root{return Err("Shared dual-image CPL3 read");}
+        serial::metric("H5K: CHROME64_SHARED_COMPANION_PAGES=",mapped);
+        serial::line("H5K: CHROME64_SHARED_CPL3_BOTH_IMAGES_OK");
+        let exe_callbacks=direct_static_tls_at(launcher,DIRECT_BASE,0)?;
+        let elf_callbacks=direct_static_tls_at(&elf,DIRECT_SHARED_BASE,1)?;
+        let vec=AUX+0x40000;
+        if !phys(vec,16,false).is_some_and(|p|ptr::read_unaligned(p.cast::<u64>())==AUX+0x41000&&ptr::read_unaligned(p.add(8).cast::<u64>())==AUX+0x42000){return Err("Shared TLS vector");}
+        serial::line("H5K: CHROME64_SHARED_TLS_SLOTS_OK");
+        let mut status=1;let mut completed=0;let mut phase="companion TLS";
+        for target in elf_callbacks{
+            status=direct_attach_at(DIRECT_SHARED_BASE,target);
+            if status!=1{break;}completed+=1;
+        }
+        serial::metric("H5K: CHROME64_SHARED_ELF_TLS_COMPLETED=",completed);
+        if status==1{
+            phase="companion DllMain";
+            status=direct_attach_at(DIRECT_SHARED_BASE,DIRECT_SHARED_BASE+elf.entry as u64);
+            if status==1&&EXIT!=0{
+                DIRECT_SHARED_ATTACHED=true;
+                serial::line("H5K: CHROME64_SHARED_DLLMAIN_RETURNED_TRUE");
+                // Resolve each genuine local normal or delay IAT slot only now.
+                let mut bound=0u64;
+                for (dll,name,slot) in symbols{
+                    if !dll.eq_ignore_ascii_case("chrome_elf.dll"){continue;}
+                    let symbol=crate::pe64_pages::ExportSymbol::Name(name.as_str());
+                    let rva=elf.resolve_export(symbol,read)?;
+                    let addr=DIRECT_SHARED_BASE+rva as u64;
+                    if !direct_callback_valid(addr){return Err("Shared local export RX");}
+                    let expected=launcher_patches.binary_search_by_key(slot,|p|p.rva).ok().map(|i|launcher_patches[i].value).ok_or("Shared launcher slot")?;
+                    let dst=launcher_raw.add(*slot as usize).cast::<u64>();
+                    if ptr::read_unaligned(dst)!=expected{return Err("Shared local IAT changed");}
+                    ptr::write_unaligned(dst,addr);bound+=1;
+                }
+                if bound!=5{return Err("Shared local export count");}
+                serial::metric("H5K: CHROME64_SHARED_LOCAL_IAT_BOUND=",bound);
+                phase="launcher TLS";
+                let mut done=0u64;
+                for target in exe_callbacks{status=direct_attach_at(DIRECT_BASE,target);if status!=1{break;}done+=1;}
+                serial::metric("H5K: CHROME64_SHARED_LAUNCHER_TLS_COMPLETED=",done);
+                if status==1{
+                    phase="launcher entry";
+                    serial::line("H5K: CHROME64_SHARED_LAUNCHER_ENTRY_ATTEMPT");
+                    H5_TRIAL_RIP=0;H5_TRIAL_FAULT=0;status=enter(DIRECT_BASE+launcher.entry as u64,100);
+                }
+            }else if status==1{serial::line("H5K: CHROME64_SHARED_DLLMAIN_RETURNED_FALSE");}
+        }
+        serial::write("H5K: CHROME64_SHARED_STOP_PHASE|");serial::line(phase);
+        serial::metric("H5K: CHROME64_SHARED_STATUS=",status);
+        serial::metric("H5K: CHROME64_SHARED_APIS=",DIRECT_API_CALLS);
+        let rip=H5_TRIAL_RIP;let fault=H5_TRIAL_FAULT;
+        let t=DIRECT_TRAPS+512*16;
+        let elf_trap=rip==fault&&rip>=t&&rip<t+names.len()as u64*16&&(rip-t)%16==0;
+        let exe_trap=rip==fault&&rip>=DIRECT_TRAPS&&rip<DIRECT_TRAPS+symbols.len()as u64*16&&(rip-DIRECT_TRAPS)%16==0;
+        let native=rip>=DIRECT_BASE&&rip<DIRECT_BASE+launcher.size as u64||rip>=DIRECT_SHARED_BASE&&rip<DIRECT_SHARED_BASE+elf.size as u64;
+        if status==2&&elf_trap{let (dll,name)=&names[((rip-t)/16)as usize];serial::write("H5K: CHROME64_SHARED_FIRST_IMPORT|");serial::write(dll);serial::write("|");serial::line(name);}
+        else if status==2&&exe_trap{let (dll,name,_)=&symbols[((rip-DIRECT_TRAPS)/16)as usize];serial::write("H5K: CHROME64_SHARED_FIRST_IMPORT|");serial::write(dll);serial::write("|");serial::line(name);}
+        else if status==2&&native{serial::metric("H5K: CHROME64_SHARED_NATIVE_RIP=",rip);serial::metric("H5K: CHROME64_SHARED_NATIVE_FAULT=",fault);}
+        let pd=ptr::addr_of!(platform::USER_PD.0).cast::<u64>();
+        if cpu::cr3()!=root||!(0..3).all(|i|pd.add(DIRECT_PD+i).read()==0)||!(0..2).all(|i|pd.add(DIRECT_SHARED_PD+i).read()==0){return Err("Shared mapping restoration");}
+        if !(status==1||status==2&&(elf_trap||exe_trap||native)){return Err("Shared attach containment");}
+        serial::line("H5K: CHROME64_SHARED_ATTEMPT_CONTAINED");Ok(())
+    })();
+    DIRECT_ACTIVE=false;DIRECT_SHARED_ACTIVE=false;DIRECT_SHARED_ATTACHED=false;DIRECT_ATTACH_ACTIVE=false;
+    DIRECT_BACKING=(ptr::null_mut(),0);DIRECT_SHARED_BACKING=(ptr::null_mut(),0);
+    ptr::write_bytes(ptr::addr_of_mut!(DIRECT_SHARED_PT).cast::<u64>(),0,1024);
+    ptr::write_bytes(raw,0,elf.size as usize);alloc::alloc::dealloc(raw,layout);
+    result
+}
 pub fn direct_launcher_probe()->bool{unsafe{
     let (source,n)=DIRECT_SOURCE;
     if source.is_null(){return n==0;}
@@ -4208,6 +4357,7 @@ pub fn direct_launcher_probe()->bool{unsafe{
                 if DIRECT_TIME_CALLS==0||DIRECT_LOCK_INITS==0||DIRECT_FLS_ALLOCS==0||DIRECT_PROTECT_OK==0||DIRECT_LOAD_REQUESTS==0||DIRECT_LOAD_SUCCESSES==0||DIRECT_SRW_ACQUIRES==0||DIRECT_STD_VALID==0||DIRECT_CP_OK==0||DIRECT_SLIST_OK==0||status!=2||!(trap||native)||!(0..3).all(|i|pd.add(DIRECT_PD+i).read()==0){Err("Direct API progression/containment/cleanup")}else{serial::line("H5K: CHROME64_TIME_API_PROGRESSION_OK");serial::line("H5K: CHROME64_CRITICAL_API_PROGRESSION_OK");serial::line("H5K: CHROME64_FLS_API_PROGRESSION_OK");serial::line("H5K: CHROME64_VM_API_PROGRESSION_OK");serial::line("H5K: CHROME64_DLL_REQUEST_PROGRESSION_OK");serial::line("H5K: CHROME64_SYNC_PROGRESSION_OK");serial::line("H5K: CHROME64_APP_PROGRESSION_OK");serial::line("H5K: CHROME64_NLS_PROGRESSION_OK");serial::line("H5K: CHROME64_SLIST_PROGRESSION_OK");Ok(())}
             },Err(e)=>Err(e)
         }})();
+        let execution=execution.and_then(|_|direct_shared_probe(&plan,raw,file,&patches,&symbols));
         DIRECT_ACTIVE=false;DIRECT_BACKING=(ptr::null_mut(),0);
         ptr::write_bytes(ptr::addr_of_mut!(DIRECT_PT).cast::<u64>(),0,1536);
         ptr::write_bytes(raw,0,plan.size as usize);alloc::alloc::dealloc(raw,layout);direct_vm_reset();direct_loader_reset();ptr::write_bytes(ptr::addr_of_mut!(HEAP_DATA.0).cast::<u8>(),0,HEAP_BYTES);reset();
