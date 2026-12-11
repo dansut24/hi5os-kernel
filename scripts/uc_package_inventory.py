@@ -3,7 +3,7 @@
 No Windows application execution, no release promotion or publisher trust claim."""
 import hashlib,json,pathlib,re,subprocess,sys,urllib.parse,urllib.request,resource,csv,io,os,stat
 import pefile
-from uc_release_catalogue import APPS,safe_url
+from uc_release_catalogue import APPS,ACTIVE_APPS,DEFERRED_APPS,safe_url
 from uc_dependency_delta import collect,compare
 MAX_DOWNLOAD=512*1024**2
 MAX_EXPANDED=2*1024**3
@@ -226,12 +226,16 @@ def pe_inventory(p,rel):
         return {"machine":hex(m.FILE_HEADER.Machine),"image_bytes":m.OPTIONAL_HEADER.SizeOfImage,"sha256":digest(p),"imports":imports}
     finally:m.close()
 def main(catalogue,work,dist):
-    candidates=json.loads(catalogue.read_text())["apps"]
+    cat=json.loads(catalogue.read_text())
+    candidates=cat["apps"]
+    if set(candidates)!=set(ACTIVE_APPS) or cat.get("active_apps")!=list(ACTIVE_APPS):raise ValueError("Active catalogue scope mismatch")
     work.mkdir(parents=True,exist_ok=True);dist.mkdir(parents=True,exist_ok=True)
     summary={"mode":"CI static inspection only; publisher verification and guest qualification pending","apps":{}}
+    summary["active_apps"]=list(ACTIVE_APPS)
+    summary["deferred_apps"]=list(DEFERRED_APPS)
     good=[]
     required={"libreoffice":{"soffice.exe","soffice.bin"},"vlc":{"vlc.exe"},"powershell":{"pwsh.exe"},"7zip":{"7zfm.exe","7z.exe"}}
-    for app in APPS:
+    for app in ACTIVE_APPS:
         dest=dist/f"uc-inventory-{app}.json"
         try:
             candidate=candidates[app]
@@ -281,7 +285,8 @@ def main(catalogue,work,dist):
     merged["scope"]="static dependency inventory, architecture and delay status preserved"
     (dist/"uc-combined-dependencies.json").write_text(json.dumps(merged,indent=2))
     print("UC_COMBINED_INVENTORY",len(good),"apps",merged["total_unique"],"unique",len(merged["shared"]),"shared",flush=True)
-    assert len(good)==len(APPS),"Incomplete inventory; no qualification or update approval"
+    assert {app for app,_ in good}==set(ACTIVE_APPS),"Incomplete active inventory; no qualification or update approval"
+    print("UC_CORE_THREE_INVENTORY_OK",flush=True)
 if __name__=="__main__":
     route_self_test()
     extraction_self_test()

@@ -11,6 +11,10 @@ APPS={
     "powershell":("Microsoft.PowerShell","msi",{"github.com","download.microsoft.com"}),
     "7zip":("7zip.7zip","exe",{"github.com","www.7-zip.org","7-zip.org"}),
 }
+# User-approved active qualification scope. Deferred apps retain their
+# source definitions and fixtures but are neither fetched nor required.
+ACTIVE_APPS=("chrome","powershell","7zip")
+DEFERRED_APPS=("libreoffice","vlc")
 REPO="microsoft/winget-pkgs"
 # Explicit qualification track, not an automatic fallback or deployment downgrade.
 # Revisit the LTS series on vendor lifecycle changes; current MSI support is 7.6.
@@ -71,7 +75,10 @@ def discover(output):
     if not re.fullmatch("[0-9a-f]{40}",head):raise ValueError("Invalid catalogue revision")
     result={"catalogue_revision":head,"mode":"candidate metadata only","apps":{}}
     output.parent.mkdir(parents=True,exist_ok=True)
-    for app,(package,_,_) in APPS.items():
+    result["active_apps"]=list(ACTIVE_APPS)
+    result["deferred_apps"]=list(DEFERRED_APPS)
+    for app in ACTIVE_APPS:
+        package,_,_=APPS[app]
         try:
             path=package_path(package)
             listing=get(f"https://api.github.com/repos/{REPO}/contents/{path}?ref={head}",True)
@@ -98,7 +105,7 @@ def discover(output):
             result["apps"][app]={"state":"discovery_blocked","reason":str(e)[:300],"deployment_approved":False}
             print("UC_RELEASE_BLOCKED",app,str(e)[:300],flush=True)
         output.write_text(json.dumps(result,indent=2))
-    assert all(x["state"]=="discovered_unverified" for x in result["apps"].values()),"One or more catalogue sources blocked; no release approved"
+    assert set(result["apps"])==set(ACTIVE_APPS) and all(x["state"]=="discovered_unverified" for x in result["apps"].values()),"One or more catalogue sources blocked; no release approved"
     print("UC_RELEASE_CATALOGUE_OK")
 def self_test():
     def doc(app,url):
@@ -124,6 +131,8 @@ def self_test():
     except ValueError:pass
     else:raise AssertionError("Wrong release payload accepted")
     assert TRACKS["powershell"]==(7,6)
+    assert set(ACTIVE_APPS)=={"chrome","powershell","7zip"}
+    assert set(ACTIVE_APPS).isdisjoint(DEFERRED_APPS) and set(ACTIVE_APPS)|set(DEFERRED_APPS)==set(APPS)
     print("UC_RELEASE_CATALOGUE_FIXTURES_OK")
 if __name__=="__main__":
     self_test()

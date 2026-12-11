@@ -1,7 +1,7 @@
-name: Hi5OS UC1-2 C - multi-application package and dependency inventory
+name: Hi5OS UC1-2 Core Three - multi-application package and dependency inventory
 on:
   push:
-    branches: ['lab/hi5os-uc1-2-inventory-c']
+    branches: ['lab/hi5os-uc1-2-core-three']
   workflow_dispatch:
   schedule:
     - cron: '23 5 * * *'
@@ -52,11 +52,11 @@ jobs:
           /usr/bin/python3 scripts/uc_release_catalogue.py
           python3 scripts/uc_dependency_delta.py
           /usr/bin/python3 scripts/uc_package_inventory.py
-      - name: Discover all five Windows application release candidates
+      - name: Discover three active Windows application release candidates
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: /usr/bin/python3 scripts/uc_release_catalogue.py dist/uc-release-candidates.json
-      - name: Retrieve pinned packages and inspect five application payloads
+      - name: Retrieve pinned packages and inspect three active application payloads
         shell: bash
         run: |
           set -euo pipefail
