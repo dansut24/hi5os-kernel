@@ -38,6 +38,8 @@ pub fn import(dll:&str,symbol:&str)->Option<(usize,u8)>{
         "TlsSetValue"=>Some((7,8)),
         "TlsGetValue"=>Some((8,4)),
         "GetModuleHandleA"=>Some((9,4)),
+        "VirtualAlloc"=>Some((29,16)),
+        "VirtualFree"=>Some((30,12)),
         "VirtualProtect"=>Some((31,16)),
         "VirtualQuery"=>Some((32,12)),
         "GetCurrentProcessId"=>Some((1,0)),
