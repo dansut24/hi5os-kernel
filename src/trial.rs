@@ -383,7 +383,17 @@ static mut OUT:[u8;OUTPUT_CAP]=[0;OUTPUT_CAP];
 static mut OUT_LEN:usize=0;
 #[derive(Clone,Copy)]struct Block{at:u64,len:usize,used:bool}
 const FREE:Block=Block{at:0,len:0,used:false};
-static mut BLOCKS:[Block;2048]=[FREE;2048];
+// Descriptor metadata lives in the kernel heap, not the guest data heap.
+// Grow only as required; never reserve a huge array on the kernel stack.
+const BLOCK_LIMIT:usize=65536;
+static mut BLOCKS:alloc::vec::Vec<Block>=alloc::vec::Vec::new();
+fn grow_block_records(blocks:&mut alloc::vec::Vec<Block>,need:usize)->bool{
+    let free=blocks.iter().filter(|b|b.at==0).take(need).count();
+    if free>=need{return true;}
+    let old=blocks.len();let new=old.saturating_mul(2).max(256).min(BLOCK_LIMIT);
+    if new-old<need-free||blocks.try_reserve_exact(new-old).is_err(){return false;}
+    blocks.resize(new,FREE);true
+}
 static mut NEXT:u64=HEAP;
 static mut FS:crate::trialfs::Fs=crate::trialfs::Fs::new();
 static mut WORK:crate::trialfs::Fs=crate::trialfs::Fs::new();
@@ -813,20 +823,20 @@ unsafe fn allocate_aligned(n:usize,align:u64)->u64{
     for (i,b) in blocks.iter().enumerate(){
         if b.used||b.at==0{continue;}
         let Some(at)=b.at.checked_add(align-1).map(|v|v&!(align-1))else{continue;};
-        if at.checked_add(n as u64).is_some_and(|end|end<=b.at+b.len as u64)&&b.len<best_len{best=Some((i,at));best_len=b.len;}
+        if at.checked_add(n as u64).is_some_and(|end|end<=b.at+b.len as u64)&&b.len<best_len{best=Some((i,at));best_len=b.len;if best_len==n{break;}}
     }
     if let Some((i,at))=best{
         let b=blocks[i];let prefix=(at-b.at)as usize;let suffix=b.len-prefix-n;
-        let free=blocks.iter().filter(|v|v.at==0).count();
-        if free>=(prefix!=0)as usize+(suffix!=0)as usize{
+        if grow_block_records(blocks,(prefix!=0)as usize+(suffix!=0)as usize){
             blocks[i]=Block{at,len:n,used:true};
             for (p,len) in [(b.at,prefix),(at+n as u64,suffix)]{if len!=0{if let Some(slot)=blocks.iter_mut().find(|v|v.at==0){*slot=Block{at:p,len,used:false};}}}
             return at;
         }
         if prefix==0{blocks[i].used=true;return at;}
     }
-    let Some(i)=blocks.iter().position(|b|b.at==0)else{serial::metric("H5K: TRIAL_ALLOC_RECORDS_EXHAUSTED=",n as u64);return 0;};
     let Some(at)=NEXT.checked_add(align-1).map(|v|v&!(align-1))else{return 0;};
+    if !grow_block_records(blocks,1+(at>NEXT)as usize){serial::metric("H5K: TRIAL_ALLOC_RECORDS_EXHAUSTED=",n as u64);return 0;}
+    let Some(i)=blocks.iter().position(|b|b.at==0)else{return 0;};
     if at.checked_add(n as u64).map_or(true,|x|x>if DIRECT_ACTIVE{DIRECT_VM_BASE}else{HEAP_END}){serial::metric("H5K: TRIAL_ALLOC_OOM_BYTES=",n as u64);return 0;}
     if at>NEXT{if let Some(j)=blocks.iter().enumerate().find(|(j,b)|*j!=i&&b.at==0).map(|(j,_)|j){blocks[j]=Block{at:NEXT,len:(at-NEXT)as usize,used:false};}}
     NEXT=at+n as u64;blocks[i]=Block{at,len:n,used:true};at
@@ -2474,7 +2484,7 @@ unsafe fn reset(){
     PRIVATE_REG=None;LIVE_REG=None;REG_HANDLES.clear();REG_NEXT=0x60000000;
     ptr::write_bytes(ptr::addr_of_mut!(DATA.0).cast::<u8>(),0,LIMIT);
     ptr::write_bytes(ptr::addr_of_mut!(PT0.0).cast::<u64>(),0,512);ptr::write_bytes(ptr::addr_of_mut!(PT1.0).cast::<u64>(),0,512);
-    WORK_ACTIVE=false;ORIGINAL_GUI=false;COMMON_INIT_SEEN=false;GUI_RESOURCES=[EMPTY_GUI_RESOURCE;64];GUI_RESOURCE_NEXT=0x51000000;GUI_CLASS_MENU=[0;16];GUI_CLASS_INFO=[[0;72];16];MENUS.reset();CONTROLS.reset();PANELS.reset();GUI_TIMERS=[GUI_TIMER;16];PANEL_CALL=None;SHELL_IDS=[SHELL_EMPTY;32];SHELL_TASK=[0;64];CREATIONS=[NO_CREATION;8];CREATION_DEPTH=0;CLIP_FORMATS=[EMPTY_FORMAT;32];PRNG=1;fs().reset();FIND=[EMPTY_SEARCH;16];ARGC=2;MATH_HANDLER=0;CALLS=0;LAST_API=usize::MAX;HELP_OK=false;DETAIL_LEN=0;ONEXIT_LEN=0;LOCKS=[EMPTY_LOCK;LOCK_LIMIT];CONSOLE_MODE=3;CTRL_HANDLER=0;FILE_OEM=false;TOKENS=[EMPTY_TOKEN;16];TOKEN_NEXT=0x10000;EVENTS=[EMPTY_EVENT;64];EVENT_NEXT=0x40000000;CLEANUP_ACTIVE=false;DLL_POLICY=0;ptr::write_bytes(ptr::addr_of_mut!(BLOCKS).cast::<Block>(),0,2048);NEXT=HEAP;N=0;IMAGE_SIZE=0;OUT_LEN=0;LAST=0;EXIT=0;APP_TYPE=0;
+    WORK_ACTIVE=false;ORIGINAL_GUI=false;COMMON_INIT_SEEN=false;GUI_RESOURCES=[EMPTY_GUI_RESOURCE;64];GUI_RESOURCE_NEXT=0x51000000;GUI_CLASS_MENU=[0;16];GUI_CLASS_INFO=[[0;72];16];MENUS.reset();CONTROLS.reset();PANELS.reset();GUI_TIMERS=[GUI_TIMER;16];PANEL_CALL=None;SHELL_IDS=[SHELL_EMPTY;32];SHELL_TASK=[0;64];CREATIONS=[NO_CREATION;8];CREATION_DEPTH=0;CLIP_FORMATS=[EMPTY_FORMAT;32];PRNG=1;fs().reset();FIND=[EMPTY_SEARCH;16];ARGC=2;MATH_HANDLER=0;CALLS=0;LAST_API=usize::MAX;HELP_OK=false;DETAIL_LEN=0;ONEXIT_LEN=0;LOCKS=[EMPTY_LOCK;LOCK_LIMIT];CONSOLE_MODE=3;CTRL_HANDLER=0;FILE_OEM=false;TOKENS=[EMPTY_TOKEN;16];TOKEN_NEXT=0x10000;EVENTS=[EMPTY_EVENT;64];EVENT_NEXT=0x40000000;CLEANUP_ACTIVE=false;DLL_POLICY=0;(&mut *ptr::addr_of_mut!(BLOCKS)).clear();NEXT=HEAP;N=0;IMAGE_SIZE=0;OUT_LEN=0;LAST=0;EXIT=0;APP_TYPE=0;
     H5_TRIAL_STATUS=0;H5_TRIAL_FAULT=0;H5_TRIAL_RIP=0;H5_RESUME=0;LIVE_REQUEST=false;LIVE=false;LIVE_ROOT=0;LIVE_LAST_CLICK=(0,0,0);LIVE_MENU=0;LIVE_MODIFIERS=0;LIVE_KEY=0;COM_MODE=0;COM_REFS=0;MSG_BOX=None;DIALOG=None;MODAL_SCRATCH=[0;16];CODEC_READY=false;CODEC_SIZE=0;CODEC_PENDING=None;ptr::write_bytes(ptr::addr_of_mut!(CODEC_PT.0).cast::<u64>(),0,512);
     let d=ptr::addr_of_mut!(DATA.0).cast::<u8>()as u64;
     let t=ptr::addr_of_mut!(PT1.0).cast::<u64>();
@@ -3265,6 +3275,25 @@ unsafe fn direct_heap_alloc(n:u64)->u64{
     let at=allocate(n as usize);
     if at!=0{let len=direct_heap_size(at).unwrap();if let Some(p)=phys(at,len,true){ptr::write_bytes(p,0,len);}else{release(at);return 0;}}
     at
+}
+unsafe fn direct_heap_growth_fixture()->bool{
+    let old=NEXT;let used=(&*ptr::addr_of!(BLOCKS)).iter().filter(|b|b.used).count();
+    let mut addresses=alloc::vec::Vec::new();
+    if addresses.try_reserve_exact(6144).is_err(){return false;}
+    let mut ok=true;
+    for i in 0..6144usize{
+        let at=direct_heap_alloc(48);
+        if at==0{ok=false;break;}
+        addresses.push(at);
+        if !write64(at,i as u64^0x484935434f4d5041){ok=false;break;}
+    }
+    ok&=addresses.len()==6144;
+    for (i,&at) in addresses.iter().enumerate(){ok&=phys(at,8,false).is_some_and(|p|ptr::read_unaligned(p.cast::<u64>())==(i as u64^0x484935434f4d5041));}
+    for &at in addresses.iter().rev(){ok&=release(at);}
+    ok&=NEXT==old&&(&*ptr::addr_of!(BLOCKS)).iter().filter(|b|b.used).count()==used;
+    serial::metric("H5K: NOTEPADPP_HEAP_FIXTURE_RECORDS=",addresses.len()as u64);
+    serial::metric("H5K: NOTEPADPP_HEAP_DESCRIPTOR_CAPACITY=",(&*ptr::addr_of!(BLOCKS)).len()as u64);
+    ok
 }
 unsafe fn direct_heap_realloc(v:u64,n:u64,flags:u32)->u64{
     let Some(old)=direct_heap_size(v)else{return 0;};
@@ -6113,12 +6142,12 @@ unsafe fn direct_raise(f:&mut Frame,code:u32,ret:u64)->Result<(),u32>{
     direct_cpp_type(&r);
     // EXCEPTION_RECORD, original CONTEXT, EXCEPTION_POINTERS, virtual
     // CONTEXT and DISPATCHER_CONTEXT. Scratch is private guest memory.
-    let scratch=direct_heap_alloc(2752);if scratch==0{return Err(8);}
-    let Some(raw)=phys(scratch,2752,true)else{release(scratch);return Err(998);};
+    let scratch=direct_virtual_alloc(0,4096,0x3000,4);if scratch==0{serial::line("H5K: DIRECT_EXCEPTION_SCRATCH_FAILED");return Err(8);}
+    let Some(raw)=phys(scratch,2752,true)else{let _=direct_virtual_free(scratch,0,0x8000);return Err(998);};
     ptr::write_bytes(raw,0,2752);
     let language=direct_language_frames(&r,f,scratch+2720);
     DIRECT_EXCEPTION_HANDLERS+=language.len()as u64;
-    if DIRECT_VEH_LEN==0&&language.is_empty(){release(scratch);direct_exception_contain(&r,f);return Ok(());}
+    if DIRECT_VEH_LEN==0&&language.is_empty(){let _=direct_virtual_free(scratch,0,0x8000);direct_exception_contain(&r,f);return Ok(());}
     ptr::write_unaligned(raw.cast::<u32>(),r.code);
     ptr::write_unaligned(raw.add(4).cast::<u32>(),r.flags);
     ptr::write_unaligned(raw.add(16).cast::<u64>(),r.pc);
@@ -6135,24 +6164,24 @@ unsafe fn direct_raise(f:&mut Frame,code:u32,ret:u64)->Result<(),u32>{
     ptr::write_unaligned(ctx.add(248).cast::<u64>(),ret);
     ptr::write_unaligned(raw.add(1392).cast::<u64>(),scratch);
     ptr::write_unaligned(raw.add(1400).cast::<u64>(),scratch+160);
-    let Some(sp)=f.rsp.checked_sub(64).map(|v|(v&!15)-8)else{release(scratch);return Err(998);};
-    if sp<direct_thread_bounds().0||phys(sp,64,true).is_none(){release(scratch);return Err(998);}
+    let Some(sp)=f.rsp.checked_sub(64).map(|v|(v&!15)-8)else{let _=direct_virtual_free(scratch,0,0x8000);return Err(998);};
+    if sp<direct_thread_bounds().0||phys(sp,64,true).is_none(){let _=direct_virtual_free(scratch,0,0x8000);return Err(998);}
     let mut handlers=[0;16];for i in 0..DIRECT_VEH_LEN{handlers[i]=DIRECT_VEH[i].1;}
     let in_language=DIRECT_VEH_LEN==0;
     DIRECT_EXCEPTION_PENDING=Some(DirectExceptionPending{record:r,frame:*f,nv:H5_DIRECT_NV,fx:H5_DIRECT_FX.0,scratch,sp,handlers,count:DIRECT_VEH_LEN,index:0,language,language_index:0,in_language});
     let ok=if in_language{direct_language_callback(f)}else{direct_exception_callback(f)};
-    if !ok{DIRECT_EXCEPTION_PENDING=None;release(scratch);return Err(998);}Ok(())
+    if !ok{DIRECT_EXCEPTION_PENDING=None;let _=direct_virtual_free(scratch,0,0x8000);return Err(998);}Ok(())
 }
 unsafe fn direct_exception_return(f:&mut Frame)->bool{
     let Some(mut p)=DIRECT_EXCEPTION_PENDING.take()else{return false;};
-    if f.cs!=0x23||f.rsp!=p.sp+8{release(p.scratch);return false;}
+    if f.cs!=0x23||f.rsp!=p.sp+8{let _=direct_virtual_free(p.scratch,0,0x8000);return false;}
     let disposition=f.rcx as u32;
     if p.in_language{
         DIRECT_LANGUAGE_RETURNS+=1;serial::metric("H5K: DIRECT_LANGUAGE_DISPOSITION=",disposition as u64);
         if disposition==1&&p.language_index+1<p.language.len(){p.language_index+=1;DIRECT_EXCEPTION_PENDING=Some(p);return direct_language_callback(f);}
         // ExceptionContinueSearch with no remaining frame, nested/collided
         // unwind and noncontinuable resumes must not be treated as success.
-        *f=p.frame;H5_DIRECT_NV=p.nv;H5_DIRECT_FX.0=p.fx;H5_DIRECT_SWITCH=1;release(p.scratch);direct_exception_contain(&p.record,f);return true;
+        *f=p.frame;H5_DIRECT_NV=p.nv;H5_DIRECT_FX.0=p.fx;H5_DIRECT_SWITCH=1;let _=direct_virtual_free(p.scratch,0,0x8000);direct_exception_contain(&p.record,f);return true;
     }
     if disposition==u32::MAX&&p.record.flags&1==0{
         // Only unchanged control context is supported, never arbitrary
@@ -6161,13 +6190,13 @@ unsafe fn direct_exception_return(f:&mut Frame)->bool{
         let unchanged=phys(ctx,1232,false).is_some_and(|q|ptr::read_unaligned(q.add(248).cast::<u64>())==p.record.pc&&ptr::read_unaligned(q.add(152).cast::<u64>())==p.frame.rsp+8&&ptr::read_unaligned(q.add(68).cast::<u32>())==p.frame.flags as u32);
         if unchanged{
             *f=p.frame;H5_DIRECT_NV=p.nv;H5_DIRECT_FX.0=p.fx;H5_DIRECT_SWITCH=1;
-            release(p.scratch);DIRECT_EXCEPTION_CONTINUED+=1;serial::line("H5K: DIRECT_EXCEPTION_CONTINUED");return true;
+            let _=direct_virtual_free(p.scratch,0,0x8000);DIRECT_EXCEPTION_CONTINUED+=1;serial::line("H5K: DIRECT_EXCEPTION_CONTINUED");return true;
         }
     }else if disposition==0&&p.index+1<p.count{
         p.index+=1;DIRECT_EXCEPTION_PENDING=Some(p);return direct_exception_callback(f);
     }
     if disposition==0&&!p.language.is_empty(){p.in_language=true;DIRECT_EXCEPTION_PENDING=Some(p);return direct_language_callback(f);}
-    *f=p.frame;H5_DIRECT_NV=p.nv;H5_DIRECT_FX.0=p.fx;H5_DIRECT_SWITCH=1;release(p.scratch);
+    *f=p.frame;H5_DIRECT_NV=p.nv;H5_DIRECT_FX.0=p.fx;H5_DIRECT_SWITCH=1;let _=direct_virtual_free(p.scratch,0,0x8000);
     direct_exception_contain(&p.record,f);true
 }
 unsafe fn direct_exception_fixture(entry:u64)->bool{
@@ -7060,6 +7089,8 @@ unsafe fn native_editor_probe()->bool{
                 if !direct_editor_resources(){return Err("Editor external resource staging");}
                 if !direct_tz_fixture(){return Err("Editor calendar conversion fixture");}
                 serial::line("H5K: NOTEPADPP_TZ_FIXTURE_OK");
+                if !direct_heap_growth_fixture(){return Err("Editor scalable heap fixture");}
+                serial::line("H5K: NOTEPADPP_HEAP_GROWTH_FIXTURE_OK");
                 if !direct_exception_fixture(DIRECT_BASE+plan.entry as u64){return Err("Editor exception record fixture");}
                 serial::line("H5K: NOTEPADPP_EXCEPTION_FIXTURE_OK");
                 if !direct_threads_start(){return Err("Editor thread initialization");}
@@ -7095,6 +7126,9 @@ unsafe fn native_editor_probe()->bool{
             serial::metric("H5K: NOTEPADPP_EXCEPTION_HANDLERS=",DIRECT_EXCEPTION_HANDLERS);
             serial::metric("H5K: NOTEPADPP_LANGUAGE_CALLS=",DIRECT_LANGUAGE_CALLS);
             serial::metric("H5K: NOTEPADPP_LANGUAGE_RETURNS=",DIRECT_LANGUAGE_RETURNS);
+            serial::metric("H5K: NOTEPADPP_HEAP_LIVE_RECORDS=",(&*ptr::addr_of!(BLOCKS)).iter().filter(|b|b.used).count()as u64);
+            serial::metric("H5K: NOTEPADPP_HEAP_DESCRIPTOR_CAPACITY=",(&*ptr::addr_of!(BLOCKS)).len()as u64);
+            serial::metric("H5K: NOTEPADPP_HEAP_HIGH_WATER_BYTES=",NEXT-HEAP);
             serial::metric("H5K: NOTEPADPP_THREAD_CAPACITY=",DIRECT_THREAD_LIMIT as u64);
             serial::metric("H5K: NOTEPADPP_REGISTER_MESSAGE_OK=",DIRECT_MSG_REGISTER_OK);
             serial::metric("H5K: NOTEPADPP_MESSAGES_DELIVERED=",DIRECT_MSG_DELIVERED);

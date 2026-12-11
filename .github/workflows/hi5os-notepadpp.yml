@@ -127,10 +127,24 @@ jobs:
           grep -F 'H5K: NOTEPADPP_CONFIG_READ_BYTES=' dist/boot-512m.log
           grep -F 'H5K: NOTEPADPP_TZ_FIXTURE_OK' dist/boot-512m.log
           grep -F 'H5K: NOTEPADPP_EXCEPTION_FIXTURE_OK' dist/boot-512m.log
-          grep -F 'H5K: DIRECT_EXCEPTION_CODE=' dist/boot-512m.log
-          grep -F 'H5K: DIRECT_LANGUAGE_HANDLER_ENTER=' dist/boot-512m.log
+          grep -F 'H5K: NOTEPADPP_HEAP_GROWTH_FIXTURE_OK' dist/boot-512m.log
+          grep -F 'H5K: NOTEPADPP_HEAP_FIXTURE_RECORDS=0x0000000000001800' dist/boot-512m.log
+          grep -F 'H5K: NOTEPADPP_HEAP_LIVE_RECORDS=' dist/boot-512m.log
           grep -F 'H5K: NOTEPADPP_LANGUAGE_CALLS=' dist/boot-512m.log
           grep -F 'H5K: NOTEPADPP_LANGUAGE_RETURNS=' dist/boot-512m.log
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          log=Path('dist/boot-512m.log').read_text(errors='replace').split('H5K: NOTEPADPP_GENUINE_ENTRY_BEGIN',1)[1]
+          assert 'H5K: TRIAL_ALLOC_RECORDS_EXHAUSTED=' not in log, 'Guest heap descriptor exhaustion recurred'
+          calls=int(re.search(r'H5K: NOTEPADPP_COMPLETED_APIS=(0x[0-9a-fA-F]+)',log).group(1),16)
+          if 'H5K: DIRECT_EXCEPTION_CODE=' in log:
+              assert 'H5K: DIRECT_LANGUAGE_HANDLER_ENTER=' in log, 'Actual software exception still requires real handler execution'
+              print('GENUINE_LANGUAGE_HANDLER_ENTERED')
+          else:
+              assert calls>22999, ('Guest did not advance beyond previous exception',calls)
+              print('PREVIOUS_EXCEPTION_AVOIDED_WITH_REAL_EXECUTION_PROGRESS',calls)
+          PY
           if grep -Ei 'H5K: NOTEPADPP_FIRST_IMPORT\|KERNEL32.dll\|RaiseException' dist/boot-512m.log; then exit 1; fi
           if grep -F 'H5K: DIRECT_EXCEPTION_NEEDS_LANGUAGE_DISPATCH' dist/boot-512m.log; then
             echo 'LANGUAGE_EXCEPTION_DISPATCH_NOT_YET_QUALIFIED'
