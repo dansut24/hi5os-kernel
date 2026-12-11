@@ -1,7 +1,7 @@
-name: Hi5OS Chrome Direct 10 consolidated - genuine x64 payload extraction and native preflight
+name: Hi5OS Chrome Direct 11 native module loader - genuine x64 payload extraction and native preflight
 on:
   push:
-    branches: ['lab/hi5os-chrome-direct-10-consolidated']
+    branches: ['lab/hi5os-chrome-direct-11']
   workflow_dispatch:
 permissions:
   contents: read
@@ -38,7 +38,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5OS-Chrome-Direct-10-Consolidated-Evidence
+          name: Hi5OS-Chrome-Direct-11-Evidence
           path: |
             dist/chrome-direct-payload.json
             dist/chrome-direct-native.json
@@ -71,6 +71,10 @@ jobs:
           root="$(cat "$RUNNER_TEMP/chrome-direct/payload-root.txt")"
           cp "$root/Chrome-bin/chrome.exe" "$RUNNER_TEMP/chrome.exe"
           echo "HI5_CHROME_DIRECT_LAUNCHER=$RUNNER_TEMP/chrome.exe" >> "$GITHUB_ENV"
+          mapfile -t elf < <(find "$root/Chrome-bin" -type f -name chrome_elf.dll)
+          test "${#elf[@]}" -eq 1
+          cp "${elf[0]}" "$RUNNER_TEMP/chrome_elf.dll"
+          echo "HI5_CHROME_DIRECT_ELF=$RUNNER_TEMP/chrome_elf.dll" >> "$GITHUB_ENV"
       - name: Compile cumulative kernel with separate pinned launcher diagnostic media
         id: compile
         run: bash scripts/build.sh
@@ -84,6 +88,12 @@ jobs:
           grep -F 'H5K: CHROME64_STORAGE_FIXTURE_OK' dist/boot-512m.log
           grep -F 'H5K: CHROME64_VM_HEAP_FIXTURE_OK' dist/boot-512m.log
           grep -F 'H5K: CHROME64_VM_API_PROGRESSION_OK' dist/boot-512m.log
+          grep -F 'H5K: CHROME64_ELF_SOURCE_VERIFIED' dist/boot-512m.log
+          grep -F 'H5K: CHROME64_ELF_NATIVE_STAGE_OK' dist/boot-512m.log
+          grep -F 'H5K: CHROME64_DLL_FIXTURE_OK' dist/boot-512m.log
+          grep -F 'H5K: CHROME64_DLL_REQUEST_PROGRESSION_OK' dist/boot-512m.log
+          grep -F 'H5K: CHROME64_API_COMPLETED|KERNEL32.dll|LoadLibraryExW' dist/boot-512m.log
+          if grep -F 'H5K: CHROME64_FIRST_IMPORT|KERNEL32.dll|LoadLibraryExW' dist/boot-512m.log; then exit 1; fi
           grep -F 'H5K: CHROME64_API_COMPLETED|KERNEL32.dll|VirtualProtect' dist/boot-512m.log
           if grep -F 'H5K: CHROME64_FIRST_IMPORT|KERNEL32.dll|VirtualProtect' dist/boot-512m.log; then exit 1; fi
           test -s dist/desktop-512m.ppm
@@ -105,6 +115,12 @@ jobs:
           grep -F 'H5K: CHROME64_STORAGE_FIXTURE_OK' dist/boot-2048m.log
           grep -F 'H5K: CHROME64_VM_HEAP_FIXTURE_OK' dist/boot-2048m.log
           grep -F 'H5K: CHROME64_VM_API_PROGRESSION_OK' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_ELF_SOURCE_VERIFIED' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_ELF_NATIVE_STAGE_OK' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_DLL_FIXTURE_OK' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_DLL_REQUEST_PROGRESSION_OK' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_API_COMPLETED|KERNEL32.dll|LoadLibraryExW' dist/boot-2048m.log
+          if grep -F 'H5K: CHROME64_FIRST_IMPORT|KERNEL32.dll|LoadLibraryExW' dist/boot-2048m.log; then exit 1; fi
           grep -F 'H5K: CHROME64_API_COMPLETED|KERNEL32.dll|VirtualProtect' dist/boot-2048m.log
           if grep -F 'H5K: CHROME64_FIRST_IMPORT|KERNEL32.dll|VirtualProtect' dist/boot-2048m.log; then exit 1; fi
           test -s dist/desktop-2048m.ppm
@@ -130,7 +146,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5OS-Chrome-Direct-10-Consolidated-Guest-Evidence
+          name: Hi5OS-Chrome-Direct-11-Guest-Evidence
           path: |
             dist/boot-*.log
             dist/desktop-*m.png
@@ -139,4 +155,4 @@ jobs:
           retention-days: 14
       - name: Remove vendor-bearing media and scratch
         if: always()
-        run: rm -rf "$RUNNER_TEMP/chrome-direct" "$RUNNER_TEMP/chrome.msi" "$RUNNER_TEMP/chrome.exe" dist/hi5os-v0.3.4.img
+        run: rm -rf "$RUNNER_TEMP/chrome-direct" "$RUNNER_TEMP/chrome.msi" "$RUNNER_TEMP/chrome.exe" "$RUNNER_TEMP/chrome_elf.dll" dist/hi5os-v0.3.4.img
