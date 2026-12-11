@@ -14,7 +14,7 @@ registry=(src/"live_registry.rs").read_text()
 def line_start(s,prefix):
     return next(x for x in s.splitlines() if x.startswith(prefix))
 resolver=trial[trial.index("pub fn known_system_api("):trial.index("unsafe fn init_env()")]
-ops=line_start(registry,"const OPS:")
+ops=line_start(registry,"pub const OPS:")
 operation=line_start(registry,"pub fn operation(")
 harness=work/"native-probe.rs"
 # Fixture-dependent routines are intentionally excluded; parser and resolver
