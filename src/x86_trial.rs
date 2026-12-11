@@ -37,6 +37,12 @@ static mut BUILTIN_MODULES:crate::pe32_modules::Modules=crate::pe32_modules::Mod
 static mut DYNAMIC_API:[bool;API_COUNT]=[false;API_COUNT];
 static mut DYNAMIC_BLOCK:Option<usize>=None;
 const PROCESS_DATA:usize=0x1c8000;
+// Dedicated startup-only pages below the guarded stack; no dynamic VM overlap.
+const STATIC_TLS_VECTOR:usize=0x1c9000;
+const STATIC_TLS_DATA:usize=0x1ca000;
+const STATIC_TLS_GATE:usize=0x1cf000;
+const STATIC_TLS_LIMIT:usize=STATIC_TLS_GATE-STATIC_TLS_DATA;
+const STATIC_TLS_DONE:usize=STATIC_TLS_VECTOR+0x100;
 const PROCESS_PATH:&[u8]=b"C:\\Installer.exe";
 const PROCESS_COMMAND:&[u8]=b"\"C:\\Installer.exe\"";
 const PROCESS_ENV:&[u8]=b"SystemRoot=C:\\Windows\0TEMP=C:\\Temp\0TMP=C:\\Temp\0\0";
@@ -423,6 +429,31 @@ unsafe fn setup_startup_data(image:&mut[u8]){
     for(i,&v)in PROCESS_COMMAND.iter().enumerate(){image[PROCESS_DATA+256+i*2]=v;}
     put(PEB+0x18,h::HANDLE);
     for off in (h::START..h::START+h::SIZE).step_by(4096){page(off,7|NX);}
+}
+unsafe fn setup_static_tls(image:&mut[u8],data:&[u8])->Result<(),&'static str>{
+    if data.is_empty()||data.len()>STATIC_TLS_LIMIT{return Err("PE32 initial TLS capacity");}
+    page(STATIC_TLS_VECTOR,7|NX);
+    for off in (STATIC_TLS_DATA..STATIC_TLS_DATA+data.len().div_ceil(4096)*4096).step_by(4096){page(off,7|NX);}
+    image[STATIC_TLS_VECTOR..STATIC_TLS_VECTOR+4096].fill(0);
+    image[STATIC_TLS_DATA..STATIC_TLS_DATA+data.len()].copy_from_slice(data);
+    put(STATIC_TLS_VECTOR,(BASE+STATIC_TLS_DATA as u64)as u32);
+    put(TEB+0x2c,(BASE+STATIC_TLS_VECTOR as u64)as u32);
+    Ok(())
+}
+// Execute real process-attach callbacks using the x86 stdcall ABI, before entry.
+// No arbitrary DLL/thread attach or exception unwinding is claimed.
+unsafe fn tls_entry_gate(image:&mut[u8],base:u32,entry:u32,callbacks:&[u32])->Result<u64,&'static str>{
+    if callbacks.len()>32{return Err("PE32 TLS callback limit");}
+    let mut code=alloc::vec::Vec::<u8>::new();
+    for &cb in callbacks{
+        code.extend_from_slice(&[0x6a,0,0x6a,1,0x68]);code.extend_from_slice(&base.to_le_bytes());
+        code.push(0xb8);code.extend_from_slice(&cb.to_le_bytes());code.extend_from_slice(&[0xff,0xd0]);
+    }
+    code.extend_from_slice(&[0xc7,0x05]);code.extend_from_slice(&((BASE+STATIC_TLS_DONE as u64)as u32).to_le_bytes());code.extend_from_slice(&1u32.to_le_bytes());
+    code.push(0xb8);code.extend_from_slice(&entry.to_le_bytes());code.extend_from_slice(&[0xff,0xe0]);
+    if code.len()>4096{return Err("PE32 TLS gate size");}
+    image[STATIC_TLS_GATE..STATIC_TLS_GATE+code.len()].copy_from_slice(&code);page(STATIC_TLS_GATE,5);
+    Ok(BASE+STATIC_TLS_GATE as u64)
 }
 unsafe fn heap_new(n:usize)->Result<u32,u32>{
     let off=PROCESS_HEAP.alloc(n)?;let a=heap_base()+off as u32;
@@ -1651,14 +1682,17 @@ pub fn installer_startup_probe()->bool{unsafe{
             let base=BASE as u32;
             let r=pe32::map_module(EXE,image,base,false,|dll,s|{let pe32::Symbol::Name(n)=s else{return None;};pe32::api(dll,n).map(|k|base+(pe32::SHIM+k*16)as u32)})?;
             ptr::write_bytes(ptr::addr_of_mut!(PT).cast::<u64>(),0,PAGE_COUNT);map_pages(&r);setup_env(image);setup_startup_data(image);
-            STARTUP_FIXTURE=true;let status=run(r.entry as u64,BASE+TOP as u64-16,300);STARTUP_FIXTURE=false;
+            setup_static_tls(image,&[0x78,0x56,0x34,0x12,0,0,0,0])?;
+            let fixture_entry=tls_entry_gate(image,base,r.entry,&[])?;
+            STARTUP_FIXTURE=true;let status=run(fixture_entry,BASE+TOP as u64-16,300);STARTUP_FIXTURE=false;
+            if read(STATIC_TLS_DONE)!=1||read(STATIC_TLS_DATA)!=0xabcdef01{return Err("PE32 static TLS fixture failed");}
             serial::metric("H5K: PE32_INSTALLER_STARTUP_EXIT=",EXIT as u64);
             if status!=1||EXIT!=73||CALLS[96..114].contains(&0)||CALLS[9]==0||CALLS[10]==0||CALLS[114]==0||CALLS[115]==0||!PROCESS_HEAP.empty()||ENV_BLOCKS.iter().any(|&a|a!=0)||!crate::x86_io::vm_empty()||CALLS[29..33].contains(&0)||CALLS[123..143].contains(&0)||CALLS[62]==0||CALLS[63]==0{return Err("PE32 heap/environment/private VM/architecture fixture");}
         }Ok(())
     })();
     STARTUP_FIXTURE=false;PROCESS_HEAP=crate::pe32_heap::Heap::new();ENV_BLOCKS=[0;8];
     ptr::write_bytes(BASE as *mut u8,0,WINDOW);ptr::write_bytes(ptr::addr_of_mut!(PT).cast::<u64>(),0,PAGE_COUNT);
-    match result{Ok(())=>{serial::line("H5K: PE32_INSTALLER_STARTUP_APIS_OK");serial::line("H5K: PE32_DYNAMIC_MODULE_APIS_OK");serial::line("H5K: PE32_INSTALLER_CRYPTO_APIS_OK");serial::line("H5K: PE32_INSTALLER_PRIVATE_VM_OK");serial::line("H5K: PE32_INSTALLER_ARCHITECTURE_OK");serial::line("H5K: PE32_INSTALLER_STARTUP_INFO_OK");serial::line("H5K: PE32_INSTALLER_NLS_OK");serial::line("H5K: PE32_INSTALLER_SLIST_OK");serial::line("H5K: PE32_INSTALLER_PRECISE_TIME_COMPAT_OK");true},Err(e)=>{serial::line(e);false}}
+    match result{Ok(())=>{serial::line("H5K: PE32_INSTALLER_STARTUP_APIS_OK");serial::line("H5K: PE32_DYNAMIC_MODULE_APIS_OK");serial::line("H5K: PE32_INSTALLER_CRYPTO_APIS_OK");serial::line("H5K: PE32_INSTALLER_PRIVATE_VM_OK");serial::line("H5K: PE32_INSTALLER_ARCHITECTURE_OK");serial::line("H5K: PE32_INSTALLER_STARTUP_INFO_OK");serial::line("H5K: PE32_INSTALLER_NLS_OK");serial::line("H5K: PE32_INSTALLER_SLIST_OK");serial::line("H5K: PE32_INSTALLER_PRECISE_TIME_COMPAT_OK");serial::line("H5K: PE32_INSTALLER_STATIC_TLS_OK");true},Err(e)=>{serial::line(e);false}}
 }}
 // Optional CI-only raw entry test of actual Google code, not an installer run.
 pub fn chrome_entry_probe()->bool{unsafe{
@@ -1677,6 +1711,12 @@ pub fn chrome_entry_probe()->bool{unsafe{
         for off in (CHROME_TRAPS..CHROME_TRAPS+count*16).step_by(4096){page(off,5);}
         let entry=sparse::prepare_chrome((BASE+CHROME_TRAPS as u64)as u32)?;
         sparse::full_resource_check()?;
+        let tls=sparse::chrome_static_tls(STATIC_TLS_LIMIT)?;
+        setup_static_tls(image,&tls.data)?;
+        let launch=tls_entry_gate(image,high as u32,entry as u32,&tls.callbacks)?;
+        serial::metric("H5K: CHROME_STATIC_TLS_VECTOR=",(BASE+STATIC_TLS_VECTOR as u64));
+        serial::metric("H5K: CHROME_STATIC_TLS_TEMPLATE_BYTES=",tls.data.len()as u64);
+        serial::line("H5K: CHROME_STATIC_TLS_INITIALIZED");
         for i in 0..count{
             let p=CHROME_TRAPS+i*16;let mut code=[0xb8,0,0,0,0,0xcd,VECTOR as u8,0x0f,0x0b,0];
             if let Some((_,stack))=sparse::chrome_import(i).and_then(|(d,n)|crate::pe32_startup::import(d,n)){
@@ -1692,7 +1732,8 @@ pub fn chrome_entry_probe()->bool{unsafe{
             asm!("push {}","popfq",in(reg)flags);return Err("Chrome diagnostic aperture unavailable");
         };
         H5_X86_SPARSE_ACTIVE=1;CHROME_ENTRY_ACTIVE=true;
-        let status=run(entry,BASE+TOP as u64-16,500);
+        let status=run(launch,BASE+TOP as u64-16,500);
+        if read(STATIC_TLS_DONE)==1{serial::line("H5K: CHROME_STATIC_TLS_ATTACH_COMPLETE");}
         if status==2&&sparse::chrome_executable(H5_X86_RIP){
             let ip=H5_X86_RIP as u32;
             let n=16usize.min(4096-(ip as usize&4095));

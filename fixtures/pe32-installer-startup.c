@@ -240,5 +240,12 @@ void hi5_entry(void){
     TimeFn ptime=(TimeFn)GetProcAddress(kernel_mod,"GetSystemTimePreciseAsFileTime");
     CHECK(ptime,114);ptime(stamp+1);
     CHECK(stamp[1]>=after&&stamp[0]==0xfeedfacefeedfaceULL&&stamp[2]==0xfeedfacefeedfaceULL,115);
+    U tls_vector=0;
+    __asm__ volatile("movl %%fs:0x2c,%0":"=r"(tls_vector));
+    CHECK(tls_vector!=0,116);
+    U *tls_data=(U*)(*(U*)tls_vector);
+    CHECK(tls_data&&tls_data[0]==0x12345678U&&tls_data[1]==0,117);
+    tls_data[0]=0xabcdef01U;
+    CHECK(tls_data[0]==0xabcdef01U,118);
     ExitProcess(73);
 }

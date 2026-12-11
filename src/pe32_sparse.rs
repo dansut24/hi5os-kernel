@@ -212,6 +212,65 @@ pub unsafe fn prepare_chrome(shim:u32)->R<u64>{
     if r.is_err(){CHROME_ACTIVE=false;}
     r
 }
+// Build a bounded initial-thread TLS template from the genuine PE directory.
+// VA fields are read in the original preferred-base image; template relocation
+// patches are applied before copying to private thread storage.
+pub struct StaticTls{pub data:Vec<u8>,pub raw:usize,pub callbacks:Vec<u32>}
+pub unsafe fn chrome_static_tls(limit:usize)->R<StaticTls>{
+    if !CHROME_ACTIVE{return Err("PE32 TLS source unavailable");}
+    let s=STATE.as_mut().ok_or("PE32 TLS stage unavailable")?;
+    let img=&s.image;
+    let (dir,size)=img.plan.dirs[9];
+    if size<24{return Err("PE32 TLS directory missing or truncated");}
+    let preferred=img.plan.preferred;
+    let rva=|va:u32|va.checked_sub(preferred).filter(|&v|v<img.plan.image).ok_or("PE32 TLS VA");
+    let start=u32at(img,dir)?;let end=u32at(img,dir+4)?;
+    let raw=end.checked_sub(start).ok_or("PE32 TLS template range")? as usize;
+    let zero=u32at(img,dir+16)? as usize;
+    let total=raw.checked_add(zero).filter(|&v|v<=limit).ok_or("PE32 TLS template capacity")?;
+    let alignment=(u32at(img,dir+20)?>>20)&15;
+    if alignment>13{return Err("PE32 TLS alignment unsupported");}
+    let mut data=alloc::vec![0u8;total.max(1)];
+    if raw!=0{
+        let at=rva(start)?;
+        let stop=at.checked_add(raw as u32).filter(|&v|v<=img.plan.image).ok_or("PE32 TLS template image range")?;
+        if !img.plan.sections.iter().any(|sec|at>=sec.rva&&stop<=sec.rva+sec.mapped&&sec.flags&0x40000000!=0){return Err("PE32 TLS template section");}
+        read_rva(img,at,&mut data[..raw])?;
+        for &(p,value) in &s.patches{
+            if p<stop&&p+4>at{
+                if p<at||p+4>stop{return Err("PE32 TLS partial relocation");}
+                let off=(p-at)as usize;data[off..off+4].copy_from_slice(&value.to_le_bytes());
+            }
+        }
+    }
+    let index=rva(u32at(img,dir+8)?)?;
+    if index&3!=0||!img.plan.sections.iter().any(|sec|index>=sec.rva&&index.checked_add(4).is_some_and(|e|e<=sec.rva+sec.mapped)&&sec.flags&0xc0000000==0xc0000000){return Err("PE32 TLS index not writable");}
+    if s.patches.iter().any(|&(p,_)|p<index+4&&index<p+4){return Err("PE32 TLS index patch collision");}
+    let mut callbacks=Vec::new();
+    let cb=u32at(img,dir+12)?;
+    if cb!=0{
+        let list=rva(cb)?;let mut done=false;
+        for i in 0..=32u32{
+            let p=list.checked_add(i*4).ok_or("PE32 TLS callback range")?;
+            if !img.plan.sections.iter().any(|sec|p>=sec.rva&&p.checked_add(4).is_some_and(|e|e<=sec.rva+sec.mapped)&&sec.flags&0x40000000!=0){return Err("PE32 TLS callback table");}
+            let va=u32at(img,p)?;
+            if va==0{done=true;break;}
+            if i==32{return Err("PE32 TLS callback count");}
+            let off=rva(va)?;
+            if !img.plan.sections.iter().any(|sec|off>=sec.rva&&off<sec.rva+sec.mapped&&sec.flags&0x20000000!=0){return Err("PE32 TLS callback not executable");}
+            callbacks.push((BASE as u32).checked_add(off).ok_or("PE32 TLS callback address")?);
+        }
+        if !done{return Err("PE32 TLS callback terminator");}
+    }
+    // Main image is the only real loaded PE module in this startup session.
+    // Assign static index zero; the patch is applied when its page is mapped.
+    s.patches.push((index,0));s.patches.sort_unstable_by_key(|v|v.0);
+    crate::serial::metric("H5K: CHROME_STATIC_TLS_INDEX_RVA=",index as u64);
+    crate::serial::metric("H5K: CHROME_STATIC_TLS_RAW_BYTES=",raw as u64);
+    crate::serial::metric("H5K: CHROME_STATIC_TLS_ZERO_BYTES=",zero as u64);
+    crate::serial::metric("H5K: CHROME_STATIC_TLS_CALLBACK_COUNT=",callbacks.len()as u64);
+    Ok(StaticTls{data,raw,callbacks})
+}
 pub unsafe fn chrome_import(index:usize)->Option<(&'static str,&'static str)>{
     if !CHROME_ACTIVE{return None;}
     let i=STATE.as_ref()?.image.plan.imports.get(index)?;
