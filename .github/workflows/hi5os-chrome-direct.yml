@@ -1,7 +1,7 @@
-name: Hi5OS Chrome Direct 02 - genuine x64 payload extraction and native preflight
+name: Hi5OS Chrome Direct 03 - genuine x64 payload extraction and native preflight
 on:
   push:
-    branches: ['lab/hi5os-chrome-direct-02']
+    branches: ['lab/hi5os-chrome-direct-03']
   workflow_dispatch:
 permissions:
   contents: read
@@ -30,15 +30,18 @@ jobs:
           python3 scripts/chrome_direct_native_probe.py "$RUNNER_TEMP/chrome-direct" dist/chrome-direct-payload.json dist/chrome-direct-native.json
       - name: Compare native bounded file-backed pages for launcher and core DLL
         run: /usr/bin/python3 scripts/chrome_direct_pages_probe.py "$RUNNER_TEMP/chrome-direct" dist/chrome-direct-payload.json dist/chrome-direct-pages.json
+      - name: Qualify native DIR64 relocations and inventory local DLL exports
+        run: /usr/bin/python3 scripts/chrome_direct_reloc_probe.py "$RUNNER_TEMP/chrome-direct" dist/chrome-direct-payload.json dist/chrome-direct-relocs.json
       - name: Publish metadata and hashes only
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5OS-Chrome-Direct-02-Evidence
+          name: Hi5OS-Chrome-Direct-03-Evidence
           path: |
             dist/chrome-direct-payload.json
             dist/chrome-direct-native.json
             dist/chrome-direct-pages.json
+            dist/chrome-direct-relocs.json
           if-no-files-found: warn
           retention-days: 14
       - name: Remove extracted vendor files

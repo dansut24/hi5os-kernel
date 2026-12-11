@@ -77,3 +77,68 @@ impl Plan{
         Ok(access)
     }
 }
+
+// Sorted, immutable relocation patches. Reconstruct only the requested page;
+// a DIR64 word crossing a page boundary is copied into both pages separately.
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+pub struct Patch{pub rva:u32,pub value:u64}
+impl Plan{
+    fn read_image(&self,rva:u32,out:&mut[u8],read:&mut impl FnMut(u64,&mut[u8])->R<()>)->R<()>{
+        let end=rva.checked_add(u32::try_from(out.len()).map_err(|_|"PE64 RVA length")?).ok_or("PE64 RVA overflow")?;
+        if end>self.size{return Err("PE64 RVA range");}
+        if end<=self.headers{return bounded_read(self.len,rva as u64,out,read);}
+        let s=self.sections.iter().find(|s|rva>=s.rva&&end<=s.rva+s.span&&s.flags&0x40000000!=0).ok_or("PE64 RVA unmapped")?;
+        let delta=rva-s.rva;
+        let n=out.len().min(s.raw.saturating_sub(delta)as usize);
+        out.fill(0);
+        if n!=0{bounded_read(self.len,s.file as u64+delta as u64,&mut out[..n],read)?;}
+        Ok(())
+    }
+    pub fn relocations(&self,new_base:u64,mut read:impl FnMut(u64,&mut[u8])->R<()>)->R<Vec<Patch>>{
+        if new_base==0||new_base&65535!=0||new_base.checked_add(self.size as u64).is_none_or(|e|e>0x0000800000000000){return Err("PE64 relocation base");}
+        let (rva,size)=self.dirs[5];
+        if size==0{return if new_base==self.base{Ok(Vec::new())}else{Err("PE64 missing relocations")};}
+        if size>16*1024*1024{return Err("PE64 relocation directory limit");}
+        let mut cursor=0u32;
+        let mut patches=Vec::new();
+        let delta=new_base.wrapping_sub(self.base);
+        while cursor<size{
+            if size-cursor<8{return Err("PE64 relocation tail");}
+            let mut head=[0u8;8];
+            self.read_image(rva+cursor,&mut head,&mut read)?;
+            let page=dword(&head,0)?;let block=dword(&head,4)?;
+            if page%4096!=0||page>=self.size||block<8||block%2!=0||block>size-cursor||block>8192+8{return Err("PE64 relocation block");}
+            let mut entries=alloc::vec![0u8;(block-8)as usize];
+            self.read_image(rva+cursor+8,&mut entries,&mut read)?;
+            for e in entries.chunks_exact(2){
+                let v=u16::from_le_bytes([e[0],e[1]]);
+                let kind=v>>12;
+                if kind==0{continue;}
+                if kind!=10{return Err("PE64 unsupported relocation type");}
+                let target=page.checked_add((v&4095)as u32).ok_or("PE64 relocation target")?;
+                if target<rounded(self.headers)?||target.checked_add(8).is_none_or(|x|x>self.size){return Err("PE64 relocation target range");}
+                if patches.len()>=2_000_000{return Err("PE64 relocation count limit");}
+                let mut original=[0u8;8];
+                self.read_image(target,&mut original,&mut read)?;
+                let value=u64::from_le_bytes(original).wrapping_add(delta);
+                patches.push(Patch{rva:target,value});
+            }
+            cursor+=block;
+        }
+        patches.sort_unstable_by_key(|p|p.rva);
+        if patches.windows(2).any(|w|w[0].rva+8>w[1].rva){return Err("PE64 overlapping relocations");}
+        Ok(patches)
+    }
+    pub fn relocated_page(&self,rva:u32,out:&mut[u8;PAGE],patches:&[Patch],read:impl FnMut(u64,&mut[u8])->R<()>)->R<Access>{
+        let access=self.page(rva,out,read)?;
+        let end=rva+PAGE as u32;
+        let start=patches.partition_point(|p|p.rva.saturating_add(8)<=rva);
+        for p in &patches[start..]{
+            if p.rva>=end{break;}
+            let lo=rva.max(p.rva);let hi=end.min(p.rva+8);
+            let value=p.value.to_le_bytes();
+            out[(lo-rva)as usize..(hi-rva)as usize].copy_from_slice(&value[(lo-p.rva)as usize..(hi-p.rva)as usize]);
+        }
+        Ok(access)
+    }
+}
