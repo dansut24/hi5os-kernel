@@ -202,18 +202,24 @@ unsafe fn load_chrome_pack(bs:*const BootServices,hp:HandleProtocol,loaded:*mut 
 }
 
 // Explicit CI-only launcher source. Never include vendor bytes in BASE.EFI.
-unsafe fn load_direct_source(bs:*const BootServices,hp:HandleProtocol,loaded:*mut c_void,g:&Guid,elf:bool)->Result<(),&'static str>{
-    let meta:&[u8]=if elf{include_bytes!("../target/hi5-fixture/chrome-direct-elf.meta")}else{include_bytes!("../target/hi5-fixture/chrome-direct-launcher.meta")};
+unsafe fn load_direct_source(bs:*const BootServices,hp:HandleProtocol,loaded:*mut c_void,g:&Guid,kind:u8)->Result<(),&'static str>{
+    let elf=kind==1;let core=kind==2;
+    const CORE_META:[u8;36]=[0x98,0xee,0x4,0x13,0x84,0x7c,0xb3,0x6f,0xb8,0x76,0xde,0x2a,0x49,0xd9,0x0b,0xb6,0x15,0x33,0xee,0xc0,0xd2,0xb9,0x8e,0x9f,0x2d,0xb8,0x2f,0x92,0x2a,0x65,0x5a,0x6d,0x37,0x00,0x35,0xf8];
+    if core&&include_bytes!("../target/hi5-fixture/chrome-direct-launcher.meta").is_empty(){return Ok(());}
+    let meta:&[u8]=if core{&CORE_META}else if elf{include_bytes!("../target/hi5-fixture/chrome-direct-elf.meta")}else{include_bytes!("../target/hi5-fixture/chrome-direct-launcher.meta")};
     if meta.is_empty(){return Ok(());}
     if meta.len()!=36||loaded.is_null(){return Err("Chrome direct metadata");}
     let size=u32::from_le_bytes(meta[..4].try_into().unwrap())as usize;
-    if size==0||size>6*1024*1024{return Err("Chrome direct launcher size");}
-    let pin:[u8;32]=if elf{[0x70,0x6f,0x75,0xf7,0x5d,0x3d,0x13,0x73,0xdd,0x05,0x8a,0xc3,0x3e,0xe8,0x12,0xe7,0x44,0xbc,0x14,0xd8,0x68,0x4d,0x34,0xff,0xb1,0xa8,0x97,0x6a,0xde,0x5d,0xf2,0x57]}else{[0x7f,0x26,0xa3,0x70,0x51,0xac,0x79,0x8b,0xbe,0x82,0xb8,0x70,0xf1,0xeb,0x77,0x43,0x63,0x4a,0xe7,0x99,0x02,0xc6,0x35,0xf3,0x02,0x35,0xc9,0x64,0x51,0xb2,0x03,0xd4]};
+    if size==0||if core{size!=319090328}else{size>6*1024*1024}{return Err("Chrome direct source size");}
+    let pin:[u8;32]=if core{[0x84,0x7c,0xb3,0x6f,0xb8,0x76,0xde,0x2a,0x49,0xd9,0x0b,0xb6,0x15,0x33,0xee,0xc0,0xd2,0xb9,0x8e,0x9f,0x2d,0xb8,0x2f,0x92,0x2a,0x65,0x5a,0x6d,0x37,0x00,0x35,0xf8]}else if elf{[0x70,0x6f,0x75,0xf7,0x5d,0x3d,0x13,0x73,0xdd,0x05,0x8a,0xc3,0x3e,0xe8,0x12,0xe7,0x44,0xbc,0x14,0xd8,0x68,0x4d,0x34,0xff,0xb1,0xa8,0x97,0x6a,0xde,0x5d,0xf2,0x57]}else{[0x7f,0x26,0xa3,0x70,0x51,0xac,0x79,0x8b,0xbe,0x82,0xb8,0x70,0xf1,0xeb,0x77,0x43,0x63,0x4a,0xe7,0x99,0x02,0xc6,0x35,0xf3,0x02,0x35,0xc9,0x64,0x51,0xb2,0x03,0xd4]};
     if meta[4..]!=pin{return Err("Chrome direct launcher identity");}
     let l=loaded.cast::<u8>();let device=l.add(24).cast::<usize>().read();let parent=l.add(8).cast::<usize>().read();
     let parent_device=if parent!=0{let mut p=ptr::null_mut();if hp(parent,g,&mut p)==0&&!p.is_null(){p.cast::<u8>().add(24).cast::<usize>().read()}else{0}}else{0};
-    let path:&[u16]=if elf{&[92,69,70,73,92,66,79,79,84,92,67,72,82,79,77,69,76,70,46,68,76,76,0]}else{&[92,69,70,73,92,66,79,79,84,92,67,72,82,79,77,69,88,54,52,46,69,88,69,0]};
-    let file=diag_open_path(hp,device,path).or_else(||diag_open_path(hp,parent_device,path)).ok_or("Chrome direct source absent")?;
+    let path:&[u16]=if core{&[92,69,70,73,92,66,79,79,84,92,67,72,82,79,77,67,79,82,46,68,76,76,0]}else if elf{&[92,69,70,73,92,66,79,79,84,92,67,72,82,79,77,69,76,70,46,68,76,76,0]}else{&[92,69,70,73,92,66,79,79,84,92,67,72,82,79,77,69,88,54,52,46,69,88,69,0]};
+    let Some(file)=diag_open_path(hp,device,path).or_else(||diag_open_path(hp,parent_device,path))else{
+        if core{serial::line("H5K: CHROME64_CORE_SOURCE_ABSENT_LOW_MEMORY_PROFILE");return Ok(());}
+        return Err("Chrome direct source absent");
+    };
     let alloc:unsafe extern "efiapi" fn(u32,u32,usize,*mut u64)->usize=core::mem::transmute((bs as *const usize).add(5).read());
     let free:unsafe extern "efiapi" fn(u64,usize)->usize=core::mem::transmute((bs as *const usize).add(6).read());
     let pages=size.div_ceil(4096);let mut base=0x7fff_ffffu64;
@@ -225,7 +231,7 @@ unsafe fn load_direct_source(bs:*const BootServices,hp:HandleProtocol,loaded:*mu
     let eof=pos==size&&((*file).read)(file,&mut more,(&mut tail as *mut u8).cast())==0&&more==0;
     let _=((*file).close)(file);
     if !eof||crate::update_sha::digest(core::slice::from_raw_parts(p,size))!=pin{ptr::write_bytes(p,0,pages*4096);let _=free(base,pages);return Err("Chrome direct source length/hash mismatch");}
-    if elf{crate::trial::set_direct_elf(p,size);serial::metric("H5K: CHROME64_ELF_SOURCE_BYTES=",size as u64);serial::line("H5K: CHROME64_ELF_SOURCE_VERIFIED");}else{crate::trial::set_direct_launcher(p,size);serial::metric("H5K: CHROME64_SOURCE_BYTES=",size as u64);serial::line("H5K: CHROME64_SOURCE_VERIFIED");}Ok(())
+    if core{crate::trial::set_direct_core(p,size);serial::metric("H5K: CHROME64_CORE_SOURCE_BYTES=",size as u64);serial::line("H5K: CHROME64_CORE_SOURCE_VERIFIED");}else if elf{crate::trial::set_direct_elf(p,size);serial::metric("H5K: CHROME64_ELF_SOURCE_BYTES=",size as u64);serial::line("H5K: CHROME64_ELF_SOURCE_VERIFIED");}else{crate::trial::set_direct_launcher(p,size);serial::metric("H5K: CHROME64_SOURCE_BYTES=",size as u64);serial::line("H5K: CHROME64_SOURCE_VERIFIED");}Ok(())
 }
 pub unsafe fn start(image: usize, table: *mut SystemTable) -> ! {
     if table.is_null() || (*table).header.signature != SYSTEM_SIGNATURE || ((*table).header.size as usize) < core::mem::size_of::<SystemTable>() { fail("H5K: BAD_SYSTEM_TABLE", 0); }
@@ -239,8 +245,9 @@ pub unsafe fn start(image: usize, table: *mut SystemTable) -> ! {
     let mut loaded=ptr::null_mut();
     if hp(image,&g,&mut loaded)==0&&!loaded.is_null(){let p=loaded.cast::<u8>();let n=p.add(48).cast::<u32>().read();let options=p.add(56).cast::<*const u8>().read();if n==48&&!options.is_null(){crate::update::capture_token(core::slice::from_raw_parts(options,48));}}
     if let Err(e)=load_chrome_pack(bs,hp,loaded,&g){fail(e,0);}
-    if let Err(e)=load_direct_source(bs,hp,loaded,&g,false){fail(e,0);}
-    if let Err(e)=load_direct_source(bs,hp,loaded,&g,true){fail(e,0);}
+    if let Err(e)=load_direct_source(bs,hp,loaded,&g,0){fail(e,0);}
+    if let Err(e)=load_direct_source(bs,hp,loaded,&g,1){fail(e,0);}
+    if let Err(e)=load_direct_source(bs,hp,loaded,&g,2){fail(e,0);}
     serial::line(if crate::update::candidate_boot(){"H5K: UPDATE_CANDIDATE_BOOT"}else{"H5K: UPDATE_BASE_BOOT"});
     crate::power::capture((*table).config_table,(*table).config_count);
     let clock=read_clock(table);
