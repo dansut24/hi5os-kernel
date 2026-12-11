@@ -92,3 +92,10 @@ _LoadLibraryExA@12
 _LoadLibraryExW@12
 _FreeLibrary@4
 _FlsGetValue2@4
+_InitializeSRWLock@4
+_AcquireSRWLockExclusive@4
+_AcquireSRWLockShared@4
+_TryAcquireSRWLockExclusive@4
+_TryAcquireSRWLockShared@4
+_ReleaseSRWLockExclusive@4
+_ReleaseSRWLockShared@4
