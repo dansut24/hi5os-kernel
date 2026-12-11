@@ -1,7 +1,7 @@
-name: Hi5OS Notepad++ 02 - native relocation and IAT qualification plus shared API catalogue
+name: Hi5OS Notepad++ 03 - genuine CPL3 execution and durable shared API catalogue
 on:
   push:
-    branches: ['lab/hi5os-notepadpp-02']
+    branches: ['lab/hi5os-notepadpp-03']
   workflow_dispatch:
 permissions:
   contents: read
@@ -33,7 +33,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5OS-NotepadPP-02-Evidence
+          name: Hi5OS-NotepadPP-03-Evidence
           path: |
             dist/notepadpp-compat.json
             dist/notepadpp-reloc-bind.json
@@ -45,6 +45,8 @@ jobs:
 
 
   shared-api-catalogue:
+    permissions:
+      contents: write
     needs: notepadpp-preflight
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -54,7 +56,7 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
-          name: Hi5OS-NotepadPP-02-Evidence
+          name: Hi5OS-NotepadPP-03-Evidence
           path: dist
       - name: Install isolated inventory tools
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends p7zip-full python3-pefile python3-olefile ca-certificates curl
@@ -66,11 +68,25 @@ jobs:
           python3 scripts/compat_family_inventory.py dist/chrome-direct-payload.json dist/compat-family-inventory.json
       - name: Build shared catalogue from verified import identities
         run: python3 scripts/compat_master_catalogue.py dist/notepadpp-compat.json dist/chrome-direct-payload.json dist/compat-family-inventory.json dist/hi5compat-master-catalogue.json
+      - name: Persist reusable catalogue on the isolated development branch
+        if: github.event_name == 'push' && github.ref == 'refs/heads/lab/hi5os-notepadpp-03'
+        run: |
+          set -euo pipefail
+          mkdir -p compat/catalogue
+          cp dist/hi5compat-master-catalogue.json compat/catalogue/observed-win64-imports.json
+          git add compat/catalogue/observed-win64-imports.json
+          if git diff --cached --quiet; then exit 0; fi
+          git config user.name 'Hi5Compat catalogue CI'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m 'Update observed shared Win64 API catalogue [skip ci]'
+          git -c http.extraheader="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$CATALOGUE_TOKEN" | base64 -w0)" push origin HEAD:refs/heads/lab/hi5os-notepadpp-03
+        env:
+          CATALOGUE_TOKEN: ${{ github.token }}
       - name: Publish catalogue and inventory evidence only
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5Compat-Master-Catalogue-01-Evidence
+          name: Hi5Compat-Master-Catalogue-03-Evidence
           path: |
             dist/hi5compat-master-catalogue.json
             dist/compat-family-inventory.json
@@ -79,3 +95,50 @@ jobs:
       - name: Remove extracted vendor files
         if: always()
         run: rm -rf "$RUNNER_TEMP/chrome-direct" "$RUNNER_TEMP/chrome.msi"
+
+  native-editor-guest:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install build and isolated VM tools
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils ovmf mtools dosfstools python3-pil fonts-dejavu-core clang lld p7zip-full python3-pefile python3-olefile python3-cryptography ca-certificates curl msitools
+      - run: rustup target add x86_64-unknown-uefi
+      - name: Verify and stage genuine editor
+        run: |
+          set -euo pipefail
+          mkdir -p dist "$RUNNER_TEMP/notepadpp"
+          curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --retry 2 --max-filesize 33554432 --max-time 180 'https://github.com/notepad-plus-plus/notepad-plus-plus/releases/download/v8.9.9.1/npp.8.9.9.1.portable.minimalist.x64.7z' -o "$RUNNER_TEMP/npp.7z"
+          echo "3a3afa949ff6a78dbcc3c52eeec71d97579a6ecc5876363ef5d8ef94a7f100e6  $RUNNER_TEMP/npp.7z" | sha256sum -c -
+          7z x -y "-o$RUNNER_TEMP/notepadpp" "$RUNNER_TEMP/npp.7z"
+          mapfile -t exe < <(find "$RUNNER_TEMP/notepadpp" -type f -iname 'notepad++.exe')
+          test "${#exe[@]}" -eq 1
+          echo "5518ad65f576b993c48da1878bda83a62f7a101d246aefab472379ca8800390c  ${exe[0]}" | sha256sum -c -
+          echo "HI5_NATIVE_EDITOR=${exe[0]}" >> "$GITHUB_ENV"
+      - name: Compile shared native runtime
+        run: bash scripts/build.sh
+      - name: Attempt genuine CPL3 execution at 512 MiB
+        run: |
+          set -euo pipefail
+          python3 scripts/smoke.py --memory 512 --timeout 120 --capture-failure --cpu qemu64,+rdrand
+          grep -F 'H5K: NOTEPADPP_SOURCE_VERIFIED' dist/boot-512m.log
+          grep -F 'H5K: NOTEPADPP_NATIVE_EXECUTION_CONTAINED' dist/boot-512m.log
+          grep -F 'H5K: NOTEPADPP_STOP_PHASE|' dist/boot-512m.log
+          grep -F 'H5K: NOTEPADPP_STATUS=' dist/boot-512m.log
+          grep -F 'H5K: NOTEPADPP_MAPPED_PAGES=' dist/boot-512m.log
+          test -s dist/desktop-512m.ppm
+      - name: Publish diagnostics only
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Hi5OS-NotepadPP-03-Guest-Evidence
+          path: |
+            dist/boot-512m.log
+            dist/desktop-512m.ppm
+          if-no-files-found: warn
+          retention-days: 14
+      - name: Remove private diagnostic image and vendor files
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/notepadpp" "$RUNNER_TEMP/npp.7z" dist/hi5os-v0.3.4.img
