@@ -128,6 +128,7 @@ jobs:
           grep -F 'H5K: NOTEPADPP_TZ_FIXTURE_OK' dist/boot-512m.log
           grep -F 'H5K: NOTEPADPP_EXCEPTION_FIXTURE_OK' dist/boot-512m.log
           grep -F 'H5K: NOTEPADPP_CNG_FIXTURE_OK' dist/boot-512m.log
+          grep -F 'H5K: NOTEPADPP_CNG_HMAC_REUSE_OK' dist/boot-512m.log
           grep -F 'H5K: DIRECT_CNG_GUEST_OK|BCryptOpenAlgorithmProvider' dist/boot-512m.log
           grep -F 'H5K: NOTEPADPP_CNG_OK=' dist/boot-512m.log
           if grep -Ei 'H5K: NOTEPADPP_FIRST_IMPORT\|bcrypt.dll\|BCryptOpenAlgorithmProvider' dist/boot-512m.log; then exit 1; fi

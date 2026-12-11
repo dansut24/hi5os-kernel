@@ -41,3 +41,23 @@ impl Legacy{
         for i in 0..self.alg.len()/4{let v=if self.alg==Algorithm::Md5{self.h[i].to_le_bytes()}else{self.h[i].to_be_bytes()};out[i*4..i*4+4].copy_from_slice(&v);}out
     }
 }
+
+// HMAC per RFC 2104: the inner and outer pads are independent of the
+// message, so a reusable object can restart using the original key.
+pub struct HashState{alg:Algorithm,inner:Digest,pads:Option<([u8;64],[u8;64])>}
+impl HashState{
+    pub fn new(alg:Algorithm,key:Option<&[u8]>)->Self{
+        let pads=key.map(|k|{
+            let mut normalized=[0u8;64];
+            if k.len()>64{let mut d=Digest::new(alg);d.update(k);let v=d.finish();normalized[..alg.len()].copy_from_slice(&v[..alg.len()]);}else{normalized[..k.len()].copy_from_slice(k);}
+            let mut i=[0x36;64];let mut o=[0x5c;64];for n in 0..64{i[n]^=normalized[n];o[n]^=normalized[n];}(i,o)
+        });
+        let mut inner=Digest::new(alg);if let Some((i,_))=&pads{inner.update(i);}Self{alg,inner,pads}
+    }
+    pub fn update(&mut self,b:&[u8]){self.inner.update(b);}
+    pub fn finish(&mut self)->[u8;32]{
+        let mut fresh=Digest::new(self.alg);if let Some((i,_))=&self.pads{fresh.update(i);}
+        let v=core::mem::replace(&mut self.inner,fresh).finish();
+        if let Some((_,o))=&self.pads{let mut d=Digest::new(self.alg);d.update(o);d.update(&v[..self.alg.len()]);d.finish()}else{v}
+    }
+}

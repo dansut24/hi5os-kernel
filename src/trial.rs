@@ -3566,9 +3566,9 @@ unsafe fn direct_high_fixture()->bool{
 }
 // CNG hash providers are private typed handles. No unimplemented crypto
 // operation is reported as successful; no synthetic entropy.
-use crate::compat_hash::{Algorithm as CngAlgorithm,Digest as CngDigest};
-struct CngProvider{handle:u64,alg:Option<CngAlgorithm>}
-struct CngHash{handle:u64,alg:CngAlgorithm,digest:Option<CngDigest>}
+use crate::compat_hash::{Algorithm as CngAlgorithm,HashState as CngHashState};
+struct CngProvider{handle:u64,alg:Option<CngAlgorithm>,flags:u32}
+struct CngHash{handle:u64,alg:CngAlgorithm,digest:Option<CngHashState>,reusable:bool}
 static mut DIRECT_CNG_PROVIDERS:alloc::vec::Vec<CngProvider>=alloc::vec::Vec::new();
 static mut DIRECT_CNG_HASHES:alloc::vec::Vec<CngHash>=alloc::vec::Vec::new();
 static mut DIRECT_CNG_NEXT:u64=0x49700000;
@@ -3585,14 +3585,19 @@ unsafe fn direct_cng_reset(){
 unsafe fn direct_cng_token()->Result<u64,u32>{let h=DIRECT_CNG_NEXT;DIRECT_CNG_NEXT=h.checked_add(1).ok_or(CNG_NOMEM)?;Ok(h)}
 unsafe fn direct_cng_open(out:u64,name:u64,implementation:u64,flags:u32)->Result<(),u32>{
     if phys(out,8,true).is_none(){return Err(CNG_INVALID);}
-    if flags!=0{return Err(CNG_UNSUPPORTED);}
-    if implementation!=0{let mut b=[0u8;64];if read_ascii(implementation,true,&mut b).is_none_or(|n|&b[..n]!=b"Microsoft Primitive Provider"){return Err(CNG_UNSUPPORTED);}}
     let mut b=[0u8;32];let n=read_ascii(name,true,&mut b).ok_or(CNG_INVALID)?;
-    if NATIVE_EDITOR_ACTIVE{serial::write("H5K: DIRECT_CNG_ALGORITHM|");serial::line(core::str::from_utf8(&b[..n]).unwrap_or("?"));}
-    let alg=if &b[..n]==b"RNG"{None}else{Some(CngAlgorithm::parse(&b[..n]).ok_or(CNG_UNSUPPORTED)?)};
+    if NATIVE_EDITOR_ACTIVE{serial::write("H5K: DIRECT_CNG_ALGORITHM|");serial::line(core::str::from_utf8(&b[..n]).unwrap_or("?"));serial::metric("H5K: DIRECT_CNG_OPEN_FLAGS=",flags as u64);}
+    if implementation!=0{
+        let mut provider=[0u8;64];let n=read_ascii(implementation,true,&mut provider).ok_or(CNG_INVALID)?;
+        if NATIVE_EDITOR_ACTIVE{serial::write("H5K: DIRECT_CNG_IMPLEMENTATION|");serial::line(core::str::from_utf8(&provider[..n]).unwrap_or("?"));}
+        if &provider[..n]!=b"Microsoft Primitive Provider"{return Err(CNG_UNSUPPORTED);}
+    }
+    // HMAC (8) and reusable digest (0x20) are real supported semantics.
+    if flags&!0x28!=0{return Err(CNG_UNSUPPORTED);}
+    let alg=if &b[..n]==b"RNG"{if flags!=0{return Err(CNG_UNSUPPORTED);}None}else{Some(CngAlgorithm::parse(&b[..n]).ok_or(CNG_UNSUPPORTED)?)};
     let providers=&mut *ptr::addr_of_mut!(DIRECT_CNG_PROVIDERS);
     if providers.len()>=32||providers.try_reserve(1).is_err(){return Err(CNG_NOMEM);}
-    let h=direct_cng_token()?;providers.push(CngProvider{handle:h,alg});write64(out,h);Ok(())
+    let h=direct_cng_token()?;providers.push(CngProvider{handle:h,alg,flags});write64(out,h);Ok(())
 }
 unsafe fn direct_cng_property(h:u64,name:u64,out:u64,cap:u32,result:u64,flags:u32)->Result<(),u32>{
     if flags!=0||phys(result,4,true).is_none(){return Err(CNG_INVALID);}
@@ -3603,12 +3608,17 @@ unsafe fn direct_cng_property(h:u64,name:u64,out:u64,cap:u32,result:u64,flags:u3
     if !write32(out,value){return Err(CNG_INVALID);}Ok(())
 }
 unsafe fn direct_cng_create(h:u64,out:u64,object:u64,len:u32,secret:u64,secret_len:u32,flags:u32)->Result<(),u32>{
-    if flags!=0||secret!=0||secret_len!=0{return Err(CNG_UNSUPPORTED);}
+    if flags&!0x20!=0{return Err(CNG_UNSUPPORTED);}
     if phys(out,8,true).is_none()||object==0&&len!=0||object!=0&&(len<256||phys(object,len as usize,true).is_none()){return Err(CNG_INVALID);}
     let p=(&*ptr::addr_of!(DIRECT_CNG_PROVIDERS)).iter().find(|p|p.handle==h).ok_or(CNG_HANDLE)?;
     let alg=p.alg.ok_or(CNG_UNSUPPORTED)?;
+    let reusable=(p.flags|flags)&0x20!=0;
+    let key=if p.flags&8!=0{
+        if secret_len>1024*1024{return Err(CNG_INVALID);}
+        if secret_len==0{Some(&[][..])}else{let raw=phys(secret,secret_len as usize,false).ok_or(CNG_INVALID)?;Some(core::slice::from_raw_parts(raw,secret_len as usize))}
+    }else{if secret!=0||secret_len!=0{return Err(CNG_INVALID);}None};
     let hashes=&mut *ptr::addr_of_mut!(DIRECT_CNG_HASHES);if hashes.len()>=64||hashes.try_reserve(1).is_err(){return Err(CNG_NOMEM);}
-    let handle=direct_cng_token()?;hashes.push(CngHash{handle,alg,digest:Some(CngDigest::new(alg))});write64(out,handle);Ok(())
+    let handle=direct_cng_token()?;hashes.push(CngHash{handle,alg,digest:Some(CngHashState::new(alg,key)),reusable});write64(out,handle);Ok(())
 }
 unsafe fn direct_cng_update(h:u64,input:u64,n:u32,flags:u32)->Result<(),u32>{
     if flags!=0{return Err(CNG_INVALID);}
@@ -3621,7 +3631,7 @@ unsafe fn direct_cng_finish(h:u64,out:u64,n:u32,flags:u32)->Result<(),u32>{
     let p=(&mut *ptr::addr_of_mut!(DIRECT_CNG_HASHES)).iter_mut().find(|p|p.handle==h).ok_or(CNG_HANDLE)?;
     if n as usize!=p.alg.len(){return Err(CNG_INVALID);}
     let raw=phys(out,n as usize,true).ok_or(CNG_INVALID)?;
-    let digest=p.digest.take().ok_or(CNG_HANDLE)?.finish();ptr::copy_nonoverlapping(digest.as_ptr(),raw,n as usize);Ok(())
+    let digest=p.digest.as_mut().ok_or(CNG_HANDLE)?.finish();if !p.reusable{p.digest=None;}ptr::copy_nonoverlapping(digest.as_ptr(),raw,n as usize);Ok(())
 }
 unsafe fn direct_cng_close(h:u64,hash:bool)->Result<(),u32>{
     if hash{let v=&mut *ptr::addr_of_mut!(DIRECT_CNG_HASHES);let i=v.iter().position(|p|p.handle==h).ok_or(CNG_HANDLE)?;v.remove(i);}
@@ -3654,6 +3664,17 @@ unsafe fn direct_cng_fixture()->bool{
         ok&=direct_cng_finish(hash,a+400,expect.len()as u32,0).is_ok()&&core::slice::from_raw_parts(p.add(400),expect.len())==expect;
         ok&=direct_cng_finish(hash,a+400,expect.len()as u32,0)==Err(CNG_HANDLE)&&direct_cng_close(hash,true).is_ok()&&direct_cng_close(hash,true)==Err(CNG_HANDLE)&&direct_cng_close(h,false).is_ok();
     }
+    // HMAC-SHA256 RFC 4231 case 1, including a real reusable reset.
+    direct_string(a,32,b"SHA256",true,false);
+    if direct_cng_open(a+64,a,0,0x28).is_err(){return false;}
+    let h=ptr::read_unaligned(p.add(64).cast::<u64>());ptr::write_bytes(p.add(96),0x0b,20);
+    if direct_cng_create(h,a+72,a+128,256,a+96,20,0).is_err(){return false;}
+    let hash=ptr::read_unaligned(p.add(72).cast::<u64>());
+    ptr::copy_nonoverlapping(b"Hi There".as_ptr(),p.add(384),8);
+    let expected=b"\xb0\x34\x4c\x61\xd8\xdb\x38\x53\x5c\xa8\xaf\xce\xaf\x0b\xf1\x2b\x88\x1d\xc2\x00\xc9\x83\x3d\xa7\x26\xe9\x37\x6c\x2e\x32\xcf\xf7";
+    for _ in 0..2{ok&=direct_cng_update(hash,a+384,8,0).is_ok()&&direct_cng_finish(hash,a+400,32,0).is_ok()&&core::slice::from_raw_parts(p.add(400),32)==expected;}
+    ok&=direct_cng_close(hash,true).is_ok()&&direct_cng_close(h,false).is_ok();
+    if ok{serial::line("H5K: NOTEPADPP_CNG_HMAC_REUSE_OK");}
     ptr::write_bytes(p,0,512);direct_cng_reset();ok
 }
 unsafe fn direct_prng(v:u64,n:u64)->bool{
