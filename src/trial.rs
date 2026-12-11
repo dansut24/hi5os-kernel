@@ -2917,7 +2917,7 @@ unsafe fn direct_vm_pte(v:u64)->Option<*mut u64>{
 fn direct_page_span(v:u64,n:u64)->Option<(u64,u64)>{
     if n==0{return None;}
     let start=v&!4095;let end=v.checked_add(n)?.checked_add(4095)?&!4095;
-    if end<=start||end-start>32*1024*1024{return None;}Some((start,end))
+    if end<=start||end>DIRECT_HIGH_END{return None;}Some((start,end))
 }
 unsafe fn direct_region(v:u64,end:u64)->Option<usize>{
     (&*ptr::addr_of!(DIRECT_REGIONS)).iter().position(|r|r.base!=0&&v>=r.base&&end<=r.base+r.pages as u64*4096)
@@ -2933,6 +2933,7 @@ unsafe fn direct_protect(v:u64,n:u64,prot:u32,out:u64)->bool{
     let Some(flags)=direct_page_flags(prot)else{direct_set_error(87);return false;};
     let Some((start,end))=direct_page_span(v,n)else{direct_set_error(87);return false;};
     let Some(outp)=phys(out,4,true)else{direct_set_error(998);return false;};
+    if end-start>32*1024*1024{direct_set_error(87);return false;}
     let image=start>=DIRECT_BASE&&end<=DIRECT_BASE+DIRECT_BACKING.1 as u64;
     if !image&&direct_region(start,end).is_none(){direct_set_error(487);return false;}
     let Some(first)=direct_vm_pte(start)else{direct_set_error(487);return false;};
@@ -2949,35 +2950,76 @@ unsafe fn direct_protect(v:u64,n:u64,prot:u32,out:u64)->bool{
 }
 unsafe fn direct_virtual_alloc(v:u64,n:u64,kind:u32,prot:u32)->u64{
     let Some(flags)=direct_page_flags(prot)else{direct_set_error(87);return 0;};
-    if kind&!0x3000!=0||kind&0x3000==0||n==0||n>16*1024*1024{direct_set_error(87);return 0;}
+    if kind&!0x103000!=0||kind&0x3000==0||n==0{direct_set_error(87);return 0;}
     let reserve=kind&0x2000!=0||v==0;
     let commit=kind&0x1000!=0;
+    let top_down=kind&0x100000!=0;
     let Some((_,rounded))=direct_page_span(0,n)else{direct_set_error(87);return 0;};
-    let (start,end)=if reserve{
-        if v!=0&&v&0xffff!=0{direct_set_error(487);return 0;}
+    if commit&&rounded>16*1024*1024{direct_set_error(8);return 0;}
+    let (start,end,created)=if reserve{
         let table=&mut *ptr::addr_of_mut!(DIRECT_REGIONS);
         let Some(slot)=table.iter().position(|r|r.base==0)else{direct_set_error(8);return 0;};
-        let fits=|at:u64|at>=DIRECT_VM_BASE&&at.checked_add(rounded).is_some_and(|end|end<=HEAP_END&&table.iter().all(|r|r.base==0||end<=r.base||at>=r.base+r.pages as u64*4096));
-        let at=if v!=0{if !fits(v){direct_set_error(487);return 0;}v}else{
-            let Some(at)=(DIRECT_VM_BASE..HEAP_END).step_by(65536).find(|at|fits(*at))else{direct_set_error(8);return 0;};at
+        let fits=|at:u64,end:u64|{
+            let valid=at>=DIRECT_VM_BASE&&end<=HEAP_END||at>=DIRECT_HIGH_MIN&&end<=DIRECT_HIGH_END;
+            valid&&end>at&&table.iter().all(|r|r.base==0||end<=r.base||at>=r.base+r.pages as u64*4096)
         };
-        table[slot]=DirectRegion{base:at,pages:(rounded/4096)as usize,protect:prot};
-        (at,at+rounded)
+        let (at,end)=if v!=0{
+            let at=v&!0xffff;
+            let Some(end)=v.checked_add(n).and_then(|x|x.checked_add(4095)).map(|x|x&!4095)else{direct_set_error(487);return 0;};
+            if !fits(at,end){direct_set_error(487);return 0;}(at,end)
+        }else{
+            // Preserve the old bounded low aperture for small allocations.
+            let low=if !top_down&&rounded<=16*1024*1024{
+                (DIRECT_VM_BASE..HEAP_END).step_by(65536).find(|at|at.checked_add(rounded).is_some_and(|e|fits(*at,e)))
+            }else{None};
+            if let Some(at)=low{(at,at+rounded)}
+            else{
+                // Search gaps by reservation boundaries, never page-scan the
+                // enormous sparse virtual range. Respect 64 KiB granularity.
+                let mut candidate=if top_down{DIRECT_HIGH_END.checked_sub(rounded).unwrap_or(0)&!0xffff}else{DIRECT_HIGH_MIN};
+                let mut found=None;
+                for _ in 0..=64{
+                    let Some(end)=candidate.checked_add(rounded)else{break;};
+                    if candidate<DIRECT_HIGH_MIN||end>DIRECT_HIGH_END{break;}
+                    if fits(candidate,end){found=Some((candidate,end));break;}
+                    let overlap=table.iter().filter(|r|r.base!=0&&end>r.base&&candidate<r.base+r.pages as u64*4096);
+                    if top_down{
+                        let Some(b)=overlap.map(|r|r.base).min()else{break;};
+                        let Some(next)=b.checked_sub(rounded)else{break;};candidate=next&!0xffff;
+                    }else{
+                        let Some(b)=overlap.map(|r|r.base+r.pages as u64*4096).max()else{break;};
+                        candidate=(b+65535)&!65535;
+                    }
+                }
+                let Some(span)=found else{direct_set_error(8);return 0;};span
+            }
+        };
+        if commit&&end-at>16*1024*1024{direct_set_error(8);return 0;}
+        table[slot]=DirectRegion{base:at,pages:((end-at)/4096)as usize,protect:prot};
+        (at,end,Some(slot))
     }else{
         let Some((start,end))=direct_page_span(v,n)else{direct_set_error(87);return 0;};
-        if direct_region(start,end).is_none(){direct_set_error(487);return 0;}(start,end)
+        if direct_region(start,end).is_none(){direct_set_error(487);return 0;}(start,end,None)
     };
     if commit{
-        let raw=ptr::addr_of_mut!(HEAP_DATA.0).cast::<u8>();
-        for page in (start..end).step_by(4096){
-            let p=direct_vm_pte(page).unwrap();
-            if p.read()==0{
-                let backing=raw.add((page-HEAP)as usize);ptr::write_bytes(backing,0,4096);
-                p.write(backing as u64|flags);
+        if start>=DIRECT_HIGH_MIN{
+            if !direct_high_commit(start,end,flags){
+                if let Some(i)=created{DIRECT_REGIONS[i]=DIRECT_EMPTY_REGION;}
+                direct_set_error(8);return 0;
             }
+        }else{
+            let raw=ptr::addr_of_mut!(HEAP_DATA.0).cast::<u8>();
+            for page in (start..end).step_by(4096){
+                let p=direct_vm_pte(page).unwrap();
+                if p.read()==0{
+                    let backing=raw.add((page-HEAP)as usize);ptr::write_bytes(backing,0,4096);
+                    p.write(backing as u64|flags);
+                }
+            }
+            flush();
         }
-        flush();
     }
+    if created.is_some()&&start>=DIRECT_HIGH_MIN{DIRECT_HIGH_RESERVES+=1;}
     start
 }
 unsafe fn direct_virtual_free(v:u64,n:u64,kind:u32)->bool{
@@ -2988,9 +3030,12 @@ unsafe fn direct_virtual_free(v:u64,n:u64,kind:u32)->bool{
         let Some((start,end))=direct_page_span(v,n)else{direct_set_error(87);return false;};
         let Some(i)=direct_region(start,end)else{direct_set_error(487);return false;};(start,end,i)
     }else{direct_set_error(87);return false;};
-    let raw=ptr::addr_of_mut!(HEAP_DATA.0).cast::<u8>();
-    for page in (start..end).step_by(4096){
-        direct_vm_pte(page).unwrap().write(0);ptr::write_bytes(raw.add((page-HEAP)as usize),0,4096);
+    if start>=DIRECT_HIGH_MIN{direct_high_free(start,end);}
+    else{
+        let raw=ptr::addr_of_mut!(HEAP_DATA.0).cast::<u8>();
+        for page in (start..end).step_by(4096){
+            direct_vm_pte(page).unwrap().write(0);ptr::write_bytes(raw.add((page-HEAP)as usize),0,4096);
+        }
     }
     if kind==0x8000{DIRECT_REGIONS[i]=DIRECT_EMPTY_REGION;}
     flush();true
@@ -3003,8 +3048,8 @@ unsafe fn direct_virtual_query(v:u64,out:u64,n:u64)->u64{
         (DIRECT_BASE,DIRECT_BASE+DIRECT_BACKING.1 as u64,DIRECT_BASE,0x20u32,0x1000000u32)
     }else if let Some(i)=page.checked_add(4096).and_then(|end|direct_region(page,end)){
         let r=DIRECT_REGIONS[i];(r.base,r.base+r.pages as u64*4096,r.base,r.protect,0x20000)
-    }else if page>=DIRECT_VM_BASE&&page<HEAP_END{
-        let mut low=DIRECT_VM_BASE;let mut high=HEAP_END;
+    }else if page>=DIRECT_VM_BASE&&page<HEAP_END||page>=DIRECT_HIGH_MIN&&page<DIRECT_HIGH_END{
+        let (mut low,mut high)=if page>=DIRECT_HIGH_MIN{(DIRECT_HIGH_MIN,DIRECT_HIGH_END)}else{(DIRECT_VM_BASE,HEAP_END)};
         for r in &*ptr::addr_of!(DIRECT_REGIONS){if r.base!=0{
             let end=r.base+r.pages as u64*4096;if end<=page{low=low.max(end);}else if r.base>page{high=high.min(r.base);}
         }}
@@ -3012,8 +3057,21 @@ unsafe fn direct_virtual_query(v:u64,out:u64,n:u64)->u64{
     }else{direct_set_error(87);return 0;};
     let state_at=|at:u64|{let e=direct_vm_pte(at).map(|p|p.read()).unwrap_or(0);if alloc==0{(0x10000u32,0u32)}else if e==0{(0x2000,0)}else{(0x1000,direct_page_prot(e))}};
     let (state,prot)=state_at(page);let mut start=page;let mut end=page+4096;
-    while start>base&&state_at(start-4096)==(state,prot){start-=4096;}
-    while end<limit&&state_at(end)==(state,prot){end+=4096;}
+    if alloc==0{start=base;end=limit;}
+    else if page>=DIRECT_HIGH_MIN&&state==0x2000{
+        start=base;end=limit;
+        // Reserved holes may span terabytes. Boundaries are the nearest
+        // actual committed frames, never a page-by-page virtual scan.
+        for &v in &*ptr::addr_of!(DIRECT_HIGH_FRAME_VA){
+            if v>=base&&v<limit{
+                if v<page{start=start.max(v+4096);}
+                else if v>page{end=end.min(v);}
+            }
+        }
+    }else{
+        while start>base&&state_at(start-4096)==(state,prot){start-=4096;}
+        while end<limit&&state_at(end)==(state,prot){end+=4096;}
+    }
     ptr::write_bytes(p,0,48);ptr::write_unaligned(p.cast::<u64>(),start);ptr::write_unaligned(p.add(8).cast::<u64>(),alloc);
     ptr::write_unaligned(p.add(16).cast::<u32>(),ap);ptr::write_unaligned(p.add(24).cast::<u64>(),end-start);
     ptr::write_unaligned(p.add(32).cast::<u32>(),state);ptr::write_unaligned(p.add(36).cast::<u32>(),prot);ptr::write_unaligned(p.add(40).cast::<u32>(),typ);48
@@ -3306,9 +3364,16 @@ unsafe fn direct_dispatch(f:&mut Frame){
         19=>{f.rax=processor_feature(x as u32)as u64;true},
         20..=27=>{if let Some(v)=direct_storage(id<24,((id-20)%4)as u8,x,f.rdx){f.rax=v;true}else{false}},
         28=>{serial::metric("H5K: CHROME64_PROTECT_ADDRESS=",x);serial::metric("H5K: CHROME64_PROTECT_SIZE=",f.rdx);serial::metric("H5K: CHROME64_PROTECT_FLAGS=",f.r8);f.rax=direct_protect(x,f.rdx,f.r8 as u32,f.r9)as u64;true},
-        29=>{f.rax=direct_virtual_alloc(x,f.rdx,f.r8 as u32,f.r9 as u32);true},
+        29=>{
+            DIRECT_VM_MAX_REQUEST=DIRECT_VM_MAX_REQUEST.max(f.rdx);
+            serial::metric("H5K: CHROME64_ALLOC_ADDRESS=",x);serial::metric("H5K: CHROME64_ALLOC_SIZE=",f.rdx);
+            serial::metric("H5K: CHROME64_ALLOC_TYPE=",f.r8);serial::metric("H5K: CHROME64_ALLOC_PROTECT=",f.r9);
+            f.rax=direct_virtual_alloc(x,f.rdx,f.r8 as u32,f.r9 as u32);
+            serial::metric("H5K: CHROME64_ALLOC_RESULT=",f.rax);
+            if f.rax==0{DIRECT_VM_FAILURES+=1;serial::metric("H5K: CHROME64_ALLOC_ERROR=",LAST as u64);}true
+        },
         30=>{f.rax=direct_virtual_free(x,f.rdx,f.r8 as u32)as u64;true},
-        31=>{f.rax=direct_virtual_query(x,f.rdx,f.r8);true},
+        31=>{serial::metric("H5K: CHROME64_QUERY_ADDRESS=",x);f.rax=direct_virtual_query(x,f.rdx,f.r8);serial::metric("H5K: CHROME64_QUERY_RESULT=",f.rax);true},
         32=>{if x==u64::MAX&&(f.rdx==0||f.r8==0||usize::try_from(f.r8).ok().and_then(|n|phys(f.rdx,n,false)).is_some()){
             core::arch::x86_64::__cpuid(0);f.rax=1;
         }else{direct_set_error(87);}true},
@@ -3501,6 +3566,10 @@ unsafe fn direct_elf_stage()->Result<(),&'static str>{
         serial::metric("H5K: CHROME64_ELF_ATTACH_STATUS=",status);
         serial::metric("H5K: CHROME64_ELF_ATTACH_APIS=",DIRECT_API_CALLS);
         serial::metric("H5K: CHROME64_ELF_SRW_ACQUIRES=",DIRECT_SRW_ACQUIRES);
+        serial::metric("H5K: CHROME64_ELF_HIGH_RESERVES=",DIRECT_HIGH_RESERVES);
+        serial::metric("H5K: CHROME64_ELF_HIGH_COMMITS=",DIRECT_HIGH_COMMITS);
+        serial::metric("H5K: CHROME64_ELF_ALLOC_MAX_REQUEST=",DIRECT_VM_MAX_REQUEST);
+        serial::metric("H5K: CHROME64_ELF_ALLOC_FAILURES=",DIRECT_VM_FAILURES);
         let rip=H5_TRIAL_RIP;let fault=H5_TRIAL_FAULT;
         let trap_start=DIRECT_TRAPS+512*16;
         let trap=status==2&&rip==fault&&rip>=trap_start&&rip<trap_start+names.len()as u64*16&&(rip-trap_start)%16==0;
@@ -3619,6 +3688,10 @@ pub fn direct_launcher_probe()->bool{unsafe{
                 serial::metric("H5K: CHROME64_RANDOM_BYTES=",DIRECT_RANDOM_BYTES);
                 serial::metric("H5K: CHROME64_SRW_CALLS=",DIRECT_SRW_CALLS);
                 serial::metric("H5K: CHROME64_SRW_ACQUIRES=",DIRECT_SRW_ACQUIRES);
+                serial::metric("H5K: CHROME64_HIGH_RESERVES=",DIRECT_HIGH_RESERVES);
+                serial::metric("H5K: CHROME64_HIGH_COMMITS=",DIRECT_HIGH_COMMITS);
+                serial::metric("H5K: CHROME64_ALLOC_MAX_REQUEST=",DIRECT_VM_MAX_REQUEST);
+                serial::metric("H5K: CHROME64_ALLOC_FAILURES=",DIRECT_VM_FAILURES);
                 let rip=H5_TRIAL_RIP;let fault=H5_TRIAL_FAULT;
                 serial::metric("H5K: CHROME64_STATUS=",status);
                 serial::metric("H5K: CHROME64_RIP=",rip);
