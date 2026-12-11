@@ -18,6 +18,18 @@ PY
 else
     : > target/hi5-fixture/chrome-direct-launcher.meta
 fi
+# Pinned companion DLL stays outside the kernel binary and public artifacts.
+if [ -n "${HI5_CHROME_DIRECT_ELF:-}" ]; then
+    python3 - "$HI5_CHROME_DIRECT_ELF" <<'PY'
+import hashlib,pathlib,struct,sys
+b=pathlib.Path(sys.argv[1]).read_bytes()
+h=hashlib.sha256(b).digest()
+assert len(b)==2895512 and h.hex()=="706f75f75d3d1373dd058ac33ee812e744bc14d8684d34ffb1a8976ade5df257"
+pathlib.Path("target/hi5-fixture/chrome-direct-elf.meta").write_bytes(struct.pack("<I",len(b))+h)
+PY
+else
+    : > target/hi5-fixture/chrome-direct-elf.meta
+fi
 # Optional CI diagnostic data; normal builds omit the pack.
 if [ -n "${HI5_CHROME_ENTRY_PACK:-}" ]; then
     # Keep large diagnostic data off the EFI executable. Embed only size and digest.
@@ -179,6 +191,9 @@ mcopy -i dist/hi5os-v0.3.4.img dist/BOOTX64.EFI ::/EFI/BOOT/BOOTX64.EFI
 mcopy -i dist/hi5os-v0.3.4.img dist/BASE.EFI ::/EFI/BOOT/BASE.EFI
 if [ -n "${HI5_CHROME_DIRECT_LAUNCHER:-}" ]; then
     mcopy -i dist/hi5os-v0.3.4.img "$HI5_CHROME_DIRECT_LAUNCHER" ::/EFI/BOOT/CHROMEX64.EXE
+fi
+if [ -n "${HI5_CHROME_DIRECT_ELF:-}" ]; then
+    mcopy -i dist/hi5os-v0.3.4.img "$HI5_CHROME_DIRECT_ELF" ::/EFI/BOOT/CHROMELF.DLL
 fi
 if [ -n "${HI5_CHROME_ENTRY_PACK:-}" ]; then
     mcopy -i dist/hi5os-v0.3.4.img "$HI5_CHROME_ENTRY_PACK" ::/EFI/BOOT/CHROME.PAK
