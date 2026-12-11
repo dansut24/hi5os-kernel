@@ -18,6 +18,8 @@ API void* InterlockedPushEntrySList(void*,void*);
 API void* InterlockedPopEntrySList(void*);
 API void* InterlockedFlushSList(void*);
 API W QueryDepthSList(void*);
+API void GetSystemTimeAsFileTime(void*);
+API void GetSystemTimePreciseAsFileTime(void*);
 API U GetACP(void);
 API U GetOEMCP(void);
 API int IsValidCodePage(U);
@@ -226,5 +228,17 @@ void hi5_entry(void){
     SListInitFn slinit=(SListInitFn)GetProcAddress(kernel_mod,"InitializeSListHead");
     CHECK(slinit,110);sl[0]=~0U;sl[1]=~0U;slinit(sl);
     CHECK(sl[0]==0&&sl[1]==0,111);
+    typedef unsigned long long Q;
+    Q stamp[3]={0xfeedfacefeedfaceULL,0,0xfeedfacefeedfaceULL},before=0,after=0;
+    SetLastError(4321);
+    GetSystemTimeAsFileTime(&before);
+    GetSystemTimePreciseAsFileTime(stamp+1);
+    GetSystemTimeAsFileTime(&after);
+    CHECK(before>=116444736000000000ULL&&stamp[1]>=before&&stamp[1]<=after,112);
+    CHECK(stamp[0]==0xfeedfacefeedfaceULL&&stamp[2]==0xfeedfacefeedfaceULL&&GetLastError()==4321,113);
+    typedef void (__stdcall *TimeFn)(void*);
+    TimeFn ptime=(TimeFn)GetProcAddress(kernel_mod,"GetSystemTimePreciseAsFileTime");
+    CHECK(ptime,114);ptime(stamp+1);
+    CHECK(stamp[1]>=after&&stamp[0]==0xfeedfacefeedfaceULL&&stamp[2]==0xfeedfacefeedfaceULL,115);
     ExitProcess(73);
 }

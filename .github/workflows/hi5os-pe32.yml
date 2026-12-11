@@ -1,7 +1,7 @@
-name: Hi5OS 10.6g.16 synchronized lists and staged retry
+name: Hi5OS 10.6g.17 clock export and native exception diagnostics and staged retry
 on:
   push:
-    branches: ['lab/hi5os-10.6g16-slist']
+    branches: ['lab/hi5os-10.6g17-clock-fault']
   workflow_dispatch:
 permissions:
   contents: read
@@ -57,6 +57,8 @@ jobs:
           PY
           objdump -D -b binary -m i386 -M intel --adjust-vma=0x1000 --start-address=0x18cfd0 --stop-address=0x18d080 "$RUNNER_TEMP/prior-fault-text.bin" > dist/chrome-prior-fault-disassembly.txt
           cat dist/chrome-prior-fault-disassembly.txt
+          objdump -D -b binary -m i386 -M intel --adjust-vma=0x1000 --start-address=0xb00a0 --stop-address=0xb0140 "$RUNNER_TEMP/prior-fault-text.bin" > dist/chrome-b00ee-disassembly.txt
+          cat dist/chrome-b00ee-disassembly.txt
           rm "$RUNNER_TEMP/prior-fault-text.bin"
       - name: 512 MiB guest Chrome entry diagnostic and existing regressions
         run: |
@@ -86,6 +88,9 @@ jobs:
           grep -F 'H5K: PE32_INSTALLER_SLIST_OK' dist/boot-512m.log
           grep -F 'H5K: CHROME_API_COMPLETED|KERNEL32.dll|InitializeSListHead' dist/boot-512m.log
           grep -F 'H5K: CHROME_SLIST_INITIALIZED' dist/boot-512m.log
+          grep -F 'H5K: PE32_INSTALLER_PRECISE_TIME_COMPAT_OK' dist/boot-512m.log
+          grep -F 'H5K: CHROME_DYNAMIC_EXPORT|GetSystemTimePreciseAsFileTime|0' dist/boot-512m.log
+          if grep -F 'H5K: CHROME_NATIVE_FAULT_RVA=0x00000000000b00ee' dist/boot-512m.log; then echo 'Previous native exception recurred at RVA 0xb00ee' >&2; exit 1; fi
           if grep -F 'H5K: CHROME_FIRST_IMPORT|KERNEL32.dll|InitializeSListHead' dist/boot-512m.log; then echo 'Previous SList initialization blocker recurred' >&2; exit 1; fi
           if grep -F 'H5K: CHROME_FIRST_IMPORT|KERNEL32.dll|GetACP' dist/boot-512m.log; then echo 'Previous codepage blocker recurred' >&2; exit 1; fi
           if grep -F 'H5K: CHROME_FIRST_IMPORT|KERNEL32.dll|GetStartupInfoW' dist/boot-512m.log; then echo 'Previous startup-info blocker recurred' >&2; exit 1; fi
@@ -119,7 +124,7 @@ jobs:
           grep -F 'H5K: CHROME_API_COMPLETED|KERNEL32.dll|IsProcessorFeaturePresent' dist/boot-512m.log
           grep -F 'H5K: CHROME_API_COMPLETED|KERNEL32.dll|GetSystemTimeAsFileTime' dist/boot-512m.log
           grep -F 'H5K: PE32_CHROME_ENTRY_DIAGNOSTIC_OK' dist/boot-512m.log
-          grep -E 'H5K: CHROME_(RAW_|FIRST_IMPORT|NATIVE_CODE_REACHED|API_COMPLETED|STARTUP_API_COMPLETIONS|PROCESSOR_FEATURE_|FLS_|VM_|DLL_REQUEST|DYNAMIC_|API_RETURNED_ERROR|API_UNSUPPORTED_ERROR|PRNG_BYTES|STARTUP_INFO_|ANSI_CODEPAGE_|SLIST_|STD_HANDLE_|CRITICAL_|ARCH_|SYSTEM_INFO_|VM_ALLOC_|PRIVATE_VM_|FILE_API_|REGISTRY_API_|NATIVE_FAULT_RVA|BOOTSTRAP_EXIT)' dist/boot-512m.log
+          grep -E 'H5K: CHROME_(RAW_|FIRST_IMPORT|NATIVE_CODE_REACHED|API_COMPLETED|STARTUP_API_COMPLETIONS|PROCESSOR_FEATURE_|FLS_|VM_|DLL_REQUEST|DYNAMIC_|API_RETURNED_ERROR|API_UNSUPPORTED_ERROR|PRNG_BYTES|STARTUP_INFO_|ANSI_CODEPAGE_|SLIST_|PRECISE_TIME_|FAULT_INSTRUCTION_|STD_HANDLE_|CRITICAL_|ARCH_|SYSTEM_INFO_|VM_ALLOC_|PRIVATE_VM_|FILE_API_|REGISTRY_API_|NATIVE_FAULT_RVA|BOOTSTRAP_EXIT)' dist/boot-512m.log
       - name: 2 GiB complete original Chrome installer source execution attempt
         run: |
           set -euo pipefail
@@ -162,6 +167,9 @@ jobs:
           grep -F 'H5K: PE32_INSTALLER_SLIST_OK' dist/boot-2048m.log
           grep -F 'H5K: CHROME_API_COMPLETED|KERNEL32.dll|InitializeSListHead' dist/boot-2048m.log
           grep -F 'H5K: CHROME_SLIST_INITIALIZED' dist/boot-2048m.log
+          grep -F 'H5K: PE32_INSTALLER_PRECISE_TIME_COMPAT_OK' dist/boot-2048m.log
+          grep -F 'H5K: CHROME_DYNAMIC_EXPORT|GetSystemTimePreciseAsFileTime|0' dist/boot-2048m.log
+          if grep -F 'H5K: CHROME_NATIVE_FAULT_RVA=0x00000000000b00ee' dist/boot-2048m.log; then echo 'Previous native exception recurred at RVA 0xb00ee' >&2; exit 1; fi
           if grep -F 'H5K: CHROME_FIRST_IMPORT|KERNEL32.dll|InitializeSListHead' dist/boot-2048m.log; then echo 'Previous SList initialization blocker recurred' >&2; exit 1; fi
           if grep -F 'H5K: CHROME_FIRST_IMPORT|KERNEL32.dll|GetACP' dist/boot-2048m.log; then echo 'Previous codepage blocker recurred' >&2; exit 1; fi
           if grep -F 'H5K: CHROME_FIRST_IMPORT|KERNEL32.dll|GetStartupInfoW' dist/boot-2048m.log; then echo 'Previous startup-info blocker recurred' >&2; exit 1; fi
@@ -195,7 +203,7 @@ jobs:
           grep -F 'H5K: CHROME_API_COMPLETED|KERNEL32.dll|IsProcessorFeaturePresent' dist/boot-2048m.log
           grep -F 'H5K: CHROME_API_COMPLETED|KERNEL32.dll|GetSystemTimeAsFileTime' dist/boot-2048m.log
           grep -F 'H5K: PE32_CHROME_ENTRY_DIAGNOSTIC_OK' dist/boot-2048m.log
-          grep -E 'H5K: CHROME_(RAW_|FIRST_IMPORT|NATIVE_CODE_REACHED|API_COMPLETED|STARTUP_API_COMPLETIONS|PROCESSOR_FEATURE_|FLS_|VM_|DLL_REQUEST|DYNAMIC_|API_RETURNED_ERROR|API_UNSUPPORTED_ERROR|PRNG_BYTES|STARTUP_INFO_|ANSI_CODEPAGE_|SLIST_|STD_HANDLE_|CRITICAL_|ARCH_|SYSTEM_INFO_|VM_ALLOC_|PRIVATE_VM_|FILE_API_|REGISTRY_API_|NATIVE_FAULT_RVA|BOOTSTRAP_EXIT)' dist/boot-2048m.log
+          grep -E 'H5K: CHROME_(RAW_|FIRST_IMPORT|NATIVE_CODE_REACHED|API_COMPLETED|STARTUP_API_COMPLETIONS|PROCESSOR_FEATURE_|FLS_|VM_|DLL_REQUEST|DYNAMIC_|API_RETURNED_ERROR|API_UNSUPPORTED_ERROR|PRNG_BYTES|STARTUP_INFO_|ANSI_CODEPAGE_|SLIST_|PRECISE_TIME_|FAULT_INSTRUCTION_|STD_HANDLE_|CRITICAL_|ARCH_|SYSTEM_INFO_|VM_ALLOC_|PRIVATE_VM_|FILE_API_|REGISTRY_API_|NATIVE_FAULT_RVA|BOOTSTRAP_EXIT)' dist/boot-2048m.log
       - name: Native Hi5FS persistent installer writes, demand execution and cold boot persistence
         run: |
           set -euo pipefail
@@ -251,6 +259,9 @@ jobs:
           grep -F 'H5K: PE32_INSTALLER_SLIST_OK' dist/hi5compat10-installer.log
           grep -F 'H5K: CHROME_API_COMPLETED|KERNEL32.dll|InitializeSListHead' dist/hi5compat10-installer.log
           grep -F 'H5K: CHROME_SLIST_INITIALIZED' dist/hi5compat10-installer.log
+          grep -F 'H5K: PE32_INSTALLER_PRECISE_TIME_COMPAT_OK' dist/hi5compat10-installer.log
+          grep -F 'H5K: CHROME_DYNAMIC_EXPORT|GetSystemTimePreciseAsFileTime|0' dist/hi5compat10-installer.log
+          if grep -F 'H5K: CHROME_NATIVE_FAULT_RVA=0x00000000000b00ee' dist/hi5compat10-installer.log; then echo 'Previous native exception recurred at RVA 0xb00ee' >&2; exit 1; fi
           if grep -F 'H5K: CHROME_FIRST_IMPORT|KERNEL32.dll|InitializeSListHead' dist/hi5compat10-installer.log; then echo 'Previous SList initialization blocker recurred' >&2; exit 1; fi
           if grep -F 'H5K: CHROME_FIRST_IMPORT|KERNEL32.dll|GetACP' dist/hi5compat10-installer.log; then echo 'Previous codepage blocker recurred' >&2; exit 1; fi
           if grep -F 'H5K: CHROME_FIRST_IMPORT|KERNEL32.dll|GetStartupInfoW' dist/hi5compat10-installer.log; then echo 'Previous startup-info blocker recurred' >&2; exit 1; fi
@@ -278,6 +289,9 @@ jobs:
           grep -F 'H5K: PE32_INSTALLER_SLIST_OK' dist/hi5compat10-installer-reopen.log
           grep -F 'H5K: CHROME_API_COMPLETED|KERNEL32.dll|InitializeSListHead' dist/hi5compat10-installer-reopen.log
           grep -F 'H5K: CHROME_SLIST_INITIALIZED' dist/hi5compat10-installer-reopen.log
+          grep -F 'H5K: PE32_INSTALLER_PRECISE_TIME_COMPAT_OK' dist/hi5compat10-installer-reopen.log
+          grep -F 'H5K: CHROME_DYNAMIC_EXPORT|GetSystemTimePreciseAsFileTime|0' dist/hi5compat10-installer-reopen.log
+          if grep -F 'H5K: CHROME_NATIVE_FAULT_RVA=0x00000000000b00ee' dist/hi5compat10-installer-reopen.log; then echo 'Previous native exception recurred at RVA 0xb00ee' >&2; exit 1; fi
           if grep -F 'H5K: CHROME_FIRST_IMPORT|KERNEL32.dll|InitializeSListHead' dist/hi5compat10-installer-reopen.log; then echo 'Previous SList initialization blocker recurred' >&2; exit 1; fi
           if grep -F 'H5K: CHROME_FIRST_IMPORT|KERNEL32.dll|GetACP' dist/hi5compat10-installer-reopen.log; then echo 'Previous codepage blocker recurred' >&2; exit 1; fi
           if grep -F 'H5K: CHROME_FIRST_IMPORT|KERNEL32.dll|GetStartupInfoW' dist/hi5compat10-installer-reopen.log; then echo 'Previous startup-info blocker recurred' >&2; exit 1; fi
@@ -299,7 +313,7 @@ jobs:
       - name: Publish qualified manual test candidate (no Google installer bytes)
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5OS-10.6g16-Manual-UTM-VMware
+          name: Hi5OS-10.6g17-Manual-UTM-VMware
           path: dist/manual/
           if-no-files-found: error
           retention-days: 14
@@ -307,7 +321,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5OS-10.6g16-Installer-Evidence
+          name: Hi5OS-10.6g17-Installer-Evidence
           path: |
             dist/boot-*.log
             dist/boot-*.cpu-trace.txt
@@ -318,6 +332,8 @@ jobs:
             dist/chrome-native-pe32-plan.txt
             dist/chrome-entry-manifest.json
             dist/chrome-prior-fault-disassembly.txt
+            dist/chrome-b00ee-disassembly.txt
+            dist/*.chrome-exception.txt
             dist/hi5compat10-installer*.log
             dist/hi5compat10-installer*.cpu-trace.txt
           if-no-files-found: warn

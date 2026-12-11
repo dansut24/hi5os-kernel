@@ -45,6 +45,7 @@ pub fn import(dll:&str,symbol:&str)->Option<(usize,u8)>{
         "InterlockedPopEntrySList"=>Some((139,4)),
         "InterlockedFlushSList"=>Some((140,4)),
         "QueryDepthSList"=>Some((141,4)),
+        "GetSystemTimePreciseAsFileTime"=>Some((142,4)),
         "IsWow64Process"=>Some((123,8)),
         "IsWow64Process2"=>Some((124,12)),
         "GetSystemInfo"=>Some((125,4)),

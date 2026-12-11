@@ -755,6 +755,21 @@ def main():
                 with trace.open('rb') as f:
                     f.seek(max(0,trace.stat().st_size-192*1024))
                     output.write_bytes(f.read())
+                # Retain exception lines at the Chrome fault RIP even if later regressions fill the trace tail.
+                if log.exists():
+                    targets={int(m,16) for m in re.findall(rb'H5K: CHROME_RAW_RIP=0x([0-9a-fA-F]+)',log.read_bytes()) if int(m,16)!=0}
+                    matches=[]
+                    if targets:
+                        with trace.open('rb') as f:
+                            for line in f:
+                                if b'IP=' not in line or b'v=' not in line: continue
+                                m=re.search(rb'IP=[0-9a-fA-F]+:([0-9a-fA-F]+)',line)
+                                if m and int(m.group(1),16) in targets and len(matches)<64: matches.append(line)
+                    if matches:
+                        evidence=log.with_suffix('.chrome-exception.txt')
+                        evidence.write_bytes(b''.join(matches))
+                        print('Chrome exception evidence:',evidence)
+                        print(evidence.read_text(errors='replace'))
                 print('QEMU CPU exception trace tail:',output)
                 print(output.read_text(errors='replace')[-6000:])
 

@@ -118,3 +118,4 @@ _InterlockedPushEntrySList@8
 _InterlockedPopEntrySList@4
 _InterlockedFlushSList@4
 _QueryDepthSList@4
+_GetSystemTimePreciseAsFileTime@4
