@@ -5059,7 +5059,7 @@ unsafe fn direct_thread_exit(f:&mut Frame,code:u32){
 
 unsafe fn direct_dispatch(f:&mut Frame){
     if NATIVE_EDITOR_ACTIVE&&DIRECT_THREAD_CURRENT!=0&&!DIRECT_THREADS[DIRECT_THREAD_CURRENT].started{DIRECT_THREADS[DIRECT_THREAD_CURRENT].started=true;DIRECT_THREAD_EXECUTED+=1;serial::line("H5K: DIRECT_THREAD_GUEST_EXECUTED");}
-    if f.rax==510&&f.rip==DIRECT_THREAD_RETURN+9{let (_,top)=direct_thread_bounds();if DIRECT_THREAD_CURRENT==0||f.rsp!=top-32||f.cs!=0x23{H5_TRIAL_STATUS=4;}else{direct_thread_exit(f,f.rcx as u32);}return;}
+    if f.rax==510&&f.rip==DIRECT_THREAD_RETURN+9{let (_,top)=direct_thread_bounds();if DIRECT_THREAD_CURRENT==0||f.rsp!=top-32||f.cs!=0x23{H5_TRIAL_STATUS=4;}else{let code=f.rcx as u32;direct_thread_exit(f,code);}return;}
     if f.rax==511&&f.rip==DIRECT_ONCE_RETURN+9{if !direct_once_return(f){H5_TRIAL_STATUS=4;}return;}
     // Only the controlled guest return trampoline can complete a DLL call.
     if (DIRECT_ATTACH_ACTIVE||NATIVE_EDITOR_ACTIVE)&&f.rax==256&&f.rip==AUX+0xe09&&f.cs==0x23&&f.rsp==TOP-32{
@@ -5266,13 +5266,13 @@ unsafe fn direct_dispatch(f:&mut Frame){
         292=>{if let Some(i)=direct_thread_handle(x,0x40){if write32(f.rdx,DIRECT_THREADS[i].exit){f.rax=1;}else{direct_set_error(998);}}else{direct_set_error(6);}true},
         293=>{f.rax=u32::MAX as u64;if let Some(i)=direct_thread_handle(x,2){if DIRECT_THREADS[i].state==THREAD_SUSPENDED{DIRECT_THREADS[i].state=THREAD_READY;f.rax=1;}else if matches!(DIRECT_THREADS[i].state,THREAD_READY|THREAD_RUNNING){f.rax=0;}else{direct_set_error(87);}}else{direct_set_error(6);}true},
         294=>{f.rax=(&*ptr::addr_of!(DIRECT_THREADS)).iter().any(|t|t.state==THREAD_READY)as u64;if f.rax!=0{direct_thread_schedule(f,true);return;}true},
-        295=>{if x as u32==0{direct_thread_schedule(f,true);return;}if !NATIVE_EDITOR_ACTIVE||!direct_thread_safe_switch(){H5_TRIAL_STATUS=4;return;}let t=&mut DIRECT_THREADS[DIRECT_THREAD_CURRENT];t.state=THREAD_WAIT;t.wait=0;t.deadline=platform::ticks().saturating_add((x as u32 as u64).div_ceil(10));direct_thread_schedule(f,true);return;},
+        295=>{if !NATIVE_EDITOR_ACTIVE||!direct_thread_safe_switch(){H5_TRIAL_STATUS=4;return;}if x as u32==0{direct_thread_schedule(f,true);return;}let t=&mut DIRECT_THREADS[DIRECT_THREAD_CURRENT];t.state=THREAD_WAIT;t.wait=0;t.deadline=platform::ticks().saturating_add((x as u32 as u64).div_ceil(10));direct_thread_schedule(f,true);return;},
         _=>false
     };
     if !good{serial::write("H5K: CHROME64_API_REJECTED|");serial::line(DIRECT_NAMES[id]);H5_TRIAL_STATUS=4;return;}
     DIRECT_API_CALLS+=1;
     if DIRECT_API_CALLS<=4096{serial::write("H5K: CHROME64_API_COMPLETED|");serial::write(match id{53=>"bcryptprimitives.dll|",172..=193|248..=259=>"ADVAPI32.dll|",194..=204=>"ntdll.dll|",207..=210=>"WINMM.dll|",226..=234=>"VERSION.dll|",268..=273=>"GDI32.dll|",278..=288=>"SHLWAPI.dll|",_=>"KERNEL32.dll|"});serial::line(DIRECT_NAMES[id]);}
-    if NATIVE_EDITOR_ACTIVE&&H5_TRIAL_STATUS==0{let force=id==290&&f.rax!=0||id==293&&f.rax==1;direct_thread_schedule(f,force);}
+    if NATIVE_EDITOR_ACTIVE&&H5_TRIAL_STATUS==0{let force=(id==290&&f.rax!=0||id==293&&f.rax==1)&&direct_thread_safe_switch();direct_thread_schedule(f,force); }
 }
 // Initialize the genuine static TLS template in the isolated single-thread
 // address space. Validate all callback addresses against guest RX pages.
