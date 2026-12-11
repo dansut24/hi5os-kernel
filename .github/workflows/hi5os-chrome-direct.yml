@@ -1,7 +1,7 @@
-name: Hi5OS Chrome Direct 19 WINMM and genuine main engine attach - genuine x64 payload extraction and native preflight
+name: Hi5OS Chrome Direct 20 filesystem family and live engine handoff - genuine x64 payload extraction and native preflight
 on:
   push:
-    branches: ['lab/hi5os-chrome-direct-19']
+    branches: ['lab/hi5os-chrome-direct-20']
   workflow_dispatch:
 permissions:
   contents: read
@@ -38,7 +38,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5OS-Chrome-Direct-19-Evidence
+          name: Hi5OS-Chrome-Direct-20-Evidence
           path: |
             dist/chrome-direct-payload.json
             dist/chrome-direct-native.json
@@ -119,6 +119,10 @@ jobs:
           grep -F 'H5K: CHROME64_SHARED_TLS_SLOTS_OK' dist/boot-512m.log
           grep -F 'H5K: CHROME64_SHARED_ATTEMPT_CONTAINED' dist/boot-512m.log
           grep -F 'H5K: CHROME64_WINMM_FIXTURE_OK' dist/boot-512m.log
+          grep -F 'H5K: CHROME64_FILESYSTEM_FAMILY_FIXTURE_OK' dist/boot-512m.log
+          grep -F 'H5K: CHROME64_API_COMPLETED|KERNEL32.dll|SetCurrentDirectoryW' dist/boot-512m.log
+          tr -d '\r' < dist/boot-512m.log | grep -E 'H5K: CHROME64_SHARED_CWD_CALLS=0x[0-9a-fA-F]*[1-9a-fA-F][0-9a-fA-F]*$'
+          if grep -Ei 'H5K: CHROME64_SHARED_FIRST_IMPORT\|KERNEL32.dll\|SetCurrentDirectoryW' dist/boot-512m.log; then exit 1; fi
           grep -F 'H5K: CHROME64_API_COMPLETED|WINMM.dll|timeGetTime' dist/boot-512m.log
           tr -d '\r' < dist/boot-512m.log | grep -E 'H5K: CHROME64_SHARED_TIMER_CALLS=0x[0-9a-fA-F]*[1-9a-fA-F][0-9a-fA-F]*$'
           if grep -Ei 'H5K: CHROME64_SHARED_FIRST_IMPORT\|WINMM.dll\|timeGetTime' dist/boot-512m.log; then exit 1; fi
@@ -219,6 +223,10 @@ jobs:
           grep -F 'H5K: CHROME64_SHARED_TLS_SLOTS_OK' dist/boot-2048m.log
           grep -F 'H5K: CHROME64_SHARED_ATTEMPT_CONTAINED' dist/boot-2048m.log
           grep -F 'H5K: CHROME64_WINMM_FIXTURE_OK' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_FILESYSTEM_FAMILY_FIXTURE_OK' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_API_COMPLETED|KERNEL32.dll|SetCurrentDirectoryW' dist/boot-2048m.log
+          tr -d '\r' < dist/boot-2048m.log | grep -E 'H5K: CHROME64_SHARED_CWD_CALLS=0x[0-9a-fA-F]*[1-9a-fA-F][0-9a-fA-F]*$'
+          if grep -Ei 'H5K: CHROME64_SHARED_FIRST_IMPORT\|KERNEL32.dll\|SetCurrentDirectoryW' dist/boot-2048m.log; then exit 1; fi
           grep -F 'H5K: CHROME64_API_COMPLETED|WINMM.dll|timeGetTime' dist/boot-2048m.log
           tr -d '\r' < dist/boot-2048m.log | grep -E 'H5K: CHROME64_SHARED_TIMER_CALLS=0x[0-9a-fA-F]*[1-9a-fA-F][0-9a-fA-F]*$'
           if grep -Ei 'H5K: CHROME64_SHARED_FIRST_IMPORT\|WINMM.dll\|timeGetTime' dist/boot-2048m.log; then exit 1; fi
@@ -229,6 +237,14 @@ jobs:
           grep -F 'H5K: CHROME64_CORE_TLS_SLOT_OK' dist/boot-2048m.log
           grep -F 'H5K: CHROME64_CORE_CONTROLLED_ATTACH_ATTEMPT' dist/boot-2048m.log
           grep -F 'H5K: CHROME64_CORE_ATTEMPT_CONTAINED' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_CORE_DLLMAIN_RETURNED_TRUE' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_CORE_TLS_COMPLETED=0x0000000000000006' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_CORE_CHROMEMAIN_PREFLIGHT_RVA=' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_CORE_LIVE_LAUNCH_ATTEMPT' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_CORE_LIVE_LAUNCH_RETURNED_CONTAINED' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_CORE_LIVE_LOADS=' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_CORE_LIVE_CHROMEMAIN_RESOLVED=' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_CORE_LIVE_API_CALLS=' dist/boot-2048m.log
           grep -F 'H5K: CHROME64_REGISTRY_FAMILY_FIXTURE_OK' dist/boot-2048m.log
           grep -F 'H5K: CHROME64_LOCK_256_LIFECYCLE_OK' dist/boot-2048m.log
           grep -F 'H5K: CHROME64_ELF_DLLMAIN_RETURNED_TRUE' dist/boot-2048m.log
@@ -291,7 +307,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5OS-Chrome-Direct-19-Guest-Evidence
+          name: Hi5OS-Chrome-Direct-20-Guest-Evidence
           path: |
             dist/boot-*.log
             dist/desktop-*m.png
