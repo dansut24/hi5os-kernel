@@ -5266,7 +5266,7 @@ unsafe fn direct_window_return(f:&mut Frame,value:u64)->bool{
     if c.phase==1&&value!=0{
         if !write64(c.callback_sp,DIRECT_WINDOW_RETURN){return false;}
         DIRECT_CREATES[i].phase=2;f.rsp=c.callback_sp;f.rip=c.proc;f.rcx=c.handle;f.rdx=1;f.r8=0;f.r9=c.at;
-        serial::line("H5K: DIRECT_WINDOW_NCCREATE_RETURNED");return true;
+        if !DIRECT_WINDOW_FIXTURE{serial::line("H5K: DIRECT_WINDOW_NCCREATE_RETURNED");}return true;
     }
     let accepted=c.phase==2&&value as u32!=u32::MAX;
     DIRECT_CREATES[i]=DIRECT_EMPTY_CREATE;DIRECT_CREATE_DEPTH-=1;f.rsp=c.sp;f.rip=c.rip;
@@ -5274,7 +5274,7 @@ unsafe fn direct_window_return(f:&mut Frame,value:u64)->bool{
     if accepted{
         if c.visible&&!desk.show(c.handle,true){desk.discard_tree(c.handle);f.rax=0;direct_set_error(8);return true;}
         f.rax=c.handle;DIRECT_WINDOW_OK+=1;
-        serial::line("H5K: DIRECT_WINDOW_CREATE_RETURNED");
+        if !DIRECT_WINDOW_FIXTURE{serial::line("H5K: DIRECT_WINDOW_CREATE_RETURNED");}
         if !DIRECT_WINDOW_FIXTURE{serial::line("H5K: CHROME64_API_COMPLETED|USER32.dll|CreateWindowExW");DIRECT_API_CALLS+=1;}
     }else{desk.discard_tree(c.handle);f.rax=0;direct_set_error(1407);}
     true
