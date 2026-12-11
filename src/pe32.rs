@@ -105,7 +105,14 @@ pub fn api(dll:&str,name:&str)->Option<usize>{
     "LoadLibraryExA"|"_LoadLibraryExA@12"=>111,
     "LoadLibraryExW"|"_LoadLibraryExW@12"=>112,
     "FreeLibrary"|"_FreeLibrary@4"=>113,
-    "FlsGetValue2"|"_FlsGetValue2@4"=>114,_=>return None})}
+    "FlsGetValue2"|"_FlsGetValue2@4"=>114,
+    "InitializeSRWLock"|"_InitializeSRWLock@4"=>116,
+    "AcquireSRWLockExclusive"|"_AcquireSRWLockExclusive@4"=>117,
+    "AcquireSRWLockShared"|"_AcquireSRWLockShared@4"=>118,
+    "TryAcquireSRWLockExclusive"|"_TryAcquireSRWLockExclusive@4"=>119,
+    "TryAcquireSRWLockShared"|"_TryAcquireSRWLockShared@4"=>120,
+    "ReleaseSRWLockExclusive"|"_ReleaseSRWLockExclusive@4"=>121,
+    "ReleaseSRWLockShared"|"_ReleaseSRWLockShared@4"=>122,_=>return None})}
 #[derive(Clone,Copy)]pub enum Symbol<'a>{Name(&'a str),Ordinal(u16)}
 pub fn declared_size(b:&[u8])->R<usize>{if b.get(..2)!=Some(b"MZ"){return Err("PE32 DOS header");}let p=u32at(b,60)?as usize;let n=u32at(b,p.checked_add(80).ok_or("PE32 offset")?)?as usize;if n==0||n>IMAGE_LIMIT||n%4096!=0{return Err("PE32 arena image size");}Ok(n)}
 pub fn map(b:&[u8],out:&mut[u8],base:u32)->R<Image>{
