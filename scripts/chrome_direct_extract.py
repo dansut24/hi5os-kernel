@@ -39,10 +39,24 @@ for typ in pe.DIRECTORY_ENTRY_RESOURCE.entries:
             s = lang.data.struct
             b = pe.get_data(s.OffsetToData, s.Size)
             assert len(b) == s.Size
-            resources.append({"type":t,"name":n,"language":lang.id,"bytes":len(b),"sha256":hashlib.sha256(b).hexdigest()})
-            if t.upper() in {"B7","BN"} and n.lower().startswith("chrome") and n.lower().endswith(".7z") and b.startswith(MAGIC):
-                archives.append((n,b))
-assert len(archives) == 1, f"Expected one full Chrome archive, found {[n for n,_ in archives]}"
+            row={"type":t,"name":n,"language":lang.id,"bytes":len(b),"sha256":hashlib.sha256(b).hexdigest(),"header_hex":b[:32].hex()}
+            resources.append(row)
+            if len(b)>=32*1024*1024:
+                print("Large PE resource:",json.dumps(row),flush=True)
+                # Accept an intact large 7z stream even when resource names differ
+                # from upstream Chromium. Verify the 7z start header, range and CRC.
+                import struct,zlib
+                at=b.find(MAGIC,0,4096)
+                if at>=0 and len(b)-at>=32:
+                    head=b[at:at+32]
+                    crc,off,length,nextcrc=struct.unpack_from("<IQQI",head,8)
+                    end=at+32+off+length
+                    if zlib.crc32(head[12:32])==crc and end<=len(b) and zlib.crc32(b[at+32+off:end])==nextcrc:
+                        archives.append((n,b[at:end]))
+                        row["archive_offset"]=at
+                        row["archive_bytes"]=end-at
+report.write_text(json.dumps({"installer_sha256":PIN,"resources":resources,"mode":"resource discovery; extraction not yet qualified"},indent=2))
+assert len(archives) == 1, f"Expected one full Chrome archive, found {[n for n,_ in archives]}; resource metadata saved"
 archive = work / "outer.7z"
 archive.write_bytes(archives[0][1])
 pe.close()
