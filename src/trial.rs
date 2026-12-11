@@ -83,6 +83,7 @@ static mut DIRECT_STD_MODE:[u32;3]=[7,3,3];
 static mut DIRECT_STD_OPEN:[bool;3]=[true;3];
 static mut DIRECT_STD_CALLS:u64=0;
 static mut DIRECT_STD_VALID:u64=0;
+static mut DIRECT_ENV_BLOCKS:[(u64,bool);16]=[(0,false);16];
 unsafe fn direct_storage_reset(){
     DIRECT_FLS=[DIRECT_EMPTY_STORAGE;DIRECT_FLS_LIMIT];
     DIRECT_TLS=[DIRECT_EMPTY_STORAGE;DIRECT_TLS_LIMIT];
@@ -3199,7 +3200,7 @@ unsafe fn direct_loader_reset(){
     DIRECT_OTHER_REFS=[1,1];DIRECT_OTHER_PINS=[false,false];
     DIRECT_LOAD_REQUESTS=0;DIRECT_LOAD_SUCCESSES=0;DIRECT_DYNAMIC_SUCCESSES=0;DIRECT_RANDOM_BYTES=0;
     DIRECT_SRW_CALLS=0;DIRECT_SRW_ACQUIRES=0;
-    DIRECT_STD=[3,1,2];DIRECT_STD_MODE=[7,3,3];DIRECT_STD_OPEN=[true;3];DIRECT_STD_CALLS=0;DIRECT_STD_VALID=0;
+    DIRECT_STD=[3,1,2];DIRECT_STD_MODE=[7,3,3];DIRECT_STD_OPEN=[true;3];DIRECT_STD_CALLS=0;DIRECT_STD_VALID=0;DIRECT_ENV_BLOCKS=[(0,false);16];
 }
 unsafe fn direct_loader_fixture()->bool{
     let a=STACK+0x300;let b=STACK+0x340;let w=STACK+0x380;let out=STACK+0x3c0;
@@ -3270,9 +3271,9 @@ unsafe fn direct_high_fixture()->bool{
         let mut code=alloc::vec![0x48u8,0xb8];code.extend_from_slice(&target.to_le_bytes());
         // mov dword ptr [rax],0x13579bdf; mov eax,[rax]; ret
         code.extend_from_slice(&[0xc7,0x00,0xdf,0x9b,0x57,0x13,0x8b,0x00,0xc3]);
-        ptr::copy_nonoverlapping(code.as_ptr(),ptr::addr_of_mut!(DATA.0).cast::<u8>().add(0x3f00),code.len());
+        ptr::copy_nonoverlapping(code.as_ptr(),ptr::addr_of_mut!(DATA.0).cast::<u8>().add(0x3700),code.len());
         DIRECT_ATTACH_ACTIVE=true;EXIT=0;
-        let status=enter(AUX+0x3f00,100);
+        let status=enter(AUX+0x3700,100);
         DIRECT_ATTACH_ACTIVE=false;
         ok&=status==1&&EXIT==0x13579bdf&&cpu::cr3()==root&&phys(target,4,false).is_some_and(|p|ptr::read_unaligned(p.cast::<u32>())==0x13579bdf);
         serial::metric("H5K: CHROME64_HIGH_CPL3_STATUS=",status);
@@ -3450,13 +3451,19 @@ unsafe fn direct_env_get(name:u64,out:u64,cap:u64,wide:bool)->u64{
     else{direct_set_error(203);0}
 }
 unsafe fn direct_env_block(wide:bool)->u64{
+    let Some(slot)=(&*ptr::addr_of!(DIRECT_ENV_BLOCKS)).iter().position(|(h,_)|*h==0)else{direct_set_error(8);return 0;};
     let mut b=alloc::vec::Vec::new();
     for (k,v) in DIRECT_ENV{b.extend_from_slice(k);b.push(b'=');b.extend_from_slice(v);b.push(0);}
     b.push(0);let step=if wide{2}else{1};let h=direct_heap_alloc((b.len()*step)as u64);
     if h==0{direct_set_error(8);return 0;}
     let Some(p)=phys(h,b.len()*step,true)else{release(h);return 0;};
     for(i,&c)in b.iter().enumerate(){if wide{ptr::write_unaligned(p.add(i*2).cast::<u16>(),c as u16);}else{p.add(i).write(c);}}
-    h
+    DIRECT_ENV_BLOCKS[slot]=(h,wide);h
+}
+unsafe fn direct_env_free(h:u64,wide:bool)->bool{
+    let Some(i)=(&*ptr::addr_of!(DIRECT_ENV_BLOCKS)).iter().position(|(v,w)|*v!=0&&*v==h&&*w==wide)else{direct_set_error(87);return false;};
+    if !release(h){direct_set_error(87);return false;}
+    DIRECT_ENV_BLOCKS[i]=(0,false);true
 }
 unsafe fn direct_app_fixture()->bool{
     let a=STACK+0x500;let b=a+128;let c=b+128;let Some(p)=phys(a,384,true)else{return false;};
@@ -3468,7 +3475,8 @@ unsafe fn direct_app_fixture()->bool{
     ok&=ptr::read_unaligned(p.cast::<u16>())==97&&ptr::read_unaligned(p.add(6).cast::<u16>())==0;
     ptr::copy_nonoverlapping(b"TEMP\0".as_ptr(),p,5);
     ok&=direct_env_get(a,b,128,false)==3&&phys(b,4,false).is_some_and(|q|core::slice::from_raw_parts(q,4)==b"C:\\\0");
-    let env=direct_env_block(true);ok&=env!=0&&direct_heap_size(env).is_some()&&release(env);
+    let env=direct_env_block(true);ok&=env!=0&&direct_heap_size(env).is_some()&&!direct_env_free(env,false)&&direct_env_free(env,true)&&!direct_env_free(env,true);
+    let heap=direct_heap_alloc(32);ok&=heap!=0&&!direct_env_free(heap,true)&&release(heap);
     ok&=direct_system_info(c)&&phys(c+16,8,false).is_some_and(|q|ptr::read_unaligned(q.cast::<u64>())==DIRECT_HIGH_END-1);
     let file=crate::trialfs::Path::parse(b"C:\\direct15.tmp").unwrap();
     if let Ok((h,_))=fs().open(file,0xc0000000,0,2){
@@ -3583,7 +3591,7 @@ unsafe fn direct_dispatch(f:&mut Frame){
         105|106=>{if version_info(x,id==105){f.rax=1;}else{direct_set_error(87);}true},
         107|108=>{f.rax=direct_env_get(x,f.rdx,f.r8,id==107);true},
         109|110=>{f.rax=direct_env_block(id==109);true},
-        111|112=>{if direct_heap_size(x).is_some()&&release(x){f.rax=1;}else{direct_set_error(87);}true},
+        111|112=>{f.rax=direct_env_free(x,id==111)as u64;true},
         113=>{f.rax=1252;true},
         114=>{f.rax=437;true},
         115=>{f.rax=matches!(x as u32,437|1252|65001)as u64;true},
@@ -3591,7 +3599,7 @@ unsafe fn direct_dispatch(f:&mut Frame){
         118=>{let last=LAST;f.rax=direct_storage(true,2,x,0).unwrap_or(0);direct_set_error(last);true},
         119|120=>{let mut b=[0u8;512];if let Some(n)=read_ascii(x,id==119,&mut b){serial::write("H5K: CHROME64_DEBUG|");serial::line(core::str::from_utf8(&b[..n]).unwrap_or("?"));}true},
         121=>true, // no large physical pages supported
-        122|123=>{if x==if id==122{u64::MAX}else{u64::MAX-1}{f.rax=1;}else{direct_set_error(6);}true},
+        122|123=>{if x==(if id==122{u64::MAX}else{u64::MAX-1}){f.rax=1;}else{direct_set_error(6);}true},
         _=>false
     };
     if !good{serial::write("H5K: CHROME64_API_REJECTED|");serial::line(DIRECT_NAMES[id]);H5_TRIAL_STATUS=4;return;}
@@ -3641,9 +3649,9 @@ unsafe fn direct_attach_call(target:u64)->u64{
     code.extend_from_slice(&[0xba,1,0,0,0,0x45,0x31,0xc0,0x48,0xb8]);
     code.extend_from_slice(&target.to_le_bytes());
     code.extend_from_slice(&[0x48,0x83,0xec,0x28,0xff,0xd0,0x48,0x83,0xc4,0x28,0xc3]);
-    ptr::copy_nonoverlapping(code.as_ptr(),ptr::addr_of_mut!(DATA.0).cast::<u8>().add(0x3f00),code.len());
+    ptr::copy_nonoverlapping(code.as_ptr(),ptr::addr_of_mut!(DATA.0).cast::<u8>().add(0x3700),code.len());
     H5_TRIAL_RIP=0;H5_TRIAL_FAULT=0;EXIT=0;DIRECT_ATTACH_ACTIVE=true;
-    let status=enter(AUX+0x3f00,100);
+    let status=enter(AUX+0x3700,100);
     DIRECT_ATTACH_ACTIVE=false;status
 }
 unsafe fn direct_native_fault(raw:*mut u8,size:u32,rip:u64,fault:u64){
