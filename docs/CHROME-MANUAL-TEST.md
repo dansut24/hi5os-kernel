@@ -1,4 +1,4 @@
-# Hi5OS 10.6g.9 — isolated Chrome installation attempt
+# Hi5OS 10.6g.10 — isolated Chrome installation attempt
 
 This is a **manual compatibility test**, not a completed MSI installer or general
 Windows application installer. Use a disposable VM and a new private data disk.
@@ -29,6 +29,10 @@ Open Hi5Explorer (F2; Ctrl+H opens native Hi5FS), then use its command field:
 5. msiprepare chrome; documents/chrome.msi
 6. chromeinstall
 
+For a previously staged 10.6g.9.1 workspace, preserve the data disk, replace only
+the boot image, then use `mount` and `chromeinstall`. Do not initialise or
+re-import the existing workspace. The exact original installer hash is unchanged.
+
 The last command verifies the staged original executable against the approved
 digest, creates an exact private C:\Installer.exe, launches its genuine code
 with scoped filesystem/registry adapters, and remounts the volume. The command
@@ -44,6 +48,7 @@ DYNAMIC_BLOCK_API, NATIVE_FAULT_RVA, PRNG_BYTES and FILE/REGISTRY_API_RETURN.
 
 The guest can make limited persistent writes only in its private drive-c.
 The retained diagnostic hive is separate from the installed product registry.
+The bounded SRW runtime supports static/dynamic initialisation, shared and exclusive ownership and cooperative waiter handoff. Inline manipulation of Windows' internal SRW word, cross-process locks and condition-variable waits are not supported.
 No MSI transaction, rollback/commit, arbitrary DLLs, Windows callback cleanup,
 or browser launch is claimed. An installer stop is expected until remaining
 dependencies are implemented. Never run this build against a real data disk.
