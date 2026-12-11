@@ -20,6 +20,9 @@ API void* InterlockedFlushSList(void*);
 API W QueryDepthSList(void*);
 API void GetSystemTimeAsFileTime(void*);
 API void GetSystemTimePreciseAsFileTime(void*);
+API void InitializeConditionVariable(void*);
+API void WakeConditionVariable(void*);
+API void WakeAllConditionVariable(void*);
 API U GetACP(void);
 API U GetOEMCP(void);
 API int IsValidCodePage(U);
@@ -247,5 +250,17 @@ void hi5_entry(void){
     CHECK(tls_data&&tls_data[0]==0x12345678U&&tls_data[1]==0,117);
     tls_data[0]=0xabcdef01U;
     CHECK(tls_data[0]==0xabcdef01U,118);
+    U cv_guard[3]={0xfeedfaceU,~0U,0xfeedfaceU};
+    U cv_static=0;
+    SetLastError(4321);
+    InitializeConditionVariable(cv_guard+1);
+    CHECK(cv_guard[1]==0&&cv_guard[0]==0xfeedfaceU&&cv_guard[2]==0xfeedfaceU,119);
+    WakeConditionVariable(cv_guard+1);WakeAllConditionVariable(cv_guard+1);
+    WakeConditionVariable(&cv_static);WakeAllConditionVariable(&cv_static);
+    CHECK(cv_guard[1]==0&&cv_static==0&&GetLastError()==4321,120);
+    typedef void (__stdcall *CvFn)(void*);
+    CvFn wake_all=(CvFn)GetProcAddress(kernel_mod,"WakeAllConditionVariable");
+    CHECK(wake_all,121);wake_all(&cv_static);
+    CHECK(cv_static==0&&cv_guard[0]==0xfeedfaceU&&cv_guard[2]==0xfeedfaceU&&GetLastError()==4321,122);
     ExitProcess(73);
 }

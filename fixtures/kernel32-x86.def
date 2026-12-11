@@ -119,3 +119,6 @@ _InterlockedPopEntrySList@4
 _InterlockedFlushSList@4
 _QueryDepthSList@4
 _GetSystemTimePreciseAsFileTime@4
+_InitializeConditionVariable@4
+_WakeConditionVariable@4
+_WakeAllConditionVariable@4
