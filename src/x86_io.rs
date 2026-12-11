@@ -10,12 +10,22 @@ const INVALID:u32=u32::MAX;
 type R<T>=Result<T,u32>;
 type Guest=unsafe fn(u32,usize,bool)->Option<*mut u8>;
 type Map=unsafe fn(usize,u64,bool);
+static mut VM_FIRST:usize=0; // pages reserved for the independent startup heap
 static mut OWNER:[u16;N]=[0;N];
 static mut PROT:[u8;N]=[0;N]; // 0 reserved; other values committed
 static mut INITIAL:[u8;N]=[0;N];
 static mut FS:Fs=Fs::new();
 static mut PERSIST:Option<crate::persistfs::Session<crate::disk::Hi5Disk>>=None;
-pub unsafe fn reset(){PERSIST=None;OWNER.fill(0);PROT.fill(0);INITIAL.fill(0);FS.reset();let _=FS.mkdir(Path::parse(b"C:\\Temp").unwrap());}
+pub unsafe fn reset(){PERSIST=None;VM_FIRST=0;OWNER.fill(0);PROT.fill(0);INITIAL.fill(0);FS.reset();let _=FS.mkdir(Path::parse(b"C:\\Temp").unwrap());}
+// Preserve an attached persistent filesystem; only reset VM metadata.
+pub unsafe fn startup_vm_reset(){
+    VM_FIRST=(crate::pe32_heap::START+crate::pe32_heap::SIZE-START)/4096;
+    OWNER.fill(0);PROT.fill(0);INITIAL.fill(0);
+}
+pub unsafe fn startup_vm_address(base:u32,a:u32)->bool{
+    a.checked_sub(base).is_some_and(|off|(START+VM_FIRST*4096..END).contains(&(off as usize)))
+}
+pub unsafe fn vm_empty()->bool{OWNER.iter().all(|&v|v==0)}
 pub unsafe fn attach_native(fs:crate::hi5fs::Fs,disk:crate::disk::Hi5Disk,folder:u32)->Result<usize,u32>{
     FS.mkdir(Path::parse(b"C:\\Documents").unwrap())?;
     FS.attach_native_large(fs,disk,folder)
@@ -28,8 +38,8 @@ pub unsafe fn persistent_closed()->bool{PERSIST.as_ref().is_some_and(|s|s.closed
 fn protection(v:u32)->R<u8>{match v{1|2|4|0x20=>Ok(v as u8),_=>Err(87)}}
 fn flags(v:u8)->u64{match v{2=>5|NX,4=>7|NX,0x20=>5,_=>3|NX}}
 fn address(base:u32,i:usize)->u32{base+START as u32+(i*4096)as u32}
-fn index(base:u32,a:u32)->R<usize>{let off=a.checked_sub(base).ok_or(487u32)?as usize;if !(START..END).contains(&off){return Err(487);}Ok((off-START)/4096)}
-fn span(base:u32,a:u32,n:u32)->R<(usize,usize)>{
+unsafe fn index(base:u32,a:u32)->R<usize>{let off=a.checked_sub(base).ok_or(487u32)?as usize;if !(START+VM_FIRST*4096..END).contains(&off){return Err(487);}Ok((off-START)/4096)}
+unsafe fn span(base:u32,a:u32,n:u32)->R<(usize,usize)>{
     if n==0{return Err(87);}let first=index(base,a)?;
     let last=index(base,a.checked_add(n-1).ok_or(487u32)?)?;
     Ok((first,last+1))
@@ -40,9 +50,9 @@ unsafe fn alloc(base:u32,a:u32,n:u32,ty:u32,p:u32,map:Map)->R<u32>{
     if n==0||!matches!(ty,0x1000|0x2000|0x3000){return Err(87);}
     let reserve=ty&0x2000!=0||a==0;
     let (lo,hi)=if reserve{
-        let pages=(n as usize).div_ceil(4096);if pages>N{return Err(8);}
+        let pages=(n as usize).div_ceil(4096);if pages>N-VM_FIRST{return Err(8);}
         let (lo,hi)=if a==0{
-            let lo=(0..=N-pages).step_by(16).find(|&i|OWNER[i..i+pages].iter().all(|v|*v==0)).ok_or(8u32)?;(lo,lo+pages)
+            let lo=(VM_FIRST..=N-pages).step_by(16).find(|&i|OWNER[i..i+pages].iter().all(|v|*v==0)).ok_or(8u32)?;(lo,lo+pages)
         }else{
             if a&0xffff!=0{return Err(487);}let (lo,hi)=span(base,a,n)?;
             if OWNER[lo..hi].iter().any(|v|*v!=0){return Err(487);}(lo,hi)
@@ -76,7 +86,7 @@ unsafe fn protect(base:u32,a:u32,n:u32,p:u32,out:u32,g:Guest,map:Map)->R<u32>{
 }
 unsafe fn query(base:u32,a:u32,out:u32,n:u32,g:Guest)->R<u32>{
     if n<28{return Err(87);}let i=index(base,a)?;let id=OWNER[i];let p=PROT[i];
-    let mut lo=i;let mut hi=i+1;while lo>0&&OWNER[lo-1]==id&&PROT[lo-1]==p{lo-=1;}
+    let mut lo=i;let mut hi=i+1;while lo>VM_FIRST&&OWNER[lo-1]==id&&PROT[lo-1]==p{lo-=1;}
     while hi<N&&OWNER[hi]==id&&PROT[hi]==p{hi+=1;}
     let v=[address(base,lo),if id==0{0}else{address(base,id as usize-1)},INITIAL[i]as u32,((hi-lo)*4096)as u32,if id==0{0x10000}else if p==0{0x2000}else{0x1000},p as u32,if id==0{0}else{0x20000}];
     let dst=g(out,28,true).ok_or(87u32)?;for(j,x)in v.iter().enumerate(){ptr::write_unaligned(dst.add(j*4).cast::<u32>(),*x);}
