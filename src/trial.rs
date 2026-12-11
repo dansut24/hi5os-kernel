@@ -41,6 +41,23 @@ static mut DIRECT_TLS:[DirectStorage;DIRECT_TLS_LIMIT]=[DIRECT_EMPTY_STORAGE;DIR
 static mut DIRECT_FLS_ALLOCS:u64=0;
 const DIRECT_VM_BASE:u64=HEAP+16*1024*1024;
 const DIRECT_VM_PAGES:usize=4096;
+// Wide, sparse guest-only aperture: reservation is metadata, not RAM.
+// The shadow root retains supervisor identity mappings for kernel interrupts;
+// only its own high branches contain new user mappings.
+const DIRECT_HIGH_MIN:u64=8*1024*1024*1024;
+const DIRECT_HIGH_END:u64=0x0000800000000000;
+const DIRECT_HIGH_TABLES:usize=192;
+const DIRECT_HIGH_PAGES:usize=4096;
+static mut DIRECT_HIGH_ROOT:platform::Table=platform::Table([0;512]);
+static mut DIRECT_HIGH_PDPT:platform::Table=platform::Table([0;512]);
+static mut DIRECT_HIGH_PT:[platform::Table;DIRECT_HIGH_TABLES]=[const{platform::Table([0;512])};DIRECT_HIGH_TABLES];
+static mut DIRECT_HIGH_USED:usize=0;
+static mut DIRECT_HIGH_FRAME_VA:[u64;DIRECT_HIGH_PAGES]=[0;DIRECT_HIGH_PAGES];
+static mut DIRECT_HIGH_RAW:*mut u8=ptr::null_mut();
+static mut DIRECT_HIGH_RESERVES:u64=0;
+static mut DIRECT_HIGH_COMMITS:u64=0;
+static mut DIRECT_VM_MAX_REQUEST:u64=0;
+static mut DIRECT_VM_FAILURES:u64=0;
 const DIRECT_HEAP_HANDLE:u64=0x48450001;
 #[derive(Clone,Copy)]struct DirectRegion{base:u64,pages:usize,protect:u32}
 const DIRECT_EMPTY_REGION:DirectRegion=DirectRegion{base:0,pages:0,protect:0};
@@ -632,6 +649,7 @@ fn u32at(b:&[u8],p:usize)->Option<u32>{Some(u32::from_le_bytes(b.get(p..p.checke
 fn u16at(b:&[u8],p:usize)->Option<u16>{Some(u16::from_le_bytes(b.get(p..p.checked_add(2)?)?.try_into().ok()?))}
 unsafe fn phys(v:u64,n:usize,write:bool)->Option<*mut u8>{
     let end=v.checked_add(n as u64)?;if n==0{return None;}
+    if DIRECT_ACTIVE&&v>=DIRECT_HIGH_MIN&&end<=DIRECT_HIGH_END{return direct_high_phys(v,n,write);}
     if DIRECT_ACTIVE{
         let (raw,size)=DIRECT_BACKING;
         if !raw.is_null()&&v>=DIRECT_BASE&&end<=DIRECT_BASE+size as u64{
@@ -2364,6 +2382,8 @@ unsafe fn enter(ip:u64,budget:u64)->u64{
     let direct_old=[pd.add(DIRECT_PD).read(),pd.add(DIRECT_PD+1).read(),pd.add(DIRECT_PD+2).read()];
     if direct&&(large||direct_old!=[0;3]||!(0..3).all(|i|cpu::writable_identity(ptr::addr_of!(DIRECT_PT)as u64+i*4096))||pd.add(496).read()!=0){return 9;}
     if large&&(large_old!=[0,0]||!(0..2).all(|i|cpu::writable_identity(ptr::addr_of!(PE64_LARGE_PT)as u64+i*4096))){return 9;}
+    let previous_root=cpu::cr3();
+    let shadow=if direct{match direct_high_root(){Some(v)=>v,None=>return 9}}else{0};
     let oldgs=msr(0xc0000101);let oldfs=msr(0xc0000100);let efer=msr(0xc0000080);
     let cr4:u64;asm!("mov {},cr4",out(reg)cr4,options(nostack));
     // Disable SYSCALL, FSGSBASE and AVX during the single-thread trial.
@@ -2373,7 +2393,7 @@ unsafe fn enter(ip:u64,budget:u64)->u64{
     let mut old=[0u64;16];for i in 0..16{old[i]=pd.add(i+2).read();pd.add(i+2).write((ptr::addr_of!(HEAP_PT)as u64+i as u64*4096)|7);}
     pd.write(ptr::addr_of!(PT0)as u64|7);pd.add(1).write(ptr::addr_of!(PT1)as u64|7);pd.add(18).write(ptr::addr_of!(CODEC_PT)as u64|7);
     if large{pd.add(PE64_LARGE_PD).write(ptr::addr_of!(PE64_LARGE_PT)as u64|7);pd.add(large_data_pd).write((ptr::addr_of!(PE64_LARGE_PT)as u64+4096)|7);}
-    if direct{for i in 0..3{pd.add(DIRECT_PD+i).write((ptr::addr_of!(DIRECT_PT)as u64+i as u64*4096)|7);}}
+    if direct{for i in 0..3{pd.add(DIRECT_PD+i).write((ptr::addr_of!(DIRECT_PT)as u64+i as u64*4096)|7);}asm!("mov cr3,{}",in(reg)shadow,options(nostack,preserves_flags));}
     flush();
     // Windows x64 entry requires a return address and 32-byte caller home area.
     let sp=TOP-40;
@@ -2389,7 +2409,7 @@ unsafe fn enter(ip:u64,budget:u64)->u64{
     let panel_return=[0x48u8,0x89,0xc1,0xb8,0x04,0x01,0,0,0xcd,0x81,0x0f,0x0b];ptr::copy_nonoverlapping(panel_return.as_ptr(),d.add(0xe80),panel_return.len());
     let dialog_ret=[0x48u8,0x89,0xc1,0xb8,0x05,0x01,0,0,0xcd,0x81,0x0f,0x0b];ptr::copy_nonoverlapping(dialog_ret.as_ptr(),d.add(0xea0),dialog_ret.len());
     H5_TRIAL_STATUS=0;H5_TRIAL_BUDGET=budget;H5_TRIAL_ACTIVE=1;h5_trial_enter(ip,sp);H5_TRIAL_ACTIVE=0;
-    if direct{for i in 0..3{pd.add(DIRECT_PD+i).write(direct_old[i]);}}
+    if direct{asm!("mov cr3,{}",in(reg)previous_root,options(nostack,preserves_flags));for i in 0..3{pd.add(DIRECT_PD+i).write(direct_old[i]);}}
     if large{pd.add(PE64_LARGE_PD).write(large_old[0]);pd.add(large_data_pd).write(large_old[1]);}
     pd.write(a);pd.add(1).write(b);pd.add(18).write(codec_old);for i in 0..16{pd.add(i+2).write(old[i]);}flush();set_msr(0xc0000101,oldgs);set_msr(0xc0000100,oldfs);set_msr(0xc0000080,efer);
     asm!("mov cr4,{}",in(reg)cr4,options(nostack));
@@ -2783,12 +2803,116 @@ fn direct_page_flags(prot:u32)->Option<u64>{match prot{
 fn direct_page_prot(e:u64)->u32{
     if e&1==0{1}else if e&NX==0{0x20}else if e&2!=0{4}else{2}
 }
+unsafe fn direct_high_next(table:*mut u64,i:usize,create:bool)->Option<*mut u64>{
+    let p=table.add(i);let old=p.read();
+    if old!=0{
+        let a=old&0x000ffffffffff000;
+        let base=ptr::addr_of!(DIRECT_HIGH_PT)as u64;
+        if old&7!=7||a<base||a>=base+DIRECT_HIGH_USED as u64*4096{return None;}
+        return Some(a as *mut u64);
+    }
+    if !create||DIRECT_HIGH_USED>=DIRECT_HIGH_TABLES{return None;}
+    let pte=ptr::addr_of_mut!(DIRECT_HIGH_PT).cast::<u64>().add(DIRECT_HIGH_USED*512);
+    if !cpu::writable_identity(pte as u64){return None;}
+    ptr::write_bytes(pte,0,512);DIRECT_HIGH_USED+=1;
+    p.write(pte as u64|7);Some(pte)
+}
+unsafe fn direct_high_pte(v:u64,create:bool)->Option<*mut u64>{
+    if !(DIRECT_HIGH_MIN..DIRECT_HIGH_END).contains(&v){return None;}
+    let l4=((v>>39)&511)as usize;let l3=((v>>30)&511)as usize;let l2=((v>>21)&511)as usize;
+    let pdpt=if l4==0{ptr::addr_of_mut!(DIRECT_HIGH_PDPT.0).cast::<u64>()}
+    else{direct_high_next(ptr::addr_of_mut!(DIRECT_HIGH_ROOT.0).cast::<u64>(),l4,create)?};
+    let pd=direct_high_next(pdpt,l3,create)?;
+    let pt=direct_high_next(pd,l2,create)?;
+    Some(pt.add(((v>>12)&511)as usize))
+}
+unsafe fn direct_high_phys(v:u64,n:usize,write:bool)->Option<*mut u8>{
+    let end=v.checked_add(n as u64)?;if n==0||DIRECT_HIGH_RAW.is_null(){return None;}
+    let start=v&!4095;let first=direct_high_pte(start,false)?.read();
+    let raw=first&0x000ffffffffff000;
+    let pool=DIRECT_HIGH_RAW as u64;
+    if raw<pool||raw>=pool+DIRECT_HIGH_PAGES as u64*4096{return None;}
+    for at in (start..end).step_by(4096){
+        let e=direct_high_pte(at,false)?.read();
+        if e&5!=5||write&&e&2==0||(e&0x000ffffffffff000)!=raw.checked_add(at-start)?{return None;}
+        let frame=((e&0x000ffffffffff000)-pool)/4096;
+        if frame>=DIRECT_HIGH_PAGES as u64||DIRECT_HIGH_FRAME_VA[frame as usize]!=at{return None;}
+    }
+    Some((raw+(v-start))as *mut u8)
+}
+unsafe fn direct_high_commit(start:u64,end:u64,flags:u64)->bool{
+    let count=((end-start)/4096)as usize;
+    if count>DIRECT_HIGH_PAGES{return false;}
+    let mut missing=0usize;
+    for v in (start..end).step_by(4096){
+        let Some(p)=direct_high_pte(v,true)else{return false;};
+        if p.read()==0{missing+=1;}
+    }
+    if missing==0{return true;}
+    if DIRECT_HIGH_RAW.is_null(){
+        let layout=alloc::alloc::Layout::from_size_align(DIRECT_HIGH_PAGES*4096,4096).unwrap();
+        let p=alloc::alloc::alloc_zeroed(layout);
+        if p.is_null(){return false;}
+        if p as u64+DIRECT_HIGH_PAGES as u64*4096>1<<32||!(0..DIRECT_HIGH_PAGES).all(|i|cpu::writable_identity(p as u64+i as u64*4096)){
+            alloc::alloc::dealloc(p,layout);return false;
+        }
+        DIRECT_HIGH_RAW=p;
+    }
+    // Allocate a contiguous physical run for each commit call. Existing
+    // committed pages are left untouched; all newly allocated frames are zero.
+    let frames=&mut *ptr::addr_of_mut!(DIRECT_HIGH_FRAME_VA);
+    let Some(first)=(0..=DIRECT_HIGH_PAGES-missing).find(|&i|frames[i..i+missing].iter().all(|&v|v==0))else{return false;};
+    let mut i=first;
+    for v in (start..end).step_by(4096){
+        let p=direct_high_pte(v,false).unwrap();if p.read()!=0{continue;}
+        let raw=DIRECT_HIGH_RAW.add(i*4096);ptr::write_bytes(raw,0,4096);
+        frames[i]=v;p.write(raw as u64|flags);i+=1;
+    }
+    DIRECT_HIGH_COMMITS+=missing as u64;flush();true
+}
+unsafe fn direct_high_free(start:u64,end:u64){
+    let frames=&mut *ptr::addr_of_mut!(DIRECT_HIGH_FRAME_VA);
+    for (i,v) in frames.iter_mut().enumerate(){
+        if *v>=start&&*v<end{
+            if let Some(p)=direct_high_pte(*v,false){p.write(0);}
+            ptr::write_bytes(DIRECT_HIGH_RAW.add(i*4096),0,4096);*v=0;
+        }
+    }
+    flush();
+}
+unsafe fn direct_high_reset(){
+    if !DIRECT_HIGH_RAW.is_null(){
+        ptr::write_bytes(DIRECT_HIGH_RAW,0,DIRECT_HIGH_PAGES*4096);
+        alloc::alloc::dealloc(DIRECT_HIGH_RAW,alloc::alloc::Layout::from_size_align(DIRECT_HIGH_PAGES*4096,4096).unwrap());
+        DIRECT_HIGH_RAW=ptr::null_mut();
+    }
+    DIRECT_HIGH_FRAME_VA=[0;DIRECT_HIGH_PAGES];DIRECT_HIGH_USED=0;
+    ptr::write_bytes(ptr::addr_of_mut!(DIRECT_HIGH_PT).cast::<u64>(),0,DIRECT_HIGH_TABLES*512);
+    ptr::write_bytes(ptr::addr_of_mut!(DIRECT_HIGH_ROOT.0).cast::<u64>(),0,512);
+    ptr::write_bytes(ptr::addr_of_mut!(DIRECT_HIGH_PDPT.0).cast::<u64>(),0,512);
+    DIRECT_HIGH_RESERVES=0;DIRECT_HIGH_COMMITS=0;DIRECT_VM_MAX_REQUEST=0;DIRECT_VM_FAILURES=0;
+}
+unsafe fn direct_high_root()->Option<u64>{
+    let old=cpu::cr3()&0x000ffffffffff000;
+    let root=ptr::addr_of_mut!(DIRECT_HIGH_ROOT.0).cast::<u64>();
+    let pdpt=ptr::addr_of_mut!(DIRECT_HIGH_PDPT.0).cast::<u64>();
+    if !cpu::writable_identity(root as u64)||!cpu::writable_identity(pdpt as u64){return None;}
+    let source=old as *const u64;
+    let p=source.read();if p&7!=7{return None;}
+    // The platform owns only PML4[0] and PDPT[0..4]. Verify that
+    // assumption before borrowing the supervisor identity branches.
+    if (1..512).any(|i|source.add(i).read()!=0){return None;}
+    let original=(p&0x000ffffffffff000)as *const u64;
+    if (5..512).any(|i|original.add(i).read()!=0){return None;}
+    for i in 0..5{pdpt.add(i).write(original.add(i).read());}
+    root.write(pdpt as u64|7);Some(root as u64)
+}
 unsafe fn direct_vm_pte(v:u64)->Option<*mut u64>{
     if v>=DIRECT_VM_BASE&&v<HEAP_END{
         Some(ptr::addr_of_mut!(HEAP_PT).cast::<u64>().add(((v-HEAP)/4096)as usize))
     }else if v>=DIRECT_BASE&&v-DIRECT_BASE<DIRECT_BACKING.1 as u64{
         Some(ptr::addr_of_mut!(DIRECT_PT).cast::<u64>().add(((v-DIRECT_BASE)/4096)as usize))
-    }else{None}
+    }else if v>=DIRECT_HIGH_MIN{direct_high_pte(v,false)}else{None}
 }
 fn direct_page_span(v:u64,n:u64)->Option<(u64,u64)>{
     if n==0{return None;}
@@ -2799,6 +2923,7 @@ unsafe fn direct_region(v:u64,end:u64)->Option<usize>{
     (&*ptr::addr_of!(DIRECT_REGIONS)).iter().position(|r|r.base!=0&&v>=r.base&&end<=r.base+r.pages as u64*4096)
 }
 unsafe fn direct_vm_reset(){
+    direct_high_reset();
     DIRECT_REGIONS=[DIRECT_EMPTY_REGION;64];
     let table=ptr::addr_of_mut!(HEAP_PT).cast::<u64>();
     ptr::write_bytes(table.add(((DIRECT_VM_BASE-HEAP)/4096)as usize),0,DIRECT_VM_PAGES);
