@@ -29,7 +29,7 @@ static mut DIRECT_BACKING:(*mut u8,usize)=(ptr::null_mut(),0);
 static mut DIRECT_API_CALLS:u64=0;
 static mut DIRECT_TIME_CALLS:u64=0;
 const DIRECT_STUB:u64=AUX+0x3800;
-const DIRECT_NAMES:[&str;53]=["GetSystemTimeAsFileTime","GetSystemTimePreciseAsFileTime","GetCurrentProcessId","GetCurrentThreadId","QueryPerformanceCounter","QueryPerformanceFrequency","GetTickCount","GetTickCount64","GetCurrentProcess","GetCurrentThread","InitializeCriticalSectionEx","InitializeCriticalSection","InitializeCriticalSectionAndSpinCount","EnterCriticalSection","TryEnterCriticalSection","LeaveCriticalSection","DeleteCriticalSection","GetLastError","SetLastError","IsProcessorFeaturePresent","FlsAlloc","FlsFree","FlsGetValue","FlsSetValue","TlsAlloc","TlsFree","TlsGetValue","TlsSetValue","VirtualProtect","VirtualAlloc","VirtualFree","VirtualQuery","FlushInstructionCache","GetProcessHeap","HeapAlloc","HeapFree","HeapReAlloc","HeapSize","GetCommandLineA","GetCommandLineW","GetModuleHandleA","GetModuleHandleW","GetStartupInfoA","GetStartupInfoW","GetCurrentProcessorNumber","LoadLibraryExW","LoadLibraryExA","LoadLibraryW","LoadLibraryA","GetProcAddress","FreeLibrary","GetModuleHandleExW","GetModuleHandleExA"];
+const DIRECT_NAMES:[&str;54]=["GetSystemTimeAsFileTime","GetSystemTimePreciseAsFileTime","GetCurrentProcessId","GetCurrentThreadId","QueryPerformanceCounter","QueryPerformanceFrequency","GetTickCount","GetTickCount64","GetCurrentProcess","GetCurrentThread","InitializeCriticalSectionEx","InitializeCriticalSection","InitializeCriticalSectionAndSpinCount","EnterCriticalSection","TryEnterCriticalSection","LeaveCriticalSection","DeleteCriticalSection","GetLastError","SetLastError","IsProcessorFeaturePresent","FlsAlloc","FlsFree","FlsGetValue","FlsSetValue","TlsAlloc","TlsFree","TlsGetValue","TlsSetValue","VirtualProtect","VirtualAlloc","VirtualFree","VirtualQuery","FlushInstructionCache","GetProcessHeap","HeapAlloc","HeapFree","HeapReAlloc","HeapSize","GetCommandLineA","GetCommandLineW","GetModuleHandleA","GetModuleHandleW","GetStartupInfoA","GetStartupInfoW","GetCurrentProcessorNumber","LoadLibraryExW","LoadLibraryExA","LoadLibraryW","LoadLibraryA","GetProcAddress","FreeLibrary","GetModuleHandleExW","GetModuleHandleExA","ProcessPrng"];
 static mut DIRECT_LOCK_INITS:u64=0;
 static mut DIRECT_LOCK_PEAK:usize=0;
 const DIRECT_FLS_LIMIT:usize=128;
@@ -52,6 +52,13 @@ static mut DIRECT_DYNAMIC_SUCCESSES:u64=0;
 const DIRECT_KERNEL32_HANDLE:u64=0x48460000;
 static mut DIRECT_KERNEL32_REFS:u32=1;
 static mut DIRECT_KERNEL32_PINNED:bool=false;
+const DIRECT_KERNELBASE_HANDLE:u64=0x48470000;
+const DIRECT_BCRYPT_HANDLE:u64=0x48480000;
+static mut DIRECT_OTHER_REFS:[u32;2]=[1,1];
+static mut DIRECT_OTHER_PINS:[bool;2]=[false,false];
+static mut DIRECT_COMPANION_PROBE:bool=false;
+static mut DIRECT_ATTACH_ACTIVE:bool=false;
+static mut DIRECT_RANDOM_BYTES:u64=0;
 unsafe fn direct_storage_reset(){
     DIRECT_FLS=[DIRECT_EMPTY_STORAGE;DIRECT_FLS_LIMIT];
     DIRECT_TLS=[DIRECT_EMPTY_STORAGE;DIRECT_TLS_LIMIT];
@@ -2672,8 +2679,11 @@ pub fn large_pe64_guest_probe()->bool{unsafe{
 // Only these exact approved Kernel32 exports are bound. Unlike the legacy
 // 7-Zip path, the direct diagnostic rejects every other interrupt entry.
 fn direct_api(dll:&str,name:&str)->Option<usize>{
-    if !dll.eq_ignore_ascii_case("kernel32.dll"){return None;}
-    DIRECT_NAMES.iter().position(|&n|n==name)
+    if dll.eq_ignore_ascii_case("bcryptprimitives.dll"){return if name=="ProcessPrng"{Some(53)}else{None};}
+    let fiber=dll.eq_ignore_ascii_case("api-ms-win-core-fibers-l1-1-2.dll")||dll.eq_ignore_ascii_case("api-ms-win-core-fibers-l1-1-2");
+    if fiber{return DIRECT_NAMES[20..24].iter().position(|&n|n==name).map(|i|i+20);}
+    if !dll.eq_ignore_ascii_case("kernel32.dll")&&!dll.eq_ignore_ascii_case("kernelbase.dll"){return None;}
+    DIRECT_NAMES[..53].iter().position(|&n|n==name)
 }
 // Reuse the existing native 40-byte RTL_CRITICAL_SECTION64 mirror and
 // authoritative table. Reject overlapping structures and unsupported flags.
@@ -2900,8 +2910,10 @@ unsafe fn direct_heap_realloc(v:u64,n:u64,flags:u32)->u64{
 // implemented Kernel32 facade; it is not a mapped Windows DLL image.
 // Other modules, API-set contracts and arbitrary paths fail explicitly.
 fn direct_module_name(s:&[u8])->u64{
-    if s.eq_ignore_ascii_case(b"chrome.exe"){DIRECT_BASE}
+    if s.eq_ignore_ascii_case(b"chrome.exe")&&!unsafe{DIRECT_COMPANION_PROBE}||s.eq_ignore_ascii_case(b"chrome_elf.dll")&&unsafe{DIRECT_COMPANION_PROBE}{DIRECT_BASE}
     else if s.eq_ignore_ascii_case(b"kernel32.dll")||s.eq_ignore_ascii_case(b"kernel32"){DIRECT_KERNEL32_HANDLE}
+    else if s.eq_ignore_ascii_case(b"kernelbase.dll")||s.eq_ignore_ascii_case(b"kernelbase")||s.eq_ignore_ascii_case(b"api-ms-win-core-fibers-l1-1-2")||s.eq_ignore_ascii_case(b"api-ms-win-core-fibers-l1-1-2.dll"){DIRECT_KERNELBASE_HANDLE}
+    else if s.eq_ignore_ascii_case(b"bcryptprimitives.dll")||s.eq_ignore_ascii_case(b"bcryptprimitives"){DIRECT_BCRYPT_HANDLE}
     else{0}
 }
 unsafe fn direct_module(v:u64,wide:bool)->u64{
@@ -2910,6 +2922,18 @@ unsafe fn direct_module(v:u64,wide:bool)->u64{
         let h=direct_module_name(&b[..n]);if h!=0{return h;}
     }
     direct_set_error(126);0
+}
+fn direct_facade(h:u64)->Option<&'static str>{match h{
+    DIRECT_KERNEL32_HANDLE=>Some("KERNEL32.dll"),DIRECT_KERNELBASE_HANDLE=>Some("KERNELBASE.dll"),DIRECT_BCRYPT_HANDLE=>Some("bcryptprimitives.dll"),_=>None
+}}
+unsafe fn direct_ref(h:u64,pin:bool)->bool{
+    let (r,p)=match h{
+        DIRECT_KERNEL32_HANDLE=>(ptr::addr_of_mut!(DIRECT_KERNEL32_REFS),ptr::addr_of_mut!(DIRECT_KERNEL32_PINNED)),
+        DIRECT_KERNELBASE_HANDLE=>(ptr::addr_of_mut!(DIRECT_OTHER_REFS).cast::<u32>(),ptr::addr_of_mut!(DIRECT_OTHER_PINS).cast::<bool>()),
+        DIRECT_BCRYPT_HANDLE=>(ptr::addr_of_mut!(DIRECT_OTHER_REFS).cast::<u32>().add(1),ptr::addr_of_mut!(DIRECT_OTHER_PINS).cast::<bool>().add(1)),
+        _=>return false
+    };
+    let Some(next)=(*r).checked_add(1)else{return false;};*r=next;if pin{*p=true;}true
 }
 unsafe fn direct_library(v:u64,wide:bool,file:u64,flags:u32)->u64{
     DIRECT_LOAD_REQUESTS+=1;
@@ -2920,20 +2944,22 @@ unsafe fn direct_library(v:u64,wide:bool,file:u64,flags:u32)->u64{
     // Only safe search flags for this built-in namespace; no file handles,
     // alternate search paths, datafile mappings or DONT_RESOLVE_DLL_REFERENCES.
     if file!=0||flags&!0x1e00!=0{direct_set_error(87);return 0;}
-    if direct_module_name(name)!=DIRECT_KERNEL32_HANDLE{
-        direct_set_error(126);serial::line("H5K: CHROME64_DLL_UNAVAILABLE");return 0;
-    }
-    let Some(next)=DIRECT_KERNEL32_REFS.checked_add(1)else{direct_set_error(8);return 0;};
-    DIRECT_KERNEL32_REFS=next;DIRECT_LOAD_SUCCESSES+=1;DIRECT_KERNEL32_HANDLE
+    let h=direct_module_name(name);
+    if direct_facade(h).is_none(){direct_set_error(126);serial::line("H5K: CHROME64_DLL_UNAVAILABLE");return 0;}
+    if !direct_ref(h,false){direct_set_error(8);return 0;}
+    DIRECT_LOAD_SUCCESSES+=1;h
 }
 unsafe fn direct_free_library(h:u64)->bool{
-    if h!=DIRECT_KERNEL32_HANDLE{direct_set_error(6);return false;}
-    if DIRECT_KERNEL32_REFS>1{DIRECT_KERNEL32_REFS-=1;true}
-    else if DIRECT_KERNEL32_PINNED{true}
-    else{direct_set_error(6);false}
+    let (r,p)=match h{
+        DIRECT_KERNEL32_HANDLE=>(ptr::addr_of_mut!(DIRECT_KERNEL32_REFS),DIRECT_KERNEL32_PINNED),
+        DIRECT_KERNELBASE_HANDLE=>(ptr::addr_of_mut!(DIRECT_OTHER_REFS).cast::<u32>(),DIRECT_OTHER_PINS[0]),
+        DIRECT_BCRYPT_HANDLE=>(ptr::addr_of_mut!(DIRECT_OTHER_REFS).cast::<u32>().add(1),DIRECT_OTHER_PINS[1]),
+        _=>{direct_set_error(6);return false;}
+    };
+    if *r>1{*r-=1;true}else if p{true}else{direct_set_error(6);false}
 }
 unsafe fn direct_proc(h:u64,v:u64)->u64{
-    if h!=DIRECT_KERNEL32_HANDLE&&h!=DIRECT_BASE{direct_set_error(6);return 0;}
+    if direct_facade(h).is_none()&&h!=DIRECT_BASE{direct_set_error(6);return 0;}
     let mut b=[0u8;256];
     let by_ord=v!=0&&v<=65535;
     let name=if by_ord{""}else{
@@ -2941,12 +2967,12 @@ unsafe fn direct_proc(h:u64,v:u64)->u64{
         let Ok(name)=core::str::from_utf8(&b[..n])else{direct_set_error(127);return 0;};name
     };
     serial::write("H5K: CHROME64_DYNAMIC_REQUEST|");
-    serial::write(if h==DIRECT_BASE{"chrome.exe"}else{"KERNEL32.dll"});serial::write("|");
+    serial::write(direct_facade(h).unwrap_or(if DIRECT_COMPANION_PROBE{"chrome_elf.dll"}else{"chrome.exe"}));serial::write("|");
     if by_ord{serial::metric("ordinal=",v);}else{serial::line(name);}
-    let resolved=if h==DIRECT_KERNEL32_HANDLE{
-        if by_ord{None}else{direct_api("kernel32.dll",name).map(|i|DIRECT_STUB+i as u64*16)}
+    let resolved=if let Some(dll)=direct_facade(h){
+        if by_ord{None}else{direct_api(dll,name).map(|i|DIRECT_STUB+i as u64*16)}
     }else{
-        let (src,n)=DIRECT_SOURCE;
+        let (src,n)=if DIRECT_COMPANION_PROBE{DIRECT_ELF_SOURCE}else{DIRECT_SOURCE};
         if src.is_null(){None}else{
             let bytes=core::slice::from_raw_parts(src,n);
             let read=|off:u64,out:&mut[u8]|->Result<(),&'static str>{
@@ -2968,19 +2994,19 @@ unsafe fn direct_module_ex(flags:u32,v:u64,out:u64,wide:bool)->bool{
     if flags&!7!=0||flags&3==3||phys(out,8,true).is_none(){direct_set_error(87);return false;}
     let h=if flags&4!=0{
         if direct_callback_valid(v)&&v!=0{DIRECT_BASE}
-        else if v>=DIRECT_STUB&&v<DIRECT_STUB+DIRECT_NAMES.len()as u64*16{DIRECT_KERNEL32_HANDLE}
+        else if v>=DIRECT_STUB&&v<DIRECT_STUB+DIRECT_NAMES.len()as u64*16{if (v-DIRECT_STUB)/16==53{DIRECT_BCRYPT_HANDLE}else{DIRECT_KERNEL32_HANDLE}}
         else{0}
     }else{direct_module(v,wide)};
     if h==0{direct_set_error(126);return false;}
-    if h==DIRECT_KERNEL32_HANDLE&&flags&2==0{
-        let Some(next)=DIRECT_KERNEL32_REFS.checked_add(1)else{direct_set_error(8);return false;};
-        DIRECT_KERNEL32_REFS=next;if flags&1!=0{DIRECT_KERNEL32_PINNED=true;}
+    if direct_facade(h).is_some()&&flags&2==0{
+        if !direct_ref(h,flags&1!=0){direct_set_error(8);return false;}
     }else if h==DIRECT_BASE&&flags&2==0{direct_set_error(50);return false;}
     write64(out,h)
 }
 unsafe fn direct_loader_reset(){
     DIRECT_KERNEL32_REFS=1;DIRECT_KERNEL32_PINNED=false;
-    DIRECT_LOAD_REQUESTS=0;DIRECT_LOAD_SUCCESSES=0;DIRECT_DYNAMIC_SUCCESSES=0;
+    DIRECT_OTHER_REFS=[1,1];DIRECT_OTHER_PINS=[false,false];
+    DIRECT_LOAD_REQUESTS=0;DIRECT_LOAD_SUCCESSES=0;DIRECT_DYNAMIC_SUCCESSES=0;DIRECT_RANDOM_BYTES=0;
 }
 unsafe fn direct_loader_fixture()->bool{
     let a=STACK+0x300;let b=STACK+0x340;let w=STACK+0x380;let out=STACK+0x3c0;
@@ -2999,6 +3025,14 @@ unsafe fn direct_loader_fixture()->bool{
     ok&=!direct_module_ex(3,w,out,true)&&!direct_module_ex(2,w,u64::MAX,true);
     ptr::write_bytes(p,0,192);ptr::copy_nonoverlapping(b"chrome.dll\0".as_ptr(),p,11);
     ok&=direct_library(a,false,0,0)==0&&LAST==126;
+    ptr::write_bytes(p,0,192);ptr::copy_nonoverlapping(b"api-ms-win-core-fibers-l1-1-2\0".as_ptr(),p,29);
+    ptr::copy_nonoverlapping(b"FlsAlloc\0".as_ptr(),p.add(64),9);
+    ok&=direct_library(a,false,0,0x800)==DIRECT_KERNELBASE_HANDLE&&direct_proc(DIRECT_KERNELBASE_HANDLE,b)==DIRECT_STUB+20*16;
+    ok&=direct_free_library(DIRECT_KERNELBASE_HANDLE)&&DIRECT_OTHER_REFS[0]==1;
+    ptr::write_bytes(p,0,192);ptr::copy_nonoverlapping(b"bcryptprimitives.dll\0".as_ptr(),p,21);
+    ptr::copy_nonoverlapping(b"ProcessPrng\0".as_ptr(),p.add(64),12);
+    ok&=direct_library(a,false,0,0)==DIRECT_BCRYPT_HANDLE&&direct_proc(DIRECT_BCRYPT_HANDLE,b)==DIRECT_STUB+53*16;
+    ok&=direct_proc(DIRECT_KERNEL32_HANDLE,b)==0&&direct_free_library(DIRECT_BCRYPT_HANDLE);
     ptr::write_bytes(p,0,192);let _=write64(out,0);
     direct_loader_reset();direct_set_error(0);ok
 }
@@ -3022,6 +3056,10 @@ unsafe fn direct_vm_fixture()->bool{
     DIRECT_PROTECT_OK=0;direct_set_error(0);direct_vm_reset();ok
 }
 unsafe fn direct_dispatch(f:&mut Frame){
+    // Only the controlled guest return trampoline can complete a DLL call.
+    if DIRECT_ATTACH_ACTIVE&&f.rax==256&&f.rip==AUX+0xe09&&f.cs==0x23&&f.rsp==TOP-32{
+        EXIT=f.rcx as u32;H5_TRIAL_STATUS=1;return;
+    }
     let id=f.rax as usize;
     if id>=DIRECT_NAMES.len()||f.rip!=DIRECT_STUB+id as u64*16+7||f.cs!=0x23||
        f.rsp<STACK||f.rsp.checked_add(8).is_none_or(|v|v>TOP){
@@ -3077,11 +3115,23 @@ unsafe fn direct_dispatch(f:&mut Frame){
         49=>{f.rax=direct_proc(x,f.rdx);true},
         50=>{f.rax=direct_free_library(x)as u64;true},
         51|52=>{f.rax=direct_module_ex(x as u32,f.rdx,f.r8,id==51)as u64;true},
+        53=>{
+            // ProcessPrng uses actual platform entropy. No fake success or
+            // predictable fallback when the VM CPU has no entropy capability.
+            if f.rdx==0{f.rax=1;}
+            else if f.rdx<=65536{
+                if let Some(p)=phys(x,f.rdx as usize,true){
+                    let out=core::slice::from_raw_parts_mut(p,f.rdx as usize);
+                    if crate::security::random(out){f.rax=1;DIRECT_RANDOM_BYTES+=f.rdx;}
+                    else{out.fill(0);}
+                }
+            }true
+        },
         _=>false
     };
     if !good{serial::write("H5K: CHROME64_API_REJECTED|");serial::line(DIRECT_NAMES[id]);H5_TRIAL_STATUS=4;return;}
     DIRECT_API_CALLS+=1;
-    if DIRECT_API_CALLS<=4096{serial::write("H5K: CHROME64_API_COMPLETED|KERNEL32.dll|");serial::line(DIRECT_NAMES[id]);}
+    if DIRECT_API_CALLS<=4096{serial::write("H5K: CHROME64_API_COMPLETED|");serial::write(if id==53{"bcryptprimitives.dll|"}else{"KERNEL32.dll|"});serial::line(DIRECT_NAMES[id]);}
 }
 // Build the actual pinned local DLL's relocated, import-patched page backing
 // in the native kernel. No guest handle or IAT target is exposed until TLS
