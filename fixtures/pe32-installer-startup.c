@@ -25,6 +25,7 @@ API void WakeConditionVariable(void*);
 API void WakeAllConditionVariable(void*);
 typedef int (__stdcall *ExceptionFilter)(void*);
 API ExceptionFilter SetUnhandledExceptionFilter(ExceptionFilter);
+API int SetDefaultDllDirectories(U);
 API U GetACP(void);
 API U GetOEMCP(void);
 API int IsValidCodePage(U);
@@ -274,5 +275,17 @@ void hi5_entry(void){
     typedef ExceptionFilter (__stdcall *SetFilterFn)(ExceptionFilter);
     SetFilterFn sf=(SetFilterFn)GetProcAddress(kernel_mod,"SetUnhandledExceptionFilter");
     CHECK(sf&&sf(filter_a)==0&&sf(0)==filter_a&&GetLastError()==4321,127);
+    SetLastError(4321);
+    CHECK(SetDefaultDllDirectories(0x1000)&&GetLastError()==4321,128);
+    CHECK(!SetDefaultDllDirectories(0)&&GetLastError()==87,129);
+    CHECK(!SetDefaultDllDirectories(0x100)&&GetLastError()==87,130);
+    CHECK(SetDefaultDllDirectories(0x400),131);
+    CHECK(!LoadLibraryA("bcryptprimitives.dll")&&GetLastError()==126,132);
+    CHECK(SetDefaultDllDirectories(0x800),133);
+    U scoped=LoadLibraryA("bcryptprimitives.dll");
+    CHECK(scoped&&FreeLibrary(scoped),134);
+    typedef int (__stdcall *DirFn)(U);
+    DirFn dirs=(DirFn)GetProcAddress(kernel_mod,"SetDefaultDllDirectories");
+    CHECK(dirs&&dirs(0x1000),135);
     ExitProcess(73);
 }

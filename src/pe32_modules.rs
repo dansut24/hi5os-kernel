@@ -6,19 +6,32 @@ pub const NAMES:[&str;5]=["LoadLibraryA","LoadLibraryW","LoadLibraryExA","LoadLi
 pub const STACK_BYTES:[u8;5]=[4,4,12,12,4];
 const BASE:u32=0x67000;
 const LIBS:[&[u8];7]=[b"kernel32.dll",b"kernelbase.dll",b"api-ms-win-core-synch-l1-2-0.dll",b"api-ms-win-core-fibers-l1-1-1.dll",b"api-ms-win-core-heap-l1-1-0.dll",b"api-ms-win-core-fibers-l1-1-2.dll",b"bcryptprimitives.dll"];
-pub struct Modules{refs:[u16;LIBS.len()]}
+pub struct Modules{refs:[u16;LIBS.len()],default_search:u32}
 impl Modules{
-    pub const fn new()->Self{Self{refs:[1,1,0,0,0,0,0]}}
+    pub const fn new()->Self{Self{refs:[1,1,0,0,0,0,0],default_search:0}}
     fn index(h:u32)->Result<usize,u32>{h.checked_sub(BASE).map(|v|v as usize).filter(|&i|i<LIBS.len()).ok_or(6)}
     fn find(name:&[u8])->Option<usize>{
         let name=if name.len()>=20&&name[..20].eq_ignore_ascii_case(b"C:\\Windows\\System32\\"){&name[20..]}else{name};
         LIBS.iter().position(|n|name.eq_ignore_ascii_case(n)||n.ends_with(b".dll")&&name.eq_ignore_ascii_case(&n[..n.len()-4]))
     }
+    pub fn set_default_search(&mut self,flags:u32)->Result<(),u32>{
+        // Default-directory policy accepts APPLICATION_DIR, USER_DIRS,
+        // SYSTEM32 and DEFAULT_DIRS, not LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR.
+        if flags==0||flags&!0x1e00!=0{return Err(87);}
+        self.default_search=flags;Ok(())
+    }
+    pub fn default_search(&self)->u32{self.default_search}
     pub fn load(&mut self,name:&[u8],flags:u32)->Result<u32,u32>{
         // Only standard load and search-scope flags; no datafile/image-resource
         // mapping, altered search path, or external filesystem resolution.
         if flags&!0x1e00!=0{return Err(87);}
+        let scope=if flags==0{self.default_search}else{flags};
+        // Known built-in modules correspond to the System32/API-set namespace.
+        // Explicit paths to that namespace and already loaded modules remain
+        // accessible. No current directory, arbitrary disk or user-dir search.
         let i=Self::find(name).ok_or(126u32)?;
+        let explicit=name.len()>=20&&name[..20].eq_ignore_ascii_case(b"C:\\Windows\\System32\\");
+        if scope!=0&&scope&0x1800==0&&self.refs[i]==0&&!explicit{return Err(126);}
         self.refs[i]=self.refs[i].checked_add(1).ok_or(8u32)?;
         Ok(BASE+i as u32)
     }
@@ -43,6 +56,7 @@ impl Modules{
 }
 pub fn self_test()->bool{
     let mut m=Modules::new();
+    if m.default_search()!=0||m.set_default_search(0)!=Err(87)||m.set_default_search(0x100)!=Err(87)||m.set_default_search(0x400)!=Ok(())||m.load(b"bcryptprimitives.dll",0)!=Err(126)||m.default_search()!=0x400||m.set_default_search(0x1000)!=Ok(())||m.default_search()!=0x1000{return false;}
     let Ok(h)=m.load(b"Kernel32",0x800)else{return false;};
     if m.handle(b"KERNEL32.DLL")!=Ok(h)||m.export(h,"GetProcessHeap")!=Ok((96,0))||
         m.export(h,"NotAnExport")!=Err(127)||m.load(b"missing.dll",0)!=Err(126)||
