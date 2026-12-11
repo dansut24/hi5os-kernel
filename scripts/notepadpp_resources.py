@@ -11,7 +11,7 @@ for name in allowed:
     if not p.is_file():
         continue
     data=p.read_bytes()
-    assert 0<len(data)<=262144, (name,len(data))
+    assert 0<len(data)<=1024*1024, (name,len(data))
     files.append((name.lower().encode("ascii"),data))
 assert any(n==b"config.model.xml" for n,_ in files), "Original config.model.xml missing"
 assert len(files)<=12

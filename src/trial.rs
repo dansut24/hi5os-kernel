@@ -5787,7 +5787,9 @@ unsafe fn direct_file_fixture()->bool{
         &&fs.copy(a,b,false)==Ok(())&&fs.contents(b)==Some(b"replacement".as_slice())
         &&fs.move_replace(a,b,true)==Ok(())&&fs.info(a).is_none()
         &&fs.contents(b)==Some(b"replacement".as_slice())&&fs.delete(b)==Ok(());
-    ok
+    if !ok{return false;}
+    let mut big=alloc::vec::Vec::new();if big.try_reserve_exact(600000).is_err(){return false;}big.resize(600000,0x5a);big[599999]=0xa5;
+    fs.put(a,&big)&&fs.copy(a,b,true)==Ok(())&&fs.contents(b)==Some(big.as_slice())&&fs.delete(a)==Ok(())&&fs.delete(b)==Ok(())
 }
 // The verified release's XML resources remain external to BASE.EFI.
 unsafe fn direct_editor_resources()->bool{
@@ -5802,7 +5804,7 @@ unsafe fn direct_editor_resources()->bool{
         let Some(h)=bytes.get(pos..pos+6)else{return false;};
         let k=u16::from_le_bytes(h[..2].try_into().unwrap())as usize;
         let len=u32::from_le_bytes(h[2..6].try_into().unwrap())as usize;pos+=6;
-        if k==0||k>64||len==0||len>262144{return false;}
+        if k==0||k>64||len==0||len>crate::trialfs::FILE_CAP{return false;}
         let Some(name)=bytes.get(pos..pos+k)else{return false;};pos+=k;
         let Some(data)=bytes.get(pos..pos+len)else{return false;};pos+=len;
         if !name.ends_with(b".xml")||!name.iter().all(|c|c.is_ascii_alphanumeric()||matches!(*c,b'.'|b'_'|b'-')){return false;}
