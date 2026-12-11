@@ -1,7 +1,7 @@
-name: Hi5OS Chrome Direct 15 expanded application runtime and companion execution - genuine x64 payload extraction and native preflight
+name: Hi5OS Chrome Direct 16 native codepage and locale runtime - genuine x64 payload extraction and native preflight
 on:
   push:
-    branches: ['lab/hi5os-chrome-direct-15']
+    branches: ['lab/hi5os-chrome-direct-16']
   workflow_dispatch:
 permissions:
   contents: read
@@ -38,7 +38,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5OS-Chrome-Direct-15-Evidence
+          name: Hi5OS-Chrome-Direct-16-Evidence
           path: |
             dist/chrome-direct-payload.json
             dist/chrome-direct-native.json
@@ -102,6 +102,12 @@ jobs:
           grep -F 'H5K: CHROME64_SYNC_PROGRESSION_OK' dist/boot-512m.log
           grep -F 'H5K: CHROME64_APP_FIXTURE_OK' dist/boot-512m.log
           grep -F 'H5K: CHROME64_APP_PROGRESSION_OK' dist/boot-512m.log
+          grep -F 'H5K: CHROME64_NLS_FIXTURE_OK' dist/boot-512m.log
+          grep -F 'H5K: CHROME64_NLS_PROGRESSION_OK' dist/boot-512m.log
+          tr -d '\r' < dist/boot-512m.log | grep -E 'H5K: CHROME64_CP_OK=0x[0-9a-fA-F]*[1-9a-fA-F][0-9a-fA-F]*$'
+          tr -d '\r' < dist/boot-512m.log | grep -E 'H5K: CHROME64_ELF_CP_OK=0x[0-9a-fA-F]*[1-9a-fA-F][0-9a-fA-F]*$'
+          grep -F 'H5K: CHROME64_API_COMPLETED|KERNEL32.dll|GetCPInfo' dist/boot-512m.log
+          if grep -E 'H5K: CHROME64_(ELF_)?FIRST_IMPORT\|KERNEL32.dll\|GetCPInfo' dist/boot-512m.log; then exit 1; fi
           tr -d '\r' < dist/boot-512m.log | grep -E 'H5K: CHROME64_STD_VALID=0x[0-9a-fA-F]*[1-9a-fA-F][0-9a-fA-F]*$'
           tr -d '\r' < dist/boot-512m.log | grep -E 'H5K: CHROME64_ELF_STD_VALID=0x[0-9a-fA-F]*[1-9a-fA-F][0-9a-fA-F]*$'
           grep -F 'H5K: CHROME64_API_COMPLETED|KERNEL32.dll|GetStdHandle' dist/boot-512m.log
@@ -153,6 +159,12 @@ jobs:
           grep -F 'H5K: CHROME64_SYNC_PROGRESSION_OK' dist/boot-2048m.log
           grep -F 'H5K: CHROME64_APP_FIXTURE_OK' dist/boot-2048m.log
           grep -F 'H5K: CHROME64_APP_PROGRESSION_OK' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_NLS_FIXTURE_OK' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_NLS_PROGRESSION_OK' dist/boot-2048m.log
+          tr -d '\r' < dist/boot-2048m.log | grep -E 'H5K: CHROME64_CP_OK=0x[0-9a-fA-F]*[1-9a-fA-F][0-9a-fA-F]*$'
+          tr -d '\r' < dist/boot-2048m.log | grep -E 'H5K: CHROME64_ELF_CP_OK=0x[0-9a-fA-F]*[1-9a-fA-F][0-9a-fA-F]*$'
+          grep -F 'H5K: CHROME64_API_COMPLETED|KERNEL32.dll|GetCPInfo' dist/boot-2048m.log
+          if grep -E 'H5K: CHROME64_(ELF_)?FIRST_IMPORT\|KERNEL32.dll\|GetCPInfo' dist/boot-2048m.log; then exit 1; fi
           tr -d '\r' < dist/boot-2048m.log | grep -E 'H5K: CHROME64_STD_VALID=0x[0-9a-fA-F]*[1-9a-fA-F][0-9a-fA-F]*$'
           tr -d '\r' < dist/boot-2048m.log | grep -E 'H5K: CHROME64_ELF_STD_VALID=0x[0-9a-fA-F]*[1-9a-fA-F][0-9a-fA-F]*$'
           grep -F 'H5K: CHROME64_API_COMPLETED|KERNEL32.dll|GetStdHandle' dist/boot-2048m.log
@@ -194,7 +206,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5OS-Chrome-Direct-15-Guest-Evidence
+          name: Hi5OS-Chrome-Direct-16-Guest-Evidence
           path: |
             dist/boot-*.log
             dist/desktop-*m.png
