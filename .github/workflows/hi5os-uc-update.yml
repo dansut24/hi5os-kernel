@@ -1,7 +1,7 @@
-name: Hi5OS UC1-2 A - multi-application package and dependency inventory
+name: Hi5OS UC1-2 B - multi-application package and dependency inventory
 on:
   push:
-    branches: ['lab/hi5os-uc1-2-inventory-a']
+    branches: ['lab/hi5os-uc1-2-inventory-b']
   workflow_dispatch:
   schedule:
     - cron: '23 5 * * *'
@@ -51,6 +51,7 @@ jobs:
         run: |
           /usr/bin/python3 scripts/uc_release_catalogue.py
           python3 scripts/uc_dependency_delta.py
+          /usr/bin/python3 scripts/uc_package_inventory.py
       - name: Discover all five Windows application release candidates
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

@@ -10,14 +10,48 @@ MAX_EXPANDED=2*1024**3
 MAX_FILES=20000
 CHROME_URL="https://dl.google.com/dl/chrome/install/googlechromestandaloneenterprise64.msi"
 CHROME_EMBEDDED_PIN="cf56f362007a61886934db6569d3b96b20a8147256dad5c8d79cadd77b621f0f"
-MIRRORS={"libreoffice":{"ftp.osuosl.org":"/pub/tdf/libreoffice/"},"vlc":{"veronanetworks.mm.fcix.net":"/videolan-ftp/vlc/"}}
+# Reviewed direct mirror roots, not a wildcard redirect allowlist.
+# Build a deterministic URL for the exact catalogue-selected release and
+# require the full catalogue SHA256 before any extraction.
+MIRRORS={
+    "libreoffice":{
+        "ftp.osuosl.org":"/pub/tdf/libreoffice/",
+        "mirror.fcix.net":"/tdf/libreoffice/",
+        "mirrors.iu13.net":"/tdf/libreoffice/"},
+    "vlc":{
+        "mirror.lstn.net":"/videolan/vlc/",
+        "videolan.mirror.wearetriple.com":"/vlc/",
+        "veronanetworks.mm.fcix.net":"/videolan-ftp/vlc/",
+        "mirror.fcix.net":"/videolan-ftp/vlc/"}}
+def mirror_suffix(app,url):
+    path=urllib.parse.unquote(urllib.parse.urlsplit(url).path)
+    if app=="libreoffice":
+        prefix="/libreoffice/"
+        if not path.startswith(prefix):raise ValueError("Unsupported LibreOffice catalogue path")
+        suffix=path[len(prefix):]
+        if not re.fullmatch(r"stable/\d+\.\d+\.\d+/win/x86_64/LibreOffice_\d+\.\d+\.\d+_Win_x86-64\.msi",suffix):
+            raise ValueError("Unsupported LibreOffice release path")
+        return suffix
+    if app=="vlc":
+        prefix="/pub/videolan/vlc/"
+        if not path.startswith(prefix):raise ValueError("Unsupported VLC catalogue path")
+        suffix=path[len(prefix):]
+        if not re.fullmatch(r"\d+\.\d+\.\d+/win64/vlc-\d+\.\d+\.\d+-win64\.exe",suffix):
+            raise ValueError("Unsupported VLC release path")
+        return suffix
+    return None
+def candidate_routes(app,url):
+    if not safe_url(app,url,APPS[app][1]):raise ValueError("Invalid installer source")
+    suffix=mirror_suffix(app,url)
+    if suffix is None:return [url]
+    return ["https://"+host+root+suffix for host,root in MIRRORS[app].items()]+[url]
 def digest(p):
     h=hashlib.sha256()
     with p.open("rb") as f:
         for b in iter(lambda:f.read(1024*1024),b""):h.update(b)
     return h.hexdigest()
 class Redirect(urllib.request.HTTPRedirectHandler):
-    def __init__(self,app,filename):self.app=app;self.filename=filename
+    def __init__(self,app,filename,suffix):self.app=app;self.filename=filename;self.suffix=suffix
     def redirect_request(self,req,fp,code,msg,headers,newurl):
         u=urllib.parse.urlsplit(newurl)
         allowed=set(APPS[self.app][2])
@@ -26,19 +60,18 @@ class Redirect(urllib.request.HTTPRedirectHandler):
         mirrors=MIRRORS.get(self.app,{})
         if u.hostname in mirrors:
             path=urllib.parse.unquote(u.path)
-            if not path.startswith(mirrors[u.hostname]) or path.rsplit("/",1)[-1]!=self.filename or not safe_name(path.lstrip("/")):
+            if self.suffix is None or path!=mirrors[u.hostname]+self.suffix or path.rsplit("/",1)[-1]!=self.filename or not safe_name(path.lstrip("/")):
                 raise ValueError("Unapproved mirror path")
             allowed.add(u.hostname)
         if u.scheme!="https" or u.hostname not in allowed or u.username or u.password or u.port not in (None,443):
             raise ValueError("Unapproved redirect origin: "+str(u.hostname))
         return super().redirect_request(req,fp,code,msg,headers,newurl)
-def fetch(app,url,expected,dest):
-    if not safe_url(app,url,APPS[app][1]):raise ValueError("Invalid installer source")
+def fetch_one(app,url,route,expected,dest):
     if expected is None and app!="chrome":raise ValueError("Expected package digest required")
     if expected is not None and not re.fullmatch("[0-9a-f]{64}",expected):raise ValueError("Invalid package digest")
-    opener=urllib.request.build_opener(Redirect(app,urllib.parse.urlsplit(url).path.rsplit("/",1)[-1]))
+    opener=urllib.request.build_opener(urllib.request.ProxyHandler({}),Redirect(app,urllib.parse.urlsplit(url).path.rsplit("/",1)[-1],mirror_suffix(app,url)))
     h=hashlib.sha256();size=0
-    with opener.open(urllib.request.Request(url,headers={"User-Agent":"Hi5OS-UC-inventory"}),timeout=90) as r,dest.open("wb") as out:
+    with opener.open(urllib.request.Request(route,headers={"User-Agent":"Hi5OS-UC-inventory"}),timeout=45) as r,dest.open("wb") as out:
         for b in iter(lambda:r.read(1024*1024),b""):
             size+=len(b)
             if size>MAX_DOWNLOAD:raise ValueError("Installer download limit")
@@ -51,6 +84,30 @@ def fetch(app,url,expected,dest):
     else:
         print("UC_PACKAGE_HASH_OK",app,size,expected,flush=True)
     return actual
+def fetch(app,url,expected,dest):
+    errors=[]
+    for route in candidate_routes(app,url):
+        try:
+            actual=fetch_one(app,url,route,expected,dest)
+            print("UC_PACKAGE_ROUTE_OK",app,urllib.parse.urlsplit(route).hostname,flush=True)
+            return actual
+        except Exception as e:
+            dest.unlink(missing_ok=True)
+            message=urllib.parse.urlsplit(route).hostname+": "+str(e)[:220]
+            errors.append(message)
+            print("UC_PACKAGE_ROUTE_RETRY",app,message,flush=True)
+    raise ValueError("All reviewed routes failed: "+"; ".join(errors))
+def route_self_test():
+    lo="https://download.documentfoundation.org/libreoffice/stable/26.8.3/win/x86_64/LibreOffice_26.8.3_Win_x86-64.msi"
+    vlc="https://download.videolan.org/pub/videolan/vlc/3.0.24/win64/vlc-3.0.24-win64.exe"
+    assert candidate_routes("libreoffice",lo)[1]=="https://mirror.fcix.net/tdf/libreoffice/stable/26.8.3/win/x86_64/LibreOffice_26.8.3_Win_x86-64.msi"
+    assert candidate_routes("vlc",vlc)[0]=="https://mirror.lstn.net/videolan/vlc/3.0.24/win64/vlc-3.0.24-win64.exe"
+    assert candidate_routes("chrome",CHROME_URL)==[CHROME_URL]
+    for bad in [lo.replace("x86_64","../x86_64"),vlc.replace("/3.0.24/","/3.0.24/%2e%2e/")]:
+        try:candidate_routes("libreoffice" if "LibreOffice" in bad else "vlc",bad)
+        except ValueError:pass
+        else:raise AssertionError("Malformed release path accepted")
+    print("UC_MIRROR_ROUTE_FIXTURES_OK")
 def safe_name(name):
     parts=name.replace("\\","/").split("/")
     return bool(name) and all(p not in {"",".",".."} and ":" not in p and not any(ord(c)<32 for c in p) for p in parts)
@@ -153,4 +210,5 @@ def main(catalogue,work,dist):
     print("UC_COMBINED_INVENTORY",len(good),"apps",merged["total_unique"],"unique",len(merged["shared"]),"shared",flush=True)
     assert len(good)==len(APPS),"Incomplete inventory; no qualification or update approval"
 if __name__=="__main__":
-    main(*map(pathlib.Path,sys.argv[1:4]))
+    route_self_test()
+    if len(sys.argv)>1:main(*map(pathlib.Path,sys.argv[1:4]))
