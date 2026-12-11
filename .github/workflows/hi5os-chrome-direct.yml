@@ -1,7 +1,7 @@
-name: Hi5OS Chrome Direct 11 native module loader - genuine x64 payload extraction and native preflight
+name: Hi5OS Chrome Direct 12 native TLS and companion execution - genuine x64 payload extraction and native preflight
 on:
   push:
-    branches: ['lab/hi5os-chrome-direct-11']
+    branches: ['lab/hi5os-chrome-direct-12']
   workflow_dispatch:
 permissions:
   contents: read
@@ -38,7 +38,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5OS-Chrome-Direct-11-Evidence
+          name: Hi5OS-Chrome-Direct-12-Evidence
           path: |
             dist/chrome-direct-payload.json
             dist/chrome-direct-native.json
@@ -90,6 +90,79 @@ jobs:
           grep -F 'H5K: CHROME64_VM_API_PROGRESSION_OK' dist/boot-512m.log
           grep -F 'H5K: CHROME64_ELF_SOURCE_VERIFIED' dist/boot-512m.log
           grep -F 'H5K: CHROME64_ELF_NATIVE_STAGE_OK' dist/boot-512m.log
+          grep -F 'H5K: CHROME64_STATIC_TLS_TEMPLATE_OK' dist/boot-512m.log
+          grep -F 'H5K: CHROME64_ELF_ATTACH_ATTEMPT_BEGIN' dist/boot-512m.log
+          grep -F 'H5K: CHROME64_ELF_ATTACH_ATTEMPT_CONTAINED' dist/boot-512m.log
+          grep -E 'H5K: CHROME64_DLL_SUCCESSES=0x[0-9a-fA-F]*[1-9a-fA-F][0-9a-fA-F]*          grep -F 'H5K: CHROME64_DLL_FIXTURE_OK' dist/boot-512m.log
+          grep -F 'H5K: CHROME64_DLL_REQUEST_PROGRESSION_OK' dist/boot-512m.log
+          grep -F 'H5K: CHROME64_API_COMPLETED|KERNEL32.dll|LoadLibraryExW' dist/boot-512m.log
+          if grep -F 'H5K: CHROME64_FIRST_IMPORT|KERNEL32.dll|LoadLibraryExW' dist/boot-512m.log; then exit 1; fi
+          grep -F 'H5K: CHROME64_API_COMPLETED|KERNEL32.dll|VirtualProtect' dist/boot-512m.log
+          if grep -F 'H5K: CHROME64_FIRST_IMPORT|KERNEL32.dll|VirtualProtect' dist/boot-512m.log; then exit 1; fi
+          test -s dist/desktop-512m.ppm
+          grep -F 'H5K: CHROME64_FLS_API_PROGRESSION_OK' dist/boot-512m.log
+          grep -F 'H5K: CHROME64_API_COMPLETED|KERNEL32.dll|FlsAlloc' dist/boot-512m.log
+          if grep -F 'H5K: CHROME64_FIRST_IMPORT|KERNEL32.dll|FlsAlloc' dist/boot-512m.log; then exit 1; fi
+          grep -F 'H5K: CHROME64_API_COMPLETED|KERNEL32.dll|InitializeCriticalSectionEx' dist/boot-512m.log
+          if grep -F 'H5K: CHROME64_FIRST_IMPORT|KERNEL32.dll|InitializeCriticalSectionEx' dist/boot-512m.log; then exit 1; fi
+          grep -F 'H5K: CHROME64_API_COMPLETED|KERNEL32.dll|GetSystemTimeAsFileTime' dist/boot-512m.log
+          if grep -F 'H5K: CHROME64_FIRST_IMPORT|KERNEL32.dll|GetSystemTimeAsFileTime' dist/boot-512m.log; then exit 1; fi
+      - name: Qualify CPL3 large sparse image and fault protection at 2 GiB
+        if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
+        run: |
+          python3 scripts/smoke.py --memory 2048 --timeout 120 --capture-failure
+          grep -F 'H5K: CHROME64_GENUINE_ENTRY_ATTEMPT_OK' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_TIME_API_PROGRESSION_OK' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_CRITICAL_FIXTURE_OK' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_CRITICAL_API_PROGRESSION_OK' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_STORAGE_FIXTURE_OK' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_VM_HEAP_FIXTURE_OK' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_VM_API_PROGRESSION_OK' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_ELF_SOURCE_VERIFIED' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_ELF_NATIVE_STAGE_OK' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_STATIC_TLS_TEMPLATE_OK' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_ELF_ATTACH_ATTEMPT_BEGIN' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_ELF_ATTACH_ATTEMPT_CONTAINED' dist/boot-2048m.log
+          grep -E 'H5K: CHROME64_DLL_SUCCESSES=0x[0-9a-fA-F]*[1-9a-fA-F][0-9a-fA-F]*          grep -F 'H5K: CHROME64_DLL_FIXTURE_OK' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_DLL_REQUEST_PROGRESSION_OK' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_API_COMPLETED|KERNEL32.dll|LoadLibraryExW' dist/boot-2048m.log
+          if grep -F 'H5K: CHROME64_FIRST_IMPORT|KERNEL32.dll|LoadLibraryExW' dist/boot-2048m.log; then exit 1; fi
+          grep -F 'H5K: CHROME64_API_COMPLETED|KERNEL32.dll|VirtualProtect' dist/boot-2048m.log
+          if grep -F 'H5K: CHROME64_FIRST_IMPORT|KERNEL32.dll|VirtualProtect' dist/boot-2048m.log; then exit 1; fi
+          test -s dist/desktop-2048m.ppm
+          grep -F 'H5K: CHROME64_FLS_API_PROGRESSION_OK' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_API_COMPLETED|KERNEL32.dll|FlsAlloc' dist/boot-2048m.log
+          if grep -F 'H5K: CHROME64_FIRST_IMPORT|KERNEL32.dll|FlsAlloc' dist/boot-2048m.log; then exit 1; fi
+          grep -F 'H5K: CHROME64_API_COMPLETED|KERNEL32.dll|InitializeCriticalSectionEx' dist/boot-2048m.log
+          if grep -F 'H5K: CHROME64_FIRST_IMPORT|KERNEL32.dll|InitializeCriticalSectionEx' dist/boot-2048m.log; then exit 1; fi
+          grep -F 'H5K: CHROME64_API_COMPLETED|KERNEL32.dll|GetSystemTimeAsFileTime' dist/boot-2048m.log
+          if grep -F 'H5K: CHROME64_FIRST_IMPORT|KERNEL32.dll|GetSystemTimeAsFileTime' dist/boot-2048m.log; then exit 1; fi
+      - name: Convert actual framebuffer evidence to PNG
+        if: always()
+        run: |
+          /usr/bin/python3 - <<'PY'
+          from pathlib import Path
+          from PIL import Image
+          for pattern in ('desktop-*m.ppm', 'chrome-direct-final-*m.ppm'):
+              for path in Path('dist').glob(pattern):
+                  with Image.open(path) as image:
+                      image.save(path.with_suffix('.png'))
+          PY
+      - name: Preserve boot qualification evidence and real framebuffer captures
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Hi5OS-Chrome-Direct-12-Guest-Evidence
+          path: |
+            dist/boot-*.log
+            dist/desktop-*m.png
+            dist/chrome-direct-final-*m.png
+          if-no-files-found: warn
+          retention-days: 14
+      - name: Remove vendor-bearing media and scratch
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/chrome-direct" "$RUNNER_TEMP/chrome.msi" "$RUNNER_TEMP/chrome.exe" "$RUNNER_TEMP/chrome_elf.dll" dist/hi5os-v0.3.4.img
+ dist/boot-512m.log
           grep -F 'H5K: CHROME64_DLL_FIXTURE_OK' dist/boot-512m.log
           grep -F 'H5K: CHROME64_DLL_REQUEST_PROGRESSION_OK' dist/boot-512m.log
           grep -F 'H5K: CHROME64_API_COMPLETED|KERNEL32.dll|LoadLibraryExW' dist/boot-512m.log
@@ -146,7 +219,114 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5OS-Chrome-Direct-11-Guest-Evidence
+          name: Hi5OS-Chrome-Direct-12-Guest-Evidence
+          path: |
+            dist/boot-*.log
+            dist/desktop-*m.png
+            dist/chrome-direct-final-*m.png
+          if-no-files-found: warn
+          retention-days: 14
+      - name: Remove vendor-bearing media and scratch
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/chrome-direct" "$RUNNER_TEMP/chrome.msi" "$RUNNER_TEMP/chrome.exe" "$RUNNER_TEMP/chrome_elf.dll" dist/hi5os-v0.3.4.img
+ dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_DLL_FIXTURE_OK' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_DLL_REQUEST_PROGRESSION_OK' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_API_COMPLETED|KERNEL32.dll|LoadLibraryExW' dist/boot-2048m.log
+          if grep -F 'H5K: CHROME64_FIRST_IMPORT|KERNEL32.dll|LoadLibraryExW' dist/boot-2048m.log; then exit 1; fi
+          grep -F 'H5K: CHROME64_API_COMPLETED|KERNEL32.dll|VirtualProtect' dist/boot-2048m.log
+          if grep -F 'H5K: CHROME64_FIRST_IMPORT|KERNEL32.dll|VirtualProtect' dist/boot-2048m.log; then exit 1; fi
+          test -s dist/desktop-2048m.ppm
+          grep -F 'H5K: CHROME64_FLS_API_PROGRESSION_OK' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_API_COMPLETED|KERNEL32.dll|FlsAlloc' dist/boot-2048m.log
+          if grep -F 'H5K: CHROME64_FIRST_IMPORT|KERNEL32.dll|FlsAlloc' dist/boot-2048m.log; then exit 1; fi
+          grep -F 'H5K: CHROME64_API_COMPLETED|KERNEL32.dll|InitializeCriticalSectionEx' dist/boot-2048m.log
+          if grep -F 'H5K: CHROME64_FIRST_IMPORT|KERNEL32.dll|InitializeCriticalSectionEx' dist/boot-2048m.log; then exit 1; fi
+          grep -F 'H5K: CHROME64_API_COMPLETED|KERNEL32.dll|GetSystemTimeAsFileTime' dist/boot-2048m.log
+          if grep -F 'H5K: CHROME64_FIRST_IMPORT|KERNEL32.dll|GetSystemTimeAsFileTime' dist/boot-2048m.log; then exit 1; fi
+      - name: Convert actual framebuffer evidence to PNG
+        if: always()
+        run: |
+          /usr/bin/python3 - <<'PY'
+          from pathlib import Path
+          from PIL import Image
+          for pattern in ('desktop-*m.ppm', 'chrome-direct-final-*m.ppm'):
+              for path in Path('dist').glob(pattern):
+                  with Image.open(path) as image:
+                      image.save(path.with_suffix('.png'))
+          PY
+      - name: Preserve boot qualification evidence and real framebuffer captures
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Hi5OS-Chrome-Direct-12-Guest-Evidence
+          path: |
+            dist/boot-*.log
+            dist/desktop-*m.png
+            dist/chrome-direct-final-*m.png
+          if-no-files-found: warn
+          retention-days: 14
+      - name: Remove vendor-bearing media and scratch
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/chrome-direct" "$RUNNER_TEMP/chrome.msi" "$RUNNER_TEMP/chrome.exe" "$RUNNER_TEMP/chrome_elf.dll" dist/hi5os-v0.3.4.img
+ dist/boot-512m.log
+          grep -F 'H5K: CHROME64_DLL_FIXTURE_OK' dist/boot-512m.log
+          grep -F 'H5K: CHROME64_DLL_REQUEST_PROGRESSION_OK' dist/boot-512m.log
+          grep -F 'H5K: CHROME64_API_COMPLETED|KERNEL32.dll|LoadLibraryExW' dist/boot-512m.log
+          if grep -F 'H5K: CHROME64_FIRST_IMPORT|KERNEL32.dll|LoadLibraryExW' dist/boot-512m.log; then exit 1; fi
+          grep -F 'H5K: CHROME64_API_COMPLETED|KERNEL32.dll|VirtualProtect' dist/boot-512m.log
+          if grep -F 'H5K: CHROME64_FIRST_IMPORT|KERNEL32.dll|VirtualProtect' dist/boot-512m.log; then exit 1; fi
+          test -s dist/desktop-512m.ppm
+          grep -F 'H5K: CHROME64_FLS_API_PROGRESSION_OK' dist/boot-512m.log
+          grep -F 'H5K: CHROME64_API_COMPLETED|KERNEL32.dll|FlsAlloc' dist/boot-512m.log
+          if grep -F 'H5K: CHROME64_FIRST_IMPORT|KERNEL32.dll|FlsAlloc' dist/boot-512m.log; then exit 1; fi
+          grep -F 'H5K: CHROME64_API_COMPLETED|KERNEL32.dll|InitializeCriticalSectionEx' dist/boot-512m.log
+          if grep -F 'H5K: CHROME64_FIRST_IMPORT|KERNEL32.dll|InitializeCriticalSectionEx' dist/boot-512m.log; then exit 1; fi
+          grep -F 'H5K: CHROME64_API_COMPLETED|KERNEL32.dll|GetSystemTimeAsFileTime' dist/boot-512m.log
+          if grep -F 'H5K: CHROME64_FIRST_IMPORT|KERNEL32.dll|GetSystemTimeAsFileTime' dist/boot-512m.log; then exit 1; fi
+      - name: Qualify CPL3 large sparse image and fault protection at 2 GiB
+        if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
+        run: |
+          python3 scripts/smoke.py --memory 2048 --timeout 120 --capture-failure
+          grep -F 'H5K: CHROME64_GENUINE_ENTRY_ATTEMPT_OK' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_TIME_API_PROGRESSION_OK' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_CRITICAL_FIXTURE_OK' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_CRITICAL_API_PROGRESSION_OK' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_STORAGE_FIXTURE_OK' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_VM_HEAP_FIXTURE_OK' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_VM_API_PROGRESSION_OK' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_ELF_SOURCE_VERIFIED' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_ELF_NATIVE_STAGE_OK' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_DLL_FIXTURE_OK' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_DLL_REQUEST_PROGRESSION_OK' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_API_COMPLETED|KERNEL32.dll|LoadLibraryExW' dist/boot-2048m.log
+          if grep -F 'H5K: CHROME64_FIRST_IMPORT|KERNEL32.dll|LoadLibraryExW' dist/boot-2048m.log; then exit 1; fi
+          grep -F 'H5K: CHROME64_API_COMPLETED|KERNEL32.dll|VirtualProtect' dist/boot-2048m.log
+          if grep -F 'H5K: CHROME64_FIRST_IMPORT|KERNEL32.dll|VirtualProtect' dist/boot-2048m.log; then exit 1; fi
+          test -s dist/desktop-2048m.ppm
+          grep -F 'H5K: CHROME64_FLS_API_PROGRESSION_OK' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_API_COMPLETED|KERNEL32.dll|FlsAlloc' dist/boot-2048m.log
+          if grep -F 'H5K: CHROME64_FIRST_IMPORT|KERNEL32.dll|FlsAlloc' dist/boot-2048m.log; then exit 1; fi
+          grep -F 'H5K: CHROME64_API_COMPLETED|KERNEL32.dll|InitializeCriticalSectionEx' dist/boot-2048m.log
+          if grep -F 'H5K: CHROME64_FIRST_IMPORT|KERNEL32.dll|InitializeCriticalSectionEx' dist/boot-2048m.log; then exit 1; fi
+          grep -F 'H5K: CHROME64_API_COMPLETED|KERNEL32.dll|GetSystemTimeAsFileTime' dist/boot-2048m.log
+          if grep -F 'H5K: CHROME64_FIRST_IMPORT|KERNEL32.dll|GetSystemTimeAsFileTime' dist/boot-2048m.log; then exit 1; fi
+      - name: Convert actual framebuffer evidence to PNG
+        if: always()
+        run: |
+          /usr/bin/python3 - <<'PY'
+          from pathlib import Path
+          from PIL import Image
+          for pattern in ('desktop-*m.ppm', 'chrome-direct-final-*m.ppm'):
+              for path in Path('dist').glob(pattern):
+                  with Image.open(path) as image:
+                      image.save(path.with_suffix('.png'))
+          PY
+      - name: Preserve boot qualification evidence and real framebuffer captures
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Hi5OS-Chrome-Direct-12-Guest-Evidence
           path: |
             dist/boot-*.log
             dist/desktop-*m.png
