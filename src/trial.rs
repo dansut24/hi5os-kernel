@@ -426,7 +426,8 @@ static mut ONEXIT:[u64;64]=[0;64];
 static mut ONEXIT_LEN:usize=0;
 #[derive(Clone,Copy)]struct Lock{at:u64,depth:u32,spin:u64}
 const EMPTY_LOCK:Lock=Lock{at:0,depth:0,spin:0};
-static mut LOCKS:[Lock;128]=[EMPTY_LOCK;128];
+const LOCK_LIMIT:usize=1024;
+static mut LOCKS:[Lock;LOCK_LIMIT]=[EMPTY_LOCK;LOCK_LIMIT];
 static mut CONSOLE_MODE:u32=3;
 static mut CTRL_HANDLER:u64=0;
 // Compatibility identity, not the native OS version or a claim of complete Win7 support.
@@ -2389,7 +2390,7 @@ unsafe fn reset(){
     PRIVATE_REG=None;LIVE_REG=None;REG_HANDLES.clear();REG_NEXT=0x60000000;
     ptr::write_bytes(ptr::addr_of_mut!(DATA.0).cast::<u8>(),0,LIMIT);
     ptr::write_bytes(ptr::addr_of_mut!(PT0.0).cast::<u64>(),0,512);ptr::write_bytes(ptr::addr_of_mut!(PT1.0).cast::<u64>(),0,512);
-    WORK_ACTIVE=false;ORIGINAL_GUI=false;COMMON_INIT_SEEN=false;GUI_RESOURCES=[EMPTY_GUI_RESOURCE;64];GUI_RESOURCE_NEXT=0x51000000;GUI_CLASS_MENU=[0;16];GUI_CLASS_INFO=[[0;72];16];MENUS.reset();CONTROLS.reset();PANELS.reset();GUI_TIMERS=[GUI_TIMER;16];PANEL_CALL=None;SHELL_IDS=[SHELL_EMPTY;32];SHELL_TASK=[0;64];CREATIONS=[NO_CREATION;8];CREATION_DEPTH=0;CLIP_FORMATS=[EMPTY_FORMAT;32];PRNG=1;fs().reset();FIND=[EMPTY_SEARCH;16];ARGC=2;MATH_HANDLER=0;CALLS=0;LAST_API=usize::MAX;HELP_OK=false;DETAIL_LEN=0;ONEXIT_LEN=0;LOCKS=[EMPTY_LOCK;128];CONSOLE_MODE=3;CTRL_HANDLER=0;FILE_OEM=false;TOKENS=[EMPTY_TOKEN;16];TOKEN_NEXT=0x10000;EVENTS=[EMPTY_EVENT;64];EVENT_NEXT=0x40000000;CLEANUP_ACTIVE=false;DLL_POLICY=0;ptr::write_bytes(ptr::addr_of_mut!(BLOCKS).cast::<Block>(),0,2048);NEXT=HEAP;N=0;IMAGE_SIZE=0;OUT_LEN=0;LAST=0;EXIT=0;APP_TYPE=0;
+    WORK_ACTIVE=false;ORIGINAL_GUI=false;COMMON_INIT_SEEN=false;GUI_RESOURCES=[EMPTY_GUI_RESOURCE;64];GUI_RESOURCE_NEXT=0x51000000;GUI_CLASS_MENU=[0;16];GUI_CLASS_INFO=[[0;72];16];MENUS.reset();CONTROLS.reset();PANELS.reset();GUI_TIMERS=[GUI_TIMER;16];PANEL_CALL=None;SHELL_IDS=[SHELL_EMPTY;32];SHELL_TASK=[0;64];CREATIONS=[NO_CREATION;8];CREATION_DEPTH=0;CLIP_FORMATS=[EMPTY_FORMAT;32];PRNG=1;fs().reset();FIND=[EMPTY_SEARCH;16];ARGC=2;MATH_HANDLER=0;CALLS=0;LAST_API=usize::MAX;HELP_OK=false;DETAIL_LEN=0;ONEXIT_LEN=0;LOCKS=[EMPTY_LOCK;LOCK_LIMIT];CONSOLE_MODE=3;CTRL_HANDLER=0;FILE_OEM=false;TOKENS=[EMPTY_TOKEN;16];TOKEN_NEXT=0x10000;EVENTS=[EMPTY_EVENT;64];EVENT_NEXT=0x40000000;CLEANUP_ACTIVE=false;DLL_POLICY=0;ptr::write_bytes(ptr::addr_of_mut!(BLOCKS).cast::<Block>(),0,2048);NEXT=HEAP;N=0;IMAGE_SIZE=0;OUT_LEN=0;LAST=0;EXIT=0;APP_TYPE=0;
     H5_TRIAL_STATUS=0;H5_TRIAL_FAULT=0;H5_TRIAL_RIP=0;H5_RESUME=0;LIVE_REQUEST=false;LIVE=false;LIVE_ROOT=0;LIVE_LAST_CLICK=(0,0,0);LIVE_MENU=0;LIVE_MODIFIERS=0;LIVE_KEY=0;COM_MODE=0;COM_REFS=0;MSG_BOX=None;DIALOG=None;MODAL_SCRATCH=[0;16];CODEC_READY=false;CODEC_SIZE=0;CODEC_PENDING=None;ptr::write_bytes(ptr::addr_of_mut!(CODEC_PT.0).cast::<u64>(),0,512);
     let d=ptr::addr_of_mut!(DATA.0).cast::<u8>()as u64;
     let t=ptr::addr_of_mut!(PT1.0).cast::<u64>();
@@ -2755,10 +2756,17 @@ fn direct_api(dll:&str,name:&str)->Option<usize>{
 // authoritative table. Reject overlapping structures and unsupported flags.
 // Scope: one initial thread; no blocked wait, scheduler or contention claims.
 unsafe fn direct_lock(v:u64,op:u8,spin:u64,flags:u32)->bool{
-    if v.checked_add(40).is_none()||v%8!=0||phys(v,40,true).is_none(){return false;}
+    if v.checked_add(40).is_none()||v%8!=0||phys(v,40,true).is_none(){
+        serial::metric("H5K: CHROME64_LOCK_INVALID_ADDRESS=",v);return false;
+    }
     if op==0{
-        if flags&!0x01000000!=0{return false;}
-        if (&*ptr::addr_of!(LOCKS)).iter().any(|l|l.at!=0&&v<l.at+40&&l.at<v+40){return false;}
+        if flags&!0x01000000!=0{serial::metric("H5K: CHROME64_LOCK_INVALID_FLAGS=",flags as u64);return false;}
+        if (&*ptr::addr_of!(LOCKS)).iter().any(|l|l.at!=0&&v<l.at+40&&l.at<v+40){
+            serial::metric("H5K: CHROME64_LOCK_OVERLAP=",v);return false;
+        }
+        if (&*ptr::addr_of!(LOCKS)).iter().all(|l|l.at!=0){
+            serial::metric("H5K: CHROME64_LOCK_CAPACITY=",LOCK_LIMIT as u64);return false;
+        }
     }
     if !lock_op(v,op,spin){return false;}
     if op==0{
@@ -2780,7 +2788,21 @@ unsafe fn direct_lock_fixture()->bool{
     ok&=direct_lock(at,2,0,0)&&direct_lock(at,2,0,0)&&!direct_lock(at,2,0,0)&&direct_lock(at,3,0,0);
     ok&=ptr::read_unaligned(p.add(40).cast::<u64>())==0xa5a5a5a5a5a5a5a5;
     ptr::write_bytes(p,0,48);
-    LOCKS=[EMPTY_LOCK;128];DIRECT_LOCK_INITS=0;DIRECT_LOCK_PEAK=0;
+    // Exercise the same service with more concurrent live locks than the
+    // combined Chrome images exhausted in Direct 18. Do not bypass overlap
+    // checking or clear active companion locks at the launcher transition.
+    let many=STACK+0x2000;let bytes=256*48;
+    let Some(span)=phys(many,bytes,true)else{return false;};
+    ptr::write_bytes(span,0,bytes);
+    for i in 0..256u64{ok&=direct_lock(many+i*48,0,4000,0);}
+    ok&=DIRECT_LOCK_PEAK>=256&&!direct_lock(many+8,0,0,0);
+    for i in 0..256u64{
+        let at=many+i*48;ok&=direct_lock(at,1,0,0)&&direct_lock(at,2,0,0)&&direct_lock(at,3,0,0);
+    }
+    ok&=(&*ptr::addr_of!(LOCKS)).iter().all(|l|l.at==0);
+    ptr::write_bytes(span,0,bytes);
+    if ok{serial::line("H5K: CHROME64_LOCK_256_LIFECYCLE_OK");}
+    LOCKS=[EMPTY_LOCK;LOCK_LIMIT];DIRECT_LOCK_INITS=0;DIRECT_LOCK_PEAK=0;
     ok
 }
 // One diagnostic thread/fiber only. Store opaque pointer-sized values, never
@@ -4332,6 +4354,9 @@ unsafe fn direct_shared_probe(
         serial::write("H5K: CHROME64_SHARED_STOP_PHASE|");serial::line(phase);
         serial::metric("H5K: CHROME64_SHARED_STATUS=",status);
         serial::metric("H5K: CHROME64_SHARED_APIS=",DIRECT_API_CALLS);
+        serial::metric("H5K: CHROME64_SHARED_CRITICAL_PEAK=",DIRECT_LOCK_PEAK as u64);
+        serial::metric("H5K: CHROME64_SHARED_CRITICAL_INITS=",DIRECT_LOCK_INITS);
+        serial::metric("H5K: CHROME64_SHARED_LOCK_LIMIT=",LOCK_LIMIT as u64);
         serial::metric("H5K: CHROME64_SHARED_USER_PATH_OK=",DIRECT_USER_PATH_OK);
         serial::metric("H5K: CHROME64_SHARED_REG_CALLS=",DIRECT_REG_CALLS);
         let rip=H5_TRIAL_RIP;let fault=H5_TRIAL_FAULT;
