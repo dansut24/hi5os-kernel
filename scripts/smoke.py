@@ -77,6 +77,7 @@ def main():
     parser.add_argument('--interactive', action='store_true')
     parser.add_argument('--cpu-trace', action='store_true', help='retain bounded QEMU exception trace tail')
     parser.add_argument('--capture-failure', action='store_true', help='retain actual QMP framebuffer if boot qualification fails')
+    parser.add_argument('--capture-editor-attempt', action='store_true', help='capture actual framebuffer at the Notepad++ attempt marker')
     parser.add_argument('--storage-image', type=pathlib.Path)
     parser.add_argument('--storage-phase', choices=['create','reopen','recover','archive-create','archive-reopen','registry-create','registry-reopen'])
     parser.add_argument('--account-phase', choices=['create','reopen'])
@@ -116,9 +117,38 @@ def main():
         proc = subprocess.Popen(cmd + ['-display','none','-qmp',f'unix:{qmp},server=on,wait=off'])
         try:
             end = time.monotonic()+args.timeout
+            editor_captured=False
             while time.monotonic() < end:
                 data = log.read_bytes() if log.exists() else b''
+                if args.capture_editor_attempt and not editor_captured and b'H5K: NOTEPADPP_ATTEMPT_FRAMEBUFFER_READY' in data:
+                    if b'H5K: NOTEPADPP_ATTEMPT_FRAMEBUFFER_END' in data:
+                        raise RuntimeError('Missed editor attempt framebuffer; refusing to label a later desktop screenshot as the attempt')
+                    with socket.socket(socket.AF_UNIX) as capture:
+                        capture.settimeout(5)
+                        capture.connect(qmp)
+                        stream = capture.makefile('rwb')
+                        json.loads(stream.readline())
+                        def editor_call(name, arguments=None):
+                            stream.write((json.dumps({'execute':name, **({'arguments':arguments} if arguments else {})})+'\n').encode())
+                            stream.flush()
+                            while True:
+                                reply=json.loads(stream.readline())
+                                if 'error' in reply:raise RuntimeError(reply['error'])
+                                if 'return' in reply:return reply['return']
+                        editor_call('qmp_capabilities')
+                        editor_call('stop')
+                        try:
+                            if b'H5K: NOTEPADPP_ATTEMPT_FRAMEBUFFER_END' in log.read_bytes():
+                                raise RuntimeError('Editor attempt screen already ended before QMP stop')
+                            shot=ROOT/'dist'/f'notepadpp-attempt-{args.memory}m.ppm'
+                            editor_call('screendump',{'filename':str(shot)})
+                            if not shot.is_file() or shot.stat().st_size==0:raise RuntimeError('Missing attempt capture')
+                            editor_captured=True
+                            print('Captured genuine QMP editor attempt framebuffer:',shot,flush=True)
+                        finally:
+                            editor_call('cont')
                 if b'H5K: KERNEL_READY' in data:
+                    if args.capture_editor_attempt and not editor_captured:raise RuntimeError('Missing required Notepad++ attempt framebuffer')
                     validate(data)
                     if args.preferred_gop:
                         assert b'GOP_PREFERRED_MODE_READY' in data
