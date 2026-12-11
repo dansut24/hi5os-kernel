@@ -1,7 +1,7 @@
-name: Hi5OS Notepad++ 14 / NT11 - genuine editor resources and startup dialog evidence
+name: Hi5OS Notepad++ 15 / NT12 - CRT file open and configuration read qualification
 on:
   push:
-    branches: ['lab/hi5compat-nt11-editor-resources']
+    branches: ['lab/hi5compat-nt12-config-file-io']
   workflow_dispatch:
 permissions:
   contents: read
@@ -33,7 +33,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5OS-NotepadPP-14-Evidence
+          name: Hi5OS-NotepadPP-15-Evidence
           path: |
             dist/notepadpp-compat.json
             dist/notepadpp-reloc-bind.json
@@ -54,7 +54,7 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
-          name: Hi5OS-NotepadPP-14-Evidence
+          name: Hi5OS-NotepadPP-15-Evidence
           path: dist
       - name: Install isolated inventory tools
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends p7zip-full python3-pefile python3-olefile ca-certificates curl
@@ -70,7 +70,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5Compat-Master-Catalogue-14-Evidence
+          name: Hi5Compat-Master-Catalogue-15-Evidence
           path: |
             dist/hi5compat-master-catalogue.json
             dist/compat-family-inventory.json
@@ -124,6 +124,13 @@ jobs:
           grep -F 'H5K: NOTEPADPP_MUTEX_FIXTURE_OK' dist/boot-512m.log
           grep -F 'H5K: NOTEPADPP_SHELL_FIXTURE_OK' dist/boot-512m.log
           grep -F 'H5K: NOTEPADPP_FILE_FAMILY_FIXTURE_OK' dist/boot-512m.log
+          grep -F 'H5K: NOTEPADPP_CONFIG_READ_BYTES=' dist/boot-512m.log
+          if grep -F 'H5K: NOTEPADPP_DIALOG_TEXT|Load langs.xml failed!' dist/boot-512m.log; then
+            echo 'CONFIGURATION_LOAD_STILL_BLOCKED'
+            grep -E 'H5K: EDITOR_(OPEN_|IO_|COPY_VERIFIED_BYTES=)' dist/boot-512m.log || true
+          else
+            echo 'ORIGINAL_LANGS_ERROR_NOT_OBSERVED'
+          fi
           grep -F 'H5K: NOTEPADPP_RESOURCE_PACK_VERIFIED' dist/boot-512m.log
           grep -F 'H5K: NOTEPADPP_RESOURCE_STAGED|langs.model.xml' dist/boot-512m.log
           python3 scripts/notepadpp_resources.py --verify-guest target/hi5-fixture/native-editor-resources.pak dist/boot-512m.log
@@ -188,7 +195,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5OS-NotepadPP-14-Guest-Evidence
+          name: Hi5OS-NotepadPP-15-Guest-Evidence
           path: |
             dist/boot-512m.log
             dist/desktop-512m.ppm

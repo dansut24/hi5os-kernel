@@ -3431,7 +3431,7 @@ unsafe fn direct_loader_reset(){
     DIRECT_PATH_REMOVE_OK=0;DIRECT_BACKTRACE_OK=0;DIRECT_BACKTRACE_MAX=0;
     (&mut *ptr::addr_of_mut!(DIRECT_GDI)).clear();DIRECT_GDI_OK=0;DIRECT_INIT_ONCE_OK=0;DIRECT_ONCE_PENDING=[None;8];
     DIRECT_KERNEL32_REFS=1;DIRECT_KERNEL32_PINNED=false;
-    DIRECT_OTHER_REFS=[1;11];DIRECT_OTHER_PINS=[false;11];DIRECT_SHELL_OK=0;DIRECT_SHELL_TASK=[(0,None);64];DIRECT_COPY_ATTEMPTS=0;DIRECT_COPY_OK=0;
+    DIRECT_OTHER_REFS=[1;11];DIRECT_OTHER_PINS=[false;11];DIRECT_SHELL_OK=0;DIRECT_SHELL_TASK=[(0,None);64];DIRECT_COPY_ATTEMPTS=0;DIRECT_COPY_OK=0;DIRECT_FILE_INHERIT=[false;32];DIRECT_CONFIG_READ_BYTES=0;
     DIRECT_VERSION_CALLS=0;DIRECT_VERSION_SUCCESSES=0;
     DIRECT_PRODUCT_CALLS=0;DIRECT_PRODUCT_OK=0;DIRECT_ACL_OK=0;DIRECT_MAPPING_OK=0;
     DIRECT_TIMER_CALLS=0;DIRECT_TIMER_PERIODS=[0;991];
@@ -3627,7 +3627,9 @@ unsafe fn direct_setstd(v:u32,h:u64)->bool{
 }
 unsafe fn direct_io(f:&mut Frame,write:bool){
     let (h,buf,n,out)=(f.rcx,f.rdx,f.r8 as u32 as usize,f.r9);
-    if arg(f,40)!=Some(0)||phys(out,4,true).is_none()||n>HEAP_BYTES{direct_set_error(87);return;}
+    let trace=NATIVE_EDITOR_ACTIVE&&DIRECT_COPY_ATTEMPTS>0;
+    if trace{serial::metric("H5K: EDITOR_IO_HANDLE=",h);serial::metric("H5K: EDITOR_IO_REQUEST=",n as u64);serial::metric("H5K: EDITOR_IO_WRITE=",write as u64);}
+    if arg(f,40)!=Some(0)||phys(out,4,true).is_none()||n>HEAP_BYTES{if trace{serial::metric("H5K: EDITOR_IO_ERROR=",87);}direct_set_error(87);return;}
     let _=write32(out,0);
     let r=if let Some(i)=direct_console_index(h){
         if write&&i!=0{if capture(buf,n){Ok(n)}else{Err(112)}}
@@ -3637,13 +3639,16 @@ unsafe fn direct_io(f:&mut Frame,write:bool){
     else if let Some(p)=phys(buf,n,!write){
         if write{fs().write(h,core::slice::from_raw_parts(p,n))}else{fs().read(h,core::slice::from_raw_parts_mut(p,n))}
     }else{Err(998)};
-    match r{Ok(k)=>{write32(out,k as u32);f.rax=1;},Err(e)=>direct_set_error(e)}
+    match r{Ok(k)=>{write32(out,k as u32);f.rax=1;if trace{
+        serial::metric("H5K: EDITOR_IO_TRANSFERRED=",k as u64);
+        if !write&&fs().handle_info(h).is_ok_and(|v|v.path.name()==b"langs.xml"){DIRECT_CONFIG_READ_BYTES+=k as u64;serial::metric("H5K: EDITOR_LANGS_READ_BYTES=",DIRECT_CONFIG_READ_BYTES);}
+    }},Err(e)=>{if trace{serial::metric("H5K: EDITOR_IO_ERROR=",e as u64);}direct_set_error(e)}}
 }
 unsafe fn direct_close(h:u64)->bool{
     if let Some(ok)=direct_mapping_close(h){return ok;}
     if event_close(h){return true;}
     if let Some(i)=direct_console_index(h){DIRECT_STD_OPEN[i]=false;return true;}
-    match fs().close(h){Ok(())=>true,Err(e)=>{direct_set_error(e);false}}
+    match fs().close(h){Ok(())=>{if (0x100..0x120).contains(&h){DIRECT_FILE_INHERIT[(h-0x100)as usize]=false;}true},Err(e)=>{direct_set_error(e);false}}
 }
 unsafe fn direct_path(v:u64,wide:bool)->Option<crate::trialfs::Path>{
     let mut b=[0u8;97];let n=read_ascii(v,wide,&mut b)?;
@@ -3701,15 +3706,41 @@ unsafe fn direct_path_fixture()->bool{
     ok&=direct_drive_strings(0,0,true)==5&&direct_drive_strings(5,c,true)==4;
     DIRECT_CWD=crate::trialfs::Path::empty();DIRECT_CWD_CALLS=0;ptr::write_bytes(p,0,384);direct_set_error(0);ok
 }
+static mut DIRECT_FILE_INHERIT:[bool;32]=[false;32];
+static mut DIRECT_CONFIG_READ_BYTES:u64=0;
+unsafe fn direct_file_security(sa:u64)->Result<bool,u32>{
+    if sa==0{return Ok(false);}
+    let p=phys(sa,24,false).ok_or(998u32)?;
+    if ptr::read_unaligned(p.cast::<u32>())!=24{return Err(87);}
+    if ptr::read_unaligned(p.add(8).cast::<u64>())!=0{return Err(50);}
+    Ok(ptr::read_unaligned(p.add(16).cast::<u32>())!=0)
+}
+unsafe fn direct_file_open(path:crate::trialfs::Path,access:u32,share:u32,sa:u64,mode:u32,flags:u32,template:u64)->Result<(u64,u32),u32>{
+    let inherit=direct_file_security(sa)?;
+    // Default DACL only; no cross-process handle transfer, asynchronous I/O,
+    // reparse traversal or security descriptor emulation.
+    if template!=0||flags&!0x0e2000a7!=0||access&!0xc0100080!=0{return Err(87);}
+    let (h,e)=fs().open(path,access&0xc0000000,share,mode)?;
+    if (0x100..0x120).contains(&h){DIRECT_FILE_INHERIT[(h-0x100)as usize]=inherit;}
+    else if inherit{let _=fs().close(h);return Err(50);}
+    Ok((h,e))
+}
 unsafe fn direct_create(f:&mut Frame,wide:bool)->u64{
     let mode=arg(f,40).map(|v|v as u32);let flags=arg(f,48).map(|v|v as u32);
+    let path=direct_path(f.rcx,wide);
+    let trace=NATIVE_EDITOR_ACTIVE&&DIRECT_COPY_ATTEMPTS>0;
+    if trace{
+        serial::write("H5K: EDITOR_OPEN_PATH|");serial::line(path.as_ref().and_then(|p|core::str::from_utf8(p.bytes()).ok()).unwrap_or("<invalid>"));
+        serial::metric("H5K: EDITOR_OPEN_ACCESS=",f.rdx as u32 as u64);
+        serial::metric("H5K: EDITOR_OPEN_SHARE=",f.r8 as u32 as u64);
+        serial::metric("H5K: EDITOR_OPEN_SECURITY=",f.r9);
+        serial::metric("H5K: EDITOR_OPEN_MODE=",mode.unwrap_or(0)as u64);
+        serial::metric("H5K: EDITOR_OPEN_FLAGS=",flags.unwrap_or(0)as u64);
+    }
     let r=(||{
-        let mode=mode.ok_or(87u32)?;let flags=flags.ok_or(87u32)?;
-        if f.r9!=0||arg(f,56)!=Some(0)||flags&!0x0e2000a7!=0||f.rdx as u32&!0xc0100080!=0{return Err(87);}
-        let p=direct_path(f.rcx,wide).ok_or(123u32)?;
-        fs().open(p,f.rdx as u32&0xc0000000,f.r8 as u32,mode)
+        direct_file_open(path.ok_or(123u32)?,f.rdx as u32,f.r8 as u32,f.r9,mode.ok_or(87u32)?,flags.ok_or(87u32)?,arg(f,56).ok_or(998u32)?)
     })();
-    match r{Ok((h,e))=>{direct_set_error(e);h},Err(e)=>{direct_set_error(e);u64::MAX}}
+    match r{Ok((h,e))=>{if trace{serial::metric("H5K: EDITOR_OPEN_HANDLE=",h);}direct_set_error(e);h},Err(e)=>{if trace{serial::metric("H5K: EDITOR_OPEN_ERROR=",e as u64);}direct_set_error(e);u64::MAX}}
 }
 unsafe fn direct_string(dst:u64,cap:u64,value:&[u8],wide:bool,module:bool)->u64{
     let cap=cap as u32 as usize;let n=value.len();
@@ -5721,7 +5752,14 @@ unsafe fn direct_copy_path(src:u64,dst:u64,wide:bool,fail:bool)->Result<(),u32>{
     let a=direct_path(src,wide).ok_or(123u32)?;let b=direct_path(dst,wide).ok_or(123u32)?;
     serial::write("H5K: DIRECT_COPY_SOURCE|");serial::line(core::str::from_utf8(a.bytes()).unwrap_or("?"));
     serial::write("H5K: DIRECT_COPY_DESTINATION|");serial::line(core::str::from_utf8(b.bytes()).unwrap_or("?"));
-    fs().copy(a,b,fail)
+    fs().copy(a,b,fail)?;
+    if NATIVE_EDITOR_ACTIVE{
+        let fs=fs();
+        if let (Some(src),Some(dst))=(fs.contents(a),fs.contents(b)){
+            if src!=dst{return Err(23);}
+            serial::metric("H5K: EDITOR_COPY_VERIFIED_BYTES=",dst.len()as u64);
+        }else{return Err(2);}
+    }Ok(())
 }
 unsafe fn direct_file_family(id:usize,f:&mut Frame,x:u64)->Result<u64,u32>{
     match id{
@@ -5789,7 +5827,14 @@ unsafe fn direct_file_fixture()->bool{
         &&fs.contents(b)==Some(b"replacement".as_slice())&&fs.delete(b)==Ok(());
     if !ok{return false;}
     let mut big=alloc::vec::Vec::new();if big.try_reserve_exact(600000).is_err(){return false;}big.resize(600000,0x5a);big[599999]=0xa5;
-    fs.put(a,&big)&&fs.copy(a,b,true)==Ok(())&&fs.contents(b)==Some(big.as_slice())&&fs.delete(a)==Ok(())&&fs.delete(b)==Ok(())
+    if !(fs.put(a,&big)&&fs.copy(a,b,true)==Ok(())&&fs.contents(b)==Some(big.as_slice())){return false;}
+    let sa=STACK+0x600;let Some(p)=phys(sa,24,true)else{return false;};
+    ptr::write_bytes(p,0,24);ptr::write_unaligned(p.cast::<u32>(),24);ptr::write_unaligned(p.add(16).cast::<u32>(),1);
+    let opened=direct_file_open(b,0x80000000,1,sa,3,0x08000080,0);
+    let Ok((h,_))=opened else{return false;};
+    let ok=DIRECT_FILE_INHERIT[(h-0x100)as usize]&&fs.size(h)==Ok(600000)&&direct_close(h);
+    ptr::write_bytes(p,0,24);
+    ok&&fs.delete(a)==Ok(())&&fs.delete(b)==Ok(())
 }
 // The verified release's XML resources remain external to BASE.EFI.
 unsafe fn direct_editor_resources()->bool{
@@ -5992,7 +6037,7 @@ unsafe fn direct_dispatch(f:&mut Frame){
         163|164=>{match event_create(x,f.rdx as u32!=0,f.r8 as u32!=0,f.r9,id==163){Ok(h)=>f.rax=h,Err(e)=>direct_set_error(e)}true},
         165|166=>{match event_set(x,id==165){Ok(())=>f.rax=1,Err(e)=>direct_set_error(e)}true},
         167|168=>{f.rax=u32::MAX as u64;if id==168&&f.r8!=0{direct_set_error(120);}else if NATIVE_EDITOR_ACTIVE{match direct_thread_wait(f,x,f.rdx as u32){Ok(None)=>{DIRECT_API_CALLS+=1;return;},Ok(Some(v))=>f.rax=v,Err(e)=>direct_set_error(e)}}else if direct_mutex_is(x){match direct_mutex_try_wait(x,DIRECT_THREAD_CURRENT){Ok(258) if f.rdx as u32!=0=>direct_set_error(120),Ok(v)=>f.rax=v as u64,Err(e)=>direct_set_error(e)}}else{match event_wait(x,f.rdx as u32){Ok(v)=>f.rax=v as u64,Err(e)=>direct_set_error(e)}}true},
-        169=>{if direct_mutex_is(x)||event_index(x).is_some()||direct_console_index(x).is_some()||fs().handle_info(x).is_ok(){if write32(f.rdx,0){f.rax=1;}else{direct_set_error(998);}}else{direct_set_error(6);}true},
+        169=>{if direct_mutex_is(x)||event_index(x).is_some()||direct_console_index(x).is_some()||fs().handle_info(x).is_ok(){let flags=if (0x100..0x120).contains(&x)&&DIRECT_FILE_INHERIT[(x-0x100)as usize]{1}else{0};if write32(f.rdx,flags){f.rax=1;}else{direct_set_error(998);}}else{direct_set_error(6);}true},
         170=>{f.rax=DIRECT_ERROR_MODE as u64;true},
         171=>{f.rax=DIRECT_ERROR_MODE as u64;DIRECT_ERROR_MODE=x as u32&0x8007;true},
         172..=193=>{f.rax=direct_winreg(f,id)as u64;true},
@@ -6599,6 +6644,7 @@ unsafe fn direct_editor_capture(status:u64,blocker:Option<(&str,&str)>){
     screen.number("MUTEX CREATION CALLS: ",DIRECT_MUTEX_OK);
     screen.number("SHELL FOLDER CALLS: ",DIRECT_SHELL_OK);
     screen.number("COPYFILE ATTEMPTS: ",DIRECT_COPY_ATTEMPTS);
+    screen.number("CONFIG READ BYTES: ",DIRECT_CONFIG_READ_BYTES);
     screen.number("GUEST STOP STATUS: ",status);
     if let Some((dll,name))=blocker{
         screen.note("NEXT UNSUPPORTED IMPORT:");
@@ -6734,6 +6780,7 @@ unsafe fn native_editor_probe()->bool{
             serial::metric("H5K: NOTEPADPP_SHELL_OK=",DIRECT_SHELL_OK);
             serial::metric("H5K: NOTEPADPP_COPY_ATTEMPTS=",DIRECT_COPY_ATTEMPTS);
             serial::metric("H5K: NOTEPADPP_COPY_OK=",DIRECT_COPY_OK);
+            serial::metric("H5K: NOTEPADPP_CONFIG_READ_BYTES=",DIRECT_CONFIG_READ_BYTES);
             serial::metric("H5K: NOTEPADPP_REGISTER_MESSAGE_OK=",DIRECT_MSG_REGISTER_OK);
             serial::metric("H5K: NOTEPADPP_MESSAGES_DELIVERED=",DIRECT_MSG_DELIVERED);
             serial::metric("H5K: NOTEPADPP_MESSAGE_EMPTY_WAIT=",DIRECT_MSG_EMPTY_WAIT);
