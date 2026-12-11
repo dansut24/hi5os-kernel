@@ -127,6 +127,10 @@ jobs:
           grep -F 'H5K: NOTEPADPP_WINDOW_PROP_FIXTURE_OK' dist/boot-512m.log
           grep -F 'H5K: NOTEPADPP_SUBCLASS_FIXTURE_OK' dist/boot-512m.log
           grep -F 'H5K: NOTEPADPP_MENU_FIXTURE_OK' dist/boot-512m.log
+          grep -F 'H5K: DIRECT_NESTED_WINDOW_TAIL_FIXTURE_OK' dist/boot-512m.log
+          grep -F 'H5K: DIRECT_USER32_CLASS|Scintilla' dist/boot-512m.log
+          grep -F 'H5K: NOTEPADPP_WINDOW_TAIL_CALLS=' dist/boot-512m.log
+          if grep -F 'H5K: DIRECT_API_INVALID_RETURN|' dist/boot-512m.log; then exit 1; fi
           grep -F 'H5K: DIRECT_MENU_GUEST_OK|GetMenu' dist/boot-512m.log
           tr -d '\r' < dist/boot-512m.log | grep -E 'H5K: NOTEPADPP_MENU_CALLS=0x[0-9a-fA-F]*[1-9a-fA-F][0-9a-fA-F]*$'
           if grep -Ei 'H5K: NOTEPADPP_FIRST_IMPORT\|USER32.dll\|GetMenu$' dist/boot-512m.log; then exit 1; fi
