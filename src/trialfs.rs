@@ -147,6 +147,37 @@ impl Fs{
     pub fn handle_info(&self,h:u64)->Result<Info,u32>{if Self::native_handle(h){return self.native.as_ref().ok_or(6u32)?.handle_info(h);}let i=self.index(h)?;self.info(self.files[self.handles[i].file].path).ok_or(6)}
     pub fn set_times(&mut self,h:u64,t:[Option<u64>;3])->Result<(),u32>{if Self::native_handle(h){return Err(5);}let i=self.index(h)?;let a=self.handles[i];if !a.write{return Err(5);}for (j,v) in t.iter().enumerate(){if let Some(v)=v{self.files[a.file].times[j]=*v;}}let p=self.files[a.file].path;let mask=(if t[0].is_some(){0x40}else{0})|(if t[1].is_some(){0x20}else{0})|(if t[2].is_some(){0x10}else{0});self.changed(p,mask);Ok(())}
     pub fn set_attrs(&mut self,p:Path,attrs:u32)->Result<(),u32>{if self.native_path(p){return Err(5);}let i=self.file(p).ok_or(2u32)?;if attrs&!0x27!=0&&attrs!=128{return Err(87);}self.files[i].attrs=if attrs==0{128}else{attrs};self.changed(p,4);Ok(())}
+    // Private volume only. Preflight all failures before modifying destination.
+    pub fn copy(&mut self,src:Path,dst:Path,fail_if_exists:bool)->Result<(),u32>{
+        if self.native_path(src)||self.native_path(dst)||src==dst{return Err(5);}
+        let i=self.file(src).ok_or(if self.dir(src){5u32}else{2u32})?;
+        if self.handles.iter().any(|h|h.used&&h.file==i&&h.share&1==0){return Err(32);}
+        if !self.dir(dst.parent()){return Err(3);}
+        if self.dir(dst){return Err(5);}
+        let existing=self.file(dst);
+        if fail_if_exists&&existing.is_some(){return Err(80);}
+        if let Some(j)=existing{
+            if self.files[j].attrs&3!=0{return Err(5);}
+            if self.handles.iter().any(|h|h.used&&h.file==j){return Err(32);}
+        }
+        let n=self.files[i].len;
+        if n.saturating_sub(existing.map_or(0,|j|self.files[j].len))>self.free_bytes()as usize{return Err(112);}
+        let j=existing.or_else(||self.files.iter().position(|f|!f.used)).ok_or(112u32)?;
+        let file=self.files[i];
+        if i<j{let (l,r)=self.data.split_at_mut(j);r[0].fill(0);r[0][..n].copy_from_slice(&l[i][..n]);}
+        else{let (l,r)=self.data.split_at_mut(i);l[j].fill(0);l[j][..n].copy_from_slice(&r[0][..n]);}
+        self.files[j]=File{path:dst,times:[stamp(),file.times[1],file.times[2]],..file};
+        self.changed(dst,if existing.is_some(){4|8|16}else{1|0x40});Ok(())
+    }
+    pub fn move_replace(&mut self,src:Path,dst:Path,replace:bool)->Result<(),u32>{
+        if !replace||self.file(dst).is_none(){return self.rename(src,dst);}
+        if src==dst||self.native_path(src)||self.native_path(dst){return Err(5);}
+        let i=self.file(src).ok_or(2u32)?;let j=self.file(dst).ok_or(2u32)?;
+        if self.files[j].attrs&1!=0{return Err(5);}
+        if self.handles.iter().any(|h|h.used&&(h.file==i||h.file==j)){return Err(32);}
+        self.files[j]=FILE;self.data[j].fill(0);self.files[i].path=dst;
+        self.changed(src,1);self.changed(dst,1|8|16);Ok(())
+    }
     pub fn rename(&mut self,src:Path,dst:Path)->Result<(),u32>{if self.native_path(src)||self.native_path(dst){return Err(5);}let i=self.file(src).ok_or(2u32)?;if self.info(dst).is_some(){return Err(183);}if !self.dir(dst.parent()){return Err(3);}if self.handles.iter().any(|h|h.used&&h.file==i){return Err(32);}self.files[i].path=dst;self.changed(src,1);self.changed(dst,1);Ok(())}
     pub fn entry(&self,i:usize)->Option<Info>{if i<FC{let f=self.files[i];if f.used{return self.info(f.path);}}else if i<FC+DC{let d=self.dirs[i-FC];if d.used&&d.path.len!=0{return self.info(d.path);}}else if let Some(n)=self.native.as_ref(){let e=n.fs.entries().get(i-FC-DC)?;if e.parent==n.folder{let p=Path::parse(alloc::format!("C:\\Documents\\{}",e.name()).as_bytes())?;return n.info(p);}}None}
     pub fn matching(&self,pattern:&[u8],cursor:&mut usize)->Option<Info>{
