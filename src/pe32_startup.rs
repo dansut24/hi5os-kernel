@@ -30,6 +30,12 @@ pub fn import(dll:&str,symbol:&str)->Option<(usize,u8)>{
     if let Some(i)=crate::pe32_modules::NAMES.iter().position(|&n|n==symbol){return Some((crate::pe32_modules::FIRST+i,crate::pe32_modules::STACK_BYTES[i]));}
     if let Some(i)=crate::pe32_srw::NAMES.iter().position(|&n|n==symbol){return Some((crate::pe32_srw::FIRST+i,4));}
     match symbol{
+        "IsWow64Process"=>Some((123,8)),
+        "IsWow64Process2"=>Some((124,12)),
+        "GetSystemInfo"=>Some((125,4)),
+        "GetNativeSystemInfo"=>Some((126,4)),
+        "GetProcessId"=>Some((63,4)),
+        "GetExitCodeProcess"=>Some((62,8)),
         "ExitProcess"=>Some((0,4)),
         "FlsGetValue2"=>Some((114,4)),
         "GetProcAddress"=>Some((10,8)),
