@@ -2756,8 +2756,9 @@ unsafe fn direct_storage_fixture(entry:u64)->bool{
 // trial heap backing. Reserve/commit state lives in kernel-owned records.
 // No writable-executable mappings, host handles, kernel addresses or guard pages.
 fn direct_page_flags(prot:u32)->Option<u64>{match prot{
-    1=>Some(NX),2=>Some(5|NX),4=>Some(7|NX),0x10|0x20=>Some(5),_=>None
+    1=>Some(NX),2=>Some(5|NX),4=>Some(7|NX),0x20=>Some(5),_=>None
 }}
+// Execute-only is not supported by x86 paging; do not claim it is.
 fn direct_page_prot(e:u64)->u32{
     if e&1==0{1}else if e&NX==0{0x20}else if e&2!=0{4}else{2}
 }
@@ -2835,7 +2836,7 @@ unsafe fn direct_virtual_alloc(v:u64,n:u64,kind:u32,prot:u32)->u64{
 }
 unsafe fn direct_virtual_free(v:u64,n:u64,kind:u32)->bool{
     let (start,end,i)=if kind==0x8000&&n==0{
-        let Some(i)=direct_region(v,v)else{direct_set_error(487);return false;};
+        let Some(i)=(&*ptr::addr_of!(DIRECT_REGIONS)).iter().position(|r|r.base!=0&&r.base==v)else{direct_set_error(487);return false;};
         let r=DIRECT_REGIONS[i];if r.base!=v{direct_set_error(487);return false;}(v,v+r.pages as u64*4096,i)
     }else if kind==0x4000{
         let Some((start,end))=direct_page_span(v,n)else{direct_set_error(87);return false;};
@@ -2854,7 +2855,7 @@ unsafe fn direct_virtual_query(v:u64,out:u64,n:u64)->u64{
     let page=v&!4095;
     let (base,limit,alloc,ap,typ)=if page>=DIRECT_BASE&&page<DIRECT_BASE+DIRECT_BACKING.1 as u64{
         (DIRECT_BASE,DIRECT_BASE+DIRECT_BACKING.1 as u64,DIRECT_BASE,0x20u32,0x1000000u32)
-    }else if let Some(i)=direct_region(page,page+4096){
+    }else if let Some(i)=page.checked_add(4096).and_then(|end|direct_region(page,end)){
         let r=DIRECT_REGIONS[i];(r.base,r.base+r.pages as u64*4096,r.base,r.protect,0x20000)
     }else if page>=DIRECT_VM_BASE&&page<HEAP_END{
         let mut low=DIRECT_VM_BASE;let mut high=HEAP_END;
@@ -2950,7 +2951,7 @@ unsafe fn direct_dispatch(f:&mut Frame){
         29=>{f.rax=direct_virtual_alloc(x,f.rdx,f.r8 as u32,f.r9 as u32);true},
         30=>{f.rax=direct_virtual_free(x,f.rdx,f.r8 as u32)as u64;true},
         31=>{f.rax=direct_virtual_query(x,f.rdx,f.r8);true},
-        32=>{if x==u64::MAX&&(f.rdx==0||f.r8!=0&&usize::try_from(f.r8).ok().and_then(|n|phys(f.rdx,n,false)).is_some()){
+        32=>{if x==u64::MAX&&(f.rdx==0||f.r8==0||usize::try_from(f.r8).ok().and_then(|n|phys(f.rdx,n,false)).is_some()){
             core::arch::x86_64::__cpuid(0);f.rax=1;
         }else{direct_set_error(87);}true},
         33=>{f.rax=DIRECT_HEAP_HANDLE;true},
