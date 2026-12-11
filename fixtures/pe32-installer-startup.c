@@ -3,6 +3,10 @@ typedef unsigned short W;
 #define API __declspec(dllimport) __stdcall
 API void ExitProcess(U);
 API U GetProcessHeap(void);
+API void* VirtualAlloc(void*,U,U,U);
+API int VirtualFree(void*,U,U);
+API int VirtualProtect(void*,U,U,U*);
+API U VirtualQuery(void*,void*,U);
 API void* HeapAlloc(U,U,U);
 API int HeapFree(U,U,void*);
 API void* HeapReAlloc(U,U,void*,U);
@@ -99,5 +103,30 @@ void hi5_entry(void){
     else CHECK(!r1&&!r2&&GetLastError()==50,43);
     CHECK(!rng((void*)1,8)&&GetLastError()==87,44);
     CHECK(rng(0,0)&&FreeLibrary(crypto),45);
+    // Separate VM pages from the independent process heap, with reserve/commit,
+    // decommit/zero-on-recommit, protections, and release.
+    unsigned char *heap=HeapAlloc(h,8,32);
+    CHECK(heap&&((U)heap&0xffff)==0,46);
+    heap[0]=0x5a;
+    CHECK(!VirtualAlloc(heap,4096,0x3000,4)&&GetLastError()==487&&heap[0]==0x5a,47);
+    CHECK(!VirtualFree(heap,0,0x8000)&&GetLastError()==487&&heap[0]==0x5a,48);
+    unsigned char *vm=VirtualAlloc(0,65536,0x2000,1);U mbi[7],old=0;
+    CHECK(vm&&((U)vm&0xffff)==0&&vm>=heap+4*1024*1024,49);
+    CHECK(VirtualQuery(vm,mbi,sizeof(mbi))==28&&mbi[0]==(U)vm&&mbi[1]==(U)vm&&mbi[3]==65536&&mbi[4]==0x2000,50);
+    CHECK(VirtualAlloc(vm+4096,8192,0x1000,4)==vm+4096,51);
+    for(i=4096;i<12288;i++){CHECK(vm[i]==0,52);vm[i]=0x37;}
+    CHECK(VirtualProtect(vm+4096,8192,2,&old)&&old==4&&vm[4096]==0x37,53);
+    CHECK(VirtualQuery(vm+4096,mbi,sizeof(mbi))==28&&mbi[0]==(U)(vm+4096)&&mbi[4]==0x1000&&mbi[5]==2,54);
+    CHECK(!VirtualProtect(vm+4096,8192,0x40,&old)&&GetLastError()==87,55);
+    CHECK(VirtualProtect(vm+4096,8192,4,&old)&&old==2,56);
+    CHECK(VirtualFree(vm+4096,8192,0x4000),57);
+    CHECK(VirtualAlloc(vm+4096,8192,0x1000,4)==vm+4096&&vm[4096]==0&&vm[12287]==0,58);
+    CHECK(!VirtualFree(vm+4096,0,0x8000),59);
+    CHECK(VirtualFree(vm,0,0x8000),60);
+    CHECK(VirtualQuery(vm,mbi,sizeof(mbi))==28&&mbi[4]==0x10000,61);
+    CHECK(!VirtualAlloc(0,11*1024*1024,0x2000,1)&&GetLastError()==8,62);
+    CHECK(!VirtualAlloc(0,4096,0x3000,0x40)&&GetLastError()==87,63);
+    vm=VirtualAlloc(0,4096,0x3000,4);
+    CHECK(vm&&vm[0]==0&&VirtualFree(vm,0,0x8000)&&heap[0]==0x5a&&HeapFree(h,0,heap),64);
     ExitProcess(73);
 }
