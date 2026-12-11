@@ -403,6 +403,51 @@ impl Arena{
 impl Drop for Arena{fn drop(&mut self){unsafe{ptr::write_bytes(self.p,0,self.pages*PAGE);dealloc(self.p,Layout::from_size_align_unchecked(self.pages*PAGE,PAGE));}}}
 struct Space{p:*mut u8,pages:usize,data_page:usize,heap_pages:usize,arena:Option<Arena>,regions:[Option<Arena>;REGION_SLOTS],quickjs_stack:Option<Arena>}
 impl Space{
+    // A private page root for the Windows ABI fixture. Preserve the normal
+    // scheduler's guarded stacks; map PE headers/sections at their own RVAs.
+    fn scheduled(image:&crate::win_loader::Image)->Option<Self>{
+        let image_pages=image.pages.len();let pages=4+THREADS+1+image_pages;
+        let layout=Layout::from_size_align(pages*PAGE,PAGE).ok()?;
+        let p=unsafe{alloc_zeroed(layout)};if p.is_null(){return None;}
+        let data_index=image.pages.iter().position(|(r,_,_)|*r==image.data_rva);
+        let mut s=Self{p,pages,data_page:4+THREADS+1+data_index.unwrap_or(0),heap_pages:0,arena:None,regions:core::array::from_fn(|_|None),quickjs_stack:None};
+        data_index?;
+        if s.p as u64+pages as u64*4096>1<<32||!(0..pages).all(|i|cpu::writable_identity(s.addr(i))){return None;}
+        unsafe{
+            s.table(0).write(s.addr(1)|7);crate::platform::native_low_map(s.table(1));
+            s.table(1).add(4).write(s.addr(2)|7);s.table(2).write(s.addr(3)|7);
+            for j in 0..THREADS{s.table(3).add(3+j*2).write(s.addr(4+j)|7|NX);}
+            let stub=4+THREADS;
+            for i in 0..3usize{
+                let code=[0xb8,i as u8,1,0,0,0xcd,0x82,0xc3];
+                ptr::copy_nonoverlapping(code.as_ptr(),s.p.add(stub*PAGE+i*16),code.len());
+            }
+            s.table(3).add(((crate::win_loader::STUB-BASE)/4096)as usize).write(s.addr(stub)|5);
+            for (i,(rva,access,bytes)) in image.pages.iter().enumerate(){
+                let v=((crate::win_loader::BASE-BASE)/4096)as usize+*rva as usize/4096;
+                if v>=512||s.table(3).add(v).read()!=0{return None;}
+                let phys=4+THREADS+1+i;
+                ptr::copy_nonoverlapping(bytes.as_ptr(),s.p.add(phys*PAGE),PAGE);
+                let flags=match access{crate::pe64_pages::Access::Read=>5|NX,crate::pe64_pages::Access::ReadWrite=>7|NX,crate::pe64_pages::Access::ReadExecute=>5};
+                s.table(3).add(v).write(s.addr(phys)|flags);
+            }
+        }Some(s)
+    }
+    fn scheduled_call(&self,j:usize,r:&[u64;20])->Option<crate::compat_families::ScheduledApi>{
+        let id=usize::try_from(r[0].checked_sub(256)?).ok()?;
+        let api=crate::compat_families::ScheduledApi::from_index(id)?;
+        if j>=THREADS||r[15]!=crate::win_loader::STUB+id as u64*16+7||r[16]!=0x23{return None;}
+        let low=BASE+(3+j as u64*2)*4096;
+        let offset=r[18].checked_sub(low)?;
+        if offset>4088{return None;}
+        unsafe{
+            let ret=ptr::read_unaligned(self.p.add((4+j)*PAGE+offset as usize).cast::<u64>());
+            if ret<crate::win_loader::BASE||ret>=BASE+512*4096{return None;}
+            let e=self.table(3).add(((ret-BASE)/4096)as usize).read();
+            if e&5!=5||e&NX!=0{return None;}
+        }
+        Some(api)
+    }
     fn new(program:Program,quickjs_probe:bool)->Option<Self>{
         let worker=program==Program::BrowserWorker;let image=if worker{Some(crate::native_elf::parse_worker(if quickjs_probe{crate::native_elf::QUICKJS_FIXTURE}else{crate::native_elf::WORKER_FIXTURE})?)}else if program==Program::NativeElf{Some(crate::native_elf::parse(crate::native_elf::FIXTURE)?)}else{None};let code=image.as_ref().map_or_else(||program.code(),|i|i.code);if code.is_empty(){return None;}
         let pages=if worker{WORKER_PAGES}else if image.is_some(){ELF_PAGES}else{PAGES};let layout=Layout::from_size_align(pages*PAGE,PAGE).ok()?;let p=unsafe{alloc_zeroed(layout)};if p.is_null(){return None;}let mut s=Self{p,pages,data_page:if worker{WORKER_DATA}else if image.is_some(){ELF_DATA}else{5},heap_pages:0,arena:None,regions:core::array::from_fn(|_|None),quickjs_stack:None};
@@ -531,7 +576,7 @@ impl Drop for Space{fn drop(&mut self){unsafe{ptr::write_bytes(self.p,0,self.pag
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]pub enum State{Ready,Sleeping,Suspended,Exited,Faulted}
 #[derive(Clone,Copy)]struct Thread{frame:Frame,fx:Fx,state:State,prior:State,due:u64,mail_wait:bool,ticks:u64,slices:u64,preemptions:u64,code:u64}
 impl Thread{fn new(slot:usize,arg:u64)->Self{Self{frame:Frame::new(BASE,BASE+(4+slot as u64*2)*4096-16,arg),fx:Fx::fresh(),state:State::Ready,prior:State::Ready,due:0,mail_wait:false,ticks:0,slices:0,preemptions:0,code:0}}}
-struct Process{pid:u32,program:Program,quickjs_probe:bool,quickjs_live:bool,space:Space,threads:[Option<Thread>;THREADS],mail:Vec<(u32,u64)>,file:Vec<u8>,worker_request:Option<Vec<u8>>,worker_reply:Option<Vec<u8>>,worker_received:bool,allocator_owner:Option<usize>,allocator_poisoned:bool}
+struct Process{pid:u32,scheduled_token:Option<crate::win_token::Token>,scheduled_calls:u64,program:Program,quickjs_probe:bool,quickjs_live:bool,space:Space,threads:[Option<Thread>;THREADS],mail:Vec<(u32,u64)>,file:Vec<u8>,worker_request:Option<Vec<u8>>,worker_reply:Option<Vec<u8>>,worker_received:bool,allocator_owner:Option<usize>,allocator_poisoned:bool}
 #[derive(Clone,Copy)]pub struct Info{pub pid:u32,pub name:&'static str,pub threads:usize,pub state:State,pub ticks:u64,pub slices:u64,pub preemptions:u64,pub value:u64,pub code:u64,pub bytes:usize}
 pub struct Runtime{slots:Vec<Option<Process>>,next:u32,cursor:usize,thread_limit:usize,pub switches:u64,pub cpu_ticks:u64,pub faults:u64,pub exits:u64,pub ipc_wakes:u64}
 impl Runtime{
@@ -562,7 +607,50 @@ impl Runtime{
         let slot=self.slots.iter().position(|p|p.is_none())?;let pid=self.next;self.next=self.next.checked_add(1)?;
         let space=Space::new(program,quickjs_probe)?;let mut initial=Thread::new(0,arg);if program==Program::NativeElf{initial.frame.r[15]=crate::native_elf::parse(crate::native_elf::FIXTURE)?.entry;initial.frame.r[18]=crate::native_elf::STACK_TOP-8;}else if program==Program::BrowserWorker{initial.frame.r[15]=crate::native_elf::parse_worker(if quickjs_probe{crate::native_elf::QUICKJS_FIXTURE}else{crate::native_elf::WORKER_FIXTURE})?.entry;initial.frame.r[18]=if quickjs_probe{QUICKJS_STACK_TOP-8}else{crate::native_elf::WORKER_STACK_TOP-8};}let mut payload=Vec::new();payload.try_reserve_exact(file.len()).ok()?;payload.extend_from_slice(file);
         let mut mail=Vec::new();mail.try_reserve_exact(8).ok()?;
-        self.slots[slot]=Some(Process{pid,program,quickjs_probe,quickjs_live:false,space,threads:[Some(initial),None,None,None],mail,file:payload,worker_request:None,worker_reply:None,worker_received:false,allocator_owner:None,allocator_poisoned:false});Some(pid)
+        self.slots[slot]=Some(Process{pid,scheduled_token:None,scheduled_calls:0,program,quickjs_probe,quickjs_live:false,space,threads:[Some(initial),None,None,None],mail,file:payload,worker_request:None,worker_reply:None,worker_received:false,allocator_owner:None,allocator_poisoned:false});Some(pid)
+    }
+    // Private test admission only: the image is an independently built PE64
+    // executable, not a native ELF or a synthetic replacement program.
+    fn spawn_scheduled(&mut self,token:crate::win_token::Token)->Option<u32>{
+        if !supported(){return None;}
+        let image=crate::win_loader::prepare(crate::win_loader::FIXTURE).ok()?;
+        let space=Space::scheduled(&image)?;
+        let slot=self.slots.iter().position(|p|p.is_none())?;let pid=self.next;self.next=self.next.checked_add(1)?;
+        let mut threads=[None;THREADS];
+        for j in 0..2{
+            let mut t=Thread::new(j,0);
+            t.frame=Frame::new(crate::win_loader::BASE+image.plan.entry as u64,BASE+(4+j as u64*2)*4096-40,0);
+            threads[j]=Some(t);
+        }
+        self.slots[slot]=Some(Process{pid,scheduled_token:Some(token),scheduled_calls:0,program:Program::Counter,quickjs_probe:false,quickjs_live:false,space,threads,mail:Vec::new(),file:Vec::new(),worker_request:None,worker_reply:None,worker_received:false,allocator_owner:None,allocator_poisoned:false});Some(pid)
+    }
+    fn scheduled_terminate(&mut self,caller:u32,target:u32)->bool{
+        let Some(a)=self.index(caller).and_then(|i|self.slots[i].as_ref()).and_then(|p|p.scheduled_token)else{return false;};
+        let Some(b)=self.index(target).and_then(|i|self.slots[i].as_ref()).and_then(|p|p.scheduled_token)else{return false;};
+        if !a.permits(b,crate::win_token::TERMINATE){return false;}
+        self.terminate(target)
+    }
+    fn scheduled_syscall(&mut self,i:usize,j:usize){
+        use crate::{compat_families::ScheduledApi,win_token};
+        let p=self.slots[i].as_mut().unwrap();
+        let r=p.threads[j].unwrap().frame.r;
+        let token=p.scheduled_token.unwrap();
+        let api=p.space.scheduled_call(j,&r);
+        let t=p.threads[j].as_mut().unwrap();
+        let Some(api)=api else{t.state=State::Faulted;t.code=ERR;self.faults+=1;return;};
+        let right=match api{ScheduledApi::ThreadId=>win_token::QUERY,ScheduledApi::Sleep=>win_token::WAIT,ScheduledApi::ExitThread=>win_token::TERMINATE};
+        if !token.permits(token,right){t.state=State::Faulted;t.code=ERR;self.faults+=1;return;}
+        p.scheduled_calls+=1;
+        match api{
+            ScheduledApi::ThreadId=>{t.frame.r[0]=p.pid as u64*16+j as u64+1;},
+            ScheduledApi::Sleep=>{
+                let ms=r[2]as u32;
+                if ms>60000{t.state=State::Faulted;t.code=ERR;self.faults+=1;return;}
+                t.frame.r[0]=0;
+                if ms!=0{t.due=platform::ticks().saturating_add((ms as u64).div_ceil(10));t.state=State::Sleeping;}
+            },
+            ScheduledApi::ExitThread=>{t.state=State::Exited;t.code=r[2]as u32 as u64;self.exits+=1;}
+        }
     }
     // Dedicated browser realm: same trusted ELF and narrow worker broker.
     pub(crate) fn spawn_quickjs_session(&mut self,limit:usize)->Option<u32>{
@@ -680,6 +768,7 @@ impl Runtime{
         }
     }
     fn syscall(&mut self,i:usize,j:usize){
+        if self.slots[i].as_ref().is_some_and(|p|p.scheduled_token.is_some()){self.scheduled_syscall(i,j);return;}
         let p=self.slots[i].as_ref().unwrap();let pid=p.pid;let r=p.threads[j].unwrap().frame.r;
         // Boot-only QuickJS has no IPC, thread, filesystem or general process authority.
         if p.quickjs_probe&&!matches!(r[0],1|3|8|17|18|21|22|24)&&!(p.quickjs_live&&matches!(r[0],12|13|14|15|16)){
@@ -783,7 +872,37 @@ impl Runtime{
     }
 }
 pub fn logical_cpus()->u32{unsafe{let max=__cpuid(0).eax;if max>=0xb{let b=core::arch::x86_64::__cpuid_count(0xb,1);if b.ebx!=0{return b.ebx&0xffff;}}let b=__cpuid(1);if b.edx&(1<<28)!=0{((b.ebx>>16)&255).max(1)}else{1}}}
+fn scheduled_self_test()->bool{
+    let test=||->Option<()>{
+        use crate::win_token::{Token,QUERY,WAIT};
+        let mut r=Runtime::new();
+        let a=r.spawn_scheduled(Token::standard(1,1)?)?;
+        let b=r.spawn_scheduled(Token::standard(2,1)?)?;
+        let c=r.spawn_scheduled(Token::standard(1,1)?.restricted(QUERY|WAIT)?)?;
+        if r.scheduled_terminate(a,b)||r.scheduled_terminate(c,a){return None;}
+        // Kernel reaping is privileged; the restricted test process never runs.
+        if !r.terminate(c){return None;}
+        let ia=r.index(a)?;let ib=r.index(b)?;
+        if r.slots[ia].as_ref()?.space.addr(0)==r.slots[ib].as_ref()?.space.addr(0){return None;}
+        serial::line("H5K: SECURITY2_SCHEDULED_CROSS_PRINCIPAL_DENIAL_OK");
+        let deadline=platform::ticks().saturating_add(3000);
+        while platform::ticks()<deadline{
+            if r.slots.iter().flatten().all(|p|p.threads.iter().flatten().all(|t|matches!(t.state,State::Exited|State::Faulted))){break;}
+            if !r.run_one(){platform::wait_tick();}
+        }
+        for idx in [ia,ib]{
+            let p=r.slots[idx].as_ref()?;
+            if p.scheduled_calls!=16||u64::from_le_bytes(p.space.data()[..8].try_into().ok()?)!=6||
+                p.threads.iter().flatten().any(|t|t.state!=State::Exited||t.code!=73||t.preemptions==0){return None;}
+        }
+        if r.faults!=0||r.exits!=4{return None;}
+        serial::metric("H5K: RUNTIME3_PE64_SCHEDULED_SWITCHES=",r.switches);
+        serial::metric("H5K: RUNTIME3_PE64_SCHEDULED_PREEMPTIONS=",r.slots.iter().flatten().flat_map(|p|p.threads.iter().flatten()).map(|t|t.preemptions).sum());
+        serial::line("H5K: RUNTIME3_PE64_TWO_PROCESSES_FOUR_THREADS_OK");Some(())
+    };test().is_some()
+}
 pub fn self_test()->bool{
+    if !scheduled_self_test(){serial::line("H5K: RUNTIME3_PE64_SCHEDULED_FAILED");return false;}
     serial::metric("H5K: NATIVE_CPU_PRESENTED=",logical_cpus()as u64);serial::metric("H5K: NATIVE_CPU_ACTIVE=",1);
     let test=||->Option<()>{
         // Exercise an expanded desktop runtime separately from the existing
