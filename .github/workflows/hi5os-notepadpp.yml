@@ -1,7 +1,7 @@
-name: Hi5OS Notepad++ 10 / NT07 - native messaging and launch framebuffer evidence
+name: Hi5OS Notepad++ 11 / NT08 - named mutex lifecycle and genuine launch evidence
 on:
   push:
-    branches: ['lab/hi5compat-nt07-editor-messaging']
+    branches: ['lab/hi5compat-nt08-editor-mutex']
   workflow_dispatch:
 permissions:
   contents: read
@@ -33,7 +33,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5OS-NotepadPP-10-Evidence
+          name: Hi5OS-NotepadPP-11-Evidence
           path: |
             dist/notepadpp-compat.json
             dist/notepadpp-reloc-bind.json
@@ -54,7 +54,7 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
-          name: Hi5OS-NotepadPP-10-Evidence
+          name: Hi5OS-NotepadPP-11-Evidence
           path: dist
       - name: Install isolated inventory tools
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends p7zip-full python3-pefile python3-olefile ca-certificates curl
@@ -70,7 +70,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5Compat-Master-Catalogue-10-Evidence
+          name: Hi5Compat-Master-Catalogue-11-Evidence
           path: |
             dist/hi5compat-master-catalogue.json
             dist/compat-family-inventory.json
@@ -116,6 +116,9 @@ jobs:
           grep -F 'H5K: NOTEPADPP_LSTR_FIXTURE_OK' dist/boot-512m.log
           grep -F 'H5K: NOTEPADPP_WINDOW_STATE_FIXTURE_OK' dist/boot-512m.log
           grep -F 'H5K: NOTEPADPP_MESSAGE_FIXTURE_OK' dist/boot-512m.log
+          grep -F 'H5K: NOTEPADPP_MUTEX_FIXTURE_OK' dist/boot-512m.log
+          grep -F 'H5K: DIRECT_MUTEX_GUEST_CREATED' dist/boot-512m.log
+          tr -d '\r' < dist/boot-512m.log | grep -E 'H5K: NOTEPADPP_MUTEX_OK=0x[0-9a-fA-F]*[1-9a-fA-F][0-9a-fA-F]*
           tr -d '\r' < dist/boot-512m.log | grep -E 'H5K: NOTEPADPP_REGISTER_MESSAGE_OK=0x[0-9a-fA-F]*[1-9a-fA-F][0-9a-fA-F]*$'
           grep -F 'H5K: DIRECT_REGISTERED_MESSAGE_ID=' dist/boot-512m.log
           if grep -Ei 'H5K: NOTEPADPP_FIRST_IMPORT\|USER32.dll\|RegisterWindowMessageW' dist/boot-512m.log; then exit 1; fi
@@ -166,7 +169,70 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5OS-NotepadPP-10-Guest-Evidence
+          name: Hi5OS-NotepadPP-11-Guest-Evidence
+          path: |
+            dist/boot-512m.log
+            dist/desktop-512m.ppm
+            dist/notepadpp-attempt-512m.ppm
+            dist/notepadpp-attempt-512m.png
+          if-no-files-found: warn
+          retention-days: 14
+      - name: Remove private diagnostic image and vendor files
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/notepadpp" "$RUNNER_TEMP/npp.7z" dist/hi5os-v0.3.4.img
+
+          if grep -Ei 'H5K: NOTEPADPP_FIRST_IMPORT\|KERNEL32.dll\|CreateMutexW' dist/boot-512m.log; then exit 1; fi
+          tr -d '\r' < dist/boot-512m.log | grep -E 'H5K: NOTEPADPP_REGISTER_MESSAGE_OK=0x[0-9a-fA-F]*[1-9a-fA-F][0-9a-fA-F]*$'
+          grep -F 'H5K: DIRECT_REGISTERED_MESSAGE_ID=' dist/boot-512m.log
+          if grep -Ei 'H5K: NOTEPADPP_FIRST_IMPORT\|USER32.dll\|RegisterWindowMessageW' dist/boot-512m.log; then exit 1; fi
+          test -s dist/notepadpp-attempt-512m.ppm
+          grep -F 'H5K: CHROME64_API_COMPLETED|KERNEL32.dll|lstrcpynA' dist/boot-512m.log
+          tr -d '\r' < dist/boot-512m.log | grep -E 'H5K: NOTEPADPP_LSTR_OK=0x[0-9a-fA-F]*[1-9a-fA-F][0-9a-fA-F]*$'
+          if grep -Ei 'H5K: NOTEPADPP_FIRST_IMPORT\|KERNEL32.dll\|lstrcpynA' dist/boot-512m.log; then exit 1; fi
+          if tr -d '\r' < dist/boot-512m.log | grep -Eq 'H5K: NOTEPADPP_WINDOWS_CREATED=0x[0-9a-fA-F]*[1-9a-fA-F][0-9a-fA-F]*$'; then
+            grep -F 'H5K: DIRECT_WINDOW_NCCREATE_RETURNED' dist/boot-512m.log
+            grep -F 'H5K: DIRECT_WINDOW_CREATE_RETURNED' dist/boot-512m.log
+            grep -F 'H5K: CHROME64_API_COMPLETED|USER32.dll|CreateWindowExW' dist/boot-512m.log
+            echo 'GENUINE_WINDOW_CREATION_QUALIFIED'
+          else
+            echo 'MANUAL_GUI_NOT_YET_QUALIFIED'
+          fi
+          grep -F 'H5K: CHROME64_API_COMPLETED|USER32.dll|GetDC' dist/boot-512m.log
+          tr -d '\r' < dist/boot-512m.log | grep -E 'H5K: NOTEPADPP_GETDC_OK=0x[0-9a-fA-F]*[1-9a-fA-F][0-9a-fA-F]*$'
+          if grep -Ei 'H5K: NOTEPADPP_FIRST_IMPORT\|USER32.dll\|GetDC' dist/boot-512m.log; then exit 1; fi
+          grep -F 'H5K: CHROME64_API_COMPLETED|KERNEL32.dll|CreateThread' dist/boot-512m.log
+          tr -d '\r' < dist/boot-512m.log | grep -E 'H5K: NOTEPADPP_THREADS_CREATED=0x[0-9a-fA-F]*[1-9a-fA-F][0-9a-fA-F]*$'
+          tr -d '\r' < dist/boot-512m.log | grep -E 'H5K: NOTEPADPP_THREADS_EXECUTED=0x[0-9a-fA-F]*[1-9a-fA-F][0-9a-fA-F]*$'
+          tr -d '\r' < dist/boot-512m.log | grep -E 'H5K: NOTEPADPP_THREAD_SWITCHES=0x[0-9a-fA-F]*[1-9a-fA-F][0-9a-fA-F]*$'
+          if grep -Ei 'H5K: NOTEPADPP_FIRST_IMPORT\|KERNEL32.dll\|CreateThread' dist/boot-512m.log; then exit 1; fi
+          grep -F 'H5K: CHROME64_API_COMPLETED|SHLWAPI.dll|PathRemoveFileSpecW' dist/boot-512m.log
+          tr -d '\r' < dist/boot-512m.log | grep -E 'H5K: NOTEPADPP_PATH_REMOVE_OK=0x[0-9a-fA-F]*[1-9a-fA-F][0-9a-fA-F]*$'
+          if grep -Ei 'H5K: NOTEPADPP_FIRST_IMPORT\|SHLWAPI.dll\|PathRemoveFileSpecW' dist/boot-512m.log; then exit 1; fi
+          grep -F 'H5K: CHROME64_API_COMPLETED|GDI32.dll|CreateSolidBrush' dist/boot-512m.log
+          tr -d '\r' < dist/boot-512m.log | grep -E 'H5K: NOTEPADPP_GDI_OK=0x[0-9a-fA-F]*[1-9a-fA-F][0-9a-fA-F]*$'
+          if grep -Ei 'H5K: NOTEPADPP_FIRST_IMPORT\|GDI32.dll\|CreateSolidBrush' dist/boot-512m.log; then exit 1; fi
+          grep -F 'H5K: CHROME64_API_COMPLETED|KERNEL32.dll|RtlPcToFileHeader' dist/boot-512m.log
+          tr -d '\r' < dist/boot-512m.log | grep -E 'H5K: NOTEPADPP_MODULE_LOOKUP_OK=0x[0-9a-fA-F]*[1-9a-fA-F][0-9a-fA-F]*$'
+          if grep -Ei 'H5K: NOTEPADPP_FIRST_IMPORT\|KERNEL32.dll\|RtlPcToFileHeader' dist/boot-512m.log; then exit 1; fi
+          grep -F 'H5K: NOTEPADPP_STOP_PHASE|' dist/boot-512m.log
+          grep -F 'H5K: NOTEPADPP_STATUS=' dist/boot-512m.log
+          grep -F 'H5K: NOTEPADPP_MAPPED_PAGES=' dist/boot-512m.log
+          test -s dist/desktop-512m.ppm
+      - name: Convert actual launch attempt framebuffer to PNG
+        if: always()
+        run: |
+          /usr/bin/python3 - <<'PY'
+          from pathlib import Path
+          from PIL import Image
+          for path in Path('dist').glob('notepadpp-attempt-*m.ppm'):
+              with Image.open(path) as im:
+                  im.save(path.with_suffix('.png'))
+          PY
+      - name: Publish diagnostics only
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Hi5OS-NotepadPP-11-Guest-Evidence
           path: |
             dist/boot-512m.log
             dist/desktop-512m.ppm
