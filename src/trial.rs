@@ -26,6 +26,12 @@ const DIRECT_ELF_PIN:[u8;32]=[0x70,0x6f,0x75,0xf7,0x5d,0x3d,0x13,0x73,0xdd,0x05,
 pub unsafe fn set_direct_elf(p:*const u8,n:usize){DIRECT_ELF_SOURCE=(p,n);}
 static mut DIRECT_ACTIVE:bool=false;
 static mut DIRECT_BACKING:(*mut u8,usize)=(ptr::null_mut(),0);
+const DIRECT_SHARED_PD:usize=44;
+const DIRECT_SHARED_BASE:u64=BASE+DIRECT_SHARED_PD as u64*0x200000;
+static mut DIRECT_SHARED_PT:[platform::Table;2]=[const{platform::Table([0;512])};2];
+static mut DIRECT_SHARED_BACKING:(*mut u8,usize)=(ptr::null_mut(),0);
+static mut DIRECT_SHARED_ACTIVE:bool=false;
+static mut DIRECT_SHARED_ATTACHED:bool=false;
 static mut DIRECT_API_CALLS:u64=0;
 static mut DIRECT_TIME_CALLS:u64=0;
 const DIRECT_STUB:u64=AUX+0x5000;
@@ -659,6 +665,17 @@ fn u16at(b:&[u8],p:usize)->Option<u16>{Some(u16::from_le_bytes(b.get(p..p.checke
 unsafe fn phys(v:u64,n:usize,write:bool)->Option<*mut u8>{
     let end=v.checked_add(n as u64)?;if n==0{return None;}
     if DIRECT_ACTIVE&&v>=DIRECT_HIGH_MIN&&end<=DIRECT_HIGH_END{return direct_high_phys(v,n,write);}
+    if DIRECT_ACTIVE&&DIRECT_SHARED_ACTIVE{
+        let (raw,size)=DIRECT_SHARED_BACKING;
+        if !raw.is_null()&&v>=DIRECT_SHARED_BASE&&end<=DIRECT_SHARED_BASE+size as u64{
+            let start=(v-DIRECT_SHARED_BASE)as usize;let last=(end-DIRECT_SHARED_BASE-1)as usize;
+            for i in start/4096..=last/4096{
+                let e=ptr::addr_of!(DIRECT_SHARED_PT).cast::<u64>().add(i).read();
+                if e&5!=5||write&&e&2==0{return None;}
+            }
+            return Some(raw.add(start));
+        }
+    }
     if DIRECT_ACTIVE{
         let (raw,size)=DIRECT_BACKING;
         if !raw.is_null()&&v>=DIRECT_BASE&&end<=DIRECT_BASE+size as u64{
@@ -2388,6 +2405,9 @@ unsafe fn enter(ip:u64,budget:u64)->u64{
     let large_old=[pd.add(PE64_LARGE_PD).read(),pd.add(large_data_pd).read()];
     let large=PE64_LARGE_ACTIVE;
     let direct=DIRECT_ACTIVE;
+    let shared=direct&&DIRECT_SHARED_ACTIVE;
+    let shared_old=[pd.add(DIRECT_SHARED_PD).read(),pd.add(DIRECT_SHARED_PD+1).read()];
+    if shared&&(shared_old!=[0;2]||!(0..2).all(|i|cpu::writable_identity(ptr::addr_of!(DIRECT_SHARED_PT)as u64+i*4096))){return 9;}
     let direct_old=[pd.add(DIRECT_PD).read(),pd.add(DIRECT_PD+1).read(),pd.add(DIRECT_PD+2).read()];
     if direct&&(large||direct_old!=[0;3]||!(0..3).all(|i|cpu::writable_identity(ptr::addr_of!(DIRECT_PT)as u64+i*4096))||pd.add(496).read()!=0){return 9;}
     if large&&(large_old!=[0,0]||!(0..2).all(|i|cpu::writable_identity(ptr::addr_of!(PE64_LARGE_PT)as u64+i*4096))){return 9;}
@@ -2405,7 +2425,9 @@ unsafe fn enter(ip:u64,budget:u64)->u64{
     if direct{
         let stub=ptr::addr_of_mut!(PT1.0).cast::<u64>().add(5);
         stub.write((ptr::addr_of!(DATA.0)as u64+0x5000)|5);
-        for i in 0..3{pd.add(DIRECT_PD+i).write((ptr::addr_of!(DIRECT_PT)as u64+i as u64*4096)|7);}asm!("mov cr3,{}",in(reg)shadow,options(nostack,preserves_flags));}
+        for i in 0..3{pd.add(DIRECT_PD+i).write((ptr::addr_of!(DIRECT_PT)as u64+i as u64*4096)|7);}
+        if shared{for i in 0..2{pd.add(DIRECT_SHARED_PD+i).write((ptr::addr_of!(DIRECT_SHARED_PT)as u64+i as u64*4096)|7);}}
+        asm!("mov cr3,{}",in(reg)shadow,options(nostack,preserves_flags));}
     flush();
     // Windows x64 entry requires a return address and 32-byte caller home area.
     let sp=TOP-40;
@@ -2421,7 +2443,7 @@ unsafe fn enter(ip:u64,budget:u64)->u64{
     let panel_return=[0x48u8,0x89,0xc1,0xb8,0x04,0x01,0,0,0xcd,0x81,0x0f,0x0b];ptr::copy_nonoverlapping(panel_return.as_ptr(),d.add(0xe80),panel_return.len());
     let dialog_ret=[0x48u8,0x89,0xc1,0xb8,0x05,0x01,0,0,0xcd,0x81,0x0f,0x0b];ptr::copy_nonoverlapping(dialog_ret.as_ptr(),d.add(0xea0),dialog_ret.len());
     H5_TRIAL_STATUS=0;H5_TRIAL_BUDGET=budget;H5_TRIAL_ACTIVE=1;h5_trial_enter(ip,sp);H5_TRIAL_ACTIVE=0;
-    if direct{asm!("mov cr3,{}",in(reg)previous_root,options(nostack,preserves_flags));ptr::addr_of_mut!(PT1.0).cast::<u64>().add(5).write(0);for i in 0..3{pd.add(DIRECT_PD+i).write(direct_old[i]);}}
+    if direct{asm!("mov cr3,{}",in(reg)previous_root,options(nostack,preserves_flags));ptr::addr_of_mut!(PT1.0).cast::<u64>().add(5).write(0);for i in 0..3{pd.add(DIRECT_PD+i).write(direct_old[i]);}if shared{for i in 0..2{pd.add(DIRECT_SHARED_PD+i).write(shared_old[i]);}}}
     if large{pd.add(PE64_LARGE_PD).write(large_old[0]);pd.add(large_data_pd).write(large_old[1]);}
     pd.write(a);pd.add(1).write(b);pd.add(18).write(codec_old);for i in 0..16{pd.add(i+2).write(old[i]);}flush();set_msr(0xc0000101,oldgs);set_msr(0xc0000100,oldfs);set_msr(0xc0000080,efer);
     asm!("mov cr4,{}",in(reg)cr4,options(nostack));
@@ -2757,6 +2779,10 @@ unsafe fn direct_lock_fixture()->bool{
 // stop explicitly instead of silently skipping it or calling kernel pointers.
 unsafe fn direct_callback_valid(v:u64)->bool{
     if v==0{return true;}
+    if DIRECT_SHARED_ACTIVE&&v>=DIRECT_SHARED_BASE&&v-DIRECT_SHARED_BASE<DIRECT_SHARED_BACKING.1 as u64{
+        let e=ptr::addr_of!(DIRECT_SHARED_PT).cast::<u64>().add(((v-DIRECT_SHARED_BASE)/4096)as usize).read();
+        return e&5==5&&e&NX==0;
+    }
     if v<DIRECT_BASE||v-DIRECT_BASE>=DIRECT_BACKING.1 as u64{return false;}
     let e=ptr::addr_of!(DIRECT_PT).cast::<u64>().add(((v-DIRECT_BASE)/4096)as usize).read();
     e&5==5&&e&NX==0
@@ -2924,6 +2950,8 @@ unsafe fn direct_vm_pte(v:u64)->Option<*mut u64>{
         Some(ptr::addr_of_mut!(HEAP_PT).cast::<u64>().add(((v-HEAP)/4096)as usize))
     }else if v>=DIRECT_BASE&&v-DIRECT_BASE<DIRECT_BACKING.1 as u64{
         Some(ptr::addr_of_mut!(DIRECT_PT).cast::<u64>().add(((v-DIRECT_BASE)/4096)as usize))
+    }else if DIRECT_SHARED_ACTIVE&&v>=DIRECT_SHARED_BASE&&v-DIRECT_SHARED_BASE<DIRECT_SHARED_BACKING.1 as u64{
+        Some(ptr::addr_of_mut!(DIRECT_SHARED_PT).cast::<u64>().add(((v-DIRECT_SHARED_BASE)/4096)as usize))
     }else if v>=DIRECT_HIGH_MIN{direct_high_pte(v,false)}else{None}
 }
 fn direct_page_span(v:u64,n:u64)->Option<(u64,u64)>{
@@ -2946,7 +2974,8 @@ unsafe fn direct_protect(v:u64,n:u64,prot:u32,out:u64)->bool{
     let Some((start,end))=direct_page_span(v,n)else{direct_set_error(87);return false;};
     let Some(outp)=phys(out,4,true)else{direct_set_error(998);return false;};
     if end-start>32*1024*1024{direct_set_error(87);return false;}
-    let image=start>=DIRECT_BASE&&end<=DIRECT_BASE+DIRECT_BACKING.1 as u64;
+    let image=start>=DIRECT_BASE&&end<=DIRECT_BASE+DIRECT_BACKING.1 as u64||
+        DIRECT_SHARED_ACTIVE&&start>=DIRECT_SHARED_BASE&&end<=DIRECT_SHARED_BASE+DIRECT_SHARED_BACKING.1 as u64;
     if !image&&direct_region(start,end).is_none(){direct_set_error(487);return false;}
     let Some(first)=direct_vm_pte(start)else{direct_set_error(487);return false;};
     let old=direct_page_prot(first.read());
@@ -3058,6 +3087,8 @@ unsafe fn direct_virtual_query(v:u64,out:u64,n:u64)->u64{
     let page=v&!4095;
     let (base,limit,alloc,ap,typ)=if page>=DIRECT_BASE&&page<DIRECT_BASE+DIRECT_BACKING.1 as u64{
         (DIRECT_BASE,DIRECT_BASE+DIRECT_BACKING.1 as u64,DIRECT_BASE,0x20u32,0x1000000u32)
+    }else if DIRECT_SHARED_ACTIVE&&page>=DIRECT_SHARED_BASE&&page<DIRECT_SHARED_BASE+DIRECT_SHARED_BACKING.1 as u64{
+        (DIRECT_SHARED_BASE,DIRECT_SHARED_BASE+DIRECT_SHARED_BACKING.1 as u64,DIRECT_SHARED_BASE,0x20u32,0x1000000u32)
     }else if let Some(i)=page.checked_add(4096).and_then(|end|direct_region(page,end)){
         let r=DIRECT_REGIONS[i];(r.base,r.base+r.pages as u64*4096,r.base,r.protect,0x20000)
     }else if page>=DIRECT_VM_BASE&&page<HEAP_END||page>=DIRECT_HIGH_MIN&&page<DIRECT_HIGH_END{
@@ -3108,7 +3139,8 @@ unsafe fn direct_heap_realloc(v:u64,n:u64,flags:u32)->u64{
 // Other modules, API-set contracts and arbitrary paths fail explicitly.
 fn direct_module_name(s:&[u8])->u64{
     let companion=unsafe{DIRECT_COMPANION_PROBE};
-    if s.eq_ignore_ascii_case(b"chrome.exe")&&!companion||s.eq_ignore_ascii_case(b"chrome_elf.dll")&&companion{DIRECT_BASE}
+    if unsafe{DIRECT_SHARED_ATTACHED}&&s.eq_ignore_ascii_case(b"chrome_elf.dll"){DIRECT_SHARED_BASE}
+    else if s.eq_ignore_ascii_case(b"chrome.exe")&&!companion||s.eq_ignore_ascii_case(b"chrome_elf.dll")&&companion{DIRECT_BASE}
     else if s.eq_ignore_ascii_case(b"kernel32.dll")||s.eq_ignore_ascii_case(b"kernel32"){DIRECT_KERNEL32_HANDLE}
     else if s.eq_ignore_ascii_case(b"kernelbase.dll")||s.eq_ignore_ascii_case(b"kernelbase")||s.eq_ignore_ascii_case(b"api-ms-win-core-fibers-l1-1-2")||s.eq_ignore_ascii_case(b"api-ms-win-core-fibers-l1-1-2.dll"){DIRECT_KERNELBASE_HANDLE}
     else if s.eq_ignore_ascii_case(b"bcryptprimitives.dll")||s.eq_ignore_ascii_case(b"bcryptprimitives"){DIRECT_BCRYPT_HANDLE}
@@ -3157,7 +3189,7 @@ unsafe fn direct_free_library(h:u64)->bool{
     if *r>1{*r-=1;true}else if p{true}else{direct_set_error(6);false}
 }
 unsafe fn direct_proc(h:u64,v:u64)->u64{
-    if direct_facade(h).is_none()&&h!=DIRECT_BASE{direct_set_error(6);return 0;}
+    if direct_facade(h).is_none()&&h!=DIRECT_BASE&&!(h==DIRECT_SHARED_BASE&&DIRECT_SHARED_ATTACHED){direct_set_error(6);return 0;}
     let mut b=[0u8;256];
     let by_ord=v!=0&&v<=65535;
     let name=if by_ord{""}else{
@@ -3165,12 +3197,12 @@ unsafe fn direct_proc(h:u64,v:u64)->u64{
         let Ok(name)=core::str::from_utf8(&b[..n])else{direct_set_error(127);return 0;};name
     };
     serial::write("H5K: CHROME64_DYNAMIC_REQUEST|");
-    serial::write(direct_facade(h).unwrap_or(if DIRECT_COMPANION_PROBE{"chrome_elf.dll"}else{"chrome.exe"}));serial::write("|");
+    serial::write(direct_facade(h).unwrap_or(if DIRECT_COMPANION_PROBE||h==DIRECT_SHARED_BASE{"chrome_elf.dll"}else{"chrome.exe"}));serial::write("|");
     if by_ord{serial::metric("ordinal=",v);}else{serial::line(name);}
     let resolved=if let Some(dll)=direct_facade(h){
         if by_ord{None}else{direct_api(dll,name).map(|i|DIRECT_STUB+i as u64*16)}
     }else{
-        let (src,n)=if DIRECT_COMPANION_PROBE{DIRECT_ELF_SOURCE}else{DIRECT_SOURCE};
+        let (src,n)=if DIRECT_COMPANION_PROBE||h==DIRECT_SHARED_BASE{DIRECT_ELF_SOURCE}else{DIRECT_SOURCE};
         if src.is_null(){None}else{
             let bytes=core::slice::from_raw_parts(src,n);
             let read=|off:u64,out:&mut[u8]|->Result<(),&'static str>{
@@ -3180,7 +3212,7 @@ unsafe fn direct_proc(h:u64,v:u64)->u64{
             };
             crate::pe64_pages::Plan::open(n as u64,read).ok().and_then(|plan|{
                 let symbol=if by_ord{crate::pe64_pages::ExportSymbol::Ordinal(v as u32)}else{crate::pe64_pages::ExportSymbol::Name(name)};
-                plan.resolve_export(symbol,read).ok().map(|r|DIRECT_BASE+r as u64).filter(|a|direct_callback_valid(*a))
+                plan.resolve_export(symbol,read).ok().map(|r|h+r as u64).filter(|a|direct_callback_valid(*a))
             })
         }
     };
@@ -3191,14 +3223,15 @@ unsafe fn direct_module_ex(flags:u32,v:u64,out:u64,wide:bool)->bool{
     // PIN, UNCHANGED_REFCOUNT and FROM_ADDRESS; reject contradictory flags.
     if flags&!7!=0||flags&3==3||phys(out,8,true).is_none(){direct_set_error(87);return false;}
     let h=if flags&4!=0{
-        if direct_callback_valid(v)&&v!=0{DIRECT_BASE}
+        if DIRECT_SHARED_ATTACHED&&v>=DIRECT_SHARED_BASE&&v-DIRECT_SHARED_BASE<DIRECT_SHARED_BACKING.1 as u64&&direct_callback_valid(v){DIRECT_SHARED_BASE}
+        else if direct_callback_valid(v)&&v>=DIRECT_BASE&&v-DIRECT_BASE<DIRECT_BACKING.1 as u64{DIRECT_BASE}
         else if v>=DIRECT_STUB&&v<DIRECT_STUB+DIRECT_NAMES.len()as u64*16{if (v-DIRECT_STUB)/16==53{DIRECT_BCRYPT_HANDLE}else{DIRECT_KERNEL32_HANDLE}}
         else{0}
     }else{direct_module(v,wide)};
     if h==0{direct_set_error(126);return false;}
     if direct_facade(h).is_some()&&flags&2==0{
         if !direct_ref(h,flags&1!=0){direct_set_error(8);return false;}
-    }else if h==DIRECT_BASE&&flags&2==0{direct_set_error(50);return false;}
+    }else if (h==DIRECT_BASE||h==DIRECT_SHARED_BASE)&&flags&2==0{direct_set_error(50);return false;}
     write64(out,h)
 }
 unsafe fn direct_loader_reset(){
@@ -3435,6 +3468,7 @@ unsafe fn direct_string(dst:u64,cap:u64,value:&[u8],wide:bool,module:bool)->u64{
     if m<n{direct_set_error(122);cap as u64}else{m as u64}
 }
 unsafe fn direct_module_path(h:u64)->Option<&'static [u8]>{
+    if h==DIRECT_SHARED_BASE&&DIRECT_SHARED_ATTACHED{return Some(b"C:\\chrome_elf.dll");}
     if h==0||h==DIRECT_BASE{return Some(if DIRECT_COMPANION_PROBE{b"C:\\chrome_elf.dll"}else{b"C:\\chrome.exe"});}
     match h{DIRECT_KERNEL32_HANDLE=>Some(b"C:\\Windows\\System32\\kernel32.dll"),DIRECT_KERNELBASE_HANDLE=>Some(b"C:\\Windows\\System32\\kernelbase.dll"),DIRECT_BCRYPT_HANDLE=>Some(b"C:\\Windows\\System32\\bcryptprimitives.dll"),_=>None}
 }
@@ -3712,11 +3746,7 @@ unsafe fn direct_dispatch(f:&mut Frame){
         H5_TRIAL_STATUS=4;return;
     }
     let Some(ret)=phys(f.rsp,8,false).map(|p|ptr::read_unaligned(p.cast::<u64>()))else{H5_TRIAL_STATUS=4;return;};
-    if ret<DIRECT_BASE||ret>=DIRECT_BASE+DIRECT_BACKING.1 as u64{
-        H5_TRIAL_STATUS=4;return;
-    }
-    let e=ptr::addr_of!(DIRECT_PT).cast::<u64>().add(((ret-DIRECT_BASE)/4096)as usize).read();
-    if e&5!=5||e&NX!=0{H5_TRIAL_STATUS=4;return;}
+    if ret==0||!direct_callback_valid(ret){H5_TRIAL_STATUS=4;return;}
     let x=f.rcx;f.rax=0;
     let good=match id{
         0|1=>if let Some(time)=crate::security::filetime(){if write64(x,time){DIRECT_TIME_CALLS+=1;true}else{false}}else{false},
@@ -3859,32 +3889,36 @@ unsafe fn direct_dispatch(f:&mut Frame){
 // Initialize the genuine static TLS template in the isolated single-thread
 // address space. Validate all callback addresses against guest RX pages.
 unsafe fn direct_static_tls(plan:&crate::pe64_pages::Plan)->Result<alloc::vec::Vec<u64>,&'static str>{
+    direct_static_tls_at(plan,DIRECT_BASE,0)
+}
+unsafe fn direct_static_tls_at(plan:&crate::pe64_pages::Plan,base:u64,slot:u32)->Result<alloc::vec::Vec<u64>,&'static str>{
+    if slot>1{return Err("Direct TLS slot");}
     let (rva,size)=plan.dirs[9];
-    let vector=AUX+0x40000;let block=AUX+0x41000;
+    let vector=AUX+0x40000;let block=AUX+0x41000+slot as u64*4096;
     let vecp=phys(vector,4096,true).ok_or("Direct TLS vector")?;
     let blockp=phys(block,4096,true).ok_or("Direct TLS block")?;
-    ptr::write_bytes(vecp,0,4096);ptr::write_bytes(blockp,0,4096);
+    if slot==0{ptr::write_bytes(vecp,0,4096);}ptr::write_bytes(blockp,0,4096);
     if !write64(ENV+0x58,vector){return Err("Direct TLS TEB");}
     if size==0{return Ok(alloc::vec::Vec::new());}
     if size!=40{return Err("Direct TLS directory size");}
-    let p=phys(DIRECT_BASE+rva as u64,40,false).ok_or("Direct TLS directory read")?;
+    let p=phys(base+rva as u64,40,false).ok_or("Direct TLS directory read")?;
     let start=ptr::read_unaligned(p.cast::<u64>());let end=ptr::read_unaligned(p.add(8).cast::<u64>());
     let index=ptr::read_unaligned(p.add(16).cast::<u64>());let callbacks=ptr::read_unaligned(p.add(24).cast::<u64>());
     let zero=ptr::read_unaligned(p.add(32).cast::<u32>())as u64;
     let n=end.checked_sub(start).ok_or("Direct TLS template geometry")?;
-    let image_end=DIRECT_BASE+plan.size as u64;
-    if start<DIRECT_BASE||end>image_end||index<DIRECT_BASE||index.checked_add(4).is_none_or(|v|v>image_end)||n.checked_add(zero).is_none_or(|v|v>4096){return Err("Direct TLS image span");}
+    let image_end=base+plan.size as u64;
+    if start<base||end>image_end||index<base||index.checked_add(4).is_none_or(|v|v>image_end)||n.checked_add(zero).is_none_or(|v|v>4096){return Err("Direct TLS image span");}
     if n!=0{let src=phys(start,n as usize,false).ok_or("Direct TLS template access")?;ptr::copy_nonoverlapping(src,blockp,n as usize);}
-    if !write32(index,0)||!write64(vector,block){return Err("Direct TLS index/vector write");}
+    if !write32(index,slot)||!write64(vector+slot as u64*8,block){return Err("Direct TLS index/vector write");}
     let mut list=alloc::vec::Vec::new();
     if callbacks!=0{
         for i in 0..64u64{
             let at=callbacks.checked_add(i*8).ok_or("Direct TLS callback offset")?;
-            if at<DIRECT_BASE||at.checked_add(8).is_none_or(|v|v>image_end){return Err("Direct TLS callback range");}
+            if at<base||at.checked_add(8).is_none_or(|v|v>image_end){return Err("Direct TLS callback range");}
             let ptr=phys(at,8,false).ok_or("Direct TLS callback access")?;
             let target=ptr::read_unaligned(ptr.cast::<u64>());
             if target==0{break;}
-            if !direct_callback_valid(target)||i==63{return Err("Direct TLS callback target/limit");}
+            if target<base||target>=image_end||!direct_callback_valid(target)||i==63{return Err("Direct TLS callback target/limit");}
             list.push(target);
         }
     }
@@ -3892,10 +3926,11 @@ unsafe fn direct_static_tls(plan:&crate::pe64_pages::Plan)->Result<alloc::vec::V
     serial::metric("H5K: CHROME64_STATIC_TLS_CALLBACKS=",list.len()as u64);
     serial::line("H5K: CHROME64_STATIC_TLS_TEMPLATE_OK");Ok(list)
 }
-unsafe fn direct_attach_call(target:u64)->u64{
+unsafe fn direct_attach_call(target:u64)->u64{direct_attach_at(DIRECT_BASE,target)}
+unsafe fn direct_attach_at(base:u64,target:u64)->u64{
     // Windows x64 process attach: (image base, DLL_PROCESS_ATTACH, NULL).
     // Execute from a guest RX trampoline, not from kernel mode.
-    let mut code=alloc::vec![0x48u8,0xb9];code.extend_from_slice(&DIRECT_BASE.to_le_bytes());
+    let mut code=alloc::vec![0x48u8,0xb9];code.extend_from_slice(&base.to_le_bytes());
     code.extend_from_slice(&[0xba,1,0,0,0,0x45,0x31,0xc0,0x48,0xb8]);
     code.extend_from_slice(&target.to_le_bytes());
     code.extend_from_slice(&[0x48,0x83,0xec,0x28,0xff,0xd0,0x48,0x83,0xc4,0x28,0xc3]);
