@@ -125,6 +125,10 @@ lld-link /entry:hi5_entry /subsystem:console /nodefaultlib /dynamicbase /base:0x
 clang --target=x86_64-pc-windows-msvc -c fixtures/hello.s -o target/hi5-fixture/hello.obj
 lld-link /lib /def:fixtures/kernel32.def /machine:x64 /out:target/hi5-fixture/kernel32.lib
 lld-link /entry:hi5_entry /subsystem:console /nodefaultlib /fixed /base:0x100000000 /filealign:512 /timestamp:0 /out:target/hi5-fixture/hello.exe target/hi5-fixture/hello.obj target/hi5-fixture/kernel32.lib
+# Independently linked Windows executable for the native preemptive scheduler.
+clang --target=x86_64-pc-windows-msvc -c fixtures/win-scheduled.s -o target/hi5-fixture/win-scheduled.obj
+lld-link /lib /def:fixtures/win-scheduled.def /machine:x64 /out:target/hi5-fixture/win-scheduled.lib
+lld-link /entry:hi5_entry /subsystem:console /nodefaultlib /fixed /base:0x100010000 /filealign:512 /timestamp:0 /out:target/hi5-fixture/win-scheduled.exe target/hi5-fixture/win-scheduled.obj target/hi5-fixture/win-scheduled.lib
 clang --target=x86_64-pc-windows-msvc -c fixtures/runtime.s -o target/hi5-fixture/runtime.obj
 lld-link /entry:hi5_entry /subsystem:console /nodefaultlib /fixed /base:0x100000000 /filealign:512 /timestamp:0 /out:target/hi5-fixture/runtime.exe target/hi5-fixture/runtime.obj target/hi5-fixture/kernel32.lib
 clang --target=x86_64-pc-windows-msvc -c fixtures/console.s -o target/hi5-fixture/console.obj
