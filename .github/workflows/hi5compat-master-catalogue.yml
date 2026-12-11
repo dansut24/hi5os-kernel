@@ -1,0 +1,67 @@
+name: Hi5Compat Master Catalogue 02 - official Win32 metadata and versioned qualification
+on:
+  push:
+    branches: ['lab/hi5compat-master-catalogue-02']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: hi5compat-catalogue-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  metadata:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - name: Download fixed Microsoft package for host-only reference
+        run: |
+          set -euo pipefail
+          mkdir -p dist/catalogue "$RUNNER_TEMP/winmd"
+          curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --max-filesize 134217728 --max-time 180 --retry 2 'https://api.nuget.org/v3-flatcontainer/microsoft.windows.sdk.win32metadata/65.0.8-preview/microsoft.windows.sdk.win32metadata.65.0.8-preview.nupkg' -o "$RUNNER_TEMP/winmd/source.nupkg"
+          dotnet nuget verify "$RUNNER_TEMP/winmd/source.nupkg" --all
+          python3 - "$RUNNER_TEMP/winmd" <<'PY'
+          import pathlib,sys,zipfile
+          root=pathlib.Path(sys.argv[1])
+          with zipfile.ZipFile(root/"source.nupkg") as z:
+              rows=[n for n in z.namelist() if pathlib.PurePosixPath(n).name.lower()=="windows.win32.winmd"]
+              assert len(rows)==1,rows
+              info=z.getinfo(rows[0])
+              assert 0<info.file_size<128*1024*1024
+              (root/"Windows.Win32.winmd").write_bytes(z.read(info))
+          PY
+      - name: Decode official function signatures and type definitions
+        run: dotnet run --project tools/win32catalogue/Win32Catalogue.csproj -c Release -- "$RUNNER_TEMP/winmd/reference.jsonl" "$RUNNER_TEMP/winmd/Windows.Win32.winmd"
+      - name: Generate durable API identity and qualification indexes
+        run: python3 scripts/win32_catalogue_join.py "$RUNNER_TEMP/winmd/reference.jsonl" "$RUNNER_TEMP/winmd/source.nupkg" dist/catalogue
+      - name: Publish repository indexes
+        if: github.event_name == 'push' && github.ref == 'refs/heads/lab/hi5compat-master-catalogue-02'
+        env:
+          CATALOGUE_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cp dist/catalogue/*.json compat/catalogue/
+          git add compat/catalogue/metadata-identity-index.json compat/catalogue/qualification-index.json
+          if git diff --cached --quiet; then exit 0; fi
+          git config user.name 'Hi5Compat catalogue CI'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m 'Persist official identity and qualification indexes [skip ci]'
+          git -c http.extraheader="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$CATALOGUE_TOKEN" | base64 -w0)" push origin HEAD:refs/heads/lab/hi5compat-master-catalogue-02
+      - name: Preserve generated identity and qualification evidence only
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Hi5Compat-Master-Catalogue-02-Evidence
+          path: dist/catalogue/*.json
+          if-no-files-found: warn
+          retention-days: 14
+      - name: Remove downloaded metadata and full decoded reference
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/winmd"
