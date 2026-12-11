@@ -24,3 +24,8 @@ Direct 01b qualified genuine Chrome 159.0.8154.59 x64 extraction (264 files, 534
 ## Direct 03 — native DIR64 relocation staging and local dependency inventory
 
 Direct 02 qualified exact native PE64 imports for launcher/core (368/1318), 25/30 independently verified pages, 64768/75680 bytes read. Extend production read-at plan with bounded sorted DIR64 patches, overlap checks and per-page relocation overlays, including boundary-crossing words. Host harness verifies every patch digest and independently compares sampled relocated page bytes at an alternate base. Inventory actual app-local DLL exports (including ordinal and forwarder identity) separately; no runtime DLL binding, guest mappings or execution claimed. Next: guest page fault integration and actual DLL binding/initialization. Retain prior gates and vendor-free artifacts.
+
+
+## Direct 04 — native file-backed local IAT binding
+
+Direct 03 qualified 6574 launcher and 1007838 core DIR64 patches and 5/17 local import/export identities. Add bounded native file-backed export lookup, ordinal/name checks, executable target validation, IAT slot validation and nonoverlapping relocation/import patch merging. Real local DLL binding addresses are independently compared with the previous pefile export inventory and staged IAT bytes. Diagnostic base plan is nonoverlapping but is not yet installed into guest page tables. Forwarded/data exports and unresolved system APIs remain unsupported, and no guest code executes. Next gate is guest mapping and startup environment (the existing PE64 execution arena is only 2 MiB), then genuine Chrome entry attempt. No vendor media publication.

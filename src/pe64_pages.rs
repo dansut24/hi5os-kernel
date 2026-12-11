@@ -142,3 +142,59 @@ impl Plan{
         Ok(access)
     }
 }
+
+// File-backed export resolution and IAT patch construction. Neither stage
+// trusts caller-supplied export RVAs; forwarded/data exports fail closed.
+pub enum ExportSymbol<'a>{Name(&'a str),Ordinal(u32)}
+impl Plan{
+    fn image_u32(&self,rva:u32,read:&mut impl FnMut(u64,&mut[u8])->R<()>)->R<u32>{
+        let mut b=[0u8;4];self.read_image(rva,&mut b,read)?;Ok(u32::from_le_bytes(b))
+    }
+    fn image_u16(&self,rva:u32,read:&mut impl FnMut(u64,&mut[u8])->R<()>)->R<u16>{
+        let mut b=[0u8;2];self.read_image(rva,&mut b,read)?;Ok(u16::from_le_bytes(b))
+    }
+    fn export_name_eq(&self,rva:u32,name:&[u8],read:&mut impl FnMut(u64,&mut[u8])->R<()>)->R<bool>{
+        if name.is_empty()||name.len()>255||name.contains(&0){return Err("PE64 export name length");}
+        let mut b=[0u8;256];
+        self.read_image(rva,&mut b[..name.len()+1],read)?;
+        Ok(&b[..name.len()]==name&&b[name.len()]==0)
+    }
+    pub fn resolve_export(&self,symbol:ExportSymbol<'_>,mut read:impl FnMut(u64,&mut[u8])->R<()>)->R<u32>{
+        let (r,n)=self.dirs[0];if n<40{return Err("PE64 export directory absent");}
+        let mut h=[0u8;40];self.read_image(r,&mut h,&mut read)?;
+        let ord_base=dword(&h,16)?;let count=dword(&h,20)?;let names=dword(&h,24)?;
+        let funcs=dword(&h,28)?;let name_table=dword(&h,32)?;let ord_table=dword(&h,36)?;
+        if count==0||count>65536||names>count||funcs==0||names!=0&&(name_table==0||ord_table==0){return Err("PE64 export table bounds");}
+        let ix=match symbol{
+            ExportSymbol::Ordinal(v)=>v.checked_sub(ord_base).ok_or("PE64 ordinal absent")?,
+            ExportSymbol::Name(name)=>{
+                let mut found=None;
+                for i in 0..names{
+                    let p=name_table.checked_add(i*4).ok_or("PE64 name RVA overflow")?;
+                    let nr=self.image_u32(p,&mut read)?;
+                    if self.export_name_eq(nr,name.as_bytes(),&mut read)?{
+                        let j=ord_table.checked_add(i*2).ok_or("PE64 ordinal table overflow")?;
+                        found=Some(self.image_u16(j,&mut read)? as u32);break;
+                    }
+                }
+                found.ok_or("PE64 export name absent")?
+            }
+        };
+        if ix>=count{return Err("PE64 export ordinal range");}
+        let v=self.image_u32(funcs.checked_add(ix*4).ok_or("PE64 function table overflow")?,&mut read)?;
+        if v>=r&&v-r<n{return Err("PE64 forwarded export unsupported");}
+        if v==0||!self.sections.iter().any(|s|s.flags&0x20000000!=0&&v>=s.rva&&v-s.rva<s.raw){return Err("PE64 export not executable");}
+        Ok(v)
+    }
+    pub fn import_patch(&self,slot:u32,target:&Plan,target_base:u64,symbol:ExportSymbol<'_>,mut read_target:impl FnMut(u64,&mut[u8])->R<()>)->R<Patch>{
+        if slot%8!=0||!self.sections.iter().any(|s|s.flags&0x40000000!=0&&s.flags&0x20000000==0&&slot>=s.rva&&slot.checked_add(8).is_some_and(|e|e<=s.rva+s.raw)){return Err("PE64 IAT slot range");}
+        if target_base==0||target_base&65535!=0||target_base.checked_add(target.size as u64).is_none_or(|e|e>0x0000800000000000){return Err("PE64 target base");}
+        let rva=target.resolve_export(symbol,&mut read_target)?;
+        Ok(Patch{rva:slot,value:target_base+rva as u64})
+    }
+    pub fn merge_patches(&self,mut reloc:Vec<Patch>,local:&[Patch])->R<Vec<Patch>>{
+        reloc.extend_from_slice(local);reloc.sort_unstable_by_key(|p|p.rva);
+        if reloc.iter().any(|p|p.rva.checked_add(8).is_none_or(|e|e>self.size))||reloc.windows(2).any(|w|w[0].rva+8>w[1].rva){return Err("PE64 overlapping import/relocation patches");}
+        Ok(reloc)
+    }
+}
