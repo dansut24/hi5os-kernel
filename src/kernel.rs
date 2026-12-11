@@ -99,6 +99,7 @@ pub fn on_stack(info:BootInfo)->! {
     serial::line("H5K: PE_RELOC_SELFTEST_OK");
     if !crate::platform::run_runtime_fixture(){fail(&mut screen,"PE_RUNTIME_TEST");}
     if !crate::platform::run_console_fixture(){fail(&mut screen,"PE_CONSOLE_TEST");}
+    if !crate::trial::large_pe64_guest_probe(){fail(&mut screen,"PE64_LARGE_GUEST_TEST");}
     let nics=services::network_probe();
     let (store,loaded)=crate::disk::Store::open();
     if let Some((present,data,len))=loaded {if present{files.write(&data[..len]);}else{files.remove();}}

@@ -29,3 +29,8 @@ Direct 02 qualified exact native PE64 imports for launcher/core (368/1318), 25/3
 ## Direct 04 — native file-backed local IAT binding
 
 Direct 03 qualified 6574 launcher and 1007838 core DIR64 patches and 5/17 local import/export identities. Add bounded native file-backed export lookup, ordinal/name checks, executable target validation, IAT slot validation and nonoverlapping relocation/import patch merging. Real local DLL binding addresses are independently compared with the previous pefile export inventory and staged IAT bytes. Diagnostic base plan is nonoverlapping but is not yet installed into guest page tables. Forwarded/data exports and unresolved system APIs remain unsupported, and no guest code executes. Next gate is guest mapping and startup environment (the existing PE64 execution arena is only 2 MiB), then genuine Chrome entry attempt. No vendor media publication.
+
+
+## Direct 05 — real large sparse PE64 guest qualification
+
+Direct 04 qualified 22 genuine local IAT bindings. Extend existing user-mode PE64 trial with a separate high virtual aperture, two explicitly staged page tables and three file-backed physical pages. Boot fixture parses a synthetic PE64 with 304 MiB virtual data offset, executes ring-3 code across the gap, verifies NX, read-only write rejection, missing-page fault and restoration of PDEs. No vendor execution yet; this is the first guest mapping bridge from the file-backed Plan, not a demand pager or generic loader. Retain all prior genuine payload host tests and require 512 MiB/2 GiB real guest boot checks. Next: map genuine launcher pages, fault-driven staging, import trap dispatch and initial TEB/PEB/TLS; core DLL mapping after launcher containment passes.

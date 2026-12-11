@@ -13,6 +13,15 @@ const HEAP_END:u64=HEAP+HEAP_BYTES as u64;
 static mut HEAP_DATA:HeapPages=HeapPages([0;HEAP_BYTES]);
 static mut HEAP_PT:[platform::Table;16]=[const {platform::Table([0;512])};16];
 const NX:u64=1<<63;
+// Experimental separate sparse x64 aperture within the existing user PD.
+// No large physical image allocation; only explicitly staged pages are mapped.
+const PE64_LARGE_PD:usize=32;
+const PE64_LARGE_BASE:u64=BASE+(PE64_LARGE_PD as u64)*0x200000;
+const PE64_LARGE_DATA_RVA:u32=0x13000000;
+static mut PE64_LARGE_ACTIVE:bool=false;
+static mut PE64_LARGE_PT:[platform::Table;2]=[const {platform::Table([0;512])};2];
+#[repr(align(4096))]struct Pe64LargeFrames([u8;3*4096]);
+static mut PE64_LARGE_FRAMES:Pe64LargeFrames=Pe64LargeFrames([0;3*4096]);
 const LIMIT:usize=2*1024*1024;
 const CODEC_BASE:u64=BASE+18*0x200000;
 const CODEC_FILE:&[u8]=include_bytes!("../target/hi5-fixture/7z.dll");
@@ -2274,6 +2283,10 @@ unsafe fn supported()->bool{
 unsafe fn enter(ip:u64,budget:u64)->u64{
     let pd=ptr::addr_of_mut!(platform::USER_PD.0).cast::<u64>();let a=pd.read();let b=pd.add(1).read();
     let codec_old=pd.add(18).read();
+    let large_data_pd=PE64_LARGE_PD+(PE64_LARGE_DATA_RVA as usize)/0x200000;
+    let large_old=[pd.add(PE64_LARGE_PD).read(),pd.add(large_data_pd).read()];
+    let large=PE64_LARGE_ACTIVE;
+    if large&&(large_old!=[0,0]||!(0..2).all(|i|cpu::writable_identity(ptr::addr_of!(PE64_LARGE_PT)as u64+i*4096))){return 9;}
     let oldgs=msr(0xc0000101);let oldfs=msr(0xc0000100);let efer=msr(0xc0000080);
     let cr4:u64;asm!("mov {},cr4",out(reg)cr4,options(nostack));
     // Disable SYSCALL, FSGSBASE and AVX during the single-thread trial.
@@ -2281,7 +2294,9 @@ unsafe fn enter(ip:u64,budget:u64)->u64{
     asm!("mov cr4,{}",in(reg)(cr4&!((1<<16)|(1<<18))),options(nostack));
     set_msr(0xc0000101,ENV);set_msr(0xc0000100,0);
     let mut old=[0u64;16];for i in 0..16{old[i]=pd.add(i+2).read();pd.add(i+2).write((ptr::addr_of!(HEAP_PT)as u64+i as u64*4096)|7);}
-    pd.write(ptr::addr_of!(PT0)as u64|7);pd.add(1).write(ptr::addr_of!(PT1)as u64|7);pd.add(18).write(ptr::addr_of!(CODEC_PT)as u64|7);flush();
+    pd.write(ptr::addr_of!(PT0)as u64|7);pd.add(1).write(ptr::addr_of!(PT1)as u64|7);pd.add(18).write(ptr::addr_of!(CODEC_PT)as u64|7);
+    if large{pd.add(PE64_LARGE_PD).write(ptr::addr_of!(PE64_LARGE_PT)as u64|7);pd.add(large_data_pd).write((ptr::addr_of!(PE64_LARGE_PT)as u64+4096)|7);}
+    flush();
     // Windows x64 entry requires a return address and 32-byte caller home area.
     let sp=TOP-40;
     let d=ptr::addr_of_mut!(DATA.0).cast::<u8>();
@@ -2296,6 +2311,7 @@ unsafe fn enter(ip:u64,budget:u64)->u64{
     let panel_return=[0x48u8,0x89,0xc1,0xb8,0x04,0x01,0,0,0xcd,0x81,0x0f,0x0b];ptr::copy_nonoverlapping(panel_return.as_ptr(),d.add(0xe80),panel_return.len());
     let dialog_ret=[0x48u8,0x89,0xc1,0xb8,0x05,0x01,0,0,0xcd,0x81,0x0f,0x0b];ptr::copy_nonoverlapping(dialog_ret.as_ptr(),d.add(0xea0),dialog_ret.len());
     H5_TRIAL_STATUS=0;H5_TRIAL_BUDGET=budget;H5_TRIAL_ACTIVE=1;h5_trial_enter(ip,sp);H5_TRIAL_ACTIVE=0;
+    if large{pd.add(PE64_LARGE_PD).write(large_old[0]);pd.add(large_data_pd).write(large_old[1]);}
     pd.write(a);pd.add(1).write(b);pd.add(18).write(codec_old);for i in 0..16{pd.add(i+2).write(old[i]);}flush();set_msr(0xc0000101,oldgs);set_msr(0xc0000100,oldfs);set_msr(0xc0000080,efer);
     asm!("mov cr4,{}",in(reg)cr4,options(nostack));
     H5_TRIAL_STATUS
@@ -2514,3 +2530,71 @@ pub(crate) fn sha256(b:&[u8])->[u8;32]{
         for (x,y) in h.iter_mut().zip([a,c,d,e,g,j,l,m]){*x=x.wrapping_add(y);}
     }let mut result=[0;32];for(i,v)in h.iter().enumerate(){result[i*4..i*4+4].copy_from_slice(&v.to_be_bytes());}result
 }
+
+// Independent synthetic PE64 with 304 MiB gap and two file-backed sections.
+// Execute through the existing CPL3 trial, not host emulation. Scope: eager
+// staging of selected pages; production demand-fault handling is still absent.
+pub fn large_pe64_guest_probe()->bool{unsafe{
+    if !supported(){return false;}
+    let raw=ptr::addr_of_mut!(PE64_LARGE_FRAMES.0).cast::<u8>();
+    if !(0..3).all(|i|cpu::writable_identity(raw as u64+i*4096)){return false;}
+    let mut file=[0u8;1536];
+    fn w16(f:&mut[u8],p:usize,v:u16){f[p..p+2].copy_from_slice(&v.to_le_bytes());}
+    fn w32(f:&mut[u8],p:usize,v:u32){f[p..p+4].copy_from_slice(&v.to_le_bytes());}
+    fn w64(f:&mut[u8],p:usize,v:u64){f[p..p+8].copy_from_slice(&v.to_le_bytes());}
+    file[..2].copy_from_slice(b"MZ");w32(&mut file,60,128);
+    file[128..132].copy_from_slice(b"PE\0\0");w16(&mut file,132,0x8664);w16(&mut file,134,2);
+    w16(&mut file,148,240);w16(&mut file,150,0x22);
+    let o=152;w16(&mut file,o,0x20b);w32(&mut file,o+16,4096);w64(&mut file,o+24,PE64_LARGE_BASE);
+    w32(&mut file,o+32,4096);w32(&mut file,o+36,512);
+    w32(&mut file,o+56,PE64_LARGE_DATA_RVA+4096);w32(&mut file,o+60,512);w32(&mut file,o+108,16);
+    for (s,r,off,flags) in [(392,4096,512,0x60000020),(432,PE64_LARGE_DATA_RVA,1024,0x40000040)]{
+        w32(&mut file,s+8,4096);w32(&mut file,s+12,r);w32(&mut file,s+16,512);w32(&mut file,s+20,off);w32(&mut file,s+36,flags);
+    }
+    let distant=PE64_LARGE_BASE+PE64_LARGE_DATA_RVA as u64;
+    // mov rax, distant; mov eax,[rax]; ret
+    file[512..514].copy_from_slice(&[0x48,0xb8]);w64(&mut file,514,distant);file[522..525].copy_from_slice(&[0x8b,0x00,0xc3]);
+    w32(&mut file,1024,73);
+    let read=|off:u64,b:&mut[u8]|->Result<(),&'static str>{
+        let s=file.get(off as usize..off as usize+b.len()).ok_or("large fixture source")?;b.copy_from_slice(s);Ok(())
+    };
+    let Ok(plan)=crate::pe64_pages::Plan::open(file.len()as u64,read)else{return false;};
+    if plan.size!=PE64_LARGE_DATA_RVA+4096||plan.access(0x2000).is_ok(){return false;}
+    ptr::write_bytes(ptr::addr_of_mut!(PE64_LARGE_PT).cast::<u64>(),0,1024);
+    for (i,rva) in [0,4096,PE64_LARGE_DATA_RVA].into_iter().enumerate(){
+        let b=&mut *raw.add(i*4096).cast::<[u8;4096]>();
+        let Ok(access)=plan.page(rva,b,read)else{return false;};
+        let flags=match access{crate::pe64_pages::Access::Read=>5|NX,crate::pe64_pages::Access::ReadExecute=>5,crate::pe64_pages::Access::ReadWrite=>7|NX};
+        let table=if i==2{1}else{0};let index=((rva/4096)%512)as usize;
+        ptr::addr_of_mut!(PE64_LARGE_PT).cast::<u64>().add(table*512+index).write((raw as u64+i as u64*4096)|flags);
+    }
+    let pd=ptr::addr_of!(platform::USER_PD.0).cast::<u64>();
+    let far=PE64_LARGE_PD+(PE64_LARGE_DATA_RVA as usize)/0x200000;
+    let old=[pd.add(PE64_LARGE_PD).read(),pd.add(far).read()];
+    if old!=[0,0]{return false;}
+    reset();PE64_LARGE_ACTIVE=true;
+    let entry=PE64_LARGE_BASE+4096;
+    let mut ok=enter(entry,50)==1&&EXIT==73;
+    // Execute NX data page; then attempt write to the same read-only page;
+    // then access an unmapped virtual hole. All must trap in guest mode.
+    H5_TRIAL_FAULT=0;
+    ok&=enter(distant,50)==2&&H5_TRIAL_FAULT==distant;
+    let code=raw.add(4096);
+    // mov rax,distant; mov dword ptr [rax],99; ret
+    ptr::copy_nonoverlapping([0xc7u8,0x00,99,0,0,0,0xc3].as_ptr(),code.add(10),7);
+    H5_TRIAL_FAULT=0;ok&=enter(entry,50)==2&&H5_TRIAL_FAULT==distant&&ptr::read_unaligned(raw.add(8192).cast::<u32>())==73;
+    let hole=PE64_LARGE_BASE+0x2000;
+    ptr::write_unaligned(code.add(2).cast::<u64>(),hole);
+    ptr::copy_nonoverlapping([0x8bu8,0,0xc3].as_ptr(),code.add(10),3);
+    H5_TRIAL_FAULT=0;ok&=enter(entry,50)==2&&H5_TRIAL_FAULT==hole;
+    PE64_LARGE_ACTIVE=false;
+    ok&=[pd.add(PE64_LARGE_PD).read(),pd.add(far).read()]==old;
+    ptr::write_bytes(ptr::addr_of_mut!(PE64_LARGE_PT).cast::<u64>(),0,1024);
+    ptr::write_bytes(raw,0,3*4096);reset();
+    if ok{
+        serial::metric("H5K: PE64_LARGE_VIRTUAL_BYTES=",plan.size as u64);
+        serial::metric("H5K: PE64_LARGE_BACKING_BYTES=",3*4096);
+        serial::line("H5K: PE64_LARGE_CPL3_RX_RO_NX_GUARD_OK");
+    }
+    ok
+}}

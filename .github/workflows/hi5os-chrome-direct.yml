@@ -1,7 +1,7 @@
-name: Hi5OS Chrome Direct 04 - genuine x64 payload extraction and native preflight
+name: Hi5OS Chrome Direct 05 - genuine x64 payload extraction and native preflight
 on:
   push:
-    branches: ['lab/hi5os-chrome-direct-04']
+    branches: ['lab/hi5os-chrome-direct-05']
   workflow_dispatch:
 permissions:
   contents: read
@@ -38,7 +38,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5OS-Chrome-Direct-04-Evidence
+          name: Hi5OS-Chrome-Direct-05-Evidence
           path: |
             dist/chrome-direct-payload.json
             dist/chrome-direct-native.json
@@ -50,3 +50,29 @@ jobs:
       - name: Remove extracted vendor files
         if: always()
         run: rm -rf "$RUNNER_TEMP/chrome-direct" "$RUNNER_TEMP/chrome.msi"
+
+  native-large-guest:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install native build and VM tools
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils ovmf mtools dosfstools python3-pil fonts-dejavu-core clang lld p7zip-full python3-pefile python3-olefile python3-cryptography ca-certificates curl msitools
+      - name: Prepare Rust target
+        run: rustup target add x86_64-unknown-uefi
+      - name: Compile cumulative kernel with large PE64 guest aperture
+        run: bash scripts/build.sh
+      - name: Qualify CPL3 large sparse image and fault protection at 512 MiB
+        run: python3 scripts/smoke.py --memory 512 --timeout 120
+      - name: Qualify CPL3 large sparse image and fault protection at 2 GiB
+        run: python3 scripts/smoke.py --memory 2048 --timeout 120
+      - name: Preserve boot qualification evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Hi5OS-Chrome-Direct-05-Guest-Evidence
+          path: dist/boot-*.log
+          if-no-files-found: warn
+          retention-days: 14
