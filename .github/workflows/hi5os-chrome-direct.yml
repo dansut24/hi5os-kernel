@@ -1,7 +1,7 @@
-name: Hi5OS Chrome Direct 18 shared registry and NT runtime families - genuine x64 payload extraction and native preflight
+name: Hi5OS Chrome Direct 18b combined process lock capacity correction - genuine x64 payload extraction and native preflight
 on:
   push:
-    branches: ['lab/hi5os-chrome-direct-18']
+    branches: ['lab/hi5os-chrome-direct-18b']
   workflow_dispatch:
 permissions:
   contents: read
@@ -38,7 +38,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5OS-Chrome-Direct-18-Evidence
+          name: Hi5OS-Chrome-Direct-18b-Evidence
           path: |
             dist/chrome-direct-payload.json
             dist/chrome-direct-native.json
@@ -114,6 +114,14 @@ jobs:
           grep -F 'H5K: CHROME64_SHARED_TLS_SLOTS_OK' dist/boot-512m.log
           grep -F 'H5K: CHROME64_SHARED_ATTEMPT_CONTAINED' dist/boot-512m.log
           grep -F 'H5K: CHROME64_REGISTRY_FAMILY_FIXTURE_OK' dist/boot-512m.log
+          grep -F 'H5K: CHROME64_LOCK_256_LIFECYCLE_OK' dist/boot-512m.log
+          grep -F 'H5K: CHROME64_ELF_DLLMAIN_RETURNED_TRUE' dist/boot-512m.log
+          grep -F 'H5K: CHROME64_SHARED_DLLMAIN_RETURNED_TRUE' dist/boot-512m.log
+          grep -F 'H5K: CHROME64_SHARED_LOCAL_IAT_BOUND=0x0000000000000005' dist/boot-512m.log
+          grep -F 'H5K: CHROME64_SHARED_LAUNCHER_TLS_COMPLETED=0x0000000000000006' dist/boot-512m.log
+          grep -F 'H5K: CHROME64_SHARED_LAUNCHER_ENTRY_ATTEMPT' dist/boot-512m.log
+          tr -d '\r' < dist/boot-512m.log | grep -E 'H5K: CHROME64_SHARED_CRITICAL_PEAK=0x0*(8[1-9a-fA-F]|[9a-fA-F][0-9a-fA-F]|[1-9a-fA-F][0-9a-fA-F]{2,})$'
+          if grep -F 'H5K: CHROME64_LOCK_CAPACITY=' dist/boot-512m.log; then exit 1; fi
           grep -F 'H5K: CHROME64_REGISTRY_FILTER_PROGRESSION_OK' dist/boot-512m.log
           tr -d '\r' < dist/boot-512m.log | grep -E 'H5K: CHROME64_ELF_USER_PATH_OK=0x[0-9a-fA-F]*[1-9a-fA-F][0-9a-fA-F]*$'
           tr -d '\r' < dist/boot-512m.log | grep -E 'H5K: CHROME64_SHARED_USER_PATH_OK=0x[0-9a-fA-F]*[1-9a-fA-F][0-9a-fA-F]*$'
@@ -189,6 +197,14 @@ jobs:
           grep -F 'H5K: CHROME64_SHARED_TLS_SLOTS_OK' dist/boot-2048m.log
           grep -F 'H5K: CHROME64_SHARED_ATTEMPT_CONTAINED' dist/boot-2048m.log
           grep -F 'H5K: CHROME64_REGISTRY_FAMILY_FIXTURE_OK' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_LOCK_256_LIFECYCLE_OK' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_ELF_DLLMAIN_RETURNED_TRUE' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_SHARED_DLLMAIN_RETURNED_TRUE' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_SHARED_LOCAL_IAT_BOUND=0x0000000000000005' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_SHARED_LAUNCHER_TLS_COMPLETED=0x0000000000000006' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_SHARED_LAUNCHER_ENTRY_ATTEMPT' dist/boot-2048m.log
+          tr -d '\r' < dist/boot-2048m.log | grep -E 'H5K: CHROME64_SHARED_CRITICAL_PEAK=0x0*(8[1-9a-fA-F]|[9a-fA-F][0-9a-fA-F]|[1-9a-fA-F][0-9a-fA-F]{2,})$'
+          if grep -F 'H5K: CHROME64_LOCK_CAPACITY=' dist/boot-2048m.log; then exit 1; fi
           grep -F 'H5K: CHROME64_REGISTRY_FILTER_PROGRESSION_OK' dist/boot-2048m.log
           tr -d '\r' < dist/boot-2048m.log | grep -E 'H5K: CHROME64_ELF_USER_PATH_OK=0x[0-9a-fA-F]*[1-9a-fA-F][0-9a-fA-F]*$'
           tr -d '\r' < dist/boot-2048m.log | grep -E 'H5K: CHROME64_SHARED_USER_PATH_OK=0x[0-9a-fA-F]*[1-9a-fA-F][0-9a-fA-F]*$'
@@ -242,7 +258,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5OS-Chrome-Direct-18-Guest-Evidence
+          name: Hi5OS-Chrome-Direct-18b-Guest-Evidence
           path: |
             dist/boot-*.log
             dist/desktop-*m.png
