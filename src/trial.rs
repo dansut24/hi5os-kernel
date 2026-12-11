@@ -180,6 +180,12 @@ static mut PT1:platform::Table=platform::Table([0;512]);
 #[no_mangle]static mut H5_TRIAL_BUDGET:u64=0;
 #[no_mangle]static mut H5_TRIAL_RSP:u64=0;
 #[no_mangle]static mut H5_TRIAL_FAULT:u64=0;
+// Captured before the fault handler clobbers any guest register.
+// Order: RAX RCX RDX RBX RSP RBP RSI RDI R8..R15.
+#[no_mangle]static mut H5_FAULT_GPRS:[u64;16]=[0;16];
+#[no_mangle]static mut H5_FAULT_ERROR:u64=0;
+#[no_mangle]static mut H5_FAULT_FLAGS:u64=0;
+#[no_mangle]static mut H5_FAULT_CAPTURED:u64=0;
 #[no_mangle]static mut H5_TRIAL_RIP:u64=0;
 const PIN:&[u8;32]=include_bytes!("../target/hi5-fixture/7zip.sha256");
 pub const BUNDLED:&[u8]=include_bytes!("../target/hi5-fixture/7za.exe");
@@ -637,6 +643,28 @@ h5_trial_fault_error:
     jne h5_bad
     cmp qword ptr [rsp+16],0x23
     jne h5_bad
+    mov [rip+H5_FAULT_GPRS+0],rax
+    mov [rip+H5_FAULT_GPRS+8],rcx
+    mov [rip+H5_FAULT_GPRS+16],rdx
+    mov [rip+H5_FAULT_GPRS+24],rbx
+    mov [rip+H5_FAULT_GPRS+40],rbp
+    mov [rip+H5_FAULT_GPRS+48],rsi
+    mov [rip+H5_FAULT_GPRS+56],rdi
+    mov [rip+H5_FAULT_GPRS+64],r8
+    mov [rip+H5_FAULT_GPRS+72],r9
+    mov [rip+H5_FAULT_GPRS+80],r10
+    mov [rip+H5_FAULT_GPRS+88],r11
+    mov [rip+H5_FAULT_GPRS+96],r12
+    mov [rip+H5_FAULT_GPRS+104],r13
+    mov [rip+H5_FAULT_GPRS+112],r14
+    mov [rip+H5_FAULT_GPRS+120],r15
+    mov rax,[rsp+32]
+    mov [rip+H5_FAULT_GPRS+32],rax
+    mov rax,[rsp+24]
+    mov [rip+H5_FAULT_FLAGS],rax
+    mov rax,[rsp]
+    mov [rip+H5_FAULT_ERROR],rax
+    mov qword ptr [rip+H5_FAULT_CAPTURED],1
     mov rax,[rsp+8]
     mov [rip+H5_TRIAL_RIP],rax
     mov rax,cr2
@@ -653,6 +681,27 @@ h5_trial_fault_noerror:
     jne h5_bad
     cmp qword ptr [rsp+8],0x23
     jne h5_bad
+    mov [rip+H5_FAULT_GPRS+0],rax
+    mov [rip+H5_FAULT_GPRS+8],rcx
+    mov [rip+H5_FAULT_GPRS+16],rdx
+    mov [rip+H5_FAULT_GPRS+24],rbx
+    mov [rip+H5_FAULT_GPRS+40],rbp
+    mov [rip+H5_FAULT_GPRS+48],rsi
+    mov [rip+H5_FAULT_GPRS+56],rdi
+    mov [rip+H5_FAULT_GPRS+64],r8
+    mov [rip+H5_FAULT_GPRS+72],r9
+    mov [rip+H5_FAULT_GPRS+80],r10
+    mov [rip+H5_FAULT_GPRS+88],r11
+    mov [rip+H5_FAULT_GPRS+96],r12
+    mov [rip+H5_FAULT_GPRS+104],r13
+    mov [rip+H5_FAULT_GPRS+112],r14
+    mov [rip+H5_FAULT_GPRS+120],r15
+    mov rax,[rsp+24]
+    mov [rip+H5_FAULT_GPRS+32],rax
+    mov rax,[rsp+16]
+    mov [rip+H5_FAULT_FLAGS],rax
+    mov qword ptr [rip+H5_FAULT_ERROR],-1
+    mov qword ptr [rip+H5_FAULT_CAPTURED],1
     mov rax,[rsp]
     mov [rip+H5_TRIAL_RIP],rax
     mov qword ptr [rip+H5_TRIAL_STATUS],2
@@ -2519,7 +2568,7 @@ unsafe fn enter(ip:u64,budget:u64)->u64{
     let codec_return=[0x48u8,0x89,0xc1,0xb8,0x03,0x01,0,0,0xcd,0x81,0x0f,0x0b];ptr::copy_nonoverlapping(codec_return.as_ptr(),d.add(0xe60),codec_return.len());
     let panel_return=[0x48u8,0x89,0xc1,0xb8,0x04,0x01,0,0,0xcd,0x81,0x0f,0x0b];ptr::copy_nonoverlapping(panel_return.as_ptr(),d.add(0xe80),panel_return.len());
     let dialog_ret=[0x48u8,0x89,0xc1,0xb8,0x05,0x01,0,0,0xcd,0x81,0x0f,0x0b];ptr::copy_nonoverlapping(dialog_ret.as_ptr(),d.add(0xea0),dialog_ret.len());
-    H5_TRIAL_STATUS=0;H5_TRIAL_BUDGET=budget;H5_TRIAL_ACTIVE=1;h5_trial_enter(ip,sp);H5_TRIAL_ACTIVE=0;
+    H5_FAULT_CAPTURED=0;H5_FAULT_ERROR=0;H5_FAULT_FLAGS=0;H5_TRIAL_STATUS=0;H5_TRIAL_BUDGET=budget;H5_TRIAL_ACTIVE=1;h5_trial_enter(ip,sp);H5_TRIAL_ACTIVE=0;
     if direct{asm!("mov cr3,{}",in(reg)previous_root,options(nostack,preserves_flags));ptr::addr_of_mut!(PT1.0).cast::<u64>().add(5).write(0);ptr::addr_of_mut!(PT1.0).cast::<u64>().add(6).write(0);for i in 0..direct_count{pd.add(DIRECT_PD+i).write(direct_old[i]);}if shared{for i in 0..2{pd.add(DIRECT_SHARED_PD+i).write(shared_old[i]);}}if core{for i in 0..DIRECT_CORE_PDS{pd.add(DIRECT_CORE_PD+i).write(0);}}}
     if large{pd.add(PE64_LARGE_PD).write(large_old[0]);pd.add(large_data_pd).write(large_old[1]);}
     pd.write(a);pd.add(1).write(b);pd.add(18).write(codec_old);for i in 0..16{pd.add(i+2).write(old[i]);}flush();set_msr(0xc0000101,oldgs);set_msr(0xc0000100,oldfs);set_msr(0xc0000080,efer);
@@ -5061,7 +5110,21 @@ unsafe fn direct_dispatch(f:&mut Frame){
         233|234=>{if let Some(out)=arg(f,40){f.rax=direct_version_get(f.rdx,f.r9,out,id==233,x as u32)as u64;}else{direct_set_error(87);}true},
         235=>{if let Some(out)=arg(f,40){f.rax=direct_product(x as u32,f.rdx as u32,f.r8 as u32,f.r9 as u32,out)as u64;}else{direct_set_error(87);}true},
         236=>{f.rax=direct_condition(x,f.rdx as u32,f.r8 as u8);true},
-        237|238=>{f.rax=direct_verify_version(x,f.rdx as u32,f.r8,id==237)as u64;true},
+        237|238=>{
+            let wide=id==237;let size=if wide{284}else{156};
+            serial::metric("H5K: DIRECT_VERIFY_TYPES=",f.rdx as u32 as u64);
+            serial::metric("H5K: DIRECT_VERIFY_MASK=",f.r8);
+            serial::metric("H5K: DIRECT_VERIFY_RETURN_ADDRESS=",ret);
+            if let Some(p)=phys(x,size,false){
+                for (i,n) in ["H5K: DIRECT_VERIFY_SIZE=","H5K: DIRECT_VERIFY_MAJOR=","H5K: DIRECT_VERIFY_MINOR=","H5K: DIRECT_VERIFY_BUILD=","H5K: DIRECT_VERIFY_PLATFORM="].iter().enumerate(){serial::metric(n,ptr::read_unaligned(p.add(i*4).cast::<u32>())as u64);}
+                serial::metric("H5K: DIRECT_VERIFY_SP_MAJOR=",ptr::read_unaligned(p.add(size-8).cast::<u16>())as u64);
+                serial::metric("H5K: DIRECT_VERIFY_SP_MINOR=",ptr::read_unaligned(p.add(size-6).cast::<u16>())as u64);
+            }
+            f.rax=direct_verify_version(x,f.rdx as u32,f.r8,wide)as u64;
+            serial::metric("H5K: DIRECT_VERIFY_RESULT=",f.rax);
+            serial::metric("H5K: DIRECT_VERIFY_LAST_ERROR=",LAST as u64);
+            true
+        },
         239=>{if matches!(x as u16,0|0xffff){f.rax=1;}else{direct_set_error(87);}true},
         240|241=>{f.rax=1;true}, // one presented logical processor group in this diagnostic
         242=>{f.rax=direct_group_affinity(x,f.rdx)as u64;true},
@@ -5142,6 +5205,55 @@ unsafe fn direct_attach_at(base:u64,target:u64)->u64{
     let status=enter(AUX+0x3700,100);
     DIRECT_ATTACH_ACTIVE=false;status
 }
+
+unsafe fn direct_fault_context(rip:u64,fault:u64){
+    serial::metric("H5K: DIRECT_FAULT_CONTEXT_VALID=",H5_FAULT_CAPTURED);
+    if H5_FAULT_CAPTURED!=1{return;}
+    serial::metric("H5K: DIRECT_FAULT_ERROR=",H5_FAULT_ERROR);
+    serial::metric("H5K: DIRECT_FAULT_FLAGS=",H5_FAULT_FLAGS);
+    let regs=H5_FAULT_GPRS;
+    for (i,n) in ["RAX","RCX","RDX","RBX","RSP","RBP","RSI","RDI","R8","R9","R10","R11","R12","R13","R14","R15"].iter().enumerate(){
+        serial::write("H5K: DIRECT_FAULT_REG|");serial::write(n);serial::metric("|",regs[i]);
+    }
+    if let Some((base,size))=direct_module_containing(rip){
+        serial::metric("H5K: DIRECT_FAULT_MODULE_BASE=",base);
+        serial::metric("H5K: DIRECT_FAULT_RVA=",rip-base);
+        let n=(size as u64-(rip-base)).min(16)as usize;
+        if let Some(p)=phys(rip,n,false){
+            serial::write("H5K: DIRECT_FAULT_INSTRUCTION|");
+            let digits=b"0123456789abcdef";
+            let mut hex=[0u8;32];
+            for i in 0..n{let b=*p.add(i);hex[i*2]=digits[(b>>4)as usize];hex[i*2+1]=digits[(b&15)as usize];}
+            serial::line(core::str::from_utf8(&hex[..n*2]).unwrap_or("?"));
+        }
+    }
+    // Validated guest stack words only, never raw kernel pointers.
+    for i in 0..16u64{
+        let Some(at)=regs[4].checked_add(i*8)else{break;};
+        if at<STACK||at.checked_add(8).is_none_or(|v|v>TOP){break;}
+        let Some(p)=phys(at,8,false)else{break;};
+        serial::metric("H5K: DIRECT_FAULT_STACK=",ptr::read_unaligned(p.cast::<u64>()));
+    }
+    for (offset,label) in [(0x58,"H5K: DIRECT_FAULT_TEB_TLS="),(0x60,"H5K: DIRECT_FAULT_TEB_PEB=")]{
+        if let Some(p)=phys(ENV+offset,8,false){serial::metric(label,ptr::read_unaligned(p.cast::<u64>()));}
+    }
+    if let Some(p)=phys(ENV+0x218,8,false){serial::metric("H5K: DIRECT_FAULT_PEB_LDR=",ptr::read_unaligned(p.cast::<u64>()));}
+    if let Some(p)=phys(ENV+0x220,8,false){serial::metric("H5K: DIRECT_FAULT_PEB_PARAMS=",ptr::read_unaligned(p.cast::<u64>()));}
+    serial::metric("H5K: DIRECT_FAULT_ADDRESS=",fault);
+}
+// Independent real CPL3 fault: rax=0, rbx=0x12345678, read [rax+0x10].
+// Verify register and hardware fault evidence without mapping the null page.
+unsafe fn direct_fault_capture_fixture()->bool{
+    let d=ptr::addr_of_mut!(DATA.0).cast::<u8>();
+    let code=[0xbbu8,0x78,0x56,0x34,0x12,0x31,0xc0,0x48,0x8b,0x40,0x10,0xc3];
+    ptr::copy_nonoverlapping(code.as_ptr(),d.add(0x3700),code.len());
+    let root=cpu::cr3();H5_TRIAL_FAULT=0;H5_TRIAL_RIP=0;
+    let status=enter(AUX+0x3700,100);
+    let ok=status==2&&H5_TRIAL_RIP==AUX+0x3707&&H5_TRIAL_FAULT==0x10&&H5_FAULT_CAPTURED==1&&H5_FAULT_GPRS[0]==0&&H5_FAULT_GPRS[3]==0x12345678&&H5_FAULT_GPRS[4]==TOP-40&&H5_FAULT_ERROR&5==4&&cpu::cr3()==root;
+    H5_TRIAL_FAULT=0;H5_TRIAL_RIP=0;H5_FAULT_CAPTURED=0;
+    ok
+}
+
 unsafe fn direct_native_fault(raw:*mut u8,size:u32,rip:u64,fault:u64){
     serial::metric("H5K: CHROME64_NATIVE_FAULT_RVA=",rip-DIRECT_BASE);
     serial::metric("H5K: CHROME64_NATIVE_FAULT_ADDRESS=",fault);
@@ -5510,6 +5622,8 @@ unsafe fn direct_shared_probe(
         if test!=1||EXIT!=0x5a4d5a4d||cpu::cr3()!=root{return Err("Shared dual-image CPL3 read");}
         serial::metric("H5K: CHROME64_SHARED_COMPANION_PAGES=",mapped);
         serial::line("H5K: CHROME64_SHARED_CPL3_BOTH_IMAGES_OK");
+        if !direct_fault_capture_fixture(){return Err("CPL3 fault register capture fixture");}
+        serial::line("H5K: CHROME64_FAULT_CONTEXT_FIXTURE_OK");
         let exe_callbacks=direct_static_tls_at(launcher,DIRECT_BASE,0)?;
         let elf_callbacks=direct_static_tls_at(&elf,DIRECT_SHARED_BASE,1)?;
         let vec=AUX+0x40000;
@@ -5583,7 +5697,7 @@ unsafe fn direct_shared_probe(
         let native=rip>=DIRECT_BASE&&rip<DIRECT_BASE+launcher.size as u64||rip>=DIRECT_SHARED_BASE&&rip<DIRECT_SHARED_BASE+elf.size as u64;
         if status==2&&elf_trap{let (dll,name)=&names[((rip-t)/16)as usize];serial::write("H5K: CHROME64_SHARED_FIRST_IMPORT|");serial::write(dll);serial::write("|");serial::line(name);}
         else if status==2&&exe_trap{let (dll,name,_)=&symbols[((rip-DIRECT_TRAPS)/16)as usize];serial::write("H5K: CHROME64_SHARED_FIRST_IMPORT|");serial::write(dll);serial::write("|");serial::line(name);}
-        else if status==2&&native{serial::metric("H5K: CHROME64_SHARED_NATIVE_RIP=",rip);serial::metric("H5K: CHROME64_SHARED_NATIVE_FAULT=",fault);}
+        else if status==2&&native{serial::metric("H5K: CHROME64_SHARED_NATIVE_RIP=",rip);serial::metric("H5K: CHROME64_SHARED_NATIVE_FAULT=",fault);direct_fault_context(rip,fault);}
         let pd=ptr::addr_of!(platform::USER_PD.0).cast::<u64>();
         if cpu::cr3()!=root||!(0..3).all(|i|pd.add(DIRECT_PD+i).read()==0)||!(0..2).all(|i|pd.add(DIRECT_SHARED_PD+i).read()==0){return Err("Shared mapping restoration");}
         if !(status==1||status==2&&(elf_trap||exe_trap||native||core_stop)){return Err("Shared attach containment");}
