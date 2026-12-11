@@ -1,4 +1,4 @@
-# Hi5OS 10.6g.12 — isolated Chrome installation attempt
+# Hi5OS 10.6g.13 — isolated Chrome installation attempt
 
 This is a **manual compatibility test**, not a completed MSI installer or general
 Windows application installer. Use a disposable VM and a new private data disk.
@@ -29,7 +29,7 @@ Open Hi5Explorer (F2; Ctrl+H opens native Hi5FS), then use its command field:
 5. msiprepare chrome; documents/chrome.msi
 6. chromeinstall
 
-For a previously staged 10.6g.9.1, 10.6g.10 or 10.6g.11 workspace, preserve the data disk, replace only
+For a previously staged 10.6g.9.1 through 10.6g.12.1 workspace, preserve the data disk, replace only
 the boot image, then use `mount` and `chromeinstall`. Do not initialise or
 re-import the existing workspace. The exact original installer hash is unchanged.
 
