@@ -263,3 +263,8 @@ The qualified 10.6g.13 genuine installer completed 158 calls, with 80 peak criti
 ## 10.6g.23 — product compatibility profile
 
 10.6g.22a qualified 631 calls, peak 86 critical sections, no terminal CPU exception. First unsupported import GetProductInfo. Slot 150 implements bounded client compatibility product query with stdcall 20-byte cleanup, checked output span, PRODUCT_PROFESSIONAL 0x30 for supported version inputs and explicit not-host identity marker. Not a Windows license or comprehensive edition support. Fixture checks output canaries, invalid input, last error and dynamic export; four genuine installer gates retained and extended. 150 implemented, 149 previously qualified. Installation completion outstanding.
+
+
+## 10.6g.24 — processor topology
+
+10.6g.23 qualified 656 calls, 86 critical sections, zero terminal CPU exceptions. First unsupported GetLogicalProcessorInformationEx. Add PE32 slot 151, 12-byte stdcall, checked two-pass buffer protocol, core/package/group/NUMA topology consistent with one schedulable compatibility CPU, actual deterministic CPUID cache records if available. Not full multiprocessor, hybrid or NUMA support. Preserve last error, reject invalid relation and aliased output length, enforce guest writes. Independent fixture and four genuine installer gates. Screenshot requirement: when genuine Chrome graphical launch is qualified, capture QEMU framebuffer using existing QMP screendump support, preserve original PNG/PPM and logs for actual Chrome window, rendered page and download test. Do not label installer diagnostics or synthetic guest fixtures as running Chrome.

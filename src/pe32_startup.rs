@@ -54,6 +54,7 @@ pub fn import(dll:&str,symbol:&str)->Option<(usize,u8)>{
         "GetVersionExA"=>Some((148,4)),
         "GetVersionExW"=>Some((149,4)),
         "GetProductInfo"=>Some((150,20)),
+        "GetLogicalProcessorInformationEx"=>Some((151,12)),
         "CreateEventA"=>Some((64,16)),
         "CreateEventW"=>Some((65,16)),
         "SetEvent"=>Some((66,4)),

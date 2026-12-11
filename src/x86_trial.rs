@@ -23,7 +23,7 @@ static mut PT:[platform::Table;8]=[const {platform::Table([0;512])};8];
 #[no_mangle]static mut H5_X86_FAULT:u64=0;
 #[no_mangle]static mut H5_X86_RIP:u64=0;
 static mut EXIT:u32=0;
-const API_COUNT:usize=151; // 150 public entries plus private action-return gate
+const API_COUNT:usize=152; // 151 public entries plus private action-return gate
 const MSI_RETURN:usize=79;
 const CHROME_TRAPS:usize=0x1c6000;
 const CHROME_ID:u32=0x1000;
@@ -585,7 +585,7 @@ unsafe fn loader_error(id:usize,e:u32)->Option<u32>{
     // Do not treat an absent required module as successfully loaded.
     if matches!(id,9|10|106|109..=113|147|148|149|150)&&matches!(e,6|8|87|126|127){
         put(current_teb()+0x34,e);Some(0)
-    }else if matches!(id,64..=67)&&matches!(e,6|8|50|87){put(current_teb()+0x34,e);Some(0)}else if id==54&&matches!(e,6|50|87){put(current_teb()+0x34,e);Some(u32::MAX)}else if id==37&&e==6{put(current_teb()+0x34,e);Some(0)}else if matches!(id,132..=136)&&matches!(e,87|122|1004|1113){put(current_teb()+0x34,e);Some(0)}else if matches!(id,62|63|123|124)&&matches!(e,6|87){put(current_teb()+0x34,e);Some(0)}else{None}
+    }else if id==151&&matches!(e,8|50|87|122){put(current_teb()+0x34,e);Some(0)}else if matches!(id,64..=67)&&matches!(e,6|8|50|87){put(current_teb()+0x34,e);Some(0)}else if id==54&&matches!(e,6|50|87){put(current_teb()+0x34,e);Some(u32::MAX)}else if id==37&&e==6{put(current_teb()+0x34,e);Some(0)}else if matches!(id,132..=136)&&matches!(e,87|122|1004|1113){put(current_teb()+0x34,e);Some(0)}else if matches!(id,62|63|123|124)&&matches!(e,6|87){put(current_teb()+0x34,e);Some(0)}else{None}
 }
 unsafe fn startup_io_ptr(a:u32,n:usize,w:bool)->Option<*mut u8>{
     if w{startup_writable(a,n)}else{startup_read(a,n).map(|p|p as *mut u8)}
@@ -974,6 +974,71 @@ unsafe fn startup_product_call(sp:u64)->Result<u32,u32>{
     if CHROME_ENTRY_ACTIVE{serial::line("H5K: CHROME_PRODUCT_COMPAT_PROFILE|PROFESSIONAL|NOT_HOST_OS");}
     Ok(1)
 }
+// Expose the schedulable compatibility topology, not the host package size.
+// The current Hi5OS scheduler exposes one active CPU, group 0. Deterministic
+// cache descriptors are read from actual CPUID where available.
+unsafe fn startup_topology_call(sp:u64)->Result<u32,u32>{
+    if !startup_enabled(){return Err(50);}
+    let relation=stack_arg(sp,1).ok_or(87u32)?;
+    let buffer=stack_arg(sp,2).ok_or(87u32)?;
+    let length=stack_arg(sp,3).ok_or(87u32)?;
+    let lp=startup_writable(length,4).ok_or(87u32)?;
+    let capacity=ptr::read_unaligned(lp.cast::<u32>())as usize;
+    if !matches!(relation,0..=4|0xffff){return Err(87);}
+    let mut records=[0u8;1024];let mut used=0usize;
+    let mut append=|kind:u32,len:usize,body:&[u8]|->Result<(),u32>{
+        if body.len()!=len-8||used+len>records.len(){return Err(8);}
+        records[used..used+4].copy_from_slice(&kind.to_le_bytes());
+        records[used+4..used+8].copy_from_slice(&(len as u32).to_le_bytes());
+        records[used+8..used+len].copy_from_slice(body);used+=len;Ok(())
+    };
+    for kind in [0u32,1,3,4]{
+        if relation!=kind&&relation!=0xffff{continue;}
+        if kind==4{
+            let mut b=[0u8;68];b[0]=1;b[2]=1;b[24]=1;b[25]=1;b[64]=1;
+            append(kind,76,&b)?;
+        }else{
+            let mut b=[0u8;36];
+            // GroupCount=1, 32-bit GROUP_AFFINITY mask=1, group=0.
+            b[22]=1;b[24]=1;
+            append(kind,44,&b)?;
+        }
+    }
+    if matches!(relation,2|0xffff){
+        use core::arch::x86_64::__cpuid_count;
+        let max=__cpuid(0).eax;
+        let ext=__cpuid(0x80000000).eax;
+        let leaf=if max>=4&&__cpuid_count(4,0).eax&31!=0{4}
+            else if ext>=0x8000001d&&__cpuid_count(0x8000001d,0).eax&31!=0{0x8000001d}else{0};
+        if leaf!=0{
+            for sub in 0..8{
+                let r=__cpuid_count(leaf,sub);let kind=r.eax&31;if kind==0{break;}
+                let level=(r.eax>>5)&7;let ways=((r.ebx>>22)&1023)+1;
+                let partitions=((r.ebx>>12)&1023)+1;let line=(r.ebx&4095)+1;
+                let bytes=(ways as u64)*(partitions as u64)*(line as u64)*(r.ecx as u64+1);
+                if !matches!(kind,1..=3)||level==0||bytes>u32::MAX as u64{continue;}
+                let mut b=[0u8;44];b[0]=level as u8;
+                b[1]=if r.eax&(1<<9)!=0{255}else{ways.min(254)as u8};
+                b[2..4].copy_from_slice(&(line as u16).to_le_bytes());
+                b[4..8].copy_from_slice(&(bytes as u32).to_le_bytes());
+                let typ=match kind{1=>2u32,2=>1,_=>0};b[8..12].copy_from_slice(&typ.to_le_bytes());
+                b[30]=1;b[32]=1;
+                append(2,52,&b)?;
+            }
+        }
+    }
+    if used==0{return Err(50);}
+    if buffer==0||capacity<used{
+        ptr::write_unaligned(lp.cast::<u32>(),used as u32);
+        return Err(122);
+    }
+    if (buffer as u64)<length as u64+4&&(length as u64)<buffer as u64+used as u64{return Err(87);}
+    let out=startup_writable(buffer,used).ok_or(87u32)?;
+    ptr::copy_nonoverlapping(records.as_ptr(),out,used);
+    ptr::write_unaligned(lp.cast::<u32>(),used as u32);
+    if CHROME_ENTRY_ACTIVE{serial::metric("H5K: CHROME_TOPOLOGY_RELATION=",relation as u64);serial::metric("H5K: CHROME_TOPOLOGY_BYTES=",used as u64);}
+    Ok(1)
+}
 unsafe fn startup_call(id:usize,sp:u64)->Result<u32,u32>{
     match id{
         0 if CHROME_ENTRY_ACTIVE=>{
@@ -1030,6 +1095,7 @@ unsafe fn startup_call(id:usize,sp:u64)->Result<u32,u32>{
         146=>exception_filter_call(sp),
         148..=149=>startup_version_call(id,sp),
         150=>startup_product_call(sp),
+        151=>startup_topology_call(sp),
         147=>{
             if !startup_enabled(){return Err(50);}
             let flags=stack_arg(sp,1).ok_or(87u32)?;
@@ -1091,6 +1157,7 @@ unsafe fn startup_call(id:usize,sp:u64)->Result<u32,u32>{
         9|10|57|61 if STARTUP_FIXTURE=>match startup_call(id as usize,sp){Ok(v)=>v,Err(e)=>{put(current_teb()+0x34,e);0}},
         64..=67|54 if STARTUP_FIXTURE=>match startup_event_call(id as usize,sp){Ok(v)=>v,Err(e)=>{put(current_teb()+0x34,e);if id==54{u32::MAX}else{0}}},
         37 if STARTUP_FIXTURE&&stack_arg(sp,1).is_some_and(crate::pe32_sync::Table::is_handle)=>match startup_event_call(37,sp){Ok(v)=>v,Err(e)=>{put(current_teb()+0x34,e);0}},
+        151 if STARTUP_FIXTURE=>match startup_topology_call(sp){Ok(v)=>v,Err(e)=>{put(current_teb()+0x34,e);0}},
         150 if STARTUP_FIXTURE=>match startup_product_call(sp){Ok(v)=>v,Err(e)=>{put(current_teb()+0x34,e);0}},
         148..=149 if STARTUP_FIXTURE=>match startup_version_call(id as usize,sp){Ok(v)=>v,Err(e)=>{put(current_teb()+0x34,e);0}},
         147 if STARTUP_FIXTURE=>match startup_call(147,sp){Ok(v)=>v,Err(e)=>{put(current_teb()+0x34,e);0}},
@@ -1821,12 +1888,12 @@ pub fn installer_startup_probe()->bool{unsafe{
             STARTUP_FIXTURE=true;let status=run(fixture_entry,BASE+TOP as u64-16,300);STARTUP_FIXTURE=false;
             if read(STATIC_TLS_DONE)!=1||read(STATIC_TLS_DATA)!=0xabcdef01{return Err("PE32 static TLS fixture failed");}
             serial::metric("H5K: PE32_INSTALLER_STARTUP_EXIT=",EXIT as u64);
-            if status!=1||EXIT!=73||CALLS[96..114].contains(&0)||CALLS[9]==0||CALLS[10]==0||CALLS[114]==0||CALLS[115]==0||!PROCESS_HEAP.empty()||ENV_BLOCKS.iter().any(|&a|a!=0)||!crate::x86_io::vm_empty()||CALLS[29..33].contains(&0)||CALLS[123..151].contains(&0)||CALLS[64..68].contains(&0)||CALLS[54]==0||CALLS[37]==0||!SYNC.closed()||CALLS[62]==0||CALLS[63]==0{return Err("PE32 heap/environment/private VM/architecture fixture");}
+            if status!=1||EXIT!=73||CALLS[96..114].contains(&0)||CALLS[9]==0||CALLS[10]==0||CALLS[114]==0||CALLS[115]==0||!PROCESS_HEAP.empty()||ENV_BLOCKS.iter().any(|&a|a!=0)||!crate::x86_io::vm_empty()||CALLS[29..33].contains(&0)||CALLS[123..152].contains(&0)||CALLS[64..68].contains(&0)||CALLS[54]==0||CALLS[37]==0||!SYNC.closed()||CALLS[62]==0||CALLS[63]==0{return Err("PE32 heap/environment/private VM/architecture fixture");}
         }Ok(())
     })();
     STARTUP_FIXTURE=false;STARTUP_EXCEPTION_FILTER=0;SYNC=SyncTable::new();PROCESS_HEAP=crate::pe32_heap::Heap::new();ENV_BLOCKS=[0;8];
     ptr::write_bytes(BASE as *mut u8,0,WINDOW);ptr::write_bytes(ptr::addr_of_mut!(PT).cast::<u64>(),0,PAGE_COUNT);
-    match result{Ok(())=>{serial::line("H5K: PE32_INSTALLER_STARTUP_APIS_OK");serial::line("H5K: PE32_DYNAMIC_MODULE_APIS_OK");serial::line("H5K: PE32_INSTALLER_CRYPTO_APIS_OK");serial::line("H5K: PE32_INSTALLER_PRIVATE_VM_OK");serial::line("H5K: PE32_INSTALLER_ARCHITECTURE_OK");serial::line("H5K: PE32_INSTALLER_STARTUP_INFO_OK");serial::line("H5K: PE32_INSTALLER_NLS_OK");serial::line("H5K: PE32_INSTALLER_SLIST_OK");serial::line("H5K: PE32_INSTALLER_PRECISE_TIME_COMPAT_OK");serial::line("H5K: PE32_INSTALLER_STATIC_TLS_OK");serial::line("H5K: PE32_INSTALLER_CONDITION_EMPTY_OK");serial::line("H5K: PE32_INSTALLER_EXCEPTION_FILTER_OK");serial::line("H5K: PE32_INSTALLER_DLL_SEARCH_POLICY_OK");serial::line("H5K: PE32_INSTALLER_EVENTS_OK");serial::line("H5K: PE32_INSTALLER_VERSION_PROFILE_OK");serial::line("H5K: PE32_INSTALLER_PRODUCT_PROFILE_OK");true},Err(e)=>{serial::line(e);false}}
+    match result{Ok(())=>{serial::line("H5K: PE32_INSTALLER_STARTUP_APIS_OK");serial::line("H5K: PE32_DYNAMIC_MODULE_APIS_OK");serial::line("H5K: PE32_INSTALLER_CRYPTO_APIS_OK");serial::line("H5K: PE32_INSTALLER_PRIVATE_VM_OK");serial::line("H5K: PE32_INSTALLER_ARCHITECTURE_OK");serial::line("H5K: PE32_INSTALLER_STARTUP_INFO_OK");serial::line("H5K: PE32_INSTALLER_NLS_OK");serial::line("H5K: PE32_INSTALLER_SLIST_OK");serial::line("H5K: PE32_INSTALLER_PRECISE_TIME_COMPAT_OK");serial::line("H5K: PE32_INSTALLER_STATIC_TLS_OK");serial::line("H5K: PE32_INSTALLER_CONDITION_EMPTY_OK");serial::line("H5K: PE32_INSTALLER_EXCEPTION_FILTER_OK");serial::line("H5K: PE32_INSTALLER_DLL_SEARCH_POLICY_OK");serial::line("H5K: PE32_INSTALLER_EVENTS_OK");serial::line("H5K: PE32_INSTALLER_VERSION_PROFILE_OK");serial::line("H5K: PE32_INSTALLER_PRODUCT_PROFILE_OK");serial::line("H5K: PE32_INSTALLER_TOPOLOGY_OK");true},Err(e)=>{serial::line(e);false}}
 }}
 // Optional CI-only raw entry test of actual Google code, not an installer run.
 pub fn chrome_entry_probe()->bool{unsafe{
@@ -2043,7 +2110,7 @@ unsafe fn map_pages(r:&pe32::Image){
 unsafe fn setup_env(image:&mut[u8]){
     page(pe32::SHIM,5);for off in [TEB,PEB]{page(off,7|NX);}
     for off in (STACK..TOP).step_by(4096){page(off,7|NX);}
-    for i in 0..API_COUNT{let p=pe32::SHIM+i*16;let stack=if i<11{[4,0,4,0,0,0,4,8,4,4,8][i]}else{if i<29{let k=i-11;let op=if k<16{k/2}else{k-8};(crate::live_registry::argc(op)*4)as u8}else if i<52{crate::x86_io::STACK_BYTES[i-29]}else if i<59{THREAD_STACK_BYTES[i-52]}else if i<64{PROCESS_STACK_BYTES[i-59]}else if i<75{SYNC_STACK_BYTES[i-64]}else if i<79{crate::msi_native::STACK_BYTES[i-75]}else if i==79{4}else if i<85{crate::pe32_startup::STACK_BYTES[i-80]}else if i<92{crate::pe32_critical::STACK_BYTES[i-85]}else if i<96{crate::pe32_fls::STACK_BYTES[i-92]}else if i<102{crate::pe32_heap::STACK_BYTES[i-96]}else if i<109{crate::pe32_startup::PROCESS_STACK[i-102]}else if i<114{crate::pe32_modules::STACK_BYTES[i-109]}else if i<116{[4,8][i-114]}else if i<123{4}else if i<127{[8,12,4,4][i-123]}else if i<130{4}else if i<137{[0,0,4,8,8,24,32][i-130]}else if i<142{[4,8,4,4,4][i-137]}else if i==150{20}else{4}};let code=[0xb8,i as u8,0,0,0,0xcd,VECTOR as u8,0xc2,stack,0];image[p..p+code.len()].copy_from_slice(&code);}
+    for i in 0..API_COUNT{let p=pe32::SHIM+i*16;let stack=if i<11{[4,0,4,0,0,0,4,8,4,4,8][i]}else{if i<29{let k=i-11;let op=if k<16{k/2}else{k-8};(crate::live_registry::argc(op)*4)as u8}else if i<52{crate::x86_io::STACK_BYTES[i-29]}else if i<59{THREAD_STACK_BYTES[i-52]}else if i<64{PROCESS_STACK_BYTES[i-59]}else if i<75{SYNC_STACK_BYTES[i-64]}else if i<79{crate::msi_native::STACK_BYTES[i-75]}else if i==79{4}else if i<85{crate::pe32_startup::STACK_BYTES[i-80]}else if i<92{crate::pe32_critical::STACK_BYTES[i-85]}else if i<96{crate::pe32_fls::STACK_BYTES[i-92]}else if i<102{crate::pe32_heap::STACK_BYTES[i-96]}else if i<109{crate::pe32_startup::PROCESS_STACK[i-102]}else if i<114{crate::pe32_modules::STACK_BYTES[i-109]}else if i<116{[4,8][i-114]}else if i<123{4}else if i<127{[8,12,4,4][i-123]}else if i<130{4}else if i<137{[0,0,4,8,8,24,32][i-130]}else if i<142{[4,8,4,4,4][i-137]}else if i==150{20}else if i==151{12}else{4}};let code=[0xb8,i as u8,0,0,0,0xcd,VECTOR as u8,0xc2,stack,0];image[p..p+code.len()].copy_from_slice(&code);}
     put(TEB+0x04,(BASE+TOP as u64)as u32);put(TEB+0x08,(BASE+STACK as u64)as u32);
     put(TEB+0x18,(BASE+TEB as u64)as u32);put(TEB+0x20,1);put(TEB+0x24,1);put(TEB+0x30,(BASE+PEB as u64)as u32);put(PEB+8,BASE as u32);
 }

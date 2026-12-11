@@ -35,6 +35,7 @@ API int CloseHandle(U);
 API int GetVersionExA(void*);
 API int GetVersionExW(void*);
 API int GetProductInfo(U,U,U,U,U*);
+API int GetLogicalProcessorInformationEx(U,void*,U*);
 API U GetACP(void);
 API U GetOEMCP(void);
 API int IsValidCodePage(U);
@@ -334,5 +335,19 @@ void hi5_entry(void){
     typedef int (__stdcall *ProductFn)(U,U,U,U,U*);
     ProductFn pf=(ProductFn)GetProcAddress(kernel_mod,"GetProductInfo");
     CHECK(pf&&pf(6,1,1,0,product+1)&&product[1]==0x30,157);
+    U topo[258],topolen=0;
+    for(i=0;i<258;i++)((volatile U*)topo)[i]=0xfeedfaceU;
+    CHECK(!GetLogicalProcessorInformationEx(0,0,&topolen)&&GetLastError()==122&&topolen==44,158);
+    topolen=40;CHECK(!GetLogicalProcessorInformationEx(0,topo+1,&topolen)&&GetLastError()==122&&topolen==44&&topo[1]==0xfeedfaceU,159);
+    topolen=44;SetLastError(4321);
+    CHECK(GetLogicalProcessorInformationEx(0,topo+1,&topolen)&&topolen==44&&topo[1]==0&&topo[2]==44&&topo[9]==1&&GetLastError()==4321,160);
+    CHECK(topo[0]==0xfeedfaceU&&topo[12]==0xfeedfaceU,161);
+    topolen=1024;CHECK(GetLogicalProcessorInformationEx(4,topo+1,&topolen)&&topolen==76&&topo[1]==4&&topo[2]==76&&topo[3]==0x10001&&topo[9]==0x101&&topo[19]==1,162);
+    typedef int (__stdcall *TopoFn)(U,void*,U*);
+    TopoFn tf=(TopoFn)GetProcAddress(kernel_mod,"GetLogicalProcessorInformationEx");
+    topolen=1024;CHECK(tf&&tf(0xffff,topo+1,&topolen)&&topolen>=208&&topolen<=1024,163);
+    U pos=0,seen=0;while(pos<topolen){U *rec=topo+1+pos/4;CHECK(rec[1]>=44&&rec[1]<=topolen-pos&&(rec[1]&3)==0,164);if(rec[0]<=4)seen|=1U<<rec[0];pos+=rec[1];}
+    CHECK(pos==topolen&&(seen&27)==27&&topo[257]==0xfeedfaceU,165);
+    topolen=9;CHECK(!tf(99,topo+1,&topolen)&&GetLastError()==87&&topolen==9,166);
     ExitProcess(73);
 }
