@@ -1,0 +1,43 @@
+name: Hi5OS Chrome Direct 01 - genuine x64 payload extraction and native preflight
+on:
+  push:
+    branches: ['lab/hi5os-chrome-direct-01']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: hi5os-chrome-direct-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  chrome-direct:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install isolated extraction and PE inspection tools
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends p7zip-full python3-pefile python3-olefile ca-certificates curl
+      - name: Extract hash-pinned genuine browser files without executing installer
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          curl --fail --show-error --silent --location --proto '=https' --proto-redir '=https' --max-filesize 268435456 --retry 2 --max-time 300 'https://dl.google.com/dl/chrome/install/googlechromestandaloneenterprise64.msi' -o "$RUNNER_TEMP/chrome.msi"
+          /usr/bin/python3 scripts/chrome_direct_extract.py "$RUNNER_TEMP/chrome.msi" "$RUNNER_TEMP/chrome-direct" dist/chrome-direct-payload.json
+      - name: Compare production native PE64 import parser and resolver to independent inventory
+        run: |
+          set -euo pipefail
+          python3 scripts/chrome_direct_native_probe.py "$RUNNER_TEMP/chrome-direct" dist/chrome-direct-payload.json dist/chrome-direct-native.json
+      - name: Publish metadata and hashes only
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Hi5OS-Chrome-Direct-01-Evidence
+          path: |
+            dist/chrome-direct-payload.json
+            dist/chrome-direct-native.json
+          if-no-files-found: warn
+          retention-days: 14
+      - name: Remove extracted vendor files
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/chrome-direct" "$RUNNER_TEMP/chrome.msi"
