@@ -113,3 +113,8 @@ _GetCPInfo@8
 _IsDBCSLeadByteEx@8
 _MultiByteToWideChar@24
 _WideCharToMultiByte@32
+_InitializeSListHead@4
+_InterlockedPushEntrySList@8
+_InterlockedPopEntrySList@4
+_InterlockedFlushSList@4
+_QueryDepthSList@4
