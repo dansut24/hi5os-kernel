@@ -1,7 +1,7 @@
-name: Hi5OS 10.6g.20 DLL search policy and staged retry
+name: Hi5OS 10.6g.21 initial-thread events and staged retry
 on:
   push:
-    branches: ['lab/hi5os-10.6g20-dll-policy']
+    branches: ['lab/hi5os-10.6g21-events']
   workflow_dispatch:
 permissions:
   contents: read
@@ -102,6 +102,10 @@ jobs:
           grep -F 'H5K: PE32_INSTALLER_CONDITION_EMPTY_OK' dist/boot-512m.log
           grep -F 'H5K: PE32_INSTALLER_EXCEPTION_FILTER_OK' dist/boot-512m.log
           grep -F 'H5K: PE32_INSTALLER_DLL_SEARCH_POLICY_OK' dist/boot-512m.log
+          grep -F 'H5K: PE32_INSTALLER_EVENTS_OK' dist/boot-512m.log
+          grep -F 'H5K: CHROME_API_COMPLETED|KERNEL32.dll|CreateEventW' dist/boot-512m.log
+          grep -F 'H5K: CHROME_EVENT_CREATED=' dist/boot-512m.log
+          if grep -F 'H5K: CHROME_FIRST_IMPORT|KERNEL32.dll|CreateEventW' dist/boot-512m.log; then echo 'Previous event blocker recurred' >&2; exit 1; fi
           grep -F 'H5K: CHROME_API_COMPLETED|KERNEL32.dll|SetDefaultDllDirectories' dist/boot-512m.log
           grep -F 'H5K: CHROME_DLL_DEFAULT_SEARCH=' dist/boot-512m.log
           if grep -F 'H5K: CHROME_FIRST_IMPORT|KERNEL32.dll|SetDefaultDllDirectories' dist/boot-512m.log; then echo 'Previous DLL search policy blocker recurred' >&2; exit 1; fi
@@ -196,6 +200,10 @@ jobs:
           grep -F 'H5K: PE32_INSTALLER_CONDITION_EMPTY_OK' dist/boot-2048m.log
           grep -F 'H5K: PE32_INSTALLER_EXCEPTION_FILTER_OK' dist/boot-2048m.log
           grep -F 'H5K: PE32_INSTALLER_DLL_SEARCH_POLICY_OK' dist/boot-2048m.log
+          grep -F 'H5K: PE32_INSTALLER_EVENTS_OK' dist/boot-2048m.log
+          grep -F 'H5K: CHROME_API_COMPLETED|KERNEL32.dll|CreateEventW' dist/boot-2048m.log
+          grep -F 'H5K: CHROME_EVENT_CREATED=' dist/boot-2048m.log
+          if grep -F 'H5K: CHROME_FIRST_IMPORT|KERNEL32.dll|CreateEventW' dist/boot-2048m.log; then echo 'Previous event blocker recurred' >&2; exit 1; fi
           grep -F 'H5K: CHROME_API_COMPLETED|KERNEL32.dll|SetDefaultDllDirectories' dist/boot-2048m.log
           grep -F 'H5K: CHROME_DLL_DEFAULT_SEARCH=' dist/boot-2048m.log
           if grep -F 'H5K: CHROME_FIRST_IMPORT|KERNEL32.dll|SetDefaultDllDirectories' dist/boot-2048m.log; then echo 'Previous DLL search policy blocker recurred' >&2; exit 1; fi
@@ -303,6 +311,10 @@ jobs:
           grep -F 'H5K: PE32_INSTALLER_CONDITION_EMPTY_OK' dist/hi5compat10-installer.log
           grep -F 'H5K: PE32_INSTALLER_EXCEPTION_FILTER_OK' dist/hi5compat10-installer.log
           grep -F 'H5K: PE32_INSTALLER_DLL_SEARCH_POLICY_OK' dist/hi5compat10-installer.log
+          grep -F 'H5K: PE32_INSTALLER_EVENTS_OK' dist/hi5compat10-installer.log
+          grep -F 'H5K: CHROME_API_COMPLETED|KERNEL32.dll|CreateEventW' dist/hi5compat10-installer.log
+          grep -F 'H5K: CHROME_EVENT_CREATED=' dist/hi5compat10-installer.log
+          if grep -F 'H5K: CHROME_FIRST_IMPORT|KERNEL32.dll|CreateEventW' dist/hi5compat10-installer.log; then echo 'Previous event blocker recurred' >&2; exit 1; fi
           grep -F 'H5K: CHROME_API_COMPLETED|KERNEL32.dll|SetDefaultDllDirectories' dist/hi5compat10-installer.log
           grep -F 'H5K: CHROME_DLL_DEFAULT_SEARCH=' dist/hi5compat10-installer.log
           if grep -F 'H5K: CHROME_FIRST_IMPORT|KERNEL32.dll|SetDefaultDllDirectories' dist/hi5compat10-installer.log; then echo 'Previous DLL search policy blocker recurred' >&2; exit 1; fi
@@ -348,6 +360,10 @@ jobs:
           grep -F 'H5K: PE32_INSTALLER_CONDITION_EMPTY_OK' dist/hi5compat10-installer-reopen.log
           grep -F 'H5K: PE32_INSTALLER_EXCEPTION_FILTER_OK' dist/hi5compat10-installer-reopen.log
           grep -F 'H5K: PE32_INSTALLER_DLL_SEARCH_POLICY_OK' dist/hi5compat10-installer-reopen.log
+          grep -F 'H5K: PE32_INSTALLER_EVENTS_OK' dist/hi5compat10-installer-reopen.log
+          grep -F 'H5K: CHROME_API_COMPLETED|KERNEL32.dll|CreateEventW' dist/hi5compat10-installer-reopen.log
+          grep -F 'H5K: CHROME_EVENT_CREATED=' dist/hi5compat10-installer-reopen.log
+          if grep -F 'H5K: CHROME_FIRST_IMPORT|KERNEL32.dll|CreateEventW' dist/hi5compat10-installer-reopen.log; then echo 'Previous event blocker recurred' >&2; exit 1; fi
           grep -F 'H5K: CHROME_API_COMPLETED|KERNEL32.dll|SetDefaultDllDirectories' dist/hi5compat10-installer-reopen.log
           grep -F 'H5K: CHROME_DLL_DEFAULT_SEARCH=' dist/hi5compat10-installer-reopen.log
           if grep -F 'H5K: CHROME_FIRST_IMPORT|KERNEL32.dll|SetDefaultDllDirectories' dist/hi5compat10-installer-reopen.log; then echo 'Previous DLL search policy blocker recurred' >&2; exit 1; fi
@@ -380,7 +396,7 @@ jobs:
       - name: Publish qualified manual test candidate (no Google installer bytes)
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5OS-10.6g20-Manual-UTM-VMware
+          name: Hi5OS-10.6g21-Manual-UTM-VMware
           path: dist/manual/
           if-no-files-found: error
           retention-days: 14
@@ -388,7 +404,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5OS-10.6g20-Installer-Evidence
+          name: Hi5OS-10.6g21-Installer-Evidence
           path: |
             dist/boot-*.log
             dist/boot-*.cpu-trace.txt

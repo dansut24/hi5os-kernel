@@ -424,6 +424,7 @@ unsafe fn heap_base()->u32{(BASE+crate::pe32_heap::START as u64)as u32}
 unsafe fn startup_enabled()->bool{CHROME_ENTRY_ACTIVE||STARTUP_FIXTURE}
 unsafe fn setup_startup_data(image:&mut[u8]){
     STARTUP_EXCEPTION_FILTER=0;
+    SYNC=SyncTable::new();
     use crate::pe32_heap as h;
     crate::x86_io::startup_vm_reset();
     PROCESS_HEAP=h::Heap::new();ENV_BLOCKS=[0;8];BUILTIN_MODULES=crate::pe32_modules::Modules::new();DYNAMIC_API=[false;API_COUNT];DYNAMIC_BLOCK=None;
@@ -584,7 +585,7 @@ unsafe fn loader_error(id:usize,e:u32)->Option<u32>{
     // Do not treat an absent required module as successfully loaded.
     if matches!(id,9|10|106|109..=113|147)&&matches!(e,6|8|87|126|127){
         put(current_teb()+0x34,e);Some(0)
-    }else if matches!(id,132..=136)&&matches!(e,87|122|1004|1113){put(current_teb()+0x34,e);Some(0)}else if matches!(id,62|63|123|124)&&matches!(e,6|87){put(current_teb()+0x34,e);Some(0)}else{None}
+    }else if matches!(id,64..=67)&&matches!(e,6|8|50|87){put(current_teb()+0x34,e);Some(0)}else if id==54&&matches!(e,6|50|87){put(current_teb()+0x34,e);Some(u32::MAX)}else if id==37&&e==6{put(current_teb()+0x34,e);Some(0)}else if matches!(id,132..=136)&&matches!(e,87|122|1004|1113){put(current_teb()+0x34,e);Some(0)}else if matches!(id,62|63|123|124)&&matches!(e,6|87){put(current_teb()+0x34,e);Some(0)}else{None}
 }
 unsafe fn startup_io_ptr(a:u32,n:usize,w:bool)->Option<*mut u8>{
     if w{startup_writable(a,n)}else{startup_read(a,n).map(|p|p as *mut u8)}
@@ -910,6 +911,32 @@ unsafe fn exception_filter_call(sp:u64)->Result<u32,u32>{
     }
     Ok(previous)
 }
+// Reuse real event objects for the isolated initial thread. A zero-time
+// poll consumes auto-reset events; finite/infinite blocking waits are
+// not implemented in this execution mode and must not fake success.
+unsafe fn startup_event_call(id:usize,sp:u64)->Result<u32,u32>{
+    if !startup_enabled()||H5_X86_THREADS_ACTIVE!=0||H5_X86_PROCESS_ACTIVE!=0{return Err(50);}
+    let a=stack_arg(sp,1).ok_or(87u32)?;
+    match id{
+        64|65=>{
+            let manual=stack_arg(sp,2).ok_or(87u32)?!=0;
+            let initial=stack_arg(sp,3).ok_or(87u32)?!=0;
+            if a!=0||stack_arg(sp,4).ok_or(87u32)?!=0{return Err(50);}
+            let h=SYNC.event(manual,initial)?;
+            if CHROME_ENTRY_ACTIVE{serial::metric("H5K: CHROME_EVENT_CREATED=",h as u64);}
+            Ok(h)
+        },
+        66|67=>SYNC.set(a,id==66).map(|_|1),
+        37=>SYNC.close(a).map(|_|1),
+        54=>{
+            let timeout=stack_arg(sp,2).ok_or(87u32)?;
+            match SYNC.wait(&[a],false,1)?{
+                Some(v)=>Ok(v),None if timeout==0=>Ok(crate::pe32_sync::TIMEOUT),None=>Err(50)
+            }
+        },
+        _=>Err(120)
+    }
+}
 unsafe fn startup_call(id:usize,sp:u64)->Result<u32,u32>{
     match id{
         0 if CHROME_ENTRY_ACTIVE=>{
@@ -972,6 +999,8 @@ unsafe fn startup_call(id:usize,sp:u64)->Result<u32,u32>{
             Ok(1)
         },
         11..=28=>startup_registry_call(id,sp),
+        64..=67|54=>startup_event_call(id,sp),
+        37 if stack_arg(sp,1).is_some_and(crate::pe32_sync::Table::is_handle)=>startup_event_call(id,sp),
         33..=51=>startup_file_call(id,sp),
         _=>Err(120)
     }
@@ -1021,6 +1050,8 @@ unsafe fn startup_call(id:usize,sp:u64)->Result<u32,u32>{
         29..=32 if STARTUP_FIXTURE=>match startup_vm_call(id as usize,sp){Ok(v)=>v,Err(e)=>{put(current_teb()+0x34,e);0}},
         31|32 if SPARSE_VM_FIXTURE=>match sparse_vm_call(id as usize,sp){Ok(v)=>v,Err(e)=>{put(current_teb()+0x34,e);0}},
         9|10|57|61 if STARTUP_FIXTURE=>match startup_call(id as usize,sp){Ok(v)=>v,Err(e)=>{put(current_teb()+0x34,e);0}},
+        64..=67|54 if STARTUP_FIXTURE=>match startup_event_call(id as usize,sp){Ok(v)=>v,Err(e)=>{put(current_teb()+0x34,e);if id==54{u32::MAX}else{0}}},
+        37 if STARTUP_FIXTURE&&stack_arg(sp,1).is_some_and(crate::pe32_sync::Table::is_handle)=>match startup_event_call(37,sp){Ok(v)=>v,Err(e)=>{put(current_teb()+0x34,e);0}},
         147 if STARTUP_FIXTURE=>match startup_call(147,sp){Ok(v)=>v,Err(e)=>{put(current_teb()+0x34,e);0}},
         146 if STARTUP_FIXTURE=>match exception_filter_call(sp){Ok(v)=>v,Err(e)=>{put(current_teb()+0x34,e);H5_X86_STATUS=4;0}},
         143..=145 if STARTUP_FIXTURE=>match condition_call(id as usize,sp){Ok(v)=>v,Err(e)=>{put(current_teb()+0x34,e);H5_X86_STATUS=4;0}},
@@ -1749,12 +1780,12 @@ pub fn installer_startup_probe()->bool{unsafe{
             STARTUP_FIXTURE=true;let status=run(fixture_entry,BASE+TOP as u64-16,300);STARTUP_FIXTURE=false;
             if read(STATIC_TLS_DONE)!=1||read(STATIC_TLS_DATA)!=0xabcdef01{return Err("PE32 static TLS fixture failed");}
             serial::metric("H5K: PE32_INSTALLER_STARTUP_EXIT=",EXIT as u64);
-            if status!=1||EXIT!=73||CALLS[96..114].contains(&0)||CALLS[9]==0||CALLS[10]==0||CALLS[114]==0||CALLS[115]==0||!PROCESS_HEAP.empty()||ENV_BLOCKS.iter().any(|&a|a!=0)||!crate::x86_io::vm_empty()||CALLS[29..33].contains(&0)||CALLS[123..148].contains(&0)||CALLS[62]==0||CALLS[63]==0{return Err("PE32 heap/environment/private VM/architecture fixture");}
+            if status!=1||EXIT!=73||CALLS[96..114].contains(&0)||CALLS[9]==0||CALLS[10]==0||CALLS[114]==0||CALLS[115]==0||!PROCESS_HEAP.empty()||ENV_BLOCKS.iter().any(|&a|a!=0)||!crate::x86_io::vm_empty()||CALLS[29..33].contains(&0)||CALLS[123..148].contains(&0)||CALLS[64..68].contains(&0)||CALLS[54]==0||CALLS[37]==0||!SYNC.closed()||CALLS[62]==0||CALLS[63]==0{return Err("PE32 heap/environment/private VM/architecture fixture");}
         }Ok(())
     })();
-    STARTUP_FIXTURE=false;STARTUP_EXCEPTION_FILTER=0;PROCESS_HEAP=crate::pe32_heap::Heap::new();ENV_BLOCKS=[0;8];
+    STARTUP_FIXTURE=false;STARTUP_EXCEPTION_FILTER=0;SYNC=SyncTable::new();PROCESS_HEAP=crate::pe32_heap::Heap::new();ENV_BLOCKS=[0;8];
     ptr::write_bytes(BASE as *mut u8,0,WINDOW);ptr::write_bytes(ptr::addr_of_mut!(PT).cast::<u64>(),0,PAGE_COUNT);
-    match result{Ok(())=>{serial::line("H5K: PE32_INSTALLER_STARTUP_APIS_OK");serial::line("H5K: PE32_DYNAMIC_MODULE_APIS_OK");serial::line("H5K: PE32_INSTALLER_CRYPTO_APIS_OK");serial::line("H5K: PE32_INSTALLER_PRIVATE_VM_OK");serial::line("H5K: PE32_INSTALLER_ARCHITECTURE_OK");serial::line("H5K: PE32_INSTALLER_STARTUP_INFO_OK");serial::line("H5K: PE32_INSTALLER_NLS_OK");serial::line("H5K: PE32_INSTALLER_SLIST_OK");serial::line("H5K: PE32_INSTALLER_PRECISE_TIME_COMPAT_OK");serial::line("H5K: PE32_INSTALLER_STATIC_TLS_OK");serial::line("H5K: PE32_INSTALLER_CONDITION_EMPTY_OK");serial::line("H5K: PE32_INSTALLER_EXCEPTION_FILTER_OK");serial::line("H5K: PE32_INSTALLER_DLL_SEARCH_POLICY_OK");true},Err(e)=>{serial::line(e);false}}
+    match result{Ok(())=>{serial::line("H5K: PE32_INSTALLER_STARTUP_APIS_OK");serial::line("H5K: PE32_DYNAMIC_MODULE_APIS_OK");serial::line("H5K: PE32_INSTALLER_CRYPTO_APIS_OK");serial::line("H5K: PE32_INSTALLER_PRIVATE_VM_OK");serial::line("H5K: PE32_INSTALLER_ARCHITECTURE_OK");serial::line("H5K: PE32_INSTALLER_STARTUP_INFO_OK");serial::line("H5K: PE32_INSTALLER_NLS_OK");serial::line("H5K: PE32_INSTALLER_SLIST_OK");serial::line("H5K: PE32_INSTALLER_PRECISE_TIME_COMPAT_OK");serial::line("H5K: PE32_INSTALLER_STATIC_TLS_OK");serial::line("H5K: PE32_INSTALLER_CONDITION_EMPTY_OK");serial::line("H5K: PE32_INSTALLER_EXCEPTION_FILTER_OK");serial::line("H5K: PE32_INSTALLER_DLL_SEARCH_POLICY_OK");serial::line("H5K: PE32_INSTALLER_EVENTS_OK");true},Err(e)=>{serial::line(e);false}}
 }}
 // Optional CI-only raw entry test of actual Google code, not an installer run.
 pub fn chrome_entry_probe()->bool{unsafe{
@@ -1840,7 +1871,7 @@ pub fn chrome_entry_probe()->bool{unsafe{
         if sparse::chrome_full_available(){serial::line("H5K: CHROME_FULL_INSTALLER_EXECUTION_ATTEMPT_OK");}
         Ok(())
     })();
-    CHROME_ENTRY_ACTIVE=false;H5_X86_SPARSE_ACTIVE=0;STARTUP_EXCEPTION_FILTER=0;
+    CHROME_ENTRY_ACTIVE=false;H5_X86_SPARSE_ACTIVE=0;STARTUP_EXCEPTION_FILTER=0;SYNC=SyncTable::new();
     CRITICAL=crate::pe32_critical::Table::new();CRITICAL_WAIT=[0;THREADS];SRW=crate::pe32_srw::Table::new();SRW_WAIT=[None;THREADS];
     FLS=crate::pe32_fls::Table::new();PROCESS_HEAP=crate::pe32_heap::Heap::new();ENV_BLOCKS=[0;8];BUILTIN_MODULES=crate::pe32_modules::Modules::new();DYNAMIC_API=[false;API_COUNT];DYNAMIC_BLOCK=None;
     sparse::clear();crate::x86_io::reset();if !MANUAL_INSTALL{REG=None;}

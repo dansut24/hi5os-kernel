@@ -243,3 +243,8 @@ The qualified 10.6g.13 genuine installer completed 158 calls, with 80 peak criti
 ## 10.6g.20 — PE32 process DLL search policy
 
 10.6g.19 qualified: 564 completed genuine installer calls, peak 86 critical sections, no terminal CPU exception, first unsupported import SetDefaultDllDirectories. Slot 147 implements default search flag validation, per-session state and enforcement in restricted built-in module loading. Existing loaded known modules and explicit System32 names remain accessible; no arbitrary current directory or disk DLL loading is enabled. Independent fixtures test valid/invalid flags, user-directory-only restriction, system scope, last error and dynamic export. All four genuine gates require completion and preserve earlier checks. AddDllDirectory, arbitrary filesystem DLL loading and full Windows loader semantics remain outstanding. 147 implemented, 146 previously qualified. Genuine MSI installation still unproven.
+
+
+## 10.6g.21 — installer event objects
+
+10.6g.20 qualified with 579 completed calls, 86 peak critical sections, zero terminal CPU exceptions. First blocker CreateEventW. Reuse existing PE32 synchronization object table and API IDs 64–67, 54 and 37 for isolated startup event creation, set/reset, nonblocking polls and close. Manual/auto-reset and initial states preserved; named/security-attribute events and blocked waits remain restricted. Reset table between sessions, independent tests and four real completion gates. API name count remains 147; expand qualification scope instead of double-counting existing APIs. MSI completion not yet demonstrated.

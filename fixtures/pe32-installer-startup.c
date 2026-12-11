@@ -26,6 +26,12 @@ API void WakeAllConditionVariable(void*);
 typedef int (__stdcall *ExceptionFilter)(void*);
 API ExceptionFilter SetUnhandledExceptionFilter(ExceptionFilter);
 API int SetDefaultDllDirectories(U);
+API U CreateEventA(void*,int,int,const char*);
+API U CreateEventW(void*,int,int,const W*);
+API int SetEvent(U);
+API int ResetEvent(U);
+API U WaitForSingleObject(U,U);
+API int CloseHandle(U);
 API U GetACP(void);
 API U GetOEMCP(void);
 API int IsValidCodePage(U);
@@ -287,5 +293,13 @@ void hi5_entry(void){
     typedef int (__stdcall *DirFn)(U);
     DirFn dirs=(DirFn)GetProcAddress(kernel_mod,"SetDefaultDllDirectories");
     CHECK(dirs&&dirs(0x1000),135);
+    U em=CreateEventW(0,1,0,0),ea=CreateEventA(0,0,1,0);
+    CHECK(em&&ea&&em!=ea,136);
+    CHECK(WaitForSingleObject(em,0)==258&&WaitForSingleObject(ea,0)==0&&WaitForSingleObject(ea,0)==258,137);
+    CHECK(SetEvent(em)&&WaitForSingleObject(em,0)==0&&WaitForSingleObject(em,0)==0,138);
+    CHECK(ResetEvent(em)&&WaitForSingleObject(em,0)==258,139);
+    CHECK(WaitForSingleObject(em,1)==~0U&&GetLastError()==50,140);
+    CHECK(!CreateEventA(0,0,0,"named")&&GetLastError()==50,141);
+    CHECK(CloseHandle(em)&&CloseHandle(ea)&&!SetEvent(em)&&GetLastError()==6,142);
     ExitProcess(73);
 }
