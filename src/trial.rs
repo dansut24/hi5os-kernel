@@ -29,7 +29,7 @@ static mut DIRECT_BACKING:(*mut u8,usize)=(ptr::null_mut(),0);
 static mut DIRECT_API_CALLS:u64=0;
 static mut DIRECT_TIME_CALLS:u64=0;
 const DIRECT_STUB:u64=AUX+0x3800;
-const DIRECT_NAMES:[&str;54]=["GetSystemTimeAsFileTime","GetSystemTimePreciseAsFileTime","GetCurrentProcessId","GetCurrentThreadId","QueryPerformanceCounter","QueryPerformanceFrequency","GetTickCount","GetTickCount64","GetCurrentProcess","GetCurrentThread","InitializeCriticalSectionEx","InitializeCriticalSection","InitializeCriticalSectionAndSpinCount","EnterCriticalSection","TryEnterCriticalSection","LeaveCriticalSection","DeleteCriticalSection","GetLastError","SetLastError","IsProcessorFeaturePresent","FlsAlloc","FlsFree","FlsGetValue","FlsSetValue","TlsAlloc","TlsFree","TlsGetValue","TlsSetValue","VirtualProtect","VirtualAlloc","VirtualFree","VirtualQuery","FlushInstructionCache","GetProcessHeap","HeapAlloc","HeapFree","HeapReAlloc","HeapSize","GetCommandLineA","GetCommandLineW","GetModuleHandleA","GetModuleHandleW","GetStartupInfoA","GetStartupInfoW","GetCurrentProcessorNumber","LoadLibraryExW","LoadLibraryExA","LoadLibraryW","LoadLibraryA","GetProcAddress","FreeLibrary","GetModuleHandleExW","GetModuleHandleExA","ProcessPrng"];
+const DIRECT_NAMES:[&str;68]=["GetSystemTimeAsFileTime","GetSystemTimePreciseAsFileTime","GetCurrentProcessId","GetCurrentThreadId","QueryPerformanceCounter","QueryPerformanceFrequency","GetTickCount","GetTickCount64","GetCurrentProcess","GetCurrentThread","InitializeCriticalSectionEx","InitializeCriticalSection","InitializeCriticalSectionAndSpinCount","EnterCriticalSection","TryEnterCriticalSection","LeaveCriticalSection","DeleteCriticalSection","GetLastError","SetLastError","IsProcessorFeaturePresent","FlsAlloc","FlsFree","FlsGetValue","FlsSetValue","TlsAlloc","TlsFree","TlsGetValue","TlsSetValue","VirtualProtect","VirtualAlloc","VirtualFree","VirtualQuery","FlushInstructionCache","GetProcessHeap","HeapAlloc","HeapFree","HeapReAlloc","HeapSize","GetCommandLineA","GetCommandLineW","GetModuleHandleA","GetModuleHandleW","GetStartupInfoA","GetStartupInfoW","GetCurrentProcessorNumber","LoadLibraryExW","LoadLibraryExA","LoadLibraryW","LoadLibraryA","GetProcAddress","FreeLibrary","GetModuleHandleExW","GetModuleHandleExA","ProcessPrng","InitializeSRWLock","AcquireSRWLockExclusive","ReleaseSRWLockExclusive","TryAcquireSRWLockExclusive","AcquireSRWLockShared","ReleaseSRWLockShared","TryAcquireSRWLockShared","InitializeConditionVariable","WakeConditionVariable","WakeAllConditionVariable","SleepConditionVariableSRW","WaitOnAddress","WakeByAddressSingle","WakeByAddressAll"];
 static mut DIRECT_LOCK_INITS:u64=0;
 static mut DIRECT_LOCK_PEAK:usize=0;
 const DIRECT_FLS_LIMIT:usize=128;
@@ -59,6 +59,8 @@ static mut DIRECT_OTHER_PINS:[bool;2]=[false,false];
 static mut DIRECT_COMPANION_PROBE:bool=false;
 static mut DIRECT_ATTACH_ACTIVE:bool=false;
 static mut DIRECT_RANDOM_BYTES:u64=0;
+static mut DIRECT_SRW_CALLS:u64=0;
+static mut DIRECT_SRW_ACQUIRES:u64=0;
 unsafe fn direct_storage_reset(){
     DIRECT_FLS=[DIRECT_EMPTY_STORAGE;DIRECT_FLS_LIMIT];
     DIRECT_TLS=[DIRECT_EMPTY_STORAGE;DIRECT_TLS_LIMIT];
@@ -2683,7 +2685,7 @@ fn direct_api(dll:&str,name:&str)->Option<usize>{
     let fiber=dll.eq_ignore_ascii_case("api-ms-win-core-fibers-l1-1-2.dll")||dll.eq_ignore_ascii_case("api-ms-win-core-fibers-l1-1-2");
     if fiber{return DIRECT_NAMES[20..24].iter().position(|&n|n==name).map(|i|i+20);}
     if !dll.eq_ignore_ascii_case("kernel32.dll")&&!dll.eq_ignore_ascii_case("kernelbase.dll"){return None;}
-    DIRECT_NAMES[..53].iter().position(|&n|n==name)
+    DIRECT_NAMES.iter().position(|&n|n==name).filter(|&i|i!=53)
 }
 // Reuse the existing native 40-byte RTL_CRITICAL_SECTION64 mirror and
 // authoritative table. Reject overlapping structures and unsupported flags.
@@ -3008,6 +3010,7 @@ unsafe fn direct_loader_reset(){
     DIRECT_KERNEL32_REFS=1;DIRECT_KERNEL32_PINNED=false;
     DIRECT_OTHER_REFS=[1,1];DIRECT_OTHER_PINS=[false,false];
     DIRECT_LOAD_REQUESTS=0;DIRECT_LOAD_SUCCESSES=0;DIRECT_DYNAMIC_SUCCESSES=0;DIRECT_RANDOM_BYTES=0;
+    DIRECT_SRW_CALLS=0;DIRECT_SRW_ACQUIRES=0;
 }
 unsafe fn direct_loader_fixture()->bool{
     let a=STACK+0x300;let b=STACK+0x340;let w=STACK+0x380;let out=STACK+0x3c0;
@@ -3067,6 +3070,77 @@ unsafe fn direct_prng(v:u64,n:u64)->bool{
     let Some(p)=phys(v,n as usize,true)else{return false;};
     let out=core::slice::from_raw_parts_mut(p,n as usize);
     if crate::security::random(out){DIRECT_RANDOM_BYTES+=n;true}else{out.fill(0);false}
+}
+// Windows x64 SRWLOCK is a pointer-sized opaque word. Support the
+// uncontended Windows fast-path representation (locked bit 0, shared count
+// at bit 4); unknown waiter/contended encodings never become successes.
+// Only one guest thread exists here, so blocking contention cannot proceed.
+unsafe fn direct_srw(v:u64,op:u8)->Option<u64>{
+    if v%8!=0{return None;}
+    let p=phys(v,8,true)?.cast::<u64>();
+    let old=p.read();
+    if op==0{p.write(0);DIRECT_SRW_CALLS+=1;return Some(0);}
+    let shared=old>=17&&old&15==1;
+    if old!=0&&old!=1&&!shared{return None;}
+    let next=match op{
+        1|3=>if old==0{1}else if op==3{DIRECT_SRW_CALLS+=1;return Some(0);}else{return None;},
+        2=>if old==1{0}else{return None;},
+        4|6=>if old==1{
+            if op==6{DIRECT_SRW_CALLS+=1;return Some(0);}else{return None;}
+        }else if old==0{17}else{old.checked_add(16)?},
+        5=>if shared{if old==17{0}else{old-16}}else{return None;},
+        _=>return None
+    };
+    p.write(next);
+    DIRECT_SRW_CALLS+=1;
+    if matches!(op,1|3|4|6){DIRECT_SRW_ACQUIRES+=1;}
+    Some(if matches!(op,3|6){1}else{0})
+}
+unsafe fn direct_cv(v:u64,init:bool)->bool{
+    if v%8!=0{return false;}
+    let Some(p)=phys(v,8,true)else{return false;};
+    if init{ptr::write_unaligned(p.cast::<u64>(),0);true}
+    else{ptr::read_unaligned(p.cast::<u64>())==0} // no waiter in this single-thread session
+}
+unsafe fn direct_cv_sleep(cv:u64,lock:u64,timeout:u32,flags:u32)->Option<u64>{
+    if cv==lock||flags&!1!=0||!direct_cv(cv,false){return None;}
+    // No scheduler or other runnable thread: only immediate timeout is
+    // representable. Preserve the owned lock exactly (release/reacquire).
+    if timeout!=0{return None;}
+    let p=phys(lock,8,true)?;if lock%8!=0{return None;}
+    let old=ptr::read_unaligned(p.cast::<u64>());
+    if flags==0&&old!=1||flags==1&&(old<17||old&15!=1){return None;}
+    if flags==0{direct_srw(lock,2)?;direct_srw(lock,1)?;}
+    else{direct_srw(lock,5)?;direct_srw(lock,4)?;}
+    direct_set_error(1460);Some(0)
+}
+unsafe fn direct_wait_address(v:u64,compare:u64,n:u64,timeout:u32)->Option<u64>{
+    if !matches!(n,1|2|4|8)||v%n!=0{direct_set_error(87);return Some(0);}
+    let Some(a)=phys(v,n as usize,false)else{direct_set_error(998);return Some(0);};
+    let Some(b)=phys(compare,n as usize,false)else{direct_set_error(998);return Some(0);};
+    if core::slice::from_raw_parts(a,n as usize)!=core::slice::from_raw_parts(b,n as usize){return Some(1);}
+    if timeout==0{direct_set_error(1460);return Some(0);}
+    None // real sleeping requires a multi-thread scheduler
+}
+unsafe fn direct_sync_fixture()->bool{
+    let at=STACK+0x480;let cv=at+8;let cmp=at+16;
+    let Some(p)=phys(at,24,true)else{return false;};
+    ptr::write_bytes(p,0,24);
+    let mut ok=direct_srw(at,3)==Some(1)&&direct_srw(at,3)==Some(0)&&direct_srw(at,6)==Some(0);
+    ok&=direct_srw(at,1).is_none()&&direct_srw(at,5).is_none()&&direct_srw(at,2)==Some(0);
+    ok&=direct_srw(at,4)==Some(0)&&direct_srw(at,6)==Some(1)&&direct_srw(at,3)==Some(0);
+    ok&=ptr::read_unaligned(p.cast::<u64>())==33&&direct_srw(at,5)==Some(0)&&direct_srw(at,5)==Some(0);
+    ok&=ptr::read_unaligned(p.cast::<u64>())==0&&direct_srw(at,2).is_none();
+    ok&=write64(at,17)&&direct_srw(at,5)==Some(0); // real inline fast path interoperability
+    ok&=write64(at,3)&&direct_srw(at,3).is_none()&&direct_srw(at,0)==Some(0);
+    ok&=direct_srw(at+1,3).is_none()&&direct_srw(u64::MAX-7,3).is_none();
+    ok&=direct_cv(cv,true)&&direct_cv(cv,false)&&direct_srw(at,1)==Some(0);
+    ok&=direct_cv_sleep(cv,at,0,0)==Some(0)&&LAST==1460&&ptr::read_unaligned(p.cast::<u64>())==1;
+    ok&=direct_cv_sleep(cv,at,1,0).is_none()&&direct_srw(at,2)==Some(0);
+    ok&=write64(cmp,1)&&direct_wait_address(at,cmp,8,0)==Some(1);
+    ok&=write64(cmp,0)&&direct_wait_address(at,cmp,8,0)==Some(0)&&LAST==1460;
+    ok&=direct_wait_address(at,cmp,8,1).is_none()&&direct_wait_address(at,cmp,3,0)==Some(0)&&LAST==87;
+    ptr::write_bytes(p,0,24);DIRECT_SRW_CALLS=0;DIRECT_SRW_ACQUIRES=0;direct_set_error(0);ok
 }
 unsafe fn direct_dispatch(f:&mut Frame){
     // Only the controlled guest return trampoline can complete a DLL call.
@@ -3133,6 +3207,11 @@ unsafe fn direct_dispatch(f:&mut Frame){
             // predictable fallback when the VM CPU has no entropy capability.
             f.rax=direct_prng(x,f.rdx)as u64;true
         },
+        54..=60=>{if let Some(v)=direct_srw(x,(id-54)as u8){f.rax=v;true}else{false}},
+        61..=63=>direct_cv(x,id==61),
+        64=>{if let Some(v)=direct_cv_sleep(x,f.rdx,f.r8 as u32,f.r9 as u32){f.rax=v;true}else{false}},
+        65=>{if let Some(v)=direct_wait_address(x,f.rdx,f.r8,f.r9 as u32){f.rax=v;true}else{false}},
+        66|67=>phys(x,1,false).is_some(), // no queued waiters in this diagnostic
         _=>false
     };
     if !good{serial::write("H5K: CHROME64_API_REJECTED|");serial::line(DIRECT_NAMES[id]);H5_TRIAL_STATUS=4;return;}
@@ -3296,6 +3375,7 @@ unsafe fn direct_elf_stage()->Result<(),&'static str>{
         serial::metric("H5K: CHROME64_ELF_TLS_CALLBACKS_COMPLETED=",completed);
         serial::metric("H5K: CHROME64_ELF_ATTACH_STATUS=",status);
         serial::metric("H5K: CHROME64_ELF_ATTACH_APIS=",DIRECT_API_CALLS);
+        serial::metric("H5K: CHROME64_ELF_SRW_ACQUIRES=",DIRECT_SRW_ACQUIRES);
         let rip=H5_TRIAL_RIP;let fault=H5_TRIAL_FAULT;
         let trap_start=DIRECT_TRAPS+512*16;
         let trap=status==2&&rip==fault&&rip>=trap_start&&rip<trap_start+names.len()as u64*16&&(rip-trap_start)%16==0;
@@ -3303,7 +3383,7 @@ unsafe fn direct_elf_stage()->Result<(),&'static str>{
         if trap{let (dll,name)=&names[((rip-trap_start)/16)as usize];serial::write("H5K: CHROME64_ELF_FIRST_IMPORT|");serial::write(dll);serial::write("|");serial::line(name);}
         else if native{direct_native_fault(raw,plan.size,rip,fault);}
         let pd=ptr::addr_of!(platform::USER_PD.0).cast::<u64>();
-        if !(0..3).all(|i|pd.add(DIRECT_PD+i).read()==0)||!(status==1||trap||native){return Err("Direct companion attach containment");}
+        if !(0..3).all(|i|pd.add(DIRECT_PD+i).read()==0)||!(status==1||trap||native)||DIRECT_SRW_ACQUIRES==0{return Err("Direct companion attach containment/SRW progression");}
         serial::line("H5K: CHROME64_ELF_ATTACH_ATTEMPT_CONTAINED");Ok(())
     })();
     DIRECT_ACTIVE=false;DIRECT_COMPANION_PROBE=false;DIRECT_ATTACH_ACTIVE=false;DIRECT_BACKING=(ptr::null_mut(),0);
@@ -3394,6 +3474,9 @@ pub fn direct_launcher_probe()->bool{unsafe{
                 let loader_ok=direct_loader_fixture();DIRECT_ACTIVE=false;
                 if !loader_ok{DIRECT_BACKING=(ptr::null_mut(),0);return Err("Direct module loader model fixture");}
                 serial::line("H5K: CHROME64_DLL_FIXTURE_OK");
+                DIRECT_ACTIVE=true;let sync_ok=direct_sync_fixture();DIRECT_ACTIVE=false;
+                if !sync_ok{return Err("Direct SRW/condition/address fixture");}
+                serial::line("H5K: CHROME64_SYNC_FIXTURE_OK");
                 DIRECT_ACTIVE=true;let tls=direct_static_tls(&plan);DIRECT_ACTIVE=false;
                 let callbacks=tls?;serial::metric("H5K: CHROME64_LAUNCHER_TLS_CALLBACKS_DEFERRED=",callbacks.len()as u64);
                 serial::metric("H5K: CHROME64_ENTRY_RVA=",plan.entry as u64);
@@ -3409,6 +3492,8 @@ pub fn direct_launcher_probe()->bool{unsafe{
                 serial::metric("H5K: CHROME64_DLL_SUCCESSES=",DIRECT_LOAD_SUCCESSES);
                 serial::metric("H5K: CHROME64_DYNAMIC_SUCCESSES=",DIRECT_DYNAMIC_SUCCESSES);
                 serial::metric("H5K: CHROME64_RANDOM_BYTES=",DIRECT_RANDOM_BYTES);
+                serial::metric("H5K: CHROME64_SRW_CALLS=",DIRECT_SRW_CALLS);
+                serial::metric("H5K: CHROME64_SRW_ACQUIRES=",DIRECT_SRW_ACQUIRES);
                 let rip=H5_TRIAL_RIP;let fault=H5_TRIAL_FAULT;
                 serial::metric("H5K: CHROME64_STATUS=",status);
                 serial::metric("H5K: CHROME64_RIP=",rip);
@@ -3420,7 +3505,7 @@ pub fn direct_launcher_probe()->bool{unsafe{
                     serial::write("H5K: CHROME64_FIRST_IMPORT|");serial::write(&symbols[i].0);serial::write("|");serial::line(&symbols[i].1);
                 }else if status==2&&native{direct_native_fault(raw,plan.size,rip,fault);}
                 let pd=ptr::addr_of!(platform::USER_PD.0).cast::<u64>();
-                if DIRECT_TIME_CALLS==0||DIRECT_LOCK_INITS==0||DIRECT_FLS_ALLOCS==0||DIRECT_PROTECT_OK==0||DIRECT_LOAD_REQUESTS==0||DIRECT_LOAD_SUCCESSES==0||status!=2||!(trap||native)||!(0..3).all(|i|pd.add(DIRECT_PD+i).read()==0){Err("Direct API progression/containment/cleanup")}else{serial::line("H5K: CHROME64_TIME_API_PROGRESSION_OK");serial::line("H5K: CHROME64_CRITICAL_API_PROGRESSION_OK");serial::line("H5K: CHROME64_FLS_API_PROGRESSION_OK");serial::line("H5K: CHROME64_VM_API_PROGRESSION_OK");serial::line("H5K: CHROME64_DLL_REQUEST_PROGRESSION_OK");Ok(())}
+                if DIRECT_TIME_CALLS==0||DIRECT_LOCK_INITS==0||DIRECT_FLS_ALLOCS==0||DIRECT_PROTECT_OK==0||DIRECT_LOAD_REQUESTS==0||DIRECT_LOAD_SUCCESSES==0||DIRECT_SRW_ACQUIRES==0||status!=2||!(trap||native)||!(0..3).all(|i|pd.add(DIRECT_PD+i).read()==0){Err("Direct API progression/containment/cleanup")}else{serial::line("H5K: CHROME64_TIME_API_PROGRESSION_OK");serial::line("H5K: CHROME64_CRITICAL_API_PROGRESSION_OK");serial::line("H5K: CHROME64_FLS_API_PROGRESSION_OK");serial::line("H5K: CHROME64_VM_API_PROGRESSION_OK");serial::line("H5K: CHROME64_DLL_REQUEST_PROGRESSION_OK");serial::line("H5K: CHROME64_SYNC_PROGRESSION_OK");Ok(())}
             },Err(e)=>Err(e)
         }})();
         DIRECT_ACTIVE=false;DIRECT_BACKING=(ptr::null_mut(),0);
