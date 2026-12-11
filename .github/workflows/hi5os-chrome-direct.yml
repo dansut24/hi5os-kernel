@@ -1,7 +1,7 @@
-name: Hi5OS Chrome Direct 27 / NT03 bounded AMD64 stack unwind and backtrace - genuine x64 payload extraction and native preflight
+name: Hi5OS Chrome Direct 28 native fault diagnostics and instruction correlation - genuine x64 payload extraction and native preflight
 on:
   push:
-    branches: ['lab/hi5compat-nt03-path-unwind']
+    branches: ['lab/hi5os-chrome-direct-28']
   workflow_dispatch:
 permissions:
   contents: read
@@ -40,7 +40,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5OS-Chrome-Direct-27-Evidence
+          name: Hi5OS-Chrome-Direct-28-Evidence
           path: |
             dist/chrome-direct-payload.json
             dist/chrome-direct-native.json
@@ -62,7 +62,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Install native build and VM tools
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils ovmf mtools dosfstools python3-pil fonts-dejavu-core clang lld p7zip-full python3-pefile python3-olefile python3-cryptography ca-certificates curl msitools
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils ovmf mtools dosfstools python3-pil python3-capstone fonts-dejavu-core clang lld p7zip-full python3-pefile python3-olefile python3-cryptography ca-certificates curl msitools
       - name: Prepare Rust target
         run: rustup target add x86_64-unknown-uefi
       - name: Retrieve original pinned launcher for isolated guest only
@@ -119,6 +119,8 @@ jobs:
           grep -F 'H5K: CHROME64_API_COMPLETED|KERNEL32.dll|InitializeSListHead' dist/boot-512m.log
           if grep -E 'H5K: CHROME64_(ELF_)?FIRST_IMPORT\|KERNEL32.dll\|InitializeSListHead' dist/boot-512m.log; then exit 1; fi
           grep -F 'H5K: CHROME64_SHARED_CPL3_BOTH_IMAGES_OK' dist/boot-512m.log
+          grep -F 'H5K: CHROME64_FAULT_CONTEXT_FIXTURE_OK' dist/boot-512m.log
+          /usr/bin/python3 scripts/chrome_direct_fault_probe.py dist/boot-512m.log "$RUNNER_TEMP/chrome.exe" "$RUNNER_TEMP/chrome_elf.dll" dist/chrome-direct-fault-512m.json
           grep -F 'H5K: CHROME64_SHARED_TLS_SLOTS_OK' dist/boot-512m.log
           grep -F 'H5K: CHROME64_SHARED_ATTEMPT_CONTAINED' dist/boot-512m.log
           grep -F 'H5K: CHROME64_WINMM_FIXTURE_OK' dist/boot-512m.log
@@ -251,6 +253,8 @@ jobs:
           grep -F 'H5K: CHROME64_API_COMPLETED|KERNEL32.dll|InitializeSListHead' dist/boot-2048m.log
           if grep -E 'H5K: CHROME64_(ELF_)?FIRST_IMPORT\|KERNEL32.dll\|InitializeSListHead' dist/boot-2048m.log; then exit 1; fi
           grep -F 'H5K: CHROME64_SHARED_CPL3_BOTH_IMAGES_OK' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_FAULT_CONTEXT_FIXTURE_OK' dist/boot-2048m.log
+          /usr/bin/python3 scripts/chrome_direct_fault_probe.py dist/boot-2048m.log "$RUNNER_TEMP/chrome.exe" "$RUNNER_TEMP/chrome_elf.dll" dist/chrome-direct-fault-2048m.json
           grep -F 'H5K: CHROME64_SHARED_TLS_SLOTS_OK' dist/boot-2048m.log
           grep -F 'H5K: CHROME64_SHARED_ATTEMPT_CONTAINED' dist/boot-2048m.log
           grep -F 'H5K: CHROME64_WINMM_FIXTURE_OK' dist/boot-2048m.log
@@ -366,9 +370,10 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5OS-Chrome-Direct-27-Guest-Evidence
+          name: Hi5OS-Chrome-Direct-28-Guest-Evidence
           path: |
             dist/boot-*.log
+            dist/chrome-direct-fault-*m.json
             dist/desktop-*m.png
             dist/chrome-direct-final-*m.png
           if-no-files-found: warn
