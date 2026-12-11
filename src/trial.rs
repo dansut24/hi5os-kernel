@@ -26,9 +26,21 @@ static mut DIRECT_BACKING:(*mut u8,usize)=(ptr::null_mut(),0);
 static mut DIRECT_API_CALLS:u64=0;
 static mut DIRECT_TIME_CALLS:u64=0;
 const DIRECT_STUB:u64=AUX+0x3800;
-const DIRECT_NAMES:[&str;20]=["GetSystemTimeAsFileTime","GetSystemTimePreciseAsFileTime","GetCurrentProcessId","GetCurrentThreadId","QueryPerformanceCounter","QueryPerformanceFrequency","GetTickCount","GetTickCount64","GetCurrentProcess","GetCurrentThread","InitializeCriticalSectionEx","InitializeCriticalSection","InitializeCriticalSectionAndSpinCount","EnterCriticalSection","TryEnterCriticalSection","LeaveCriticalSection","DeleteCriticalSection","GetLastError","SetLastError","IsProcessorFeaturePresent"];
+const DIRECT_NAMES:[&str;28]=["GetSystemTimeAsFileTime","GetSystemTimePreciseAsFileTime","GetCurrentProcessId","GetCurrentThreadId","QueryPerformanceCounter","QueryPerformanceFrequency","GetTickCount","GetTickCount64","GetCurrentProcess","GetCurrentThread","InitializeCriticalSectionEx","InitializeCriticalSection","InitializeCriticalSectionAndSpinCount","EnterCriticalSection","TryEnterCriticalSection","LeaveCriticalSection","DeleteCriticalSection","GetLastError","SetLastError","IsProcessorFeaturePresent","FlsAlloc","FlsFree","FlsGetValue","FlsSetValue","TlsAlloc","TlsFree","TlsGetValue","TlsSetValue"];
 static mut DIRECT_LOCK_INITS:u64=0;
 static mut DIRECT_LOCK_PEAK:usize=0;
+const DIRECT_FLS_LIMIT:usize=128;
+const DIRECT_TLS_LIMIT:usize=1088;
+#[derive(Clone,Copy)]struct DirectStorage{used:bool,value:u64,callback:u64}
+const DIRECT_EMPTY_STORAGE:DirectStorage=DirectStorage{used:false,value:0,callback:0};
+static mut DIRECT_FLS:[DirectStorage;DIRECT_FLS_LIMIT]=[DIRECT_EMPTY_STORAGE;DIRECT_FLS_LIMIT];
+static mut DIRECT_TLS:[DirectStorage;DIRECT_TLS_LIMIT]=[DIRECT_EMPTY_STORAGE;DIRECT_TLS_LIMIT];
+static mut DIRECT_FLS_ALLOCS:u64=0;
+unsafe fn direct_storage_reset(){
+    DIRECT_FLS=[DIRECT_EMPTY_STORAGE;DIRECT_FLS_LIMIT];
+    DIRECT_TLS=[DIRECT_EMPTY_STORAGE;DIRECT_TLS_LIMIT];
+    DIRECT_FLS_ALLOCS=0;
+}
 static mut DIRECT_PT:[platform::Table;3]=[const {platform::Table([0;512])};3];
 pub unsafe fn set_direct_launcher(p:*const u8,n:usize){DIRECT_SOURCE=(p,n);}
 const PE64_LARGE_BASE:u64=BASE+(PE64_LARGE_PD as u64)*0x200000;
@@ -2288,6 +2300,7 @@ unsafe fn init_env(){
 
 }
 unsafe fn reset(){
+    direct_storage_reset();
     PRIVATE_REG=None;LIVE_REG=None;REG_HANDLES.clear();REG_NEXT=0x60000000;
     ptr::write_bytes(ptr::addr_of_mut!(DATA.0).cast::<u8>(),0,LIMIT);
     ptr::write_bytes(ptr::addr_of_mut!(PT0.0).cast::<u64>(),0,512);ptr::write_bytes(ptr::addr_of_mut!(PT1.0).cast::<u64>(),0,512);
@@ -2670,6 +2683,60 @@ unsafe fn direct_lock_fixture()->bool{
     LOCKS=[EMPTY_LOCK;128];DIRECT_LOCK_INITS=0;DIRECT_LOCK_PEAK=0;
     ok
 }
+// One diagnostic thread/fiber only. Store opaque pointer-sized values, never
+// dereference them. Validate callback addresses against the staged RX image.
+// Callback invocation on freeing a non-null value requires guest re-entry;
+// stop explicitly instead of silently skipping it or calling kernel pointers.
+unsafe fn direct_callback_valid(v:u64)->bool{
+    if v==0{return true;}
+    if v<DIRECT_BASE||v-DIRECT_BASE>=DIRECT_BACKING.1 as u64{return false;}
+    let e=ptr::addr_of!(DIRECT_PT).cast::<u64>().add(((v-DIRECT_BASE)/4096)as usize).read();
+    e&5==5&&e&NX==0
+}
+unsafe fn direct_storage(fls:bool,op:u8,x:u64,value:u64)->Option<u64>{
+    let table:&mut [DirectStorage]=if fls{&mut *ptr::addr_of_mut!(DIRECT_FLS)}else{&mut *ptr::addr_of_mut!(DIRECT_TLS)};
+    if op==0{
+        if fls&&!direct_callback_valid(x){direct_set_error(87);return Some(u32::MAX as u64);}
+        let Some(i)=table.iter().position(|s|!s.used)else{direct_set_error(8);return Some(u32::MAX as u64);};
+        table[i]=DirectStorage{used:true,value:0,callback:if fls{x}else{0}};
+        if fls{DIRECT_FLS_ALLOCS+=1;}
+        return Some(i as u64);
+    }
+    let i=x as u32 as usize;
+    let Some(slot)=table.get_mut(i).filter(|s|s.used)else{direct_set_error(87);return Some(0);};
+    match op{
+        1=>{
+            if fls&&slot.callback!=0&&slot.value!=0{return None;}
+            *slot=DIRECT_EMPTY_STORAGE;Some(1)
+        },
+        2=>{direct_set_error(0);Some(slot.value)},
+        3=>{slot.value=value;Some(1)},
+        _=>None
+    }
+}
+unsafe fn direct_storage_fixture(entry:u64)->bool{
+    let mut ok=direct_callback_valid(entry)&&!direct_callback_valid(u64::MAX);
+    direct_set_error(4321);
+    ok&=direct_storage(true,0,entry,0)==Some(0)&&LAST==4321;
+    ok&=direct_storage(false,0,0,0)==Some(0);
+    ok&=direct_storage(true,2,0,0)==Some(0)&&LAST==0;
+    let wide=0x123456789abcdef0u64;
+    ok&=direct_storage(true,3,0,wide)==Some(1)&&direct_storage(true,2,0,0)==Some(wide);
+    ok&=direct_storage(false,2,0,0)==Some(0);
+    ok&=direct_storage(false,3,0,wide)==Some(1)&&direct_storage(false,2,0,0)==Some(wide);
+    ok&=direct_storage(true,1,0,0).is_none(); // non-null destructor must not be skipped
+    ok&=direct_storage(true,3,0,0)==Some(1)&&direct_storage(true,1,0,0)==Some(1);
+    ok&=direct_storage(true,2,0,0)==Some(0)&&LAST==87;
+    ok&=direct_storage(true,0,u64::MAX,0)==Some(u32::MAX as u64)&&LAST==87;
+    for i in 0..DIRECT_FLS_LIMIT{ok&=direct_storage(true,0,0,0)==Some(i as u64);}
+    ok&=direct_storage(true,0,0,0)==Some(u32::MAX as u64)&&LAST==8;
+    ok&=direct_storage(true,1,17,0)==Some(1)&&direct_storage(true,0,0,0)==Some(17);
+    ok&=direct_storage(true,2,17,0)==Some(0)&&LAST==0;
+    ok&=direct_storage(false,1,0,0)==Some(1)&&direct_storage(false,2,0,0)==Some(0)&&LAST==87;
+    direct_storage_reset();
+    direct_set_error(0);
+    ok
+}
 unsafe fn direct_dispatch(f:&mut Frame){
     let id=f.rax as usize;
     if id>=DIRECT_NAMES.len()||f.rip!=DIRECT_STUB+id as u64*16+7||f.cs!=0x23||
@@ -2703,6 +2770,7 @@ unsafe fn direct_dispatch(f:&mut Frame){
         17=>{f.rax=phys(ENV+0x68,4,false).map(|p|ptr::read_unaligned(p.cast::<u32>())).unwrap_or(LAST)as u64;true},
         18=>{direct_set_error(x as u32);true},
         19=>{f.rax=processor_feature(x as u32)as u64;true},
+        20..=27=>{if let Some(v)=direct_storage(id<24,((id-20)%4)as u8,x,f.rdx){f.rax=v;true}else{false}},
         _=>false
     };
     if !good{serial::write("H5K: CHROME64_API_REJECTED|");serial::line(DIRECT_NAMES[id]);H5_TRIAL_STATUS=4;return;}
@@ -2778,6 +2846,8 @@ pub fn direct_launcher_probe()->bool{unsafe{
                 if !direct_lock_fixture(){DIRECT_BACKING=(ptr::null_mut(),0);return Err("Direct lock model fixture");}
                 serial::line("H5K: CHROME64_CRITICAL_FIXTURE_OK");
                 let entry=DIRECT_BASE+plan.entry as u64;
+                if !direct_storage_fixture(entry){DIRECT_BACKING=(ptr::null_mut(),0);return Err("Direct FLS/TLS model fixture");}
+                serial::line("H5K: CHROME64_STORAGE_FIXTURE_OK");
                 serial::metric("H5K: CHROME64_ENTRY_RVA=",plan.entry as u64);
                 DIRECT_ACTIVE=true;
                 let status=enter(entry,100);
@@ -2785,6 +2855,7 @@ pub fn direct_launcher_probe()->bool{unsafe{
                 serial::metric("H5K: CHROME64_COMPLETED_APIS=",DIRECT_API_CALLS);
                 serial::metric("H5K: CHROME64_CRITICAL_INITS=",DIRECT_LOCK_INITS);
                 serial::metric("H5K: CHROME64_CRITICAL_PEAK=",DIRECT_LOCK_PEAK as u64);
+                serial::metric("H5K: CHROME64_FLS_ALLOCS=",DIRECT_FLS_ALLOCS);
                 let rip=H5_TRIAL_RIP;let fault=H5_TRIAL_FAULT;
                 serial::metric("H5K: CHROME64_STATUS=",status);
                 serial::metric("H5K: CHROME64_RIP=",rip);
@@ -2796,7 +2867,7 @@ pub fn direct_launcher_probe()->bool{unsafe{
                     serial::write("H5K: CHROME64_FIRST_IMPORT|");serial::write(&symbols[i].0);serial::write("|");serial::line(&symbols[i].1);
                 }else if status==2&&native{serial::metric("H5K: CHROME64_NATIVE_FAULT_RVA=",rip-DIRECT_BASE);}
                 let pd=ptr::addr_of!(platform::USER_PD.0).cast::<u64>();
-                if DIRECT_TIME_CALLS==0||DIRECT_LOCK_INITS==0||status!=2||!(trap||native)||!(0..3).all(|i|pd.add(DIRECT_PD+i).read()==0){Err("Direct API progression/containment/cleanup")}else{serial::line("H5K: CHROME64_TIME_API_PROGRESSION_OK");serial::line("H5K: CHROME64_CRITICAL_API_PROGRESSION_OK");Ok(())}
+                if DIRECT_TIME_CALLS==0||DIRECT_LOCK_INITS==0||DIRECT_FLS_ALLOCS==0||status!=2||!(trap||native)||!(0..3).all(|i|pd.add(DIRECT_PD+i).read()==0){Err("Direct API progression/containment/cleanup")}else{serial::line("H5K: CHROME64_TIME_API_PROGRESSION_OK");serial::line("H5K: CHROME64_CRITICAL_API_PROGRESSION_OK");serial::line("H5K: CHROME64_FLS_API_PROGRESSION_OK");Ok(())}
             },Err(e)=>Err(e)
         }})();
         ptr::write_bytes(ptr::addr_of_mut!(DIRECT_PT).cast::<u64>(),0,1536);
