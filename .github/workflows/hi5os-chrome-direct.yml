@@ -1,7 +1,7 @@
-name: Hi5OS Chrome Direct 22 system information family and live engine handoff - genuine x64 payload extraction and native preflight
+name: Hi5OS Chrome Direct 23 ACL SID descriptor family and expanded native dispatch - genuine x64 payload extraction and native preflight
 on:
   push:
-    branches: ['lab/hi5os-chrome-direct-22']
+    branches: ['lab/hi5os-chrome-direct-23']
   workflow_dispatch:
 permissions:
   contents: read
@@ -40,7 +40,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5OS-Chrome-Direct-22-Evidence
+          name: Hi5OS-Chrome-Direct-23-Evidence
           path: |
             dist/chrome-direct-payload.json
             dist/chrome-direct-native.json
@@ -125,6 +125,227 @@ jobs:
           grep -F 'H5K: CHROME64_FILESYSTEM_FAMILY_FIXTURE_OK' dist/boot-512m.log
           grep -F 'H5K: CHROME64_VERSION_FAMILY_FIXTURE_OK' dist/boot-512m.log
           grep -F 'H5K: CHROME64_SYSTEM_FAMILY_FIXTURE_OK' dist/boot-512m.log
+          grep -F 'H5K: CHROME64_SECURITY_FAMILY_FIXTURE_OK' dist/boot-512m.log
+          grep -F 'H5K: CHROME64_API_COMPLETED|ADVAPI32.dll|InitializeAcl' dist/boot-512m.log
+          tr -d '\r' < dist/boot-512m.log | grep -E 'H5K: CHROME64_SHARED_ACL_OK=0x[0-9a-fA-F]*[1-9a-fA-F][0-9a-fA-F]*
+          grep -F 'H5K: CHROME64_API_COMPLETED|KERNEL32.dll|GetProductInfo' dist/boot-512m.log
+          tr -d '\r' < dist/boot-512m.log | grep -E 'H5K: CHROME64_SHARED_PRODUCT_OK=0x[0-9a-fA-F]*[1-9a-fA-F][0-9a-fA-F]*$'
+          if grep -Ei 'H5K: CHROME64_SHARED_FIRST_IMPORT\|KERNEL32.dll\|GetProductInfo' dist/boot-512m.log; then exit 1; fi
+          grep -F 'H5K: CHROME64_API_COMPLETED|VERSION.dll|GetFileVersionInfoSizeW' dist/boot-512m.log
+          tr -d '\r' < dist/boot-512m.log | grep -E 'H5K: CHROME64_SHARED_VERSION_CALLS=0x[0-9a-fA-F]*[1-9a-fA-F][0-9a-fA-F]*$'
+          grep -F 'H5K: CHROME64_SHARED_VERSION_SUCCESSES=' dist/boot-512m.log
+          if grep -Ei 'H5K: CHROME64_SHARED_FIRST_IMPORT\|VERSION.dll\|GetFileVersionInfoSizeW' dist/boot-512m.log; then exit 1; fi
+          grep -F 'H5K: CHROME64_API_COMPLETED|KERNEL32.dll|SetCurrentDirectoryW' dist/boot-512m.log
+          tr -d '\r' < dist/boot-512m.log | grep -E 'H5K: CHROME64_SHARED_CWD_CALLS=0x[0-9a-fA-F]*[1-9a-fA-F][0-9a-fA-F]*$'
+          if grep -Ei 'H5K: CHROME64_SHARED_FIRST_IMPORT\|KERNEL32.dll\|SetCurrentDirectoryW' dist/boot-512m.log; then exit 1; fi
+          grep -F 'H5K: CHROME64_API_COMPLETED|WINMM.dll|timeGetTime' dist/boot-512m.log
+          tr -d '\r' < dist/boot-512m.log | grep -E 'H5K: CHROME64_SHARED_TIMER_CALLS=0x[0-9a-fA-F]*[1-9a-fA-F][0-9a-fA-F]*$'
+          if grep -Ei 'H5K: CHROME64_SHARED_FIRST_IMPORT\|WINMM.dll\|timeGetTime' dist/boot-512m.log; then exit 1; fi
+          grep -F 'H5K: CHROME64_CORE_SOURCE_ABSENT_LOW_MEMORY_PROFILE' dist/boot-512m.log
+          grep -F 'H5K: CHROME64_REGISTRY_FAMILY_FIXTURE_OK' dist/boot-512m.log
+          grep -F 'H5K: CHROME64_LOCK_256_LIFECYCLE_OK' dist/boot-512m.log
+          grep -F 'H5K: CHROME64_ELF_DLLMAIN_RETURNED_TRUE' dist/boot-512m.log
+          grep -F 'H5K: CHROME64_SHARED_DLLMAIN_RETURNED_TRUE' dist/boot-512m.log
+          grep -F 'H5K: CHROME64_SHARED_LOCAL_IAT_BOUND=0x0000000000000005' dist/boot-512m.log
+          grep -F 'H5K: CHROME64_SHARED_LAUNCHER_TLS_COMPLETED=0x0000000000000006' dist/boot-512m.log
+          grep -F 'H5K: CHROME64_SHARED_LAUNCHER_ENTRY_ATTEMPT' dist/boot-512m.log
+          tr -d '\r' < dist/boot-512m.log | grep -E 'H5K: CHROME64_SHARED_CRITICAL_PEAK=0x0*(8[1-9a-fA-F]|[9a-fA-F][0-9a-fA-F]|[1-9a-fA-F][0-9a-fA-F]{2,})$'
+          if grep -F 'H5K: CHROME64_LOCK_CAPACITY=' dist/boot-512m.log; then exit 1; fi
+          grep -F 'H5K: CHROME64_REGISTRY_FILTER_PROGRESSION_OK' dist/boot-512m.log
+          tr -d '\r' < dist/boot-512m.log | grep -E 'H5K: CHROME64_ELF_USER_PATH_OK=0x[0-9a-fA-F]*[1-9a-fA-F][0-9a-fA-F]*$'
+          tr -d '\r' < dist/boot-512m.log | grep -E 'H5K: CHROME64_SHARED_USER_PATH_OK=0x[0-9a-fA-F]*[1-9a-fA-F][0-9a-fA-F]*$'
+          tr -d '\r' < dist/boot-512m.log | grep -E 'H5K: CHROME64_FILTER_CALLS=0x[0-9a-fA-F]*[1-9a-fA-F][0-9a-fA-F]*$'
+          grep -F 'H5K: CHROME64_API_COMPLETED|ntdll.dll|RtlFormatCurrentUserKeyPath' dist/boot-512m.log
+          grep -F 'H5K: CHROME64_API_COMPLETED|KERNEL32.dll|SetUnhandledExceptionFilter' dist/boot-512m.log
+          if grep -Ei 'H5K: CHROME64_(ELF_|SHARED_)?FIRST_IMPORT\|(ntdll.dll\|RtlFormatCurrentUserKeyPath|KERNEL32.dll\|SetUnhandledExceptionFilter)' dist/boot-512m.log; then exit 1; fi
+          grep -F 'H5K: CHROME64_SHARED_STOP_PHASE|' dist/boot-512m.log
+          tr -d '\r' < dist/boot-512m.log | grep -E 'H5K: CHROME64_CP_OK=0x[0-9a-fA-F]*[1-9a-fA-F][0-9a-fA-F]*$'
+          tr -d '\r' < dist/boot-512m.log | grep -E 'H5K: CHROME64_ELF_CP_OK=0x[0-9a-fA-F]*[1-9a-fA-F][0-9a-fA-F]*$'
+          grep -F 'H5K: CHROME64_API_COMPLETED|KERNEL32.dll|GetCPInfo' dist/boot-512m.log
+          if grep -E 'H5K: CHROME64_(ELF_)?FIRST_IMPORT\|KERNEL32.dll\|GetCPInfo' dist/boot-512m.log; then exit 1; fi
+          tr -d '\r' < dist/boot-512m.log | grep -E 'H5K: CHROME64_STD_VALID=0x[0-9a-fA-F]*[1-9a-fA-F][0-9a-fA-F]*$'
+          tr -d '\r' < dist/boot-512m.log | grep -E 'H5K: CHROME64_ELF_STD_VALID=0x[0-9a-fA-F]*[1-9a-fA-F][0-9a-fA-F]*$'
+          grep -F 'H5K: CHROME64_API_COMPLETED|KERNEL32.dll|GetStdHandle' dist/boot-512m.log
+          if grep -E 'H5K: CHROME64_(ELF_)?FIRST_IMPORT\|KERNEL32.dll\|GetStdHandle' dist/boot-512m.log; then exit 1; fi
+          grep -F 'H5K: CHROME64_HIGH_VM_FIXTURE_OK' dist/boot-512m.log
+          grep -F 'H5K: CHROME64_HIGH_CPL3_RW_OK' dist/boot-512m.log
+          grep -F 'H5K: CHROME64_ALLOC_SIZE=' dist/boot-512m.log
+          tr -d '\r' < dist/boot-512m.log | grep -E 'H5K: CHROME64_ALLOC_RESULT=0x[0-9a-fA-F]*[1-9a-fA-F][0-9a-fA-F]*$'
+          grep -F 'H5K: CHROME64_ALLOC_MAX_REQUEST=' dist/boot-512m.log
+          grep -F 'H5K: CHROME64_ELF_ALLOC_MAX_REQUEST=' dist/boot-512m.log
+          tr -d '\r' < dist/boot-512m.log | grep -E 'H5K: CHROME64_SRW_ACQUIRES=0x[0-9a-fA-F]*[1-9a-fA-F][0-9a-fA-F]*$'
+          tr -d '\r' < dist/boot-512m.log | grep -E 'H5K: CHROME64_ELF_SRW_ACQUIRES=0x[0-9a-fA-F]*[1-9a-fA-F][0-9a-fA-F]*$'
+          grep -F 'H5K: CHROME64_API_COMPLETED|KERNEL32.dll|TryAcquireSRWLockExclusive' dist/boot-512m.log
+          if grep -E 'H5K: CHROME64_(ELF_)?FIRST_IMPORT\|KERNEL32.dll\|TryAcquireSRWLockExclusive' dist/boot-512m.log; then exit 1; fi
+          grep -F 'H5K: CHROME64_API_COMPLETED|KERNEL32.dll|LoadLibraryExW' dist/boot-512m.log
+          if grep -F 'H5K: CHROME64_FIRST_IMPORT|KERNEL32.dll|LoadLibraryExW' dist/boot-512m.log; then exit 1; fi
+          grep -F 'H5K: CHROME64_API_COMPLETED|KERNEL32.dll|VirtualProtect' dist/boot-512m.log
+          if grep -F 'H5K: CHROME64_FIRST_IMPORT|KERNEL32.dll|VirtualProtect' dist/boot-512m.log; then exit 1; fi
+          test -s dist/desktop-512m.ppm
+          grep -F 'H5K: CHROME64_FLS_API_PROGRESSION_OK' dist/boot-512m.log
+          grep -F 'H5K: CHROME64_API_COMPLETED|KERNEL32.dll|FlsAlloc' dist/boot-512m.log
+          if grep -F 'H5K: CHROME64_FIRST_IMPORT|KERNEL32.dll|FlsAlloc' dist/boot-512m.log; then exit 1; fi
+          grep -F 'H5K: CHROME64_API_COMPLETED|KERNEL32.dll|InitializeCriticalSectionEx' dist/boot-512m.log
+          if grep -F 'H5K: CHROME64_FIRST_IMPORT|KERNEL32.dll|InitializeCriticalSectionEx' dist/boot-512m.log; then exit 1; fi
+          grep -F 'H5K: CHROME64_API_COMPLETED|KERNEL32.dll|GetSystemTimeAsFileTime' dist/boot-512m.log
+          if grep -F 'H5K: CHROME64_FIRST_IMPORT|KERNEL32.dll|GetSystemTimeAsFileTime' dist/boot-512m.log; then exit 1; fi
+      - name: Qualify CPL3 large sparse image and fault protection at 2 GiB
+        if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
+        run: |
+          # Recreate a larger, private ESP only after the 512 MiB regression.
+          # The EFI kernel and both small binaries are byte-identical.
+          rm -f dist/hi5os-v0.3.4.img
+          truncate -s 512M dist/hi5os-v0.3.4.img
+          mkfs.vfat -F 32 -n HI5OS dist/hi5os-v0.3.4.img
+          mmd -i dist/hi5os-v0.3.4.img ::/EFI ::/EFI/BOOT
+          mcopy -i dist/hi5os-v0.3.4.img dist/BOOTX64.EFI dist/BASE.EFI ::/EFI/BOOT/
+          mcopy -i dist/hi5os-v0.3.4.img "$RUNNER_TEMP/chrome.exe" ::/EFI/BOOT/CHROMEX64.EXE
+          mcopy -i dist/hi5os-v0.3.4.img "$RUNNER_TEMP/chrome_elf.dll" ::/EFI/BOOT/CHROMELF.DLL
+          mcopy -i dist/hi5os-v0.3.4.img "$RUNNER_TEMP/chrome.dll" ::/EFI/BOOT/CHROMCOR.DLL
+          mcopy -s -i dist/hi5os-v0.3.4.img dist/7zip-notices ::/7ZIP-NOTICES
+          mcopy -s -i dist/hi5os-v0.3.4.img dist/hi5-js-notices ::/HI5-JS-NOTICES
+          python3 scripts/smoke.py --memory 2048 --timeout 240 --capture-failure --cpu qemu64,+rdrand
+          grep -F 'H5K: CHROME64_GENUINE_ENTRY_ATTEMPT_OK' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_TIME_API_PROGRESSION_OK' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_CRITICAL_FIXTURE_OK' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_CRITICAL_API_PROGRESSION_OK' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_STORAGE_FIXTURE_OK' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_VM_HEAP_FIXTURE_OK' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_VM_API_PROGRESSION_OK' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_ELF_SOURCE_VERIFIED' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_ELF_NATIVE_STAGE_OK' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_STATIC_TLS_TEMPLATE_OK' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_ELF_ATTACH_ATTEMPT_BEGIN' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_ELF_ATTACH_ATTEMPT_CONTAINED' dist/boot-2048m.log
+          tr -d '\r' < dist/boot-2048m.log | grep -E 'H5K: CHROME64_DLL_SUCCESSES=0x[0-9a-fA-F]*[1-9a-fA-F][0-9a-fA-F]*$'
+          grep -E 'H5K: ENTROPY_(RDRAND|RDSEED)' dist/boot-2048m.log
+          tr -d '\r' < dist/boot-2048m.log | grep -E 'H5K: CHROME64_RANDOM_BYTES=0x[0-9a-fA-F]*[1-9a-fA-F][0-9a-fA-F]*$'
+          grep -F 'H5K: CHROME64_DLL_FIXTURE_OK' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_DLL_REQUEST_PROGRESSION_OK' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_SYNC_FIXTURE_OK' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_SYNC_PROGRESSION_OK' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_APP_FIXTURE_OK' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_APP_PROGRESSION_OK' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_NLS_FIXTURE_OK' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_NLS_PROGRESSION_OK' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_SLIST_FIXTURE_OK' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_SLIST_PROGRESSION_OK' dist/boot-2048m.log
+          tr -d '\r' < dist/boot-2048m.log | grep -E 'H5K: CHROME64_SLIST_OK=0x[0-9a-fA-F]*[1-9a-fA-F][0-9a-fA-F]*$'
+          tr -d '\r' < dist/boot-2048m.log | grep -E 'H5K: CHROME64_ELF_SLIST_OK=0x[0-9a-fA-F]*[1-9a-fA-F][0-9a-fA-F]*$'
+          grep -F 'H5K: CHROME64_API_COMPLETED|KERNEL32.dll|InitializeSListHead' dist/boot-2048m.log
+          if grep -E 'H5K: CHROME64_(ELF_)?FIRST_IMPORT\|KERNEL32.dll\|InitializeSListHead' dist/boot-2048m.log; then exit 1; fi
+          grep -F 'H5K: CHROME64_SHARED_CPL3_BOTH_IMAGES_OK' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_SHARED_TLS_SLOTS_OK' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_SHARED_ATTEMPT_CONTAINED' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_WINMM_FIXTURE_OK' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_FILESYSTEM_FAMILY_FIXTURE_OK' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_VERSION_FAMILY_FIXTURE_OK' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_SYSTEM_FAMILY_FIXTURE_OK' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_SECURITY_FAMILY_FIXTURE_OK' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_API_COMPLETED|ADVAPI32.dll|InitializeAcl' dist/boot-2048m.log
+          tr -d '\r' < dist/boot-2048m.log | grep -E 'H5K: CHROME64_SHARED_ACL_OK=0x[0-9a-fA-F]*[1-9a-fA-F][0-9a-fA-F]*
+          grep -F 'H5K: CHROME64_API_COMPLETED|KERNEL32.dll|GetProductInfo' dist/boot-2048m.log
+          tr -d '\r' < dist/boot-2048m.log | grep -E 'H5K: CHROME64_SHARED_PRODUCT_OK=0x[0-9a-fA-F]*[1-9a-fA-F][0-9a-fA-F]*$'
+          if grep -Ei 'H5K: CHROME64_SHARED_FIRST_IMPORT\|KERNEL32.dll\|GetProductInfo' dist/boot-2048m.log; then exit 1; fi
+          grep -F 'H5K: CHROME64_API_COMPLETED|VERSION.dll|GetFileVersionInfoSizeW' dist/boot-2048m.log
+          tr -d '\r' < dist/boot-2048m.log | grep -E 'H5K: CHROME64_SHARED_VERSION_CALLS=0x[0-9a-fA-F]*[1-9a-fA-F][0-9a-fA-F]*$'
+          grep -F 'H5K: CHROME64_SHARED_VERSION_SUCCESSES=' dist/boot-2048m.log
+          if grep -Ei 'H5K: CHROME64_SHARED_FIRST_IMPORT\|VERSION.dll\|GetFileVersionInfoSizeW' dist/boot-2048m.log; then exit 1; fi
+          grep -F 'H5K: CHROME64_API_COMPLETED|KERNEL32.dll|SetCurrentDirectoryW' dist/boot-2048m.log
+          tr -d '\r' < dist/boot-2048m.log | grep -E 'H5K: CHROME64_SHARED_CWD_CALLS=0x[0-9a-fA-F]*[1-9a-fA-F][0-9a-fA-F]*$'
+          if grep -Ei 'H5K: CHROME64_SHARED_FIRST_IMPORT\|KERNEL32.dll\|SetCurrentDirectoryW' dist/boot-2048m.log; then exit 1; fi
+          grep -F 'H5K: CHROME64_API_COMPLETED|WINMM.dll|timeGetTime' dist/boot-2048m.log
+          tr -d '\r' < dist/boot-2048m.log | grep -E 'H5K: CHROME64_SHARED_TIMER_CALLS=0x[0-9a-fA-F]*[1-9a-fA-F][0-9a-fA-F]*$'
+          if grep -Ei 'H5K: CHROME64_SHARED_FIRST_IMPORT\|WINMM.dll\|timeGetTime' dist/boot-2048m.log; then exit 1; fi
+          grep -F 'H5K: CHROME64_CORE_SOURCE_VERIFIED' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_CORE_NATIVE_STAGE_OK' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_CORE_LOCAL_IAT_BOUND=0x0000000000000011' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_CORE_CPL3_THREE_IMAGES_OK' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_CORE_TLS_SLOT_OK' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_CORE_CONTROLLED_ATTACH_ATTEMPT' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_CORE_ATTEMPT_CONTAINED' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_CORE_DLLMAIN_RETURNED_TRUE' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_CORE_TLS_COMPLETED=0x0000000000000006' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_CORE_CHROMEMAIN_PREFLIGHT_RVA=' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_CORE_LIVE_LAUNCH_ATTEMPT' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_CORE_LIVE_LAUNCH_RETURNED_CONTAINED' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_CORE_LIVE_LOADS=' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_CORE_LIVE_CHROMEMAIN_RESOLVED=' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_CORE_LIVE_API_CALLS=' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_REGISTRY_FAMILY_FIXTURE_OK' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_LOCK_256_LIFECYCLE_OK' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_ELF_DLLMAIN_RETURNED_TRUE' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_SHARED_DLLMAIN_RETURNED_TRUE' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_SHARED_LOCAL_IAT_BOUND=0x0000000000000005' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_SHARED_LAUNCHER_TLS_COMPLETED=0x0000000000000006' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_SHARED_LAUNCHER_ENTRY_ATTEMPT' dist/boot-2048m.log
+          tr -d '\r' < dist/boot-2048m.log | grep -E 'H5K: CHROME64_SHARED_CRITICAL_PEAK=0x0*(8[1-9a-fA-F]|[9a-fA-F][0-9a-fA-F]|[1-9a-fA-F][0-9a-fA-F]{2,})$'
+          if grep -F 'H5K: CHROME64_LOCK_CAPACITY=' dist/boot-2048m.log; then exit 1; fi
+          grep -F 'H5K: CHROME64_REGISTRY_FILTER_PROGRESSION_OK' dist/boot-2048m.log
+          tr -d '\r' < dist/boot-2048m.log | grep -E 'H5K: CHROME64_ELF_USER_PATH_OK=0x[0-9a-fA-F]*[1-9a-fA-F][0-9a-fA-F]*$'
+          tr -d '\r' < dist/boot-2048m.log | grep -E 'H5K: CHROME64_SHARED_USER_PATH_OK=0x[0-9a-fA-F]*[1-9a-fA-F][0-9a-fA-F]*$'
+          tr -d '\r' < dist/boot-2048m.log | grep -E 'H5K: CHROME64_FILTER_CALLS=0x[0-9a-fA-F]*[1-9a-fA-F][0-9a-fA-F]*$'
+          grep -F 'H5K: CHROME64_API_COMPLETED|ntdll.dll|RtlFormatCurrentUserKeyPath' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_API_COMPLETED|KERNEL32.dll|SetUnhandledExceptionFilter' dist/boot-2048m.log
+          if grep -Ei 'H5K: CHROME64_(ELF_|SHARED_)?FIRST_IMPORT\|(ntdll.dll\|RtlFormatCurrentUserKeyPath|KERNEL32.dll\|SetUnhandledExceptionFilter)' dist/boot-2048m.log; then exit 1; fi
+          grep -F 'H5K: CHROME64_SHARED_STOP_PHASE|' dist/boot-2048m.log
+          tr -d '\r' < dist/boot-2048m.log | grep -E 'H5K: CHROME64_CP_OK=0x[0-9a-fA-F]*[1-9a-fA-F][0-9a-fA-F]*$'
+          tr -d '\r' < dist/boot-2048m.log | grep -E 'H5K: CHROME64_ELF_CP_OK=0x[0-9a-fA-F]*[1-9a-fA-F][0-9a-fA-F]*$'
+          grep -F 'H5K: CHROME64_API_COMPLETED|KERNEL32.dll|GetCPInfo' dist/boot-2048m.log
+          if grep -E 'H5K: CHROME64_(ELF_)?FIRST_IMPORT\|KERNEL32.dll\|GetCPInfo' dist/boot-2048m.log; then exit 1; fi
+          tr -d '\r' < dist/boot-2048m.log | grep -E 'H5K: CHROME64_STD_VALID=0x[0-9a-fA-F]*[1-9a-fA-F][0-9a-fA-F]*$'
+          tr -d '\r' < dist/boot-2048m.log | grep -E 'H5K: CHROME64_ELF_STD_VALID=0x[0-9a-fA-F]*[1-9a-fA-F][0-9a-fA-F]*$'
+          grep -F 'H5K: CHROME64_API_COMPLETED|KERNEL32.dll|GetStdHandle' dist/boot-2048m.log
+          if grep -E 'H5K: CHROME64_(ELF_)?FIRST_IMPORT\|KERNEL32.dll\|GetStdHandle' dist/boot-2048m.log; then exit 1; fi
+          grep -F 'H5K: CHROME64_HIGH_VM_FIXTURE_OK' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_HIGH_CPL3_RW_OK' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_ALLOC_SIZE=' dist/boot-2048m.log
+          tr -d '\r' < dist/boot-2048m.log | grep -E 'H5K: CHROME64_ALLOC_RESULT=0x[0-9a-fA-F]*[1-9a-fA-F][0-9a-fA-F]*$'
+          grep -F 'H5K: CHROME64_ALLOC_MAX_REQUEST=' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_ELF_ALLOC_MAX_REQUEST=' dist/boot-2048m.log
+          tr -d '\r' < dist/boot-2048m.log | grep -E 'H5K: CHROME64_SRW_ACQUIRES=0x[0-9a-fA-F]*[1-9a-fA-F][0-9a-fA-F]*$'
+          tr -d '\r' < dist/boot-2048m.log | grep -E 'H5K: CHROME64_ELF_SRW_ACQUIRES=0x[0-9a-fA-F]*[1-9a-fA-F][0-9a-fA-F]*$'
+          grep -F 'H5K: CHROME64_API_COMPLETED|KERNEL32.dll|TryAcquireSRWLockExclusive' dist/boot-2048m.log
+          if grep -E 'H5K: CHROME64_(ELF_)?FIRST_IMPORT\|KERNEL32.dll\|TryAcquireSRWLockExclusive' dist/boot-2048m.log; then exit 1; fi
+          grep -F 'H5K: CHROME64_API_COMPLETED|KERNEL32.dll|LoadLibraryExW' dist/boot-2048m.log
+          if grep -F 'H5K: CHROME64_FIRST_IMPORT|KERNEL32.dll|LoadLibraryExW' dist/boot-2048m.log; then exit 1; fi
+          grep -F 'H5K: CHROME64_API_COMPLETED|KERNEL32.dll|VirtualProtect' dist/boot-2048m.log
+          if grep -F 'H5K: CHROME64_FIRST_IMPORT|KERNEL32.dll|VirtualProtect' dist/boot-2048m.log; then exit 1; fi
+          test -s dist/desktop-2048m.ppm
+          grep -F 'H5K: CHROME64_FLS_API_PROGRESSION_OK' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_API_COMPLETED|KERNEL32.dll|FlsAlloc' dist/boot-2048m.log
+          if grep -F 'H5K: CHROME64_FIRST_IMPORT|KERNEL32.dll|FlsAlloc' dist/boot-2048m.log; then exit 1; fi
+          grep -F 'H5K: CHROME64_API_COMPLETED|KERNEL32.dll|InitializeCriticalSectionEx' dist/boot-2048m.log
+          if grep -F 'H5K: CHROME64_FIRST_IMPORT|KERNEL32.dll|InitializeCriticalSectionEx' dist/boot-2048m.log; then exit 1; fi
+          grep -F 'H5K: CHROME64_API_COMPLETED|KERNEL32.dll|GetSystemTimeAsFileTime' dist/boot-2048m.log
+          if grep -F 'H5K: CHROME64_FIRST_IMPORT|KERNEL32.dll|GetSystemTimeAsFileTime' dist/boot-2048m.log; then exit 1; fi
+      - name: Convert actual framebuffer evidence to PNG
+        if: always()
+        run: |
+          /usr/bin/python3 - <<'PY'
+          from pathlib import Path
+          from PIL import Image
+          for pattern in ('desktop-*m.ppm', 'chrome-direct-final-*m.ppm'):
+              for path in Path('dist').glob(pattern):
+                  with Image.open(path) as image:
+                      image.save(path.with_suffix('.png'))
+          PY
+      - name: Preserve boot qualification evidence and real framebuffer captures
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Hi5OS-Chrome-Direct-23-Guest-Evidence
+          path: |
+            dist/boot-*.log
+            dist/desktop-*m.png
+            dist/chrome-direct-final-*m.png
+          if-no-files-found: warn
+          retention-days: 14
+      - name: Remove vendor-bearing media and scratch
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/chrome-direct" "$RUNNER_TEMP/chrome.msi" "$RUNNER_TEMP/chrome.exe" "$RUNNER_TEMP/chrome_elf.dll" "$RUNNER_TEMP/chrome.dll" dist/hi5os-v0.3.4.img
+
+          if grep -Ei 'H5K: CHROME64_SHARED_FIRST_IMPORT\|ADVAPI32.dll\|InitializeAcl' dist/boot-512m.log; then exit 1; fi
           grep -F 'H5K: CHROME64_API_COMPLETED|KERNEL32.dll|GetProductInfo' dist/boot-512m.log
           tr -d '\r' < dist/boot-512m.log | grep -E 'H5K: CHROME64_SHARED_PRODUCT_OK=0x[0-9a-fA-F]*[1-9a-fA-F][0-9a-fA-F]*$'
           if grep -Ei 'H5K: CHROME64_SHARED_FIRST_IMPORT\|KERNEL32.dll\|GetProductInfo' dist/boot-512m.log; then exit 1; fi
@@ -328,7 +549,324 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5OS-Chrome-Direct-22-Guest-Evidence
+          name: Hi5OS-Chrome-Direct-23-Guest-Evidence
+          path: |
+            dist/boot-*.log
+            dist/desktop-*m.png
+            dist/chrome-direct-final-*m.png
+          if-no-files-found: warn
+          retention-days: 14
+      - name: Remove vendor-bearing media and scratch
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/chrome-direct" "$RUNNER_TEMP/chrome.msi" "$RUNNER_TEMP/chrome.exe" "$RUNNER_TEMP/chrome_elf.dll" "$RUNNER_TEMP/chrome.dll" dist/hi5os-v0.3.4.img
+
+          if grep -Ei 'H5K: CHROME64_SHARED_FIRST_IMPORT\|ADVAPI32.dll\|InitializeAcl' dist/boot-2048m.log; then exit 1; fi
+          grep -F 'H5K: CHROME64_API_COMPLETED|KERNEL32.dll|GetProductInfo' dist/boot-2048m.log
+          tr -d '\r' < dist/boot-2048m.log | grep -E 'H5K: CHROME64_SHARED_PRODUCT_OK=0x[0-9a-fA-F]*[1-9a-fA-F][0-9a-fA-F]*$'
+          if grep -Ei 'H5K: CHROME64_SHARED_FIRST_IMPORT\|KERNEL32.dll\|GetProductInfo' dist/boot-2048m.log; then exit 1; fi
+          grep -F 'H5K: CHROME64_API_COMPLETED|VERSION.dll|GetFileVersionInfoSizeW' dist/boot-2048m.log
+          tr -d '\r' < dist/boot-2048m.log | grep -E 'H5K: CHROME64_SHARED_VERSION_CALLS=0x[0-9a-fA-F]*[1-9a-fA-F][0-9a-fA-F]*$'
+          grep -F 'H5K: CHROME64_SHARED_VERSION_SUCCESSES=' dist/boot-2048m.log
+          if grep -Ei 'H5K: CHROME64_SHARED_FIRST_IMPORT\|VERSION.dll\|GetFileVersionInfoSizeW' dist/boot-2048m.log; then exit 1; fi
+          grep -F 'H5K: CHROME64_API_COMPLETED|KERNEL32.dll|SetCurrentDirectoryW' dist/boot-2048m.log
+          tr -d '\r' < dist/boot-2048m.log | grep -E 'H5K: CHROME64_SHARED_CWD_CALLS=0x[0-9a-fA-F]*[1-9a-fA-F][0-9a-fA-F]*$'
+          if grep -Ei 'H5K: CHROME64_SHARED_FIRST_IMPORT\|KERNEL32.dll\|SetCurrentDirectoryW' dist/boot-2048m.log; then exit 1; fi
+          grep -F 'H5K: CHROME64_API_COMPLETED|WINMM.dll|timeGetTime' dist/boot-2048m.log
+          tr -d '\r' < dist/boot-2048m.log | grep -E 'H5K: CHROME64_SHARED_TIMER_CALLS=0x[0-9a-fA-F]*[1-9a-fA-F][0-9a-fA-F]*$'
+          if grep -Ei 'H5K: CHROME64_SHARED_FIRST_IMPORT\|WINMM.dll\|timeGetTime' dist/boot-2048m.log; then exit 1; fi
+          grep -F 'H5K: CHROME64_CORE_SOURCE_VERIFIED' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_CORE_NATIVE_STAGE_OK' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_CORE_LOCAL_IAT_BOUND=0x0000000000000011' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_CORE_CPL3_THREE_IMAGES_OK' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_CORE_TLS_SLOT_OK' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_CORE_CONTROLLED_ATTACH_ATTEMPT' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_CORE_ATTEMPT_CONTAINED' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_CORE_DLLMAIN_RETURNED_TRUE' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_CORE_TLS_COMPLETED=0x0000000000000006' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_CORE_CHROMEMAIN_PREFLIGHT_RVA=' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_CORE_LIVE_LAUNCH_ATTEMPT' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_CORE_LIVE_LAUNCH_RETURNED_CONTAINED' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_CORE_LIVE_LOADS=' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_CORE_LIVE_CHROMEMAIN_RESOLVED=' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_CORE_LIVE_API_CALLS=' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_REGISTRY_FAMILY_FIXTURE_OK' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_LOCK_256_LIFECYCLE_OK' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_ELF_DLLMAIN_RETURNED_TRUE' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_SHARED_DLLMAIN_RETURNED_TRUE' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_SHARED_LOCAL_IAT_BOUND=0x0000000000000005' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_SHARED_LAUNCHER_TLS_COMPLETED=0x0000000000000006' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_SHARED_LAUNCHER_ENTRY_ATTEMPT' dist/boot-2048m.log
+          tr -d '\r' < dist/boot-2048m.log | grep -E 'H5K: CHROME64_SHARED_CRITICAL_PEAK=0x0*(8[1-9a-fA-F]|[9a-fA-F][0-9a-fA-F]|[1-9a-fA-F][0-9a-fA-F]{2,})$'
+          if grep -F 'H5K: CHROME64_LOCK_CAPACITY=' dist/boot-2048m.log; then exit 1; fi
+          grep -F 'H5K: CHROME64_REGISTRY_FILTER_PROGRESSION_OK' dist/boot-2048m.log
+          tr -d '\r' < dist/boot-2048m.log | grep -E 'H5K: CHROME64_ELF_USER_PATH_OK=0x[0-9a-fA-F]*[1-9a-fA-F][0-9a-fA-F]*$'
+          tr -d '\r' < dist/boot-2048m.log | grep -E 'H5K: CHROME64_SHARED_USER_PATH_OK=0x[0-9a-fA-F]*[1-9a-fA-F][0-9a-fA-F]*$'
+          tr -d '\r' < dist/boot-2048m.log | grep -E 'H5K: CHROME64_FILTER_CALLS=0x[0-9a-fA-F]*[1-9a-fA-F][0-9a-fA-F]*$'
+          grep -F 'H5K: CHROME64_API_COMPLETED|ntdll.dll|RtlFormatCurrentUserKeyPath' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_API_COMPLETED|KERNEL32.dll|SetUnhandledExceptionFilter' dist/boot-2048m.log
+          if grep -Ei 'H5K: CHROME64_(ELF_|SHARED_)?FIRST_IMPORT\|(ntdll.dll\|RtlFormatCurrentUserKeyPath|KERNEL32.dll\|SetUnhandledExceptionFilter)' dist/boot-2048m.log; then exit 1; fi
+          grep -F 'H5K: CHROME64_SHARED_STOP_PHASE|' dist/boot-2048m.log
+          tr -d '\r' < dist/boot-2048m.log | grep -E 'H5K: CHROME64_CP_OK=0x[0-9a-fA-F]*[1-9a-fA-F][0-9a-fA-F]*$'
+          tr -d '\r' < dist/boot-2048m.log | grep -E 'H5K: CHROME64_ELF_CP_OK=0x[0-9a-fA-F]*[1-9a-fA-F][0-9a-fA-F]*$'
+          grep -F 'H5K: CHROME64_API_COMPLETED|KERNEL32.dll|GetCPInfo' dist/boot-2048m.log
+          if grep -E 'H5K: CHROME64_(ELF_)?FIRST_IMPORT\|KERNEL32.dll\|GetCPInfo' dist/boot-2048m.log; then exit 1; fi
+          tr -d '\r' < dist/boot-2048m.log | grep -E 'H5K: CHROME64_STD_VALID=0x[0-9a-fA-F]*[1-9a-fA-F][0-9a-fA-F]*$'
+          tr -d '\r' < dist/boot-2048m.log | grep -E 'H5K: CHROME64_ELF_STD_VALID=0x[0-9a-fA-F]*[1-9a-fA-F][0-9a-fA-F]*$'
+          grep -F 'H5K: CHROME64_API_COMPLETED|KERNEL32.dll|GetStdHandle' dist/boot-2048m.log
+          if grep -E 'H5K: CHROME64_(ELF_)?FIRST_IMPORT\|KERNEL32.dll\|GetStdHandle' dist/boot-2048m.log; then exit 1; fi
+          grep -F 'H5K: CHROME64_HIGH_VM_FIXTURE_OK' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_HIGH_CPL3_RW_OK' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_ALLOC_SIZE=' dist/boot-2048m.log
+          tr -d '\r' < dist/boot-2048m.log | grep -E 'H5K: CHROME64_ALLOC_RESULT=0x[0-9a-fA-F]*[1-9a-fA-F][0-9a-fA-F]*$'
+          grep -F 'H5K: CHROME64_ALLOC_MAX_REQUEST=' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_ELF_ALLOC_MAX_REQUEST=' dist/boot-2048m.log
+          tr -d '\r' < dist/boot-2048m.log | grep -E 'H5K: CHROME64_SRW_ACQUIRES=0x[0-9a-fA-F]*[1-9a-fA-F][0-9a-fA-F]*$'
+          tr -d '\r' < dist/boot-2048m.log | grep -E 'H5K: CHROME64_ELF_SRW_ACQUIRES=0x[0-9a-fA-F]*[1-9a-fA-F][0-9a-fA-F]*$'
+          grep -F 'H5K: CHROME64_API_COMPLETED|KERNEL32.dll|TryAcquireSRWLockExclusive' dist/boot-2048m.log
+          if grep -E 'H5K: CHROME64_(ELF_)?FIRST_IMPORT\|KERNEL32.dll\|TryAcquireSRWLockExclusive' dist/boot-2048m.log; then exit 1; fi
+          grep -F 'H5K: CHROME64_API_COMPLETED|KERNEL32.dll|LoadLibraryExW' dist/boot-2048m.log
+          if grep -F 'H5K: CHROME64_FIRST_IMPORT|KERNEL32.dll|LoadLibraryExW' dist/boot-2048m.log; then exit 1; fi
+          grep -F 'H5K: CHROME64_API_COMPLETED|KERNEL32.dll|VirtualProtect' dist/boot-2048m.log
+          if grep -F 'H5K: CHROME64_FIRST_IMPORT|KERNEL32.dll|VirtualProtect' dist/boot-2048m.log; then exit 1; fi
+          test -s dist/desktop-2048m.ppm
+          grep -F 'H5K: CHROME64_FLS_API_PROGRESSION_OK' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_API_COMPLETED|KERNEL32.dll|FlsAlloc' dist/boot-2048m.log
+          if grep -F 'H5K: CHROME64_FIRST_IMPORT|KERNEL32.dll|FlsAlloc' dist/boot-2048m.log; then exit 1; fi
+          grep -F 'H5K: CHROME64_API_COMPLETED|KERNEL32.dll|InitializeCriticalSectionEx' dist/boot-2048m.log
+          if grep -F 'H5K: CHROME64_FIRST_IMPORT|KERNEL32.dll|InitializeCriticalSectionEx' dist/boot-2048m.log; then exit 1; fi
+          grep -F 'H5K: CHROME64_API_COMPLETED|KERNEL32.dll|GetSystemTimeAsFileTime' dist/boot-2048m.log
+          if grep -F 'H5K: CHROME64_FIRST_IMPORT|KERNEL32.dll|GetSystemTimeAsFileTime' dist/boot-2048m.log; then exit 1; fi
+      - name: Convert actual framebuffer evidence to PNG
+        if: always()
+        run: |
+          /usr/bin/python3 - <<'PY'
+          from pathlib import Path
+          from PIL import Image
+          for pattern in ('desktop-*m.ppm', 'chrome-direct-final-*m.ppm'):
+              for path in Path('dist').glob(pattern):
+                  with Image.open(path) as image:
+                      image.save(path.with_suffix('.png'))
+          PY
+      - name: Preserve boot qualification evidence and real framebuffer captures
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Hi5OS-Chrome-Direct-23-Guest-Evidence
+          path: |
+            dist/boot-*.log
+            dist/desktop-*m.png
+            dist/chrome-direct-final-*m.png
+          if-no-files-found: warn
+          retention-days: 14
+      - name: Remove vendor-bearing media and scratch
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/chrome-direct" "$RUNNER_TEMP/chrome.msi" "$RUNNER_TEMP/chrome.exe" "$RUNNER_TEMP/chrome_elf.dll" "$RUNNER_TEMP/chrome.dll" dist/hi5os-v0.3.4.img
+
+          if grep -Ei 'H5K: CHROME64_SHARED_FIRST_IMPORT\|ADVAPI32.dll\|InitializeAcl' dist/boot-512m.log; then exit 1; fi
+          grep -F 'H5K: CHROME64_API_COMPLETED|KERNEL32.dll|GetProductInfo' dist/boot-512m.log
+          tr -d '\r' < dist/boot-512m.log | grep -E 'H5K: CHROME64_SHARED_PRODUCT_OK=0x[0-9a-fA-F]*[1-9a-fA-F][0-9a-fA-F]*$'
+          if grep -Ei 'H5K: CHROME64_SHARED_FIRST_IMPORT\|KERNEL32.dll\|GetProductInfo' dist/boot-512m.log; then exit 1; fi
+          grep -F 'H5K: CHROME64_API_COMPLETED|VERSION.dll|GetFileVersionInfoSizeW' dist/boot-512m.log
+          tr -d '\r' < dist/boot-512m.log | grep -E 'H5K: CHROME64_SHARED_VERSION_CALLS=0x[0-9a-fA-F]*[1-9a-fA-F][0-9a-fA-F]*$'
+          grep -F 'H5K: CHROME64_SHARED_VERSION_SUCCESSES=' dist/boot-512m.log
+          if grep -Ei 'H5K: CHROME64_SHARED_FIRST_IMPORT\|VERSION.dll\|GetFileVersionInfoSizeW' dist/boot-512m.log; then exit 1; fi
+          grep -F 'H5K: CHROME64_API_COMPLETED|KERNEL32.dll|SetCurrentDirectoryW' dist/boot-512m.log
+          tr -d '\r' < dist/boot-512m.log | grep -E 'H5K: CHROME64_SHARED_CWD_CALLS=0x[0-9a-fA-F]*[1-9a-fA-F][0-9a-fA-F]*$'
+          if grep -Ei 'H5K: CHROME64_SHARED_FIRST_IMPORT\|KERNEL32.dll\|SetCurrentDirectoryW' dist/boot-512m.log; then exit 1; fi
+          grep -F 'H5K: CHROME64_API_COMPLETED|WINMM.dll|timeGetTime' dist/boot-512m.log
+          tr -d '\r' < dist/boot-512m.log | grep -E 'H5K: CHROME64_SHARED_TIMER_CALLS=0x[0-9a-fA-F]*[1-9a-fA-F][0-9a-fA-F]*$'
+          if grep -Ei 'H5K: CHROME64_SHARED_FIRST_IMPORT\|WINMM.dll\|timeGetTime' dist/boot-512m.log; then exit 1; fi
+          grep -F 'H5K: CHROME64_CORE_SOURCE_ABSENT_LOW_MEMORY_PROFILE' dist/boot-512m.log
+          grep -F 'H5K: CHROME64_REGISTRY_FAMILY_FIXTURE_OK' dist/boot-512m.log
+          grep -F 'H5K: CHROME64_LOCK_256_LIFECYCLE_OK' dist/boot-512m.log
+          grep -F 'H5K: CHROME64_ELF_DLLMAIN_RETURNED_TRUE' dist/boot-512m.log
+          grep -F 'H5K: CHROME64_SHARED_DLLMAIN_RETURNED_TRUE' dist/boot-512m.log
+          grep -F 'H5K: CHROME64_SHARED_LOCAL_IAT_BOUND=0x0000000000000005' dist/boot-512m.log
+          grep -F 'H5K: CHROME64_SHARED_LAUNCHER_TLS_COMPLETED=0x0000000000000006' dist/boot-512m.log
+          grep -F 'H5K: CHROME64_SHARED_LAUNCHER_ENTRY_ATTEMPT' dist/boot-512m.log
+          tr -d '\r' < dist/boot-512m.log | grep -E 'H5K: CHROME64_SHARED_CRITICAL_PEAK=0x0*(8[1-9a-fA-F]|[9a-fA-F][0-9a-fA-F]|[1-9a-fA-F][0-9a-fA-F]{2,})$'
+          if grep -F 'H5K: CHROME64_LOCK_CAPACITY=' dist/boot-512m.log; then exit 1; fi
+          grep -F 'H5K: CHROME64_REGISTRY_FILTER_PROGRESSION_OK' dist/boot-512m.log
+          tr -d '\r' < dist/boot-512m.log | grep -E 'H5K: CHROME64_ELF_USER_PATH_OK=0x[0-9a-fA-F]*[1-9a-fA-F][0-9a-fA-F]*$'
+          tr -d '\r' < dist/boot-512m.log | grep -E 'H5K: CHROME64_SHARED_USER_PATH_OK=0x[0-9a-fA-F]*[1-9a-fA-F][0-9a-fA-F]*$'
+          tr -d '\r' < dist/boot-512m.log | grep -E 'H5K: CHROME64_FILTER_CALLS=0x[0-9a-fA-F]*[1-9a-fA-F][0-9a-fA-F]*$'
+          grep -F 'H5K: CHROME64_API_COMPLETED|ntdll.dll|RtlFormatCurrentUserKeyPath' dist/boot-512m.log
+          grep -F 'H5K: CHROME64_API_COMPLETED|KERNEL32.dll|SetUnhandledExceptionFilter' dist/boot-512m.log
+          if grep -Ei 'H5K: CHROME64_(ELF_|SHARED_)?FIRST_IMPORT\|(ntdll.dll\|RtlFormatCurrentUserKeyPath|KERNEL32.dll\|SetUnhandledExceptionFilter)' dist/boot-512m.log; then exit 1; fi
+          grep -F 'H5K: CHROME64_SHARED_STOP_PHASE|' dist/boot-512m.log
+          tr -d '\r' < dist/boot-512m.log | grep -E 'H5K: CHROME64_CP_OK=0x[0-9a-fA-F]*[1-9a-fA-F][0-9a-fA-F]*$'
+          tr -d '\r' < dist/boot-512m.log | grep -E 'H5K: CHROME64_ELF_CP_OK=0x[0-9a-fA-F]*[1-9a-fA-F][0-9a-fA-F]*$'
+          grep -F 'H5K: CHROME64_API_COMPLETED|KERNEL32.dll|GetCPInfo' dist/boot-512m.log
+          if grep -E 'H5K: CHROME64_(ELF_)?FIRST_IMPORT\|KERNEL32.dll\|GetCPInfo' dist/boot-512m.log; then exit 1; fi
+          tr -d '\r' < dist/boot-512m.log | grep -E 'H5K: CHROME64_STD_VALID=0x[0-9a-fA-F]*[1-9a-fA-F][0-9a-fA-F]*$'
+          tr -d '\r' < dist/boot-512m.log | grep -E 'H5K: CHROME64_ELF_STD_VALID=0x[0-9a-fA-F]*[1-9a-fA-F][0-9a-fA-F]*$'
+          grep -F 'H5K: CHROME64_API_COMPLETED|KERNEL32.dll|GetStdHandle' dist/boot-512m.log
+          if grep -E 'H5K: CHROME64_(ELF_)?FIRST_IMPORT\|KERNEL32.dll\|GetStdHandle' dist/boot-512m.log; then exit 1; fi
+          grep -F 'H5K: CHROME64_HIGH_VM_FIXTURE_OK' dist/boot-512m.log
+          grep -F 'H5K: CHROME64_HIGH_CPL3_RW_OK' dist/boot-512m.log
+          grep -F 'H5K: CHROME64_ALLOC_SIZE=' dist/boot-512m.log
+          tr -d '\r' < dist/boot-512m.log | grep -E 'H5K: CHROME64_ALLOC_RESULT=0x[0-9a-fA-F]*[1-9a-fA-F][0-9a-fA-F]*$'
+          grep -F 'H5K: CHROME64_ALLOC_MAX_REQUEST=' dist/boot-512m.log
+          grep -F 'H5K: CHROME64_ELF_ALLOC_MAX_REQUEST=' dist/boot-512m.log
+          tr -d '\r' < dist/boot-512m.log | grep -E 'H5K: CHROME64_SRW_ACQUIRES=0x[0-9a-fA-F]*[1-9a-fA-F][0-9a-fA-F]*$'
+          tr -d '\r' < dist/boot-512m.log | grep -E 'H5K: CHROME64_ELF_SRW_ACQUIRES=0x[0-9a-fA-F]*[1-9a-fA-F][0-9a-fA-F]*$'
+          grep -F 'H5K: CHROME64_API_COMPLETED|KERNEL32.dll|TryAcquireSRWLockExclusive' dist/boot-512m.log
+          if grep -E 'H5K: CHROME64_(ELF_)?FIRST_IMPORT\|KERNEL32.dll\|TryAcquireSRWLockExclusive' dist/boot-512m.log; then exit 1; fi
+          grep -F 'H5K: CHROME64_API_COMPLETED|KERNEL32.dll|LoadLibraryExW' dist/boot-512m.log
+          if grep -F 'H5K: CHROME64_FIRST_IMPORT|KERNEL32.dll|LoadLibraryExW' dist/boot-512m.log; then exit 1; fi
+          grep -F 'H5K: CHROME64_API_COMPLETED|KERNEL32.dll|VirtualProtect' dist/boot-512m.log
+          if grep -F 'H5K: CHROME64_FIRST_IMPORT|KERNEL32.dll|VirtualProtect' dist/boot-512m.log; then exit 1; fi
+          test -s dist/desktop-512m.ppm
+          grep -F 'H5K: CHROME64_FLS_API_PROGRESSION_OK' dist/boot-512m.log
+          grep -F 'H5K: CHROME64_API_COMPLETED|KERNEL32.dll|FlsAlloc' dist/boot-512m.log
+          if grep -F 'H5K: CHROME64_FIRST_IMPORT|KERNEL32.dll|FlsAlloc' dist/boot-512m.log; then exit 1; fi
+          grep -F 'H5K: CHROME64_API_COMPLETED|KERNEL32.dll|InitializeCriticalSectionEx' dist/boot-512m.log
+          if grep -F 'H5K: CHROME64_FIRST_IMPORT|KERNEL32.dll|InitializeCriticalSectionEx' dist/boot-512m.log; then exit 1; fi
+          grep -F 'H5K: CHROME64_API_COMPLETED|KERNEL32.dll|GetSystemTimeAsFileTime' dist/boot-512m.log
+          if grep -F 'H5K: CHROME64_FIRST_IMPORT|KERNEL32.dll|GetSystemTimeAsFileTime' dist/boot-512m.log; then exit 1; fi
+      - name: Qualify CPL3 large sparse image and fault protection at 2 GiB
+        if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
+        run: |
+          # Recreate a larger, private ESP only after the 512 MiB regression.
+          # The EFI kernel and both small binaries are byte-identical.
+          rm -f dist/hi5os-v0.3.4.img
+          truncate -s 512M dist/hi5os-v0.3.4.img
+          mkfs.vfat -F 32 -n HI5OS dist/hi5os-v0.3.4.img
+          mmd -i dist/hi5os-v0.3.4.img ::/EFI ::/EFI/BOOT
+          mcopy -i dist/hi5os-v0.3.4.img dist/BOOTX64.EFI dist/BASE.EFI ::/EFI/BOOT/
+          mcopy -i dist/hi5os-v0.3.4.img "$RUNNER_TEMP/chrome.exe" ::/EFI/BOOT/CHROMEX64.EXE
+          mcopy -i dist/hi5os-v0.3.4.img "$RUNNER_TEMP/chrome_elf.dll" ::/EFI/BOOT/CHROMELF.DLL
+          mcopy -i dist/hi5os-v0.3.4.img "$RUNNER_TEMP/chrome.dll" ::/EFI/BOOT/CHROMCOR.DLL
+          mcopy -s -i dist/hi5os-v0.3.4.img dist/7zip-notices ::/7ZIP-NOTICES
+          mcopy -s -i dist/hi5os-v0.3.4.img dist/hi5-js-notices ::/HI5-JS-NOTICES
+          python3 scripts/smoke.py --memory 2048 --timeout 240 --capture-failure --cpu qemu64,+rdrand
+          grep -F 'H5K: CHROME64_GENUINE_ENTRY_ATTEMPT_OK' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_TIME_API_PROGRESSION_OK' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_CRITICAL_FIXTURE_OK' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_CRITICAL_API_PROGRESSION_OK' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_STORAGE_FIXTURE_OK' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_VM_HEAP_FIXTURE_OK' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_VM_API_PROGRESSION_OK' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_ELF_SOURCE_VERIFIED' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_ELF_NATIVE_STAGE_OK' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_STATIC_TLS_TEMPLATE_OK' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_ELF_ATTACH_ATTEMPT_BEGIN' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_ELF_ATTACH_ATTEMPT_CONTAINED' dist/boot-2048m.log
+          tr -d '\r' < dist/boot-2048m.log | grep -E 'H5K: CHROME64_DLL_SUCCESSES=0x[0-9a-fA-F]*[1-9a-fA-F][0-9a-fA-F]*$'
+          grep -E 'H5K: ENTROPY_(RDRAND|RDSEED)' dist/boot-2048m.log
+          tr -d '\r' < dist/boot-2048m.log | grep -E 'H5K: CHROME64_RANDOM_BYTES=0x[0-9a-fA-F]*[1-9a-fA-F][0-9a-fA-F]*$'
+          grep -F 'H5K: CHROME64_DLL_FIXTURE_OK' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_DLL_REQUEST_PROGRESSION_OK' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_SYNC_FIXTURE_OK' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_SYNC_PROGRESSION_OK' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_APP_FIXTURE_OK' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_APP_PROGRESSION_OK' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_NLS_FIXTURE_OK' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_NLS_PROGRESSION_OK' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_SLIST_FIXTURE_OK' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_SLIST_PROGRESSION_OK' dist/boot-2048m.log
+          tr -d '\r' < dist/boot-2048m.log | grep -E 'H5K: CHROME64_SLIST_OK=0x[0-9a-fA-F]*[1-9a-fA-F][0-9a-fA-F]*$'
+          tr -d '\r' < dist/boot-2048m.log | grep -E 'H5K: CHROME64_ELF_SLIST_OK=0x[0-9a-fA-F]*[1-9a-fA-F][0-9a-fA-F]*$'
+          grep -F 'H5K: CHROME64_API_COMPLETED|KERNEL32.dll|InitializeSListHead' dist/boot-2048m.log
+          if grep -E 'H5K: CHROME64_(ELF_)?FIRST_IMPORT\|KERNEL32.dll\|InitializeSListHead' dist/boot-2048m.log; then exit 1; fi
+          grep -F 'H5K: CHROME64_SHARED_CPL3_BOTH_IMAGES_OK' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_SHARED_TLS_SLOTS_OK' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_SHARED_ATTEMPT_CONTAINED' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_WINMM_FIXTURE_OK' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_FILESYSTEM_FAMILY_FIXTURE_OK' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_VERSION_FAMILY_FIXTURE_OK' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_SYSTEM_FAMILY_FIXTURE_OK' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_API_COMPLETED|KERNEL32.dll|GetProductInfo' dist/boot-2048m.log
+          tr -d '\r' < dist/boot-2048m.log | grep -E 'H5K: CHROME64_SHARED_PRODUCT_OK=0x[0-9a-fA-F]*[1-9a-fA-F][0-9a-fA-F]*$'
+          if grep -Ei 'H5K: CHROME64_SHARED_FIRST_IMPORT\|KERNEL32.dll\|GetProductInfo' dist/boot-2048m.log; then exit 1; fi
+          grep -F 'H5K: CHROME64_API_COMPLETED|VERSION.dll|GetFileVersionInfoSizeW' dist/boot-2048m.log
+          tr -d '\r' < dist/boot-2048m.log | grep -E 'H5K: CHROME64_SHARED_VERSION_CALLS=0x[0-9a-fA-F]*[1-9a-fA-F][0-9a-fA-F]*$'
+          grep -F 'H5K: CHROME64_SHARED_VERSION_SUCCESSES=' dist/boot-2048m.log
+          if grep -Ei 'H5K: CHROME64_SHARED_FIRST_IMPORT\|VERSION.dll\|GetFileVersionInfoSizeW' dist/boot-2048m.log; then exit 1; fi
+          grep -F 'H5K: CHROME64_API_COMPLETED|KERNEL32.dll|SetCurrentDirectoryW' dist/boot-2048m.log
+          tr -d '\r' < dist/boot-2048m.log | grep -E 'H5K: CHROME64_SHARED_CWD_CALLS=0x[0-9a-fA-F]*[1-9a-fA-F][0-9a-fA-F]*$'
+          if grep -Ei 'H5K: CHROME64_SHARED_FIRST_IMPORT\|KERNEL32.dll\|SetCurrentDirectoryW' dist/boot-2048m.log; then exit 1; fi
+          grep -F 'H5K: CHROME64_API_COMPLETED|WINMM.dll|timeGetTime' dist/boot-2048m.log
+          tr -d '\r' < dist/boot-2048m.log | grep -E 'H5K: CHROME64_SHARED_TIMER_CALLS=0x[0-9a-fA-F]*[1-9a-fA-F][0-9a-fA-F]*$'
+          if grep -Ei 'H5K: CHROME64_SHARED_FIRST_IMPORT\|WINMM.dll\|timeGetTime' dist/boot-2048m.log; then exit 1; fi
+          grep -F 'H5K: CHROME64_CORE_SOURCE_VERIFIED' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_CORE_NATIVE_STAGE_OK' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_CORE_LOCAL_IAT_BOUND=0x0000000000000011' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_CORE_CPL3_THREE_IMAGES_OK' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_CORE_TLS_SLOT_OK' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_CORE_CONTROLLED_ATTACH_ATTEMPT' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_CORE_ATTEMPT_CONTAINED' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_CORE_DLLMAIN_RETURNED_TRUE' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_CORE_TLS_COMPLETED=0x0000000000000006' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_CORE_CHROMEMAIN_PREFLIGHT_RVA=' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_CORE_LIVE_LAUNCH_ATTEMPT' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_CORE_LIVE_LAUNCH_RETURNED_CONTAINED' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_CORE_LIVE_LOADS=' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_CORE_LIVE_CHROMEMAIN_RESOLVED=' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_CORE_LIVE_API_CALLS=' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_REGISTRY_FAMILY_FIXTURE_OK' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_LOCK_256_LIFECYCLE_OK' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_ELF_DLLMAIN_RETURNED_TRUE' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_SHARED_DLLMAIN_RETURNED_TRUE' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_SHARED_LOCAL_IAT_BOUND=0x0000000000000005' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_SHARED_LAUNCHER_TLS_COMPLETED=0x0000000000000006' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_SHARED_LAUNCHER_ENTRY_ATTEMPT' dist/boot-2048m.log
+          tr -d '\r' < dist/boot-2048m.log | grep -E 'H5K: CHROME64_SHARED_CRITICAL_PEAK=0x0*(8[1-9a-fA-F]|[9a-fA-F][0-9a-fA-F]|[1-9a-fA-F][0-9a-fA-F]{2,})$'
+          if grep -F 'H5K: CHROME64_LOCK_CAPACITY=' dist/boot-2048m.log; then exit 1; fi
+          grep -F 'H5K: CHROME64_REGISTRY_FILTER_PROGRESSION_OK' dist/boot-2048m.log
+          tr -d '\r' < dist/boot-2048m.log | grep -E 'H5K: CHROME64_ELF_USER_PATH_OK=0x[0-9a-fA-F]*[1-9a-fA-F][0-9a-fA-F]*$'
+          tr -d '\r' < dist/boot-2048m.log | grep -E 'H5K: CHROME64_SHARED_USER_PATH_OK=0x[0-9a-fA-F]*[1-9a-fA-F][0-9a-fA-F]*$'
+          tr -d '\r' < dist/boot-2048m.log | grep -E 'H5K: CHROME64_FILTER_CALLS=0x[0-9a-fA-F]*[1-9a-fA-F][0-9a-fA-F]*$'
+          grep -F 'H5K: CHROME64_API_COMPLETED|ntdll.dll|RtlFormatCurrentUserKeyPath' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_API_COMPLETED|KERNEL32.dll|SetUnhandledExceptionFilter' dist/boot-2048m.log
+          if grep -Ei 'H5K: CHROME64_(ELF_|SHARED_)?FIRST_IMPORT\|(ntdll.dll\|RtlFormatCurrentUserKeyPath|KERNEL32.dll\|SetUnhandledExceptionFilter)' dist/boot-2048m.log; then exit 1; fi
+          grep -F 'H5K: CHROME64_SHARED_STOP_PHASE|' dist/boot-2048m.log
+          tr -d '\r' < dist/boot-2048m.log | grep -E 'H5K: CHROME64_CP_OK=0x[0-9a-fA-F]*[1-9a-fA-F][0-9a-fA-F]*$'
+          tr -d '\r' < dist/boot-2048m.log | grep -E 'H5K: CHROME64_ELF_CP_OK=0x[0-9a-fA-F]*[1-9a-fA-F][0-9a-fA-F]*$'
+          grep -F 'H5K: CHROME64_API_COMPLETED|KERNEL32.dll|GetCPInfo' dist/boot-2048m.log
+          if grep -E 'H5K: CHROME64_(ELF_)?FIRST_IMPORT\|KERNEL32.dll\|GetCPInfo' dist/boot-2048m.log; then exit 1; fi
+          tr -d '\r' < dist/boot-2048m.log | grep -E 'H5K: CHROME64_STD_VALID=0x[0-9a-fA-F]*[1-9a-fA-F][0-9a-fA-F]*$'
+          tr -d '\r' < dist/boot-2048m.log | grep -E 'H5K: CHROME64_ELF_STD_VALID=0x[0-9a-fA-F]*[1-9a-fA-F][0-9a-fA-F]*$'
+          grep -F 'H5K: CHROME64_API_COMPLETED|KERNEL32.dll|GetStdHandle' dist/boot-2048m.log
+          if grep -E 'H5K: CHROME64_(ELF_)?FIRST_IMPORT\|KERNEL32.dll\|GetStdHandle' dist/boot-2048m.log; then exit 1; fi
+          grep -F 'H5K: CHROME64_HIGH_VM_FIXTURE_OK' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_HIGH_CPL3_RW_OK' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_ALLOC_SIZE=' dist/boot-2048m.log
+          tr -d '\r' < dist/boot-2048m.log | grep -E 'H5K: CHROME64_ALLOC_RESULT=0x[0-9a-fA-F]*[1-9a-fA-F][0-9a-fA-F]*$'
+          grep -F 'H5K: CHROME64_ALLOC_MAX_REQUEST=' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_ELF_ALLOC_MAX_REQUEST=' dist/boot-2048m.log
+          tr -d '\r' < dist/boot-2048m.log | grep -E 'H5K: CHROME64_SRW_ACQUIRES=0x[0-9a-fA-F]*[1-9a-fA-F][0-9a-fA-F]*$'
+          tr -d '\r' < dist/boot-2048m.log | grep -E 'H5K: CHROME64_ELF_SRW_ACQUIRES=0x[0-9a-fA-F]*[1-9a-fA-F][0-9a-fA-F]*$'
+          grep -F 'H5K: CHROME64_API_COMPLETED|KERNEL32.dll|TryAcquireSRWLockExclusive' dist/boot-2048m.log
+          if grep -E 'H5K: CHROME64_(ELF_)?FIRST_IMPORT\|KERNEL32.dll\|TryAcquireSRWLockExclusive' dist/boot-2048m.log; then exit 1; fi
+          grep -F 'H5K: CHROME64_API_COMPLETED|KERNEL32.dll|LoadLibraryExW' dist/boot-2048m.log
+          if grep -F 'H5K: CHROME64_FIRST_IMPORT|KERNEL32.dll|LoadLibraryExW' dist/boot-2048m.log; then exit 1; fi
+          grep -F 'H5K: CHROME64_API_COMPLETED|KERNEL32.dll|VirtualProtect' dist/boot-2048m.log
+          if grep -F 'H5K: CHROME64_FIRST_IMPORT|KERNEL32.dll|VirtualProtect' dist/boot-2048m.log; then exit 1; fi
+          test -s dist/desktop-2048m.ppm
+          grep -F 'H5K: CHROME64_FLS_API_PROGRESSION_OK' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_API_COMPLETED|KERNEL32.dll|FlsAlloc' dist/boot-2048m.log
+          if grep -F 'H5K: CHROME64_FIRST_IMPORT|KERNEL32.dll|FlsAlloc' dist/boot-2048m.log; then exit 1; fi
+          grep -F 'H5K: CHROME64_API_COMPLETED|KERNEL32.dll|InitializeCriticalSectionEx' dist/boot-2048m.log
+          if grep -F 'H5K: CHROME64_FIRST_IMPORT|KERNEL32.dll|InitializeCriticalSectionEx' dist/boot-2048m.log; then exit 1; fi
+          grep -F 'H5K: CHROME64_API_COMPLETED|KERNEL32.dll|GetSystemTimeAsFileTime' dist/boot-2048m.log
+          if grep -F 'H5K: CHROME64_FIRST_IMPORT|KERNEL32.dll|GetSystemTimeAsFileTime' dist/boot-2048m.log; then exit 1; fi
+      - name: Convert actual framebuffer evidence to PNG
+        if: always()
+        run: |
+          /usr/bin/python3 - <<'PY'
+          from pathlib import Path
+          from PIL import Image
+          for pattern in ('desktop-*m.ppm', 'chrome-direct-final-*m.ppm'):
+              for path in Path('dist').glob(pattern):
+                  with Image.open(path) as image:
+                      image.save(path.with_suffix('.png'))
+          PY
+      - name: Preserve boot qualification evidence and real framebuffer captures
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Hi5OS-Chrome-Direct-23-Guest-Evidence
           path: |
             dist/boot-*.log
             dist/desktop-*m.png
