@@ -75,6 +75,18 @@
       ],
       "status": "genuine_failure",
       "scope": "Real 128 KiB anonymous pagefile-backed section creation returned failure on both profiles. Do not promote to genuine success."
+    },
+    {
+      "id": "direct24-corrected-mapping",
+      "source_commit": "acfb4d4fc524f06dd7e5f4a9ad18607c8b88357e",
+      "run_id": 48851792012,
+      "app": "Chrome",
+      "dll": "kernel32.dll",
+      "symbols": [
+        "CreateFileMappingW"
+      ],
+      "status": "genuine_success",
+      "scope": "Positive shared mapping success counter at 512 MiB and 2 GiB with a validated restrictive empty DACL for a private unnamed pagefile-backed section. Not evidence of named, file-backed or cross-process mappings."
     }
   ]
 }
