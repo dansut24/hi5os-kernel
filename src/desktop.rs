@@ -2517,7 +2517,7 @@ pub fn run(fb:Framebuffer,ram:u64,nics:u32,files:Files,tasks:Tasks,mut store:Sto
     serial::line(if ui.c.buffered{"H5K: DOUBLE_BUFFER_OK"}else{"H5K: DIRECT_RENDER_FALLBACK"});
     ui.draw();if ui.auth.stage==1{serial::line("H5K: ACCOUNT_SETUP_READY");}else if ui.auth.stage==7{serial::line("H5K: ACCOUNT_LOGIN_READY");}serial::line("H5K: FRAMEBUFFER_OK");serial::line("H5K: DESKTOP_READY");
     p::timer_init();let start=p::ticks();while p::ticks().wrapping_sub(start)<3{p::wait_tick();}
-    serial::line("H5K: TIMER_IRQ_OK");if !crate::x86_trial::self_test(){serial::line("H5K: FAIL PE32_RUNTIME_TEST");crate::kernel::halt();}
+    serial::line("H5K: TIMER_IRQ_OK");if !crate::trial::direct_launcher_probe(){serial::line("H5K: FAIL CHROME64_ENTRY_TEST");crate::kernel::halt();}if !crate::x86_trial::self_test(){serial::line("H5K: FAIL PE32_RUNTIME_TEST");crate::kernel::halt();}
     if !crate::live_registry::self_test()||crate::x86_trial::shared_registry_probe(crate::live_registry::Hive::new(),true).and_then(crate::trial::shared_registry_probe).and_then(|h|crate::x86_trial::shared_registry_probe(h,false)).is_err(){serial::line("H5K: FAIL LIVE_REGISTRY_TEST");crate::kernel::halt();}
     serial::line("H5K: SHARED_REGISTRY_ABI_OK");
     if !crate::pe32_pages::self_test(){serial::line("H5K: FAIL PE32_PAGES_TEST");crate::kernel::halt();}

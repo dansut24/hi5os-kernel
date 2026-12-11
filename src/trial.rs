@@ -16,6 +16,14 @@ const NX:u64=1<<63;
 // Experimental separate sparse x64 aperture within the existing user PD.
 // No large physical image allocation; only explicitly staged pages are mapped.
 const PE64_LARGE_PD:usize=32;
+const DIRECT_PD:usize=40;
+const DIRECT_BASE:u64=BASE+DIRECT_PD as u64*0x200000;
+const DIRECT_TRAPS:u64=BASE+0x3e000000;
+const DIRECT_PIN:[u8;32]=[0x7f,0x26,0xa3,0x70,0x51,0xac,0x79,0x8b,0xbe,0x82,0xb8,0x70,0xf1,0xeb,0x77,0x43,0x63,0x4a,0xe7,0x99,0x02,0xc6,0x35,0xf3,0x02,0x35,0xc9,0x64,0x51,0xb2,0x03,0xd4];
+static mut DIRECT_SOURCE:(*const u8,usize)=(ptr::null(),0);
+static mut DIRECT_ACTIVE:bool=false;
+static mut DIRECT_PT:[platform::Table;3]=[const {platform::Table([0;512])};3];
+pub unsafe fn set_direct_launcher(p:*const u8,n:usize){DIRECT_SOURCE=(p,n);}
 const PE64_LARGE_BASE:u64=BASE+(PE64_LARGE_PD as u64)*0x200000;
 const PE64_LARGE_DATA_RVA:u32=0x13000000;
 static mut PE64_LARGE_ACTIVE:bool=false;
@@ -2286,6 +2294,9 @@ unsafe fn enter(ip:u64,budget:u64)->u64{
     let large_data_pd=PE64_LARGE_PD+(PE64_LARGE_DATA_RVA as usize)/0x200000;
     let large_old=[pd.add(PE64_LARGE_PD).read(),pd.add(large_data_pd).read()];
     let large=PE64_LARGE_ACTIVE;
+    let direct=DIRECT_ACTIVE;
+    let direct_old=[pd.add(DIRECT_PD).read(),pd.add(DIRECT_PD+1).read(),pd.add(DIRECT_PD+2).read()];
+    if direct&&(large||direct_old!=[0;3]||!(0..3).all(|i|cpu::writable_identity(ptr::addr_of!(DIRECT_PT)as u64+i*4096))||pd.add(496).read()!=0){return 9;}
     if large&&(large_old!=[0,0]||!(0..2).all(|i|cpu::writable_identity(ptr::addr_of!(PE64_LARGE_PT)as u64+i*4096))){return 9;}
     let oldgs=msr(0xc0000101);let oldfs=msr(0xc0000100);let efer=msr(0xc0000080);
     let cr4:u64;asm!("mov {},cr4",out(reg)cr4,options(nostack));
@@ -2296,6 +2307,7 @@ unsafe fn enter(ip:u64,budget:u64)->u64{
     let mut old=[0u64;16];for i in 0..16{old[i]=pd.add(i+2).read();pd.add(i+2).write((ptr::addr_of!(HEAP_PT)as u64+i as u64*4096)|7);}
     pd.write(ptr::addr_of!(PT0)as u64|7);pd.add(1).write(ptr::addr_of!(PT1)as u64|7);pd.add(18).write(ptr::addr_of!(CODEC_PT)as u64|7);
     if large{pd.add(PE64_LARGE_PD).write(ptr::addr_of!(PE64_LARGE_PT)as u64|7);pd.add(large_data_pd).write((ptr::addr_of!(PE64_LARGE_PT)as u64+4096)|7);}
+    if direct{for i in 0..3{pd.add(DIRECT_PD+i).write((ptr::addr_of!(DIRECT_PT)as u64+i*4096)|7);}}
     flush();
     // Windows x64 entry requires a return address and 32-byte caller home area.
     let sp=TOP-40;
@@ -2311,6 +2323,7 @@ unsafe fn enter(ip:u64,budget:u64)->u64{
     let panel_return=[0x48u8,0x89,0xc1,0xb8,0x04,0x01,0,0,0xcd,0x81,0x0f,0x0b];ptr::copy_nonoverlapping(panel_return.as_ptr(),d.add(0xe80),panel_return.len());
     let dialog_ret=[0x48u8,0x89,0xc1,0xb8,0x05,0x01,0,0,0xcd,0x81,0x0f,0x0b];ptr::copy_nonoverlapping(dialog_ret.as_ptr(),d.add(0xea0),dialog_ret.len());
     H5_TRIAL_STATUS=0;H5_TRIAL_BUDGET=budget;H5_TRIAL_ACTIVE=1;h5_trial_enter(ip,sp);H5_TRIAL_ACTIVE=0;
+    if direct{for i in 0..3{pd.add(DIRECT_PD+i).write(direct_old[i]);}}
     if large{pd.add(PE64_LARGE_PD).write(large_old[0]);pd.add(large_data_pd).write(large_old[1]);}
     pd.write(a);pd.add(1).write(b);pd.add(18).write(codec_old);for i in 0..16{pd.add(i+2).write(old[i]);}flush();set_msr(0xc0000101,oldgs);set_msr(0xc0000100,oldfs);set_msr(0xc0000080,efer);
     asm!("mov cr4,{}",in(reg)cr4,options(nostack));
@@ -2597,4 +2610,93 @@ pub fn large_pe64_guest_probe()->bool{unsafe{
         serial::line("H5K: PE64_LARGE_CPL3_RX_RO_NX_GUARD_OK");
     }
     ok
+}}
+
+// Genuine pinned launcher startup diagnostic. No DLL initialization, TLS,
+// scheduler, or full process environment. Trap every unresolved import.
+pub fn direct_launcher_probe()->bool{unsafe{
+    let (source,n)=DIRECT_SOURCE;
+    if source.is_null(){return n==0;}
+    let result=(||->Result<(),&'static str>{
+        if !supported()||n==0||n>6*1024*1024{return Err("Direct source/runtime");}
+        let file=core::slice::from_raw_parts(source,n);
+        if crate::update_sha::digest(file)!=DIRECT_PIN{return Err("Direct source digest");}
+        let read=|off:u64,out:&mut[u8]|->Result<(),&'static str>{let p=off as usize;out.copy_from_slice(file.get(p..p+out.len()).ok_or("Direct read")?);Ok(())};
+        let plan=crate::pe64_pages::Plan::open(n as u64,read)?;
+        if plan.dll||plan.size!=4964352||plan.size>6*1024*1024{return Err("Direct launcher geometry");}
+        let mut symbols:alloc::vec::Vec<(alloc::string::String,alloc::string::String,u32)>=alloc::vec::Vec::new();
+        let mut add=|dll:&str,s:imports::Symbol<'_>,slot:u32|{
+            let name=match s{imports::Symbol::Name(v)=>alloc::string::String::from(v),imports::Symbol::Ordinal(v)=>alloc::format!("#{}",v)};
+            symbols.push((alloc::string::String::from(dll),name,slot));
+        };
+        let normal=imports::inspect_slots(file,&mut add)?.functions;
+        let delayed=imports::delay_slots(file,&mut add)?;
+        if symbols.len()!=368||normal+delayed!=368{return Err("Direct launcher import count");}
+        let mut slots=alloc::vec::Vec::new();
+        for (i,(_,_,slot)) in symbols.iter().enumerate(){
+            if slot%8!=0||!plan.sections.iter().any(|s|s.flags&0x40000000!=0&&s.flags&0x20000000==0&&*slot>=s.rva&&slot.checked_add(8).is_some_and(|e|e<=s.rva+s.raw)){return Err("Direct unsafe IAT slot");}
+            slots.push(crate::pe64_pages::Patch{rva:*slot,value:DIRECT_TRAPS+i as u64*16});
+        }
+        slots.sort_unstable_by_key(|p|p.rva);
+        let mut reloc=plan.relocations(DIRECT_BASE,read)?;
+        let nr=reloc.len();
+        // Eager binding replaces exact relocated delay-IAT words. Any partial
+        // overlap is still rejected by merge_patches.
+        reloc.retain(|p|slots.binary_search_by_key(&p.rva,|s|s.rva).is_err());
+        let patches=plan.merge_patches(reloc,&slots)?;
+        let layout=alloc::alloc::Layout::from_size_align(plan.size as usize,4096).map_err(|_|"Direct page layout")?;
+        let raw=alloc::alloc::alloc_zeroed(layout);
+        if raw.is_null(){return Err("Direct page allocation");}
+        let stage=(||->Result<usize,&'static str>{
+            let mut mapped=0;
+            if raw as u64+plan.size as u64>1<<32{return Err("Direct physical range");}
+            ptr::write_bytes(ptr::addr_of_mut!(DIRECT_PT).cast::<u64>(),0,1536);
+            for rva in (0..plan.size).step_by(4096){
+                if plan.access(rva).is_err(){continue;}
+                if !cpu::writable_identity(raw as u64+rva as u64){return Err("Direct physical page not writable");}
+                let page=&mut *raw.add(rva as usize).cast::<[u8;4096]>();
+                let access=plan.relocated_page(rva,page,&patches,read)?;
+                let flags=match access{crate::pe64_pages::Access::Read=>5|NX,crate::pe64_pages::Access::ReadWrite=>7|NX,crate::pe64_pages::Access::ReadExecute=>5};
+                ptr::addr_of_mut!(DIRECT_PT).cast::<u64>().add(rva as usize/4096).write((raw as u64+rva as u64)|flags);mapped+=1;
+            }
+            for p in &slots{if ptr::read_unaligned(raw.add(p.rva as usize).cast::<u64>())!=p.value{return Err("Direct IAT verification");}}
+            Ok(mapped)
+        })();
+        let execution=match stage{
+            Ok(mapped)=>{
+                reset();
+                let d=ptr::addr_of_mut!(DATA.0).cast::<u8>();
+                ptr::write_unaligned(d.add(0x1210).cast::<u64>(),DIRECT_BASE);
+                ptr::write_bytes(d.add(0x1400),0,512);
+                for(i,c)in "chrome.exe".encode_utf16().enumerate(){ptr::write_unaligned(d.add(0x1400+i*2).cast::<u16>(),c);}
+                ptr::write_unaligned(d.add(0x1370).cast::<u16>(),20);ptr::write_unaligned(d.add(0x1372).cast::<u16>(),22);
+                ptr::copy_nonoverlapping(b"chrome.exe\0".as_ptr(),d.add(0x1500),11);
+                serial::metric("H5K: CHROME64_MAPPED_PAGES=",mapped as u64);
+                serial::metric("H5K: CHROME64_RELOCATIONS=",nr as u64);
+                serial::metric("H5K: CHROME64_TRAPPED_IMPORTS=",symbols.len()as u64);
+                let entry=DIRECT_BASE+plan.entry as u64;
+                serial::metric("H5K: CHROME64_ENTRY_RVA=",plan.entry as u64);
+                DIRECT_ACTIVE=true;
+                let status=enter(entry,100);
+                DIRECT_ACTIVE=false;
+                let rip=H5_TRIAL_RIP;let fault=H5_TRIAL_FAULT;
+                serial::metric("H5K: CHROME64_STATUS=",status);
+                serial::metric("H5K: CHROME64_RIP=",rip);
+                serial::metric("H5K: CHROME64_FAULT=",fault);
+                let trap=rip>=DIRECT_TRAPS&&rip<DIRECT_TRAPS+symbols.len()as u64*16&&rip==fault&&(rip-DIRECT_TRAPS)%16==0;
+                let native=rip>=DIRECT_BASE&&rip<DIRECT_BASE+plan.size as u64;
+                if status==2&&trap{
+                    let i=((rip-DIRECT_TRAPS)/16)as usize;
+                    serial::write("H5K: CHROME64_FIRST_IMPORT|");serial::write(&symbols[i].0);serial::write("|");serial::line(&symbols[i].1);
+                }else if status==2&&native{serial::metric("H5K: CHROME64_NATIVE_FAULT_RVA=",rip-DIRECT_BASE);}
+                let pd=ptr::addr_of!(platform::USER_PD.0).cast::<u64>();
+                if status!=2||!(trap||native)||!(0..3).all(|i|pd.add(DIRECT_PD+i).read()==0){Err("Direct entry attempt containment/cleanup")}else{Ok(())}
+            },Err(e)=>Err(e)
+        };
+        ptr::write_bytes(ptr::addr_of_mut!(DIRECT_PT).cast::<u64>(),0,1536);
+        ptr::write_bytes(raw,0,plan.size as usize);alloc::alloc::dealloc(raw,layout);reset();
+        execution?;
+        serial::line("H5K: CHROME64_GENUINE_ENTRY_ATTEMPT_OK");Ok(())
+    })();
+    match result{Ok(())=>true,Err(e)=>{serial::write("H5K: CHROME64_DIAGNOSTIC_ERROR|");serial::line(e);false}}
 }}

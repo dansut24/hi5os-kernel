@@ -1,7 +1,7 @@
-name: Hi5OS Chrome Direct 05 - genuine x64 payload extraction and native preflight
+name: Hi5OS Chrome Direct 06 - genuine x64 payload extraction and native preflight
 on:
   push:
-    branches: ['lab/hi5os-chrome-direct-05']
+    branches: ['lab/hi5os-chrome-direct-06']
   workflow_dispatch:
 permissions:
   contents: read
@@ -38,7 +38,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5OS-Chrome-Direct-05-Evidence
+          name: Hi5OS-Chrome-Direct-06-Evidence
           path: |
             dist/chrome-direct-payload.json
             dist/chrome-direct-native.json
@@ -62,17 +62,33 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils ovmf mtools dosfstools python3-pil fonts-dejavu-core clang lld p7zip-full python3-pefile python3-olefile python3-cryptography ca-certificates curl msitools
       - name: Prepare Rust target
         run: rustup target add x86_64-unknown-uefi
-      - name: Compile cumulative kernel with large PE64 guest aperture
+      - name: Retrieve original pinned launcher for isolated guest only
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          curl --fail --show-error --silent --location --proto '=https' --proto-redir '=https' --max-filesize 268435456 --retry 2 --max-time 300 'https://dl.google.com/dl/chrome/install/googlechromestandaloneenterprise64.msi' -o "$RUNNER_TEMP/chrome.msi"
+          /usr/bin/python3 scripts/chrome_direct_extract.py "$RUNNER_TEMP/chrome.msi" "$RUNNER_TEMP/chrome-direct" dist/chrome-direct-guest-payload.json
+          root="$(cat "$RUNNER_TEMP/chrome-direct/payload-root.txt")"
+          cp "$root/Chrome-bin/chrome.exe" "$RUNNER_TEMP/chrome.exe"
+          echo "HI5_CHROME_DIRECT_LAUNCHER=$RUNNER_TEMP/chrome.exe" >> "$GITHUB_ENV"
+      - name: Compile cumulative kernel with separate pinned launcher diagnostic media
         run: bash scripts/build.sh
       - name: Qualify CPL3 large sparse image and fault protection at 512 MiB
-        run: python3 scripts/smoke.py --memory 512 --timeout 120
+        run: |
+          python3 scripts/smoke.py --memory 512 --timeout 120
+          grep -F 'H5K: CHROME64_GENUINE_ENTRY_ATTEMPT_OK' dist/boot-512m.log
       - name: Qualify CPL3 large sparse image and fault protection at 2 GiB
-        run: python3 scripts/smoke.py --memory 2048 --timeout 120
+        run: |
+          python3 scripts/smoke.py --memory 2048 --timeout 120
+          grep -F 'H5K: CHROME64_GENUINE_ENTRY_ATTEMPT_OK' dist/boot-2048m.log
       - name: Preserve boot qualification evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5OS-Chrome-Direct-05-Guest-Evidence
+          name: Hi5OS-Chrome-Direct-06-Guest-Evidence
           path: dist/boot-*.log
           if-no-files-found: warn
           retention-days: 14
+      - name: Remove vendor-bearing media and scratch
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/chrome-direct" "$RUNNER_TEMP/chrome.msi" "$RUNNER_TEMP/chrome.exe" dist/hi5os-v0.3.4.img
