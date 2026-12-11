@@ -5954,11 +5954,15 @@ static mut DIRECT_EXCEPTION_CODE:u32=0;
 static mut DIRECT_EXCEPTION_COUNT:u64=0;
 static mut DIRECT_EXCEPTION_CONTINUED:u64=0;
 static mut DIRECT_EXCEPTION_HANDLERS:u64=0;
-struct DirectExceptionPending{record:DirectException,frame:Frame,nv:[u64;8],fx:[u8;512],scratch:u64,sp:u64,handlers:[u64;16],count:usize,index:usize}
+#[derive(Clone,Copy)]
+struct DirectLanguageFrame{pc:u64,base:u64,function:u64,establisher:u64,handler:u64,data:u64,context:crate::compat_unwind::Context}
+struct DirectExceptionPending{record:DirectException,frame:Frame,nv:[u64;8],fx:[u8;512],scratch:u64,sp:u64,handlers:[u64;16],count:usize,index:usize,language:alloc::vec::Vec<DirectLanguageFrame>,language_index:usize,in_language:bool}
+static mut DIRECT_LANGUAGE_CALLS:u64=0;
+static mut DIRECT_LANGUAGE_RETURNS:u64=0;
 static mut DIRECT_EXCEPTION_PENDING:Option<DirectExceptionPending>=None;
 unsafe fn direct_exception_reset(){
     DIRECT_VEH=[(0,0);16];DIRECT_VEH_LEN=0;DIRECT_VEH_NEXT=0x49500000;
-    DIRECT_EXCEPTION_CODE=0;DIRECT_EXCEPTION_COUNT=0;DIRECT_EXCEPTION_CONTINUED=0;DIRECT_EXCEPTION_HANDLERS=0;DIRECT_EXCEPTION_PENDING=None;
+    DIRECT_EXCEPTION_CODE=0;DIRECT_EXCEPTION_COUNT=0;DIRECT_EXCEPTION_CONTINUED=0;DIRECT_EXCEPTION_HANDLERS=0;DIRECT_EXCEPTION_PENDING=None;DIRECT_LANGUAGE_CALLS=0;DIRECT_LANGUAGE_RETURNS=0;
 }
 unsafe fn direct_veh_add(first:bool,handler:u64)->Result<u64,u32>{
     if handler==0||!direct_callback_valid(handler){return Err(87);}
@@ -6016,6 +6020,84 @@ unsafe fn direct_exception_contain(r:&DirectException,f:&Frame){
     serial::line("H5K: DIRECT_EXCEPTION_NEEDS_LANGUAGE_DISPATCH");
     H5_TRIAL_RIP=r.pc;H5_TRIAL_FAULT=0;H5_TRIAL_STATUS=6;
 }
+// Build the ordered first-chance handler list from the actual PE unwind
+// directory. Only EHANDLER entries outside their prolog are dispatched.
+// Chained entries and unsupported unwind opcodes remain explicit boundaries.
+unsafe fn direct_language_frames(r:&DirectException,f:&Frame,base_out:u64)->alloc::vec::Vec<DirectLanguageFrame>{
+    let mut result=alloc::vec::Vec::new();
+    let mut regs=[0u64;16];for(i,j)in [3,5,6,7,12,13,14,15].iter().enumerate(){regs[*j]=H5_DIRECT_NV[i];}
+    let mut c=crate::compat_unwind::Context{pc:r.pc,sp:f.rsp+8,regs};c.regs[4]=c.sp;
+    let (bottom,top)=direct_thread_bounds();
+    let read=|at:u64|{if at<bottom||at.checked_add(8)?>top{return None;}phys(at,8,false).map(|p|ptr::read_unaligned(p.cast::<u64>()))};
+    for _ in 0..32{
+        let Some(pc)=c.pc.checked_sub(1)else{break;};
+        let Some((base,size,record))=direct_unwind_record(pc)else{break;};
+        let old=c.sp;let current=c;
+        let step=if let Some((begin,_,rva))=record{
+            let Some(h)=phys(base+rva as u64,4,false)else{break;};
+            let n=4+2*(*h.add(2)as usize);let padded=(n+3)&!3;
+            let flags=*h>>3;let offset=(pc-base-begin as u64)as u32;
+            if flags&4!=0||rva as usize+n>size{break;}
+            let Some(p)=phys(base+rva as u64,n,false)else{break;};
+            let step=crate::compat_unwind::unwind(&mut c,offset,core::slice::from_raw_parts(p,n),read);
+            if step.is_ok()&&flags&1!=0&&offset>=*h.add(1)as u32&&rva as usize+padded+4<=size{
+                let data=base+rva as u64+padded as u64+4;
+                let Some(hp)=phys(data-4,4,false)else{break;};
+                let handler=base+ptr::read_unaligned(hp.cast::<u32>())as u64;
+                let frame_reg=(*h.add(3)&15)as usize;
+                let establisher=if frame_reg==0{current.sp}else{match current.regs[frame_reg].checked_sub((*h.add(3)>>4)as u64*16){Some(v)=>v,None=>break}};
+                let function=direct_lookup_function(pc,base_out,0);
+                if function==0||establisher<bottom||establisher>=top||handler<base||handler>=base+size as u64||!direct_callback_valid(handler){break;}
+                // DISPATCHER_CONTEXT.ContextRecord is the virtual caller context.
+                result.push(DirectLanguageFrame{pc:current.pc,base,function,establisher,handler,data,context:c});
+            }step
+        }else{crate::compat_unwind::leaf(&mut c,read)};
+        if step.is_err()||c.sp<=old||c.sp>top{break;}
+    }result
+}
+unsafe fn direct_cpp_type(r:&DirectException){
+    // MSVC x64 ThrowInfo and CatchableTypeArray contain image-relative RVAs.
+    if r.code!=0xe06d7363||r.count!=4||r.args[0]!=0x19930520{return;}
+    let base=r.args[3];let info=r.args[2];
+    if direct_module_containing(info).is_none_or(|(b,_)|b!=base){return;}
+    let Some(p)=phys(info,16,false)else{return;};
+    let read_rva=|v:u64|->Option<u64>{
+        let p=phys(v,4,false)?;let off=ptr::read_unaligned(p.cast::<u32>())as u64;
+        let at=base.checked_add(off)?;if off==0||direct_module_containing(at).is_none_or(|(b,_)|b!=base){return None;}Some(at)
+    };
+    let _=p;
+    let Some(array)=read_rva(info+12)else{return;};
+    let Some(p)=phys(array,4,false)else{return;};let count=ptr::read_unaligned(p.cast::<u32>()).min(16);
+    for i in 0..count{
+        let Some(ct)=read_rva(array+4+i as u64*4)else{break;};
+        let Some(ty)=read_rva(ct+4)else{continue;};
+        let mut name=[0u8;256];if let Some(n)=read_ascii(ty+16,false,&mut name){
+            serial::write("H5K: DIRECT_CPP_CATCHABLE_TYPE|");serial::line(core::str::from_utf8(&name[..n]).unwrap_or("?"));
+        }
+    }
+}
+unsafe fn direct_write_language_context(out:u64,c:crate::compat_unwind::Context,flags:u64)->bool{
+    let Some(p)=phys(out,1232,true)else{return false;};ptr::write_bytes(p,0,1232);
+    // Integer/control subset. XMM unwind and debug registers not advertised.
+    ptr::write_unaligned(p.add(48).cast::<u32>(),0x00100003);
+    ptr::write_unaligned(p.add(56).cast::<u16>(),0x23);
+    ptr::write_unaligned(p.add(66).cast::<u16>(),0x1b);
+    ptr::write_unaligned(p.add(68).cast::<u32>(),flags as u32);
+    for i in 0..16{ptr::write_unaligned(p.add(120+i*8).cast::<u64>(),c.regs[i]);}
+    ptr::write_unaligned(p.add(152).cast::<u64>(),c.sp);ptr::write_unaligned(p.add(248).cast::<u64>(),c.pc);true
+}
+unsafe fn direct_language_callback(f:&mut Frame)->bool{
+    let Some(p)=DIRECT_EXCEPTION_PENDING.as_ref()else{return false;};
+    let Some(l)=p.language.get(p.language_index).copied()else{return false;};
+    let dc=p.scratch+2640;let ctx=p.scratch+1408;
+    if !direct_write_language_context(ctx,l.context,p.frame.flags)||phys(dc,80,true).is_none()||!write64(p.sp,DIRECT_EXCEPTION_RETURN){return false;}
+    for(i,v)in [l.pc,l.base,l.function,l.establisher,0,ctx,l.handler,l.data,0,0].into_iter().enumerate(){if !write64(dc+i as u64*8,v){return false;}}
+    f.rip=l.handler;f.rsp=p.sp;f.rcx=p.scratch;f.rdx=l.establisher;f.r8=p.scratch+160;f.r9=dc;
+    DIRECT_LANGUAGE_CALLS+=1;
+    serial::metric("H5K: DIRECT_LANGUAGE_HANDLER_ENTER=",l.handler-l.base);
+    serial::metric("H5K: DIRECT_LANGUAGE_CONTROL_PC=",l.pc-l.base);
+    true
+}
 unsafe fn direct_exception_callback(f:&mut Frame)->bool{
     let Some(p)=DIRECT_EXCEPTION_PENDING.as_ref()else{return false;};
     if p.index>=p.count||!direct_callback_valid(p.handlers[p.index])||!write64(p.sp,DIRECT_EXCEPTION_RETURN){return false;}
@@ -6028,18 +6110,24 @@ unsafe fn direct_raise(f:&mut Frame,code:u32,ret:u64)->Result<(),u32>{
     serial::metric("H5K: DIRECT_EXCEPTION_CODE=",r.code as u64);serial::metric("H5K: DIRECT_EXCEPTION_FLAGS=",r.flags as u64);
     serial::metric("H5K: DIRECT_EXCEPTION_PARAMETER_COUNT=",r.count as u64);
     for i in 0..r.count{serial::metric("H5K: DIRECT_EXCEPTION_PARAMETER=",r.args[i]);}
-    if DIRECT_VEH_LEN==0{direct_exception_contain(&r,f);return Ok(());}
-    // EXCEPTION_RECORD (152), aligned CONTEXT (1232), EXCEPTION_POINTERS.
-    let scratch=direct_heap_alloc(1408);if scratch==0{return Err(8);}
-    let Some(raw)=phys(scratch,1408,true)else{release(scratch);return Err(998);};
+    direct_cpp_type(&r);
+    // EXCEPTION_RECORD, original CONTEXT, EXCEPTION_POINTERS, virtual
+    // CONTEXT and DISPATCHER_CONTEXT. Scratch is private guest memory.
+    let scratch=direct_heap_alloc(2752);if scratch==0{return Err(8);}
+    let Some(raw)=phys(scratch,2752,true)else{release(scratch);return Err(998);};
+    ptr::write_bytes(raw,0,2752);
+    let language=direct_language_frames(&r,f,scratch+2720);
+    DIRECT_EXCEPTION_HANDLERS+=language.len()as u64;
+    if DIRECT_VEH_LEN==0&&language.is_empty(){release(scratch);direct_exception_contain(&r,f);return Ok(());}
     ptr::write_unaligned(raw.cast::<u32>(),r.code);
     ptr::write_unaligned(raw.add(4).cast::<u32>(),r.flags);
     ptr::write_unaligned(raw.add(16).cast::<u64>(),r.pc);
     ptr::write_unaligned(raw.add(24).cast::<u32>(),r.count as u32);
     for i in 0..r.count{ptr::write_unaligned(raw.add(32+i*8).cast::<u64>(),r.args[i]);}
     let ctx=raw.add(160);
-    // CONTROL only: do not claim to provide unavailable volatile registers.
+    // The API boundary captures nonvolatile registers and control state.
     ptr::write_unaligned(ctx.add(48).cast::<u32>(),0x00100001);
+    for(i,j)in [3usize,5,6,7,12,13,14,15].iter().enumerate(){ptr::write_unaligned(ctx.add(120+*j*8).cast::<u64>(),H5_DIRECT_NV[i]);}
     ptr::write_unaligned(ctx.add(56).cast::<u16>(),f.cs as u16);
     ptr::write_unaligned(ctx.add(66).cast::<u16>(),f.ss as u16);
     ptr::write_unaligned(ctx.add(68).cast::<u32>(),f.flags as u32);
@@ -6050,13 +6138,22 @@ unsafe fn direct_raise(f:&mut Frame,code:u32,ret:u64)->Result<(),u32>{
     let Some(sp)=f.rsp.checked_sub(64).map(|v|(v&!15)-8)else{release(scratch);return Err(998);};
     if sp<direct_thread_bounds().0||phys(sp,64,true).is_none(){release(scratch);return Err(998);}
     let mut handlers=[0;16];for i in 0..DIRECT_VEH_LEN{handlers[i]=DIRECT_VEH[i].1;}
-    DIRECT_EXCEPTION_PENDING=Some(DirectExceptionPending{record:r,frame:*f,nv:H5_DIRECT_NV,fx:H5_DIRECT_FX.0,scratch,sp,handlers,count:DIRECT_VEH_LEN,index:0});
-    if !direct_exception_callback(f){DIRECT_EXCEPTION_PENDING=None;release(scratch);return Err(998);}Ok(())
+    let in_language=DIRECT_VEH_LEN==0;
+    DIRECT_EXCEPTION_PENDING=Some(DirectExceptionPending{record:r,frame:*f,nv:H5_DIRECT_NV,fx:H5_DIRECT_FX.0,scratch,sp,handlers,count:DIRECT_VEH_LEN,index:0,language,language_index:0,in_language});
+    let ok=if in_language{direct_language_callback(f)}else{direct_exception_callback(f)};
+    if !ok{DIRECT_EXCEPTION_PENDING=None;release(scratch);return Err(998);}Ok(())
 }
 unsafe fn direct_exception_return(f:&mut Frame)->bool{
     let Some(mut p)=DIRECT_EXCEPTION_PENDING.take()else{return false;};
     if f.cs!=0x23||f.rsp!=p.sp+8{release(p.scratch);return false;}
     let disposition=f.rcx as u32;
+    if p.in_language{
+        DIRECT_LANGUAGE_RETURNS+=1;serial::metric("H5K: DIRECT_LANGUAGE_DISPOSITION=",disposition as u64);
+        if disposition==1&&p.language_index+1<p.language.len(){p.language_index+=1;DIRECT_EXCEPTION_PENDING=Some(p);return direct_language_callback(f);}
+        // ExceptionContinueSearch with no remaining frame, nested/collided
+        // unwind and noncontinuable resumes must not be treated as success.
+        *f=p.frame;H5_DIRECT_NV=p.nv;H5_DIRECT_FX.0=p.fx;H5_DIRECT_SWITCH=1;release(p.scratch);direct_exception_contain(&p.record,f);return true;
+    }
     if disposition==u32::MAX&&p.record.flags&1==0{
         // Only unchanged control context is supported, never arbitrary
         // context injection or noncontinuable exception resumption.
@@ -6069,6 +6166,7 @@ unsafe fn direct_exception_return(f:&mut Frame)->bool{
     }else if disposition==0&&p.index+1<p.count{
         p.index+=1;DIRECT_EXCEPTION_PENDING=Some(p);return direct_exception_callback(f);
     }
+    if disposition==0&&!p.language.is_empty(){p.in_language=true;DIRECT_EXCEPTION_PENDING=Some(p);return direct_language_callback(f);}
     *f=p.frame;H5_DIRECT_NV=p.nv;H5_DIRECT_FX.0=p.fx;H5_DIRECT_SWITCH=1;release(p.scratch);
     direct_exception_contain(&p.record,f);true
 }
@@ -6995,6 +7093,8 @@ unsafe fn native_editor_probe()->bool{
             serial::metric("H5K: NOTEPADPP_EXCEPTION_CODE=",DIRECT_EXCEPTION_CODE as u64);
             serial::metric("H5K: NOTEPADPP_EXCEPTION_CONTINUED=",DIRECT_EXCEPTION_CONTINUED);
             serial::metric("H5K: NOTEPADPP_EXCEPTION_HANDLERS=",DIRECT_EXCEPTION_HANDLERS);
+            serial::metric("H5K: NOTEPADPP_LANGUAGE_CALLS=",DIRECT_LANGUAGE_CALLS);
+            serial::metric("H5K: NOTEPADPP_LANGUAGE_RETURNS=",DIRECT_LANGUAGE_RETURNS);
             serial::metric("H5K: NOTEPADPP_THREAD_CAPACITY=",DIRECT_THREAD_LIMIT as u64);
             serial::metric("H5K: NOTEPADPP_REGISTER_MESSAGE_OK=",DIRECT_MSG_REGISTER_OK);
             serial::metric("H5K: NOTEPADPP_MESSAGES_DELIVERED=",DIRECT_MSG_DELIVERED);
