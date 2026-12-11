@@ -72,4 +72,5 @@ core=results[inv["core"]]
 # Record unsupported layouts as blockers rather than falsifying coverage.
 # A green extraction/preflight requires an exact launcher import inventory.
 assert launcher["exact_import_match"],"Native PE64 launcher parser needs extension; see report"
+assert core["exact_import_match"],"Native PE64 core DLL parser needs extension; see report"
 print("CHROME_DIRECT_NATIVE_PREFLIGHT_OK")

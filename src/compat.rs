@@ -19,7 +19,7 @@ pub fn classify(b:&[u8])->Kind{
     let Some(sections)=end.checked_add(opt) else{return Kind::Unknown;};
     let Some(table_end)=sections.checked_add(n*40) else{return Kind::Unknown;};if table_end>b.len(){return Kind::Unknown;}
     let image=u32at(b,end+56).unwrap_or(0);let headers=u32at(b,end+60).unwrap_or(0);let entry=u32at(b,end+16).unwrap_or(0);
-    if image==0||image>256*1024*1024||(headers as usize)<table_end||headers as usize>b.len()||entry>=image{return Kind::Unknown;}
+    if image==0||image>if kind==Kind::Pe64{512*1024*1024}else{256*1024*1024}||(headers as usize)<table_end||headers as usize>b.len()||entry>=image{return Kind::Unknown;}
     for j in 0..n{let s=sections+j*40;let vs=u32at(b,s+8).unwrap_or(0);let va=u32at(b,s+12).unwrap_or(0);let raw=u32at(b,s+16).unwrap_or(0);let rp=u32at(b,s+20).unwrap_or(0);
         if va.checked_add(vs.max(raw)).map_or(true,|v|v>image)||raw!=0&&rp.checked_add(raw).map_or(true,|v|v as usize>b.len()){return Kind::Unknown;}
     }

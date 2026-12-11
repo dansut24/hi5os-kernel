@@ -14,3 +14,8 @@ The production PE64 classification/import and API name resolver bodies are compi
 4. Subsequent: process/thread/TLS, dynamic loading, GUI and graphics, verified browser startup and security. Never claim install or browsing from host preflight alone.
 
 MSI work continues on its own branches. Rebase or merge only qualified general Hi5Compat changes. No change to existing UTM configuration in Direct 01.
+
+
+## Direct 02 — bounded PE64 file-backed staging
+
+Direct 01b qualified genuine Chrome 159.0.8154.59 x64 extraction (264 files, 534672917 bytes), exact launcher inventory (368 entries, 102 existing names recognized), core DLL 321835008 virtual bytes rejected by prior 256 MiB classifier. Increase PE64 classification cap only to 512 MiB; retain PE32 cap and existing executable trial limits. Add reusable bounded read-at PE64 header and single-page staging module with checked file/image geometry, section overlap rejection, W^X and zero-fill. Host fixture compares exact launcher/core import inventories and independently verifies page permissions and hashes with <256 KiB total sampled file reads per image. This is native Rust staging preflight, not actual guest demand paging: hardware mappings, relocation patches, DLL dependency binding, initialization and guest execution remain next. No browser binaries published, no UTM changes.

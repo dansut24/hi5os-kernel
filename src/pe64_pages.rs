@@ -1,0 +1,79 @@
+//! Bounded file-backed x64 PE image plan. No guest mappings, imports or execution.
+//! The caller owns one page buffer and a read-at source; image size is virtual.
+use alloc::vec::Vec;
+pub const PAGE:usize=4096;
+pub const MAX_IMAGE:u32=512*1024*1024;
+type R<T>=Result<T,&'static str>;
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+pub enum Access{Read,ReadWrite,ReadExecute}
+#[derive(Clone,Copy)]
+pub struct Section{pub rva:u32,pub span:u32,pub raw:u32,pub file:u32,pub flags:u32}
+pub struct Plan{pub size:u32,pub base:u64,pub entry:u32,pub headers:u32,pub dll:bool,pub sections:Vec<Section>,pub dirs:[(u32,u32);16],len:u64}
+fn word(b:&[u8],p:usize)->R<u16>{Ok(u16::from_le_bytes(b.get(p..p+2).ok_or("PE64 short header")?.try_into().unwrap()))}
+fn dword(b:&[u8],p:usize)->R<u32>{Ok(u32::from_le_bytes(b.get(p..p+4).ok_or("PE64 short header")?.try_into().unwrap()))}
+fn qword(b:&[u8],p:usize)->R<u64>{Ok(u64::from_le_bytes(b.get(p..p+8).ok_or("PE64 short header")?.try_into().unwrap()))}
+fn rounded(v:u32)->R<u32>{v.checked_add(4095).map(|n|n&!4095).ok_or("PE64 page round")}
+fn bounded_read(len:u64,off:u64,b:&mut[u8],read:&mut impl FnMut(u64,&mut[u8])->R<()>)->R<()>{
+    if off.checked_add(b.len()as u64).is_none_or(|e|e>len){return Err("PE64 file range");}
+    read(off,b)
+}
+impl Plan{
+    pub fn open(len:u64,mut read:impl FnMut(u64,&mut[u8])->R<()>)->R<Self>{
+        let mut dos=[0u8;64];bounded_read(len,0,&mut dos,&mut read)?;
+        if &dos[..2]!=b"MZ"{return Err("PE64 DOS signature");}
+        let pe=dword(&dos,60)? as u64;
+        if !(64..=65536).contains(&pe){return Err("PE64 header offset");}
+        let mut coff=[0u8;24];bounded_read(len,pe,&mut coff,&mut read)?;
+        if &coff[..4]!=b"PE\0\0"||word(&coff,4)?!=0x8664{return Err("PE64 machine");}
+        let count=word(&coff,6)? as usize;let opt=word(&coff,20)? as usize;let flags=word(&coff,22)?;
+        if count==0||count>96||!(112..=4096).contains(&opt)||flags&2==0{return Err("PE64 COFF geometry");}
+        let mut h=alloc::vec![0u8;opt+count*40];
+        bounded_read(len,pe+24,&mut h,&mut read)?;
+        if word(&h,0)?!=0x20b||dword(&h,32)?!=4096{return Err("PE64 optional header");}
+        let fa=dword(&h,36)?;let size=dword(&h,56)?;let headers=dword(&h,60)?;let entry=dword(&h,16)?;let base=qword(&h,24)?;
+        let dll=flags&0x2000!=0;
+        if !fa.is_power_of_two()||!(512..=4096).contains(&fa)||size==0||size>MAX_IMAGE||size&4095!=0||
+            base==0||base&65535!=0||base.checked_add(size as u64).is_none()||headers==0||headers%fa!=0||
+            headers>size||headers as u64>len||pe+24+h.len()as u64>headers as u64||entry>=size{return Err("PE64 image geometry");}
+        let n=dword(&h,108)? as usize;
+        if n>16||112+n*8>opt{return Err("PE64 directory table");}
+        let mut dirs=[(0,0);16];
+        for i in 0..n{
+            let r=dword(&h,112+i*8)?;let z=dword(&h,116+i*8)?;
+            if (r==0)!=(z==0){return Err("PE64 partial directory");}
+            // Security directory is a file offset, not an RVA.
+            if r as u64+z as u64>if i==4{len}else{size as u64}{return Err("PE64 directory range");}
+            dirs[i]=(r,z);
+        }
+        let mut sections=Vec::<Section>::with_capacity(count);
+        for i in 0..count{
+            let s=opt+i*40;let rva=dword(&h,s+12)?;let raw=dword(&h,s+16)?;let file=dword(&h,s+20)?;let span=dword(&h,s+8)?.max(raw);let flags=dword(&h,s+36)?;
+            let end=rva.checked_add(rounded(span)?).ok_or("PE64 section overflow")?;
+            if rva%4096!=0||rva<rounded(headers)?||span==0||end>size||flags&0xa0000000==0xa0000000||
+                raw!=0&&(file<headers||file%fa!=0||file as u64+raw as u64>len){return Err("PE64 section geometry or W+X");}
+            if sections.iter().any(|s|rva<s.rva+s.span.div_ceil(4096)*4096&&s.rva<end||
+                raw!=0&&s.raw!=0&&(file as u64)<s.file as u64+s.raw as u64&&(s.file as u64)<file as u64+raw as u64){return Err("PE64 overlapping sections");}
+            sections.push(Section{rva,span,raw,file,flags});
+        }
+        if !(dll&&entry==0)&&!sections.iter().any(|s|s.flags&0x20000000!=0&&entry>=s.rva&&entry-s.rva<s.raw){return Err("PE64 entry not file-backed executable");}
+        Ok(Self{size,base,entry,headers,dll,sections,dirs,len})
+    }
+    pub fn access(&self,rva:u32)->R<Access>{
+        if rva%4096!=0||rva>=self.size{return Err("PE64 page range");}
+        if rva<rounded(self.headers)?{return Ok(Access::Read);}
+        let s=self.sections.iter().find(|s|rva>=s.rva&&rva-s.rva<s.span).ok_or("PE64 unmapped page")?;
+        if s.flags&0x40000000==0{return Err("PE64 unreadable page");}
+        match s.flags&0xa0000000{0=>Ok(Access::Read),0x80000000=>Ok(Access::ReadWrite),0x20000000=>Ok(Access::ReadExecute),_=>Err("PE64 W+X page")}
+    }
+    pub fn page(&self,rva:u32,out:&mut[u8;PAGE],mut read:impl FnMut(u64,&mut[u8])->R<()>)->R<Access>{
+        let access=self.access(rva)?;
+        out.fill(0);
+        let (off,n)=if rva<self.headers{(rva as u64,(self.headers-rva).min(PAGE as u32))}
+        else{
+            let s=self.sections.iter().find(|s|rva>=s.rva&&rva-s.rva<s.span).ok_or("PE64 unmapped page")?;
+            let delta=rva-s.rva;(s.file as u64+delta as u64,s.raw.saturating_sub(delta).min(PAGE as u32))
+        };
+        if n!=0{bounded_read(self.len,off,&mut out[..n as usize],&mut read)?;}
+        Ok(access)
+    }
+}
