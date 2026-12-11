@@ -1,7 +1,7 @@
-name: Hi5OS 10.6g.22 explicit Windows version profile and staged retry
+name: Hi5OS 10.6g.22a freestanding version fixture correction and staged retry
 on:
   push:
-    branches: ['lab/hi5os-10.6g22-version']
+    branches: ['lab/hi5os-10.6g22a-version-fixture']
   workflow_dispatch:
 permissions:
   contents: read
@@ -412,7 +412,7 @@ jobs:
       - name: Publish qualified manual test candidate (no Google installer bytes)
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5OS-10.6g22-Manual-UTM-VMware
+          name: Hi5OS-10.6g22a-Manual-UTM-VMware
           path: dist/manual/
           if-no-files-found: error
           retention-days: 14
@@ -420,7 +420,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5OS-10.6g22-Installer-Evidence
+          name: Hi5OS-10.6g22a-Installer-Evidence
           path: |
             dist/boot-*.log
             dist/boot-*.cpu-trace.txt

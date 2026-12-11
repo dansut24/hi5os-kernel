@@ -253,3 +253,8 @@ The qualified 10.6g.13 genuine installer completed 158 calls, with 80 peak criti
 ## 10.6g.22 — explicit installer Windows ABI target
 
 10.6g.21 qualified with 630 calls, 86 peak critical sections, 2 event objects created, zero terminal CPU exceptions. First unsupported import GetVersionExW. Add slots 148/149 for A/W structures (basic and extended), checked writable spans, zero service pack, workstation, last-error behavior, dynamic export and independent canaries. Explicit session target Windows 10 22H2 ABI (10.0.19045); not the Hi5OS host identity, not a guarantee of comprehensive Windows compatibility. Existing older PE64 fixture version profile stays unchanged. All four real installer gates require the API completion. 149 implemented, 147 previously qualified. MSI extraction/installation unproven.
+
+
+## 10.6g.22a — freestanding fixture correction
+
+10.6g.22 stopped at fixture linking: compiler-generated _memset for zero-initialized version buffers was unresolved in the CRT-free test. Replace aggregate zero-initialization with volatile nonzero prefill and explicitly verify cleared service-pack/reserved bytes. No change to version APIs, compatibility profile or prior qualification gates. Runtime qualification remains pending. Direct 04 independently qualified 22 application-local import bindings.
