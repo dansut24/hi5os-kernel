@@ -92,17 +92,75 @@ def extract(src, dst):
     assert files and sum(p.stat().st_size for p in files) <= 2*1024**3
     return files
 
-outer = work / "outer"
-files = extract(archive,outer)
-direct = [p for p in files if p.name.lower()=="chrome.exe"]
-if not direct:
-    nested = [p for p in files if p.name.lower()=="chrome.7z"]
-    assert len(nested)==1, "No complete nested chrome.7z; differential archive not supported"
-    root = work / "application"
-    files = extract(nested[0],root)
+# Current updater packages can contain an intermediate updater.7z and
+# bin/Offline/{GUID}/{app_id}/installer.exe. Never execute that installer.
+# Extract only archives obtained from the original hash-pinned MSI.
+import struct, zlib
+def verified_7z(b):
+    at=b.find(MAGIC,0,4096)
+    if at<0 or len(b)-at<32: return None
+    crc,off,length,nextcrc=struct.unpack_from("<IQQI",b,at+8)
+    end=at+32+off+length
+    if end>len(b) or zlib.crc32(b[at+12:at+32])!=crc: return None
+    if zlib.crc32(b[at+32+off:end])!=nextcrc: return None
+    return b[at:end]
+
+layers=[]
+def snapshot(root,files,source):
+    row={"source":source,"files":[{"path":p.relative_to(root).as_posix(),"bytes":p.stat().st_size} for p in sorted(files)]}
+    layers.append(row)
+    print("ARCHIVE_LAYER",json.dumps(row),flush=True)
+    report.write_text(json.dumps({"installer_sha256":PIN,"resources":resources,"layers":layers,"mode":"nested extraction in progress; not installed"},indent=2))
+
+root=work/"outer"
+files=extract(archive,root)
+snapshot(root,files,"UPDATER.PACKED.7Z")
+for depth in range(1,6):
+    if any(p.name.lower()=="chrome.exe" for p in files) and any(p.name.lower()=="chrome.dll" for p in files):
+        break
+    # The updater archive and browser archive are separate nested stages.
+    nested=[p for p in files if p.name.lower() in {"updater.7z","chrome.7z","chrome.packed.7z"} and p.stat().st_size>=32*1024*1024]
+    offline=[p for p in files if p.suffix.lower()==".exe" and "offline" in [x.lower() for x in p.relative_to(root).parts] and p.stat().st_size>=32*1024*1024]
+    assert len(nested)+len(offline)==1, f"Ambiguous or absent next archive/installer: {nested}, {offline}; layer manifest saved"
+    if nested:
+        source=nested[0].relative_to(root).as_posix()
+        payload=verified_7z(nested[0].read_bytes())
+        assert payload is not None, "Nested archive header/CRC invalid"
+    else:
+        p=offline[0]
+        source=p.relative_to(root).as_posix()
+        print("OFFLINE_INSTALLER",source,p.stat().st_size,digest(p),flush=True)
+        inner=pefile.PE(str(p),fast_load=True)
+        inner.parse_data_directories(directories=[2])
+        candidates=[]
+        for typ in inner.DIRECTORY_ENTRY_RESOURCE.entries:
+            t=str(typ.name) if typ.name is not None else str(typ.id)
+            for name in typ.directory.entries:
+                n=str(name.name) if name.name is not None else str(name.id)
+                for lang in name.directory.entries:
+                    ds=lang.data.struct
+                    if ds.Size<32*1024*1024: continue
+                    b=inner.get_data(ds.OffsetToData,ds.Size)
+                    assert len(b)==ds.Size
+                    row={"parent":source,"type":t,"name":n,"bytes":len(b),"sha256":hashlib.sha256(b).hexdigest(),"header_hex":b[:32].hex()}
+                    resources.append(row)
+                    print("OFFLINE_PE_RESOURCE",json.dumps(row),flush=True)
+                    v=verified_7z(b)
+                    if v is not None:candidates.append((n,v))
+        inner.close()
+        report.write_text(json.dumps({"installer_sha256":PIN,"resources":resources,"layers":layers,"mode":"offline installer resource discovery"},indent=2))
+        assert len(candidates)==1, f"Expected one complete offline archive, found {[n for n,_ in candidates]}"
+        n,payload=candidates[0]
+        source += "::"+n
+        del candidates
+    archive=work/f"layer-{depth}.7z"
+    archive.write_bytes(payload)
+    del payload
+    root=work/f"layer-{depth}"
+    files=extract(archive,root)
+    snapshot(root,files,source)
 else:
-    root = outer
-    files = sorted(files)
+    assert any(p.name.lower()=="chrome.exe" for p in files) and any(p.name.lower()=="chrome.dll" for p in files), "Nested extraction depth exhausted"
 
 launchers = [p for p in files if p.name.lower()=="chrome.exe"]
 cores = [p for p in files if p.name.lower()=="chrome.dll"]
@@ -132,7 +190,7 @@ for p in sorted(files):
     m.close()
 for p in (launchers[0],cores[0]):
     assert modules[p.relative_to(root).as_posix()]["machine"]=="0x8664", "Expected x64 Chrome payload"
-out={"installer_sha256":PIN,"msi_sha256":digest(msi),"resources":resources,"files":manifest,
+out={"installer_sha256":PIN,"msi_sha256":digest(msi),"resources":resources,"layers":layers,"files":manifest,
      "modules":modules,"launcher":launchers[0].relative_to(root).as_posix(),"core":cores[0].relative_to(root).as_posix(),
      "total_bytes":sum(i["bytes"] for i in manifest),"mode":"extraction and inspection only; not installed or executed"}
 report.write_text(json.dumps(out,indent=2))
