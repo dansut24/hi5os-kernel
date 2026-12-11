@@ -111,7 +111,7 @@ void hi5_entry(void){
     CHECK(!VirtualAlloc(heap,4096,0x3000,4)&&GetLastError()==487&&heap[0]==0x5a,47);
     CHECK(!VirtualFree(heap,0,0x8000)&&GetLastError()==487&&heap[0]==0x5a,48);
     unsigned char *vm=VirtualAlloc(0,65536,0x2000,1);U mbi[7],old=0;
-    CHECK(vm&&((U)vm&0xffff)==0&&vm>=heap+4*1024*1024,49);
+    CHECK(vm&&((U)vm&0xffff)==0&&(U)vm>=(U)heap+4*1024*1024,49);
     CHECK(VirtualQuery(vm,mbi,sizeof(mbi))==28&&mbi[0]==(U)vm&&mbi[1]==(U)vm&&mbi[3]==65536&&mbi[4]==0x2000,50);
     CHECK(VirtualAlloc(vm+4096,8192,0x1000,4)==vm+4096,51);
     for(i=4096;i<12288;i++){CHECK(vm[i]==0,52);vm[i]=0x37;}
