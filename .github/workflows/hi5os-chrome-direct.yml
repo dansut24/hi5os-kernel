@@ -1,7 +1,7 @@
-name: Hi5OS Chrome Direct 21 VERSION resource family and live engine handoff - genuine x64 payload extraction and native preflight
+name: Hi5OS Chrome Direct 22 system information family and live engine handoff - genuine x64 payload extraction and native preflight
 on:
   push:
-    branches: ['lab/hi5os-chrome-direct-21']
+    branches: ['lab/hi5os-chrome-direct-22']
   workflow_dispatch:
 permissions:
   contents: read
@@ -40,7 +40,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5OS-Chrome-Direct-21-Evidence
+          name: Hi5OS-Chrome-Direct-22-Evidence
           path: |
             dist/chrome-direct-payload.json
             dist/chrome-direct-native.json
@@ -124,6 +124,10 @@ jobs:
           grep -F 'H5K: CHROME64_WINMM_FIXTURE_OK' dist/boot-512m.log
           grep -F 'H5K: CHROME64_FILESYSTEM_FAMILY_FIXTURE_OK' dist/boot-512m.log
           grep -F 'H5K: CHROME64_VERSION_FAMILY_FIXTURE_OK' dist/boot-512m.log
+          grep -F 'H5K: CHROME64_SYSTEM_FAMILY_FIXTURE_OK' dist/boot-512m.log
+          grep -F 'H5K: CHROME64_API_COMPLETED|KERNEL32.dll|GetProductInfo' dist/boot-512m.log
+          tr -d '\r' < dist/boot-512m.log | grep -E 'H5K: CHROME64_SHARED_PRODUCT_OK=0x[0-9a-fA-F]*[1-9a-fA-F][0-9a-fA-F]*$'
+          if grep -Ei 'H5K: CHROME64_SHARED_FIRST_IMPORT\|KERNEL32.dll\|GetProductInfo' dist/boot-512m.log; then exit 1; fi
           grep -F 'H5K: CHROME64_API_COMPLETED|VERSION.dll|GetFileVersionInfoSizeW' dist/boot-512m.log
           tr -d '\r' < dist/boot-512m.log | grep -E 'H5K: CHROME64_SHARED_VERSION_CALLS=0x[0-9a-fA-F]*[1-9a-fA-F][0-9a-fA-F]*$'
           grep -F 'H5K: CHROME64_SHARED_VERSION_SUCCESSES=' dist/boot-512m.log
@@ -233,6 +237,10 @@ jobs:
           grep -F 'H5K: CHROME64_WINMM_FIXTURE_OK' dist/boot-2048m.log
           grep -F 'H5K: CHROME64_FILESYSTEM_FAMILY_FIXTURE_OK' dist/boot-2048m.log
           grep -F 'H5K: CHROME64_VERSION_FAMILY_FIXTURE_OK' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_SYSTEM_FAMILY_FIXTURE_OK' dist/boot-2048m.log
+          grep -F 'H5K: CHROME64_API_COMPLETED|KERNEL32.dll|GetProductInfo' dist/boot-2048m.log
+          tr -d '\r' < dist/boot-2048m.log | grep -E 'H5K: CHROME64_SHARED_PRODUCT_OK=0x[0-9a-fA-F]*[1-9a-fA-F][0-9a-fA-F]*$'
+          if grep -Ei 'H5K: CHROME64_SHARED_FIRST_IMPORT\|KERNEL32.dll\|GetProductInfo' dist/boot-2048m.log; then exit 1; fi
           grep -F 'H5K: CHROME64_API_COMPLETED|VERSION.dll|GetFileVersionInfoSizeW' dist/boot-2048m.log
           tr -d '\r' < dist/boot-2048m.log | grep -E 'H5K: CHROME64_SHARED_VERSION_CALLS=0x[0-9a-fA-F]*[1-9a-fA-F][0-9a-fA-F]*$'
           grep -F 'H5K: CHROME64_SHARED_VERSION_SUCCESSES=' dist/boot-2048m.log
@@ -320,7 +328,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5OS-Chrome-Direct-21-Guest-Evidence
+          name: Hi5OS-Chrome-Direct-22-Guest-Evidence
           path: |
             dist/boot-*.log
             dist/desktop-*m.png
