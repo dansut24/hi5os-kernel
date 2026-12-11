@@ -11,7 +11,7 @@ hi5_entry:
 loop:
     lock incq shared_count(%rip)
     # Busy wait across PIT preemption; do not rely on Sleep for all switches.
-    movl $30000000,%ecx
+    movl $8000000,%ecx
 spin:
     pause
     decl %ecx
