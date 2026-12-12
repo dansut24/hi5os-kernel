@@ -5589,7 +5589,7 @@ unsafe fn direct_font_enum_deliver(f:&mut Frame,slot:usize)->bool{
     serial::write("H5K: DIRECT_FONT_ENUM_FAMILY|");serial::line(DIRECT_ENUM_FAMILIES[index]);true
 }
 unsafe fn direct_font_enum_begin(id:usize,f:&mut Frame,flags:u64)->Result<Option<u64>,u32>{
-    if flags!=0||f.r8==0||!direct_callback_valid(f.r8){return Err(87);}
+    if flags as u32!=0||f.r8==0||!direct_callback_valid(f.r8){return Err(87);}
     if (&*ptr::addr_of!(DIRECT_DC)).get(f.rcx,DIRECT_THREAD_CURRENT as u32+1).is_none(){return Err(6);}
     let remaining=direct_enum_filter(f.rdx,id==520)?;
     if remaining==0{return Ok(Some(1));}
