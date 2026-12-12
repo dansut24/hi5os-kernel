@@ -5,13 +5,15 @@ const CLASS:Class=Class{atom:0,proc:0,name:[0;64],len:0};
 const WINDOW:Window=Window{handle:0,atom:0,parent:0,rect:[0;4],visible:false,menu:0,id:0,user:0,style:0,ex:0,proc:0};
 #[derive(Clone,Copy,PartialEq,Debug)]pub struct Message{pub hwnd:u64,pub id:u32,pub wparam:u64,pub lparam:u64}
 const MSG:Message=Message{hwnd:0,id:0,wparam:0,lparam:0};
-pub struct Desktop{classes:[Class;16],windows:[Window;32],q:[Message;128],head:usize,len:usize,next:u64,focus:u64}
+pub const CLASS_LIMIT:usize=64;
+pub struct Desktop{classes:[Class;CLASS_LIMIT],windows:[Window;32],q:[Message;128],head:usize,len:usize,next:u64,focus:u64}
 impl Desktop{
-    pub const fn new()->Self{Self{classes:[CLASS;16],windows:[WINDOW;32],q:[MSG;128],head:0,len:0,next:1,focus:0}}
+    pub const fn new()->Self{Self{classes:[CLASS;CLASS_LIMIT],windows:[WINDOW;32],q:[MSG;128],head:0,len:0,next:1,focus:0}}
     pub fn register(&mut self,name:&[u8],proc:u64)->Option<u16>{
         if name.is_empty()||name.len()>64||!name.iter().all(|c|(32..127).contains(c))||proc==0||self.classes.iter().any(|c|c.atom!=0&&c.name[..c.len].eq_ignore_ascii_case(name)){return None;}
         let i=self.classes.iter().position(|c|c.atom==0)?;let atom=(i+1)as u16;let c=&mut self.classes[i];c.atom=atom;c.proc=proc;c.len=name.len();c.name[..name.len()].copy_from_slice(name);Some(atom)
     }
+    pub fn class_slots_free(&self)->usize{self.classes.iter().filter(|c|c.atom==0).count()}
     pub fn atom(&self,name:&[u8])->Option<u16>{self.classes.iter().find(|c|c.atom!=0&&c.name[..c.len].eq_ignore_ascii_case(name)).map(|c|c.atom)}
     pub fn visible(&self,h:u64)->bool{self.window(h).is_some_and(|i|self.windows[i].visible)}
     fn window(&self,h:u64)->Option<usize>{if h==0{return None;}self.windows.iter().position(|w|w.handle==h)}
