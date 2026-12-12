@@ -1,7 +1,7 @@
-name: Hi5OS Notepad++ 42 / NT39 - Gregorian date and time formatting
+name: Hi5OS Notepad++ 43 / NT40 - GDI font enumeration
 on:
   push:
-    branches: ['lab/hi5compat-nt39-date-time-format']
+    branches: ['lab/hi5compat-nt40-font-enumeration']
   workflow_dispatch:
 permissions:
   contents: read
@@ -33,7 +33,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5OS-NotepadPP-42-Evidence
+          name: Hi5OS-NotepadPP-43-Evidence
           path: |
             dist/notepadpp-compat.json
             dist/notepadpp-reloc-bind.json
@@ -54,7 +54,7 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
-          name: Hi5OS-NotepadPP-42-Evidence
+          name: Hi5OS-NotepadPP-43-Evidence
           path: dist
       - name: Install isolated inventory tools
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends p7zip-full python3-pefile python3-olefile ca-certificates curl
@@ -70,7 +70,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5Compat-Master-Catalogue-42-Evidence
+          name: Hi5Compat-Master-Catalogue-43-Evidence
           path: |
             dist/hi5compat-master-catalogue.json
             dist/compat-family-inventory.json
@@ -118,6 +118,18 @@ jobs:
           grep -F 'H5K: NOTEPADPP_GDI_OBJECT_FIXTURE_OK' dist/boot-512m.log
           grep -F 'H5K: NOTEPADPP_FONT_FIXTURE_OK' dist/boot-512m.log
           grep -F 'H5K: NOTEPADPP_TEXT_FIXTURE_OK' dist/boot-512m.log
+          grep -F 'H5K: NOTEPADPP_FONT_ENUM_FIXTURE_OK' dist/boot-512m.log
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          log=Path('dist/boot-512m.log').read_text(errors='replace').split('H5K: NOTEPADPP_GENUINE_ENTRY_BEGIN',1)[1]
+          assert 'H5K: DIRECT_FONT_ENUM_GUEST_OK|EnumFontFamiliesExW' in log
+          assert 'H5K: DIRECT_FONT_ENUM_CALLBACK_RETURNED' in log
+          assert not re.search(r'H5K: NOTEPADPP_FIRST_IMPORT\|gdi32.dll\|EnumFontFamiliesExW',log,re.I)
+          assert int(re.search(r'H5K: NOTEPADPP_FONT_ENUM_CALLBACKS=(0x[0-9a-fA-F]+)',log).group(1),16)>0
+          assert int(re.search(r'H5K: NOTEPADPP_COMPLETED_APIS=(0x[0-9a-fA-F]+)',log).group(1),16)>44107
+          print('FONT_ENUM_GENUINE_CALLBACK_PROGRESS_OK')
+          PY
           python3 - <<'PY'
           from pathlib import Path
           import re
@@ -379,7 +391,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5OS-NotepadPP-42-Guest-Evidence
+          name: Hi5OS-NotepadPP-43-Guest-Evidence
           path: |
             dist/boot-512m.log
             dist/desktop-512m.ppm
