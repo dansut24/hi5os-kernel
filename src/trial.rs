@@ -2900,7 +2900,7 @@ pub fn large_pe64_guest_probe()->bool{unsafe{
 // Only these exact approved Kernel32 exports are bound. Unlike the legacy
 // 7-Zip path, the direct diagnostic rejects every other interrupt entry.
 fn direct_api(dll:&str,name:&str)->Option<usize>{
-    let full5_active=|id:usize|matches!(id,841|843|846|855|856|857|858|859|866|870|872|874|875|883|884|886|888|890|892|893|894|899|902|905|906|908|910|911|912);
+    let full5_active=|id:usize|matches!(id,841|843|846|855|856|857|858|859|866|868|870|872|873|874|875|877|878|883|884|885|886|888|890|891|892|893|894|895|899|902|905|906|908|910|911|912);
     if dll.eq_ignore_ascii_case("comctl32.dll"){if let Some(i)=DIRECT_NAMES[837..838].iter().position(|&n|n==name){let id=i+837;return if full5_active(id){Some(id)}else{None};}}
     if dll.eq_ignore_ascii_case("shlwapi.dll"){if let Some(i)=DIRECT_NAMES[838..839].iter().position(|&n|n==name){let id=i+838;return if full5_active(id){Some(id)}else{None};}}
     if dll.eq_ignore_ascii_case("shell32.dll"){if let Some(i)=DIRECT_NAMES[839..847].iter().position(|&n|n==name){let id=i+839;return if full5_active(id){Some(id)}else{None};}}
@@ -5585,7 +5585,9 @@ unsafe fn direct_bitmap_blit(dst:u64,rect:[i32;4],src:u64,srect:[i32;4],rop:u32)
     if direct_bitmap_rop(rop,0,0,0).is_none(){return Err(50);}
     let needs_src=matches!(rop,0x00cc0020|0x008800c6|0x00ee0086|0x00660046|0x00330008);
     let needs_pat=matches!(rop,0x00f00021|0x005a0049);
-    let pat=if needs_pat{match (&*ptr::addr_of!(DIRECT_GDI)).get(dd.state.brush){
+    let pattern=if needs_pat{(&*ptr::addr_of!(FULL5_PATTERNS)).iter().find(|v|v.handle==dd.state.brush)}else{None};
+    let origin=if pattern.is_some(){full2_dc(dst)?.state.brush}else{[0;2]};
+    let pat=if needs_pat&&pattern.is_none(){match (&*ptr::addr_of!(DIRECT_GDI)).get(dd.state.brush){
         Some(crate::compat_gdi::Object::Brush{style:0,color,..})=>color,_=>return Err(50)
     }}else{0};
     let source=if needs_src{
@@ -5615,7 +5617,8 @@ unsafe fn direct_bitmap_blit(dst:u64,rect:[i32;4],src:u64,srect:[i32;4],rop:u32)
     let d=&mut table[di];let mut i=0;
     for py in t..b{for px in l..r{
         let at=py as usize*d.w+px as usize;
-        let c=direct_bitmap_rop(rop,if needs_src{snapshot[i]}else{0},d.pixels[at],pat).ok_or(50u32)?;
+        let pixel_pat=pattern.map_or(pat,|p|full5_pattern_pixel(p,px,py,origin,dd.state.text,dd.state.background));
+        let c=direct_bitmap_rop(rop,if needs_src{snapshot[i]}else{0},d.pixels[at],pixel_pat).ok_or(50u32)?;
         d.pixels[at]=direct_bitmap_color(d.bpp,c);i+=1;
     }}
     Ok(1)
@@ -5669,8 +5672,10 @@ unsafe fn direct_bitmap_api(id:usize,f:&Frame)->Result<u64,u32>{
 // Rectangle drawing targets selected memory bitmaps or real HWND
 // backing surfaces. Unsupported DCs and brush styles fail explicitly.
 unsafe fn direct_rectangle_draw(id:usize,dc:u64,r:[i32;4],brush:u64)->Result<u64,u32>{
-    let (i,_)=direct_bitmap_dc(dc)?;
-    let color=if id==590{0}else if id==588&&(1..=31).contains(&brush){
+    let (i,dd)=direct_bitmap_dc(dc)?;
+    let pattern=if id!=590{(&*ptr::addr_of!(FULL5_PATTERNS)).iter().find(|v|v.handle==brush)}else{None};
+    let origin=if pattern.is_some(){full2_dc(dc)?.state.brush}else{[0;2]};
+    let color=if id==590||pattern.is_some(){0}else if id==588&&(1..=31).contains(&brush){
         crate::compat_dc::system_color(brush as u32-1).ok_or(87u32)?
     }else{match (&*ptr::addr_of!(DIRECT_GDI)).get(brush){
         Some(crate::compat_gdi::Object::Brush{style:0,color,..})=>color,
@@ -5684,7 +5689,7 @@ unsafe fn direct_rectangle_draw(id:usize,dc:u64,r:[i32;4],brush:u64)->Result<u64
     for y in y0..y1{for x in x0..x1{
         if id==589&&x!=l as i64&&x!=r as i64-1&&y!=t as i64&&y!=bottom as i64-1{continue;}
         let at=y as usize*b.w+x as usize;
-        let v=if id==590{!b.pixels[at]}else{color};
+        let v=if id==590{!b.pixels[at]}else{pattern.map_or(color,|p|full5_pattern_pixel(p,x,y,origin,dd.state.text,dd.state.background))};
         b.pixels[at]=direct_bitmap_color(b.bpp,v&0xffffff);
     }}
     Ok(1)
@@ -5768,7 +5773,7 @@ unsafe fn direct_gdi_call(id:usize,x:u64,y:u64,z:u64)->Result<u64,u32>{
             };
             t.create(o).ok_or(8u32)
         },
-        271=>if (&*ptr::addr_of!(FULL2_BRUSHES)).iter().any(|v|v.1==x){Ok(1)}else if let Some(i)=(&*ptr::addr_of!(FULL2_REGIONS)).iter().position(|v|v.0==x){(&mut *ptr::addr_of_mut!(FULL2_REGIONS)).swap_remove(i);Ok(1)}else if (&*ptr::addr_of!(DIRECT_DC)).selected(x){Err(170)}else if x==BITMAP_BASE{Ok(1)}else if let Some(i)=direct_bitmap_index(x){(&mut *ptr::addr_of_mut!(DIRECT_BITMAPS)).swap_remove(i);Ok(1)}else if t.delete(x){Ok(1)}else{Err(6)},
+        271=>if (&*ptr::addr_of!(FULL2_BRUSHES)).iter().any(|v|v.1==x){Ok(1)}else if let Some(i)=(&*ptr::addr_of!(FULL2_REGIONS)).iter().position(|v|v.0==x){(&mut *ptr::addr_of_mut!(FULL2_REGIONS)).swap_remove(i);Ok(1)}else if (&*ptr::addr_of!(DIRECT_DC)).selected(x){Err(170)}else if x==BITMAP_BASE{Ok(1)}else if let Some(i)=direct_bitmap_index(x){(&mut *ptr::addr_of_mut!(DIRECT_BITMAPS)).swap_remove(i);Ok(1)}else if t.delete(x){(&mut *ptr::addr_of_mut!(FULL5_PATTERNS)).retain(|v|v.handle!=x);Ok(1)}else{Err(6)},
         272=>Store::stock_handle(x as u32).ok_or(50u32),
         273=>{
             if x==BITMAP_BASE||direct_bitmap_index(x).is_some(){return direct_bitmap_object(x,y,z);}
@@ -11838,7 +11843,141 @@ static mut FULL5_BSTR:alloc::vec::Vec<(u64,u64)>=alloc::vec::Vec::new();
 #[derive(Clone,Copy,PartialEq,Eq)]
 struct DirectWinEvent{event:u32,hwnd:u64,object:i32,child:i32,thread:usize,tick:u64}
 static mut FULL5_WIN_EVENTS:alloc::vec::Vec<DirectWinEvent>=alloc::vec::Vec::new();
-unsafe fn full5_reset(){(&mut *ptr::addr_of_mut!(FULL5_BSTR)).clear();(&mut *ptr::addr_of_mut!(FULL5_WIN_EVENTS)).clear();}
+struct Full5Pattern{handle:u64,w:usize,h:usize,mono:bool,pixels:alloc::vec::Vec<u32>}
+static mut FULL5_PATTERNS:alloc::vec::Vec<Full5Pattern>=alloc::vec::Vec::new();
+static mut FULL5_MOUSE_BUTTONS:u64=0;
+unsafe fn full5_reset(){(&mut *ptr::addr_of_mut!(FULL5_BSTR)).clear();(&mut *ptr::addr_of_mut!(FULL5_WIN_EVENTS)).clear();(&mut *ptr::addr_of_mut!(FULL5_PATTERNS)).clear();FULL5_MOUSE_BUTTONS=0;}
+unsafe fn full5_pattern_create(bitmap:u64)->Result<u64,u32>{
+    let i=direct_bitmap_index(bitmap).ok_or(6u32)?;
+    let b=&(*ptr::addr_of!(DIRECT_BITMAPS))[i];
+    if b.w==0||b.height==0||b.w>256||b.height>256{return Err(50);}
+    let t=&mut *ptr::addr_of_mut!(FULL5_PATTERNS);
+    if t.len()>=64{return Err(8);}
+    t.try_reserve(1).map_err(|_|8u32)?;
+    let mut pixels=alloc::vec::Vec::new();pixels.try_reserve_exact(b.pixels.len()).map_err(|_|8u32)?;pixels.extend_from_slice(&b.pixels);
+    let handle=(&mut *ptr::addr_of_mut!(DIRECT_GDI)).create(crate::compat_gdi::Object::Brush{style:3,color:0,hatch:bitmap}).ok_or(8u32)?;
+    t.push(Full5Pattern{handle,w:b.w,h:b.height,mono:b.bpp==1,pixels});Ok(handle)
+}
+fn full5_pattern_pixel(p:&Full5Pattern,x:i64,y:i64,origin:[i32;2],text:u32,bg:u32)->u32{
+    let u=(x-origin[0]as i64).rem_euclid(p.w as i64)as usize;
+    let v=(y-origin[1]as i64).rem_euclid(p.h as i64)as usize;
+    let c=p.pixels[v*p.w+u];if p.mono{if c==0{text}else{bg}}else{c}
+}
+unsafe fn full5_scroll_window(h:u64,dx:i32,dy:i32,scroll:u64,clip:u64)->Result<u64,u32>{
+    if direct_window_owner(h)!=Some(DIRECT_THREAD_CURRENT){return Err(1400);}
+    let d=&*ptr::addr_of!(DIRECT_DESKTOP);
+    // NULL scroll rectangle moves child windows on Windows. Until that
+    // notification path is wired, do not silently scroll a child container.
+    if scroll==0&&(0..crate::winwindow::WINDOW_LIMIT).filter_map(|i|d.handle_at(i)).any(|w|d.child_parent(w)==Some(h)){return Err(50);}
+    let source=direct_paint_rect(h,scroll)?;let clipping=direct_paint_rect(h,clip)?;
+    let Some(src)=source else{return Ok(1);};let Some(dst)=clipping.and_then(|c|direct_rect_intersect(src,c))else{return Ok(1);};
+    if dx==0&&dy==0{return Ok(1);}
+    let bitmap=direct_window_surface(h)?;let i=direct_bitmap_index(bitmap).ok_or(6u32)?;
+    let b=&mut (*ptr::addr_of_mut!(DIRECT_BITMAPS))[i];
+    // Overlap-safe traversal: copy opposite the direction of translation.
+    let ww=dst[2]-dst[0];let hh=dst[3]-dst[1];
+    for yy in 0..hh{let y=if dy>0{dst[3]-1-yy}else{dst[1]+yy};
+        for xx in 0..ww{let x=if dx>0{dst[2]-1-xx}else{dst[0]+xx};
+            let sx=x as i64-dx as i64;let sy=y as i64-dy as i64;
+            if sx>=src[0]as i64&&sx<src[2]as i64&&sy>=src[1]as i64&&sy<src[3]as i64{
+                let from=sy as usize*b.w+sx as usize;let to=y as usize*b.w+x as usize;b.pixels[to]=b.pixels[from];
+            }
+        }
+    }
+    // Conservative invalidation includes exposed pixels and preexisting
+    // dirty regions. The application owns repaint, not the scroll service.
+    direct_paint_api(487,h,0,1)
+}
+unsafe fn full5_unregister_class(name:u64,module:u64)->Result<u64,u32>{
+    if module!=DIRECT_BASE{return Err(6);}
+    let d=&mut *ptr::addr_of_mut!(DIRECT_DESKTOP);
+    let atom=if name>0&&name<=0xffff{name as u16}else{let mut buf=[0u8;65];let n=read_ascii(name,true,&mut buf).ok_or(87u32)?;d.atom(&buf[..n]).ok_or(1411u32)?};
+    let proc=d.class_proc(atom).ok_or(1411u32)?;
+    if proc==DIRECT_COMMON_PROC{return Err(1411);}
+    d.unregister(atom)?;
+    DIRECT_CLASS_INFO[atom as usize-1]=[0;80];DIRECT_CLASS_MENU_IDS[atom as usize-1]=0;Ok(1)
+}
+unsafe fn full5_mouse_event(flags:u32,dx:i32,dy:i32,data:u32)->Result<u64,u32>{
+    // Isolated guest only: motion and left/right/middle buttons; no host
+    // injection, wheel, X buttons or multi-monitor virtual desktop.
+    if flags==0||flags&!0x807f!=0||data!=0||flags&0x8000!=0&&flags&1==0{return Err(50);}
+    let (w,h)=DIRECT_DISPLAY;if w==0||h==0{return Err(50);}
+    let old=FULL3_CURSOR_POS;let mut point=old;
+    if flags&1!=0{
+        point=if flags&0x8000!=0{if !(0..=65535).contains(&dx)||!(0..=65535).contains(&dy){return Err(87);}[(dx as i64*(w-1)as i64/65535)as i32,(dy as i64*(h-1)as i64/65535)as i32]}
+            else{[old[0].saturating_add(dx).clamp(0,w as i32-1),old[1].saturating_add(dy).clamp(0,h as i32-1)]};
+    }
+    let d=&*ptr::addr_of!(DIRECT_DESKTOP);
+    let packed=point[0]as u32 as u64|((point[1]as u32 as u64)<<32);
+    let target=if DIRECT_CAPTURE_WINDOW!=0&&direct_window_owner(DIRECT_CAPTURE_WINDOW)==Some(DIRECT_THREAD_CURRENT){DIRECT_CAPTURE_WINDOW}else{direct_hit_test(0,packed,3)?};
+    let owner=if target==0{None}else{Some(direct_window_owner(target).ok_or(1400u32)?)};
+    if owner.is_some_and(|o|o!=DIRECT_THREAD_CURRENT){return Err(50);}
+    let mut events=alloc::vec::Vec::new();let mut buttons=FULL5_MOUSE_BUTTONS;
+    if flags&1!=0{events.push((0x200,buttons));}
+    for (flag,msg,mask,down) in [(2,0x201,1,true),(4,0x202,1,false),(8,0x204,2,true),(16,0x205,2,false),(32,0x207,16,true),(64,0x208,16,false)]{
+        if flags&flag!=0{if down{buttons|=mask;}else{buttons&=!mask;}events.push((msg,buttons));}
+    }
+    if let Some(owner)=owner{
+        let r=d.screen_rect(target).ok_or(1400u32)?;let lp=point[0].saturating_sub(r[0])as u16 as u64|((point[1].saturating_sub(r[1])as u16 as u64)<<16);
+        if (&*ptr::addr_of!(DIRECT_MSG_QUEUE)).len()+events.len()>1024{return Err(1816);}
+        for (id,wp) in events{direct_message_post(owner,DirectMessage{hwnd:target,id,wparam:wp,lparam:lp})?;}
+    }
+    FULL3_CURSOR_POS=point;FULL5_MOUSE_BUTTONS=buttons;Ok(0)
+}
+unsafe fn full5_combo_info(h:u64,out:u64)->Result<u64,u32>{
+    let p=phys(out,64,true).ok_or(998u32)?;
+    if ptr::read_unaligned(p.cast::<u32>())!=64{return Err(87);}
+    if direct_window_owner(h)!=Some(DIRECT_THREAD_CURRENT){return Err(1400);}
+    let d=&*ptr::addr_of!(DIRECT_DESKTOP);
+    if !d.class_name(h).is_some_and(|n|n.eq_ignore_ascii_case(b"ComboBox")){return Err(1400);}
+    let r=d.rect(h).ok_or(1400u32)?;
+    let find=|name:&[u8]|(0..crate::winwindow::WINDOW_LIMIT).filter_map(|i|d.handle_at(i)).find(|&x|d.child_parent(x)==Some(h)&&d.class_name(x).is_some_and(|n|n.eq_ignore_ascii_case(name)));
+    let list=find(b"ListBox").ok_or(50u32)?;let style=d.long(h,-16).unwrap_or(0)&3;
+    let item=find(if style==3{b"Static"}else{b"Edit"}).ok_or(50u32)?;
+    let q=d.rect(item).ok_or(1400u32)?;let l=d.rect(list).ok_or(1400u32)?;
+    if !matches!(style,1|2|3)||r[2]<=0||r[3]<=0||q[2]<=0||q[3]<=0||l[2]<=0||l[3]<=0{return Err(87);}
+    let item_rect=[q[0],q[1],q[0].saturating_add(q[2]),q[1].saturating_add(q[3])];
+    let button=if style==1{[0;4]}else{[item_rect[2].min(r[2]),0,r[2],item_rect[3].min(r[3])]};
+    direct_paint_write_rect(p.add(4),item_rect);direct_paint_write_rect(p.add(20),button);
+    ptr::write_unaligned(p.add(36).cast::<u32>(),if style==1{0x8000}else{0});
+    for (off,v) in [(40,h),(48,item),(56,list)]{ptr::write_unaligned(p.add(off).cast::<u64>(),v);}
+    Ok(1)
+}
+unsafe fn full5_frame_control(dc:u64,at:u64,kind:u32,state:u32)->Result<u64,u32>{
+    // Classic caption buttons and pushbuttons. Unsupported themed controls
+    // are explicit failures rather than blank successful rectangles.
+    let r=direct_rect_read(at)?;let [l,t,rr,b]=r;let ty=state&0xff;
+    if !direct_rect_nonempty(r)||r.iter().any(|v|v.unsigned_abs()>32768)||rr-l>512||b-t>512||rr-l<8||b-t<8||state&!0x63ff!=0{return Err(50);}
+    if !(kind==1&&ty<=3||kind==4&&ty==0x10){return Err(50);}
+    direct_bitmap_dc(dc)?;
+    let down=state&0x200!=0;let flat=state&0x4000!=0;let inactive=state&0x100!=0;
+    let (light,dark)=if down{(0x696969,0xffffff)}else{(0xffffff,0x696969)};
+    for y in t..b{for x in l..rr{
+        let edge=if flat{0x808080}else if x==l||y==t{light}else{dark};
+        let color=if x==l||y==t||x==rr-1||y==b-1{edge}else{0xc0c0c0};full2_pixel(dc,[x,y],color)?;
+    }}
+    if kind==1{
+        let cx=(l+rr)/2+down as i32;let cy=(t+b)/2+down as i32;
+        let n=((rr-l).min(b-t)/4).max(2);let ink=if inactive{0x808080}else{0};
+        for y in -n..=n{for x in -n..=n{
+            let draw=match ty{0=>x==y||x==-y,1=>y==n,2=>x.abs()==n||y.abs()==n||y==-n+1,
+                3=>(x>=-n+1&&y<=n-1&&(x==-n+1||x==n||y==-n||y==n-1))||(x<=n-1&&y>=-n+1&&(x==-n||y==n||x==n-1||y==-n+1)),_=>false};
+            if draw{full2_pixel(dc,[cx+x,cy+y],ink)?;}
+        }}
+    }
+    if state&0x2000!=0{let p=phys(at,16,true).ok_or(998u32)?;direct_paint_write_rect(p,[l+2,t+2,rr-2,b-2]);}
+    Ok(1)
+}
+unsafe fn full5_unhandled_filter(f:&mut Frame)->Result<Option<u64>,u32>{
+    let p=phys(f.rcx,16,false).ok_or(998u32)?;
+    let record=ptr::read_unaligned(p.cast::<u64>());let context=ptr::read_unaligned(p.add(8).cast::<u64>());
+    if phys(record,152,false).is_none()||phys(context,1232,false).is_none(){return Err(998);}
+    // No debugger or system crash-dialog service in the private guest.
+    // A registered top-level filter is called through the real guest gate.
+    let filter=DIRECT_EXCEPTION_FILTER;
+    if filter==0{return Ok(Some(0));}
+    full3_callback_begin(f,868,filter,[f.rcx,0,0,0],[0;64],1,0)
+}
 unsafe fn full5_notify_event(event:u32,hwnd:u64,object:i32,child:i32)->Result<u64,u32>{
     if !(1..=0x7fffffff).contains(&event){return Err(87);}
     if hwnd!=0&&direct_window_owner(hwnd)!=Some(DIRECT_THREAD_CURRENT){return Err(1400);}
@@ -12280,7 +12419,14 @@ unsafe fn direct_full5(id:usize,f:&mut Frame)->Result<Option<u64>,u32>{
         857=>full5_url(f)?,
         858|859|866|870|872=>return full5_kernel(id,f),
         874=>return full5_wait_messages(f),
+        868=>return full5_unhandled_filter(f),
+        873=>full5_scroll_window(f.rcx,f.rdx as i32,f.r8 as i32,f.r9,arg(f,40).ok_or(998u32)?)?,
         875=>full5_notify_event(f.rcx as u32,f.rdx,f.r8 as i32,f.r9 as i32)?,
+        877=>full5_mouse_event(f.rcx as u32,f.rdx as i32,f.r8 as i32,f.r9 as u32)?,
+        878=>full5_unregister_class(f.rcx,f.rdx)?,
+        885=>full5_frame_control(f.rcx,f.rdx,f.r8 as u32,f.r9 as u32)?,
+        891=>full5_combo_info(f.rcx,f.rdx)?,
+        895=>full5_pattern_create(f.rcx)?,
         883|892=>full5_draw_text(id,f)?,
         884=>full5_edge(f)?,
         886=>{
@@ -12332,12 +12478,57 @@ unsafe fn direct_full5_fixture(entry:u64)->bool{
     ok&=direct_full5(857,&mut f)==Ok(Some(1))&&ptr::read_unaligned(p.add(148).cast::<u32>())==4&&ptr::read_unaligned(p.add(164).cast::<u16>())==8443&&ptr::read_unaligned(p.add(160).cast::<u32>())==11;
     f=Frame{rcx:at,..EMPTY_THREAD_FRAME};ok&=direct_full5(855,&mut f)==Ok(Some(0))&&ptr::read_unaligned(p.cast::<u32>())==0;
     ok&=direct_api("USER32.dll","IsDialogMessageW")==Some(890)&&direct_api("OLEAUT32.dll","#4")==Some(911)&&direct_api("OLEAUT32.dll","SysFreeString")==Some(912)&&direct_api("CRYPT32.dll","CryptQueryObject").is_none()&&direct_api("USER32.dll","DialogBoxParamW").is_none();
-    ok&=(837..913).filter(|i|full5_active(*i)).count()==29;
+    ok&=(837..913).filter(|i|full5_active(*i)).count()==36;
+    // Additional import fixtures, with real state and raster checks.
+    let Some(temp_atom)=d.register(b"Hi5ClassRemove",entry)else{return false;};
+    let Some(temp)=d.create_sync(temp_atom,0,[0,0,1,1])else{return false;};
+    ok&=full5_unregister_class(temp_atom as u64,DIRECT_BASE)==Err(1412)&&d.discard_tree(temp)
+        &&full5_unregister_class(temp_atom as u64,DIRECT_BASE)==Ok(1)&&d.atom(b"Hi5ClassRemove").is_none()
+        &&full5_unregister_class(temp_atom as u64,DIRECT_BASE)==Err(1411);
+    let Ok(scroll_bitmap)=direct_window_surface(b1)else{return false;};
+    let Some(bi)=direct_bitmap_index(scroll_bitmap)else{return false;};
+    (*ptr::addr_of_mut!(DIRECT_BITMAPS))[bi].pixels[0]=0x123456;
+    ok&=full5_scroll_window(b1,1,0,0,0)==Ok(1)&&(*ptr::addr_of!(DIRECT_BITMAPS))[bi].pixels[1]==0x123456
+        &&full5_scroll_window(0,1,0,0,0)==Err(1400);
+    let old_cursor=FULL3_CURSOR_POS;let old_capture=DIRECT_CAPTURE_WINDOW;let old_buttons=FULL5_MOUSE_BUTTONS;
+    let old_queue=(&*ptr::addr_of!(DIRECT_MSG_QUEUE)).len();
+    DIRECT_CAPTURE_WINDOW=b1;FULL3_CURSOR_POS=[1,1];FULL5_MOUSE_BUTTONS=0;
+    ok&=full5_mouse_event(3,1,1,0)==Ok(0)&&full5_mouse_event(4,0,0,0)==Ok(0);
+    let q=&mut *ptr::addr_of_mut!(DIRECT_MSG_QUEUE);
+    ok&=q.len()==old_queue+3&&q.get(old_queue+1).is_some_and(|v|v.1.hwnd==b1&&v.1.id==0x201&&v.1.wparam==1)
+        &&q.get(old_queue+2).is_some_and(|v|v.1.id==0x202&&v.1.wparam==0);
+    q.truncate(old_queue);FULL3_CURSOR_POS=old_cursor;DIRECT_CAPTURE_WINDOW=old_capture;FULL5_MOUSE_BUTTONS=old_buttons;
+    let Some(ca)=d.atom(b"ComboBox")else{return false;};let Some(ea)=d.atom(b"Edit")else{return false;};let Some(la)=d.atom(b"ListBox")else{return false;};
+    let Ok(combo)=direct_common_create(ca,[0,0,80,20],0,0x50000002,0,root,5)else{return false;};
+    let Ok(edit)=direct_common_create(ea,[0,0,60,20],0,0x50000000,0,combo,1)else{return false;};
+    let Ok(list)=direct_common_create(la,[0,20,80,60],0,0x50000000,0,combo,2)else{return false;};
+    write32(at,64);ok&=full5_combo_info(combo,at)==Ok(1)&&ptr::read_unaligned(p.add(40).cast::<u64>())==combo
+        &&ptr::read_unaligned(p.add(48).cast::<u64>())==edit&&ptr::read_unaligned(p.add(56).cast::<u64>())==list;
+    ok&=d.discard_tree(combo);direct_prune_window_owners();
+    let saved_filter=DIRECT_EXCEPTION_FILTER;DIRECT_EXCEPTION_FILTER=0;
+    let ctx=direct_heap_alloc(1400);if ctx==0{return false;}
+    write64(at,ctx);write64(at+8,ctx+160);
+    let mut filter_frame=Frame{rcx:at,..EMPTY_THREAD_FRAME};
+    ok&=full5_unhandled_filter(&mut filter_frame)==Ok(Some(0));
+    filter_frame.rcx=0;ok&=full5_unhandled_filter(&mut filter_frame)==Err(998)&&release(ctx);
+    DIRECT_EXCEPTION_FILTER=saved_filter;
+    if ok{serial::line("H5K: DIRECT_FULL91_WINDOW_RUNTIME_FIXTURE_OK");}
     // Raster regression: baseline-aligned text and empty opaque fills.
     let Ok(dc)=direct_user_call(303,0,0)else{return false;};
     let Ok(bm)=direct_bitmap_create(64,32,32,0)else{return false;};
     ok&=direct_user_call(305,dc,bm).is_ok()&&direct_user_call(307,dc,0xffffff).is_ok()
         &&direct_user_call(309,dc,24).is_ok();
+    let Ok(pattern_bm)=direct_bitmap_create(2,1,32,0)else{return false;};
+    let Some(pi)=direct_bitmap_index(pattern_bm)else{return false;};
+    (*ptr::addr_of_mut!(DIRECT_BITMAPS))[pi].pixels.copy_from_slice(&[0x112233,0x445566]);
+    let Ok(brush)=full5_pattern_create(pattern_bm)else{return false;};
+    ok&=direct_gdi_call(271,pattern_bm,0,0)==Ok(1)&&direct_rectangle_draw(588,dc,[0,0,4,1],brush)==Ok(1)
+        &&direct_bitmap_pixel(dc,0,0,None)==Ok(0x112233)&&direct_bitmap_pixel(dc,3,0,None)==Ok(0x445566)
+        &&direct_gdi_call(271,brush,0,0)==Ok(1);
+    direct_paint_write_rect(p,[0,0,16,16]);
+    ok&=full5_frame_control(dc,at,1,0)==Ok(1)&&direct_bitmap_pixel(dc,8,8,None)==Ok(0)
+        &&full5_frame_control(dc,at,2,0)==Err(50);
+    if ok{serial::line("H5K: DIRECT_FULL91_RASTER_FIXTURE_OK");}
     let sp=at+256;direct_paint_write_rect(p,[0,0,64,32]);
     f=Frame{rcx:dc,rdx:3,r8:20,r9:2,rsp:sp,..EMPTY_THREAD_FRAME};
     ok&=write64(sp+40,at)&&write64(sp+48,0)&&write64(sp+56,0)&&write64(sp+64,0)
