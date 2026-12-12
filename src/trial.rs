@@ -6583,7 +6583,11 @@ unsafe fn direct_theme_fixture(entry:u64)->bool{
         &&direct_theme_query(503,0,0)==0x80070006
         &&direct_window_query(321,hwnd,0x031a,0)==Ok(0)
         &&direct_window_query(321,0,0x031a,0)==Err(1400)
-        &&direct_window_query(321,hwnd,0x7fff,0)==Err(50)
+        // Private messages delegated to DefWindowProc are unhandled, not errors.
+        &&direct_window_query(321,hwnd,0x7fff,0)==Ok(0)
+        // Preserve the negative test using a genuinely unsupported standard message.
+        &&direct_window_query(321,hwnd,0x03ff,0)==Err(50)
+        &&direct_window_query(321,0,0x7fff,0)==Err(1400)
         &&direct_api("UxTheme.dll","SetWindowTheme")==Some(498)
         &&direct_api("USER32.dll","SetWindowTheme").is_none()
         &&direct_module_name(b"uxtheme.dll")==DIRECT_UXTHEME_HANDLE;

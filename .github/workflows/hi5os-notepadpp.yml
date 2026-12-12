@@ -1,4 +1,4 @@
-name: Hi5OS Notepad++ 51.1 / NT48 - private default window messages
+name: Hi5OS Notepad++ 51.2 / NT48 - align theme regression with private message semantics
 on:
   push:
     branches: ['lab/hi5compat-nt45-window-position']
@@ -40,7 +40,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5OS-NotepadPP-51.1-Evidence
+          name: Hi5OS-NotepadPP-51.2-Evidence
           path: |
             dist/notepadpp-compat.json
             dist/notepadpp-reloc-bind.json
@@ -61,7 +61,7 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
-          name: Hi5OS-NotepadPP-51.1-Evidence
+          name: Hi5OS-NotepadPP-51.2-Evidence
           path: dist
       - name: Install isolated inventory tools
         run: |
@@ -84,7 +84,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5Compat-Master-Catalogue-51.1-Evidence
+          name: Hi5Compat-Master-Catalogue-51.2-Evidence
           path: |
             dist/hi5compat-master-catalogue.json
             dist/compat-family-inventory.json
@@ -513,7 +513,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5OS-NotepadPP-51.1-Guest-Evidence
+          name: Hi5OS-NotepadPP-51.2-Guest-Evidence
           path: |
             dist/boot-512m.log
             dist/boot-512m.cpu-trace.txt
