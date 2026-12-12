@@ -7260,8 +7260,8 @@ const DIRECT_COMMON_CLASSES:&[(u32,&[u8])]=&[
     (0x4000,b"ListBox"),(0x4000,b"ComboBox"),(0x4000,b"ScrollBar"),(0x8000,b"SysLink")
 ];
 #[derive(Clone,Copy)]
-struct DirectCommonWindow{hwnd:u64,font:u64,unicode:bool,enabled:bool,len:usize,text:[u16;128],parts:[i32;16],nparts:usize,tab_ex:u32,images:u64}
-const EMPTY_COMMON_WINDOW:DirectCommonWindow=DirectCommonWindow{hwnd:0,font:0,unicode:true,enabled:true,len:0,text:[0;128],parts:[0;16],nparts:0,tab_ex:0,images:0};
+struct DirectCommonWindow{hwnd:u64,font:u64,unicode:bool,enabled:bool,len:usize,text:[u16;128],parts:[i32;16],nparts:usize,tab_ex:u32,tab_item_size:u32,images:u64}
+const EMPTY_COMMON_WINDOW:DirectCommonWindow=DirectCommonWindow{hwnd:0,font:0,unicode:true,enabled:true,len:0,text:[0;128],parts:[0;16],nparts:0,tab_ex:0,tab_item_size:0x00180060,images:0};
 static mut DIRECT_COMMON_WINDOWS:[DirectCommonWindow;32]=[EMPTY_COMMON_WINDOW;32];
 static mut DIRECT_COMMON_MASK:u32=0;
 static mut DIRECT_COMMON_INIT_OK:u64=0;
@@ -7425,6 +7425,17 @@ unsafe fn direct_common_message(m:DirectMessage,wide:bool)->Result<u64,u32>{
             serial::line("H5K: DIRECT_TAB_EXTENDED_STYLE_SET");
             serial::metric("H5K: DIRECT_TAB_EXTENDED_STYLE=",c.tab_ex as u64);Ok(old as u64)},
         0x132f if tab=>Ok(c.tab_ex as u64),
+        // TCM_SETITEMSIZE: LPARAM packs width and height in two WORDs.
+        // Keep logical requested dimensions per control and return the previous
+        // packed size; defaults are provisional until font-aware layout exists.
+        0x1329 if tab=>{
+            let old=c.tab_item_size;c.tab_item_size=m.lparam as u32;
+            serial::line("H5K: DIRECT_TAB_ITEM_SIZE_SET");
+            serial::metric("H5K: DIRECT_TAB_ITEM_SIZE_HWND=",m.hwnd);
+            serial::metric("H5K: DIRECT_TAB_ITEM_SIZE_PREVIOUS=",old as u64);
+            serial::metric("H5K: DIRECT_TAB_ITEM_SIZE_VALUE=",c.tab_item_size as u64);
+            Ok(old as u64)
+        },
         0x1302 if tab=>Ok(c.images),
         0x0431 if toolbar=>if m.wparam==0{Ok(c.images)}else{Err(50)},
         0x1303 if tab=>{if m.lparam!=0&&!(&*ptr::addr_of!(DIRECT_IMAGE_LISTS)).valid(m.lparam){return Err(6);}let old=c.images;c.images=m.lparam;Ok(old)},
@@ -7483,6 +7494,11 @@ unsafe fn direct_common_fixture(entry:u64)->bool{
         &&direct_common_message(tm(0x132e,0,1),true)==Ok(2)
         &&direct_common_message(tm(0x132f,0,0),true)==Ok(1)
         &&direct_common_message(DirectMessage{hwnd:t2,id:0x132f,wparam:0,lparam:0},true)==Ok(0)
+        &&direct_common_message(tm(0x1329,0,0x001e0078),true)==Ok(0x00180060)
+        &&direct_common_message(tm(0x1329,0,0x002800a0),false)==Ok(0x001e0078)
+        &&direct_common_message(DirectMessage{hwnd:t2,id:0x1329,wparam:0,lparam:0x00200050},true)==Ok(0x00180060)
+        &&direct_common_message(tm(0x1329,0,0x00140040),true)==Ok(0x002800a0)
+        &&direct_common_message(msg(0x1329,0,1),true)==Err(120)
         &&direct_common_message(msg(0x132e,0,1),true)==Err(120)
         &&direct_common_message(tm(0x7fff,0,0),true)==Err(120);
     ok&=(&mut *ptr::addr_of_mut!(DIRECT_DESKTOP)).discard_tree(parent);
