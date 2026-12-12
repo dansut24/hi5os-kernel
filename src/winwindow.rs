@@ -46,6 +46,34 @@ impl Desktop{
     pub fn menu(&self,h:u64)->Option<u64>{Some(self.windows[self.window(h)?].menu)}
     pub fn set_menu(&mut self,h:u64,menu:u64)->bool{let Some(i)=self.window(h)else{return false;};if self.windows[i].parent!=0{return false;}self.windows[i].menu=menu;true}
     pub fn id(&self,h:u64)->Option<u64>{Some(self.windows[self.window(h)?].id)}
+    pub fn class_name(&self,h:u64)->Option<&[u8]>{
+        let atom=self.windows[self.window(h)?].atom;
+        self.classes.iter().find(|c|c.atom==atom).map(|c|&c.name[..c.len])
+    }
+    // A WS_CHILD relationship is distinct from a top-level popup owner.
+    pub fn child_parent(&self,h:u64)->Option<u64>{
+        let w=&self.windows[self.window(h)?];Some(if w.style&0x40000000!=0{w.parent}else{0})
+    }
+    pub fn is_child(&self,parent:u64,child:u64)->bool{
+        if self.window(parent).is_none()||parent==child{return false;}
+        let mut h=child;for _ in 0..32{
+            let Some(p)=self.child_parent(h)else{return false;};
+            if p==0{return false;}if p==parent{return true;}h=p;
+        }false
+    }
+    pub fn ancestor(&self,h:u64,kind:u32)->Option<u64>{
+        self.window(h)?;
+        if kind==1{return self.child_parent(h);}
+        if !matches!(kind,2|3){return None;}
+        let mut cur=h;for _ in 0..32{
+            let p=if kind==2{self.child_parent(cur)?}else{self.parent(cur)?};
+            if p==0{return Some(cur);}cur=p;
+        }None
+    }
+    pub fn dialog_item(&self,h:u64,id:u32)->Option<u64>{
+        self.window(h)?;
+        self.windows.iter().find(|w|w.handle!=0&&w.parent==h&&w.style&0x40000000!=0&&w.id as u32==id).map(|w|w.handle)
+    }
     pub fn long(&self,h:u64,index:i32)->Option<u64>{if index==-4{return self.procedure(h);}let w=self.windows[self.window(h)?];match index{-21=>Some(w.user),-16=>Some(w.style as u64),-20=>Some(w.ex as u64),-12=>Some(w.id),_=>None}}
     pub fn set_user(&mut self,h:u64,value:u64)->Option<u64>{let i=self.window(h)?;let old=self.windows[i].user;self.windows[i].user=value;Some(old)}
     pub fn screen_rect(&self,h:u64)->Option<[i32;4]>{
@@ -90,6 +118,7 @@ pub fn self_test()->bool{
     if !d.configure(child,0x50000000,0,77)||d.parent(child)!=Some(h)||d.id(child)!=Some(77)||d.screen_rect(child)!=Some([1,1,21,21])||d.set_user(child,88)!=Some(0)||d.long(child,-21)!=Some(88){return false;}
     if d.set_proc(child,0x2000)!=Some(0x1000)||d.long(child,-4)!=Some(0x2000)||d.set_long(child,-16,0x50000004)!=Some(0x50000000)||d.child_id(h,77)!=Some(child){return false;}
     if d.set_focus(child)!=Some(0)||d.focus()!=child||!d.move_window(child,2,3,30,40)||d.screen_rect(child)!=Some([2,3,32,43]){return false;}
+    if d.class_name(child)!=Some(&b"Hi5Window"[..])||!d.is_child(h,child)||d.is_child(child,h)||d.is_child(h,h)||d.dialog_item(h,77)!=Some(child)||d.ancestor(child,1)!=Some(h)||d.ancestor(child,2)!=Some(h){return false;}
     let Some(first)=d.peek(false)else{return false;};if first.id!=1||d.peek(true)!=Some(first){return false;}
     if !d.destroy(child)||!d.destroy(h)||d.peek(true).is_some()||d.post(Message{hwnd:h,id:0,wparam:0,lparam:0}){return false;}
     for i in 0..128{if !d.post(Message{hwnd:0,id:i,wparam:0,lparam:0}){return false;}}
