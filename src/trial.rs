@@ -2900,7 +2900,7 @@ pub fn large_pe64_guest_probe()->bool{unsafe{
 // Only these exact approved Kernel32 exports are bound. Unlike the legacy
 // 7-Zip path, the direct diagnostic rejects every other interrupt entry.
 fn direct_api(dll:&str,name:&str)->Option<usize>{
-    let full5_active=|id:usize|matches!(id,841|843|846|855|856|857|858|859|866|868|870|872|873|874|875|876|877|878|879|881|883|884|885|886|887|888|889|890|891|892|893|894|895|899|902|905|906|908|910|911|912);
+    let full5_active=|id:usize|matches!(id,841|843|846|855|856|857|858|859|866|868|870|872|873|874|875|876|877|878|879|880|881|882|883|884|885|886|887|888|889|890|891|892|893|894|895|899|902|905|906|908|910|911|912);
     if dll.eq_ignore_ascii_case("comctl32.dll"){if let Some(i)=DIRECT_NAMES[837..838].iter().position(|&n|n==name){let id=i+837;return if full5_active(id){Some(id)}else{None};}}
     if dll.eq_ignore_ascii_case("shlwapi.dll"){if let Some(i)=DIRECT_NAMES[838..839].iter().position(|&n|n==name){let id=i+838;return if full5_active(id){Some(id)}else{None};}}
     if dll.eq_ignore_ascii_case("shell32.dll"){if let Some(i)=DIRECT_NAMES[839..847].iter().position(|&n|n==name){let id=i+839;return if full5_active(id){Some(id)}else{None};}}
@@ -6579,7 +6579,7 @@ unsafe fn direct_thread_safe_switch()->bool{
     (&*ptr::addr_of!(LOCKS)).iter().all(|l|l.depth==0)&&(&*ptr::addr_of!(DIRECT_ONCE_PENDING)).iter().all(|p|p.is_none())&&DIRECT_CREATE_DEPTH==0&&DIRECT_MSG_DEPTH==0&&DIRECT_FONT_ENUM_DEPTH==0&&DIRECT_POS_DEPTH==0&&DIRECT_HOOK_DEPTH==0&&(&*ptr::addr_of!(FULL3_CALLBACKS)).is_empty()&&DIRECT_EXCEPTION_PENDING.is_none()
 }
 unsafe fn direct_thread_poll(){
-    let now=platform::ticks();
+    let now=platform::ticks();full94_flash_poll(now);
     for i in 0..DIRECT_THREAD_LIMIT{
         let t=DIRECT_THREADS[i];if t.state!=THREAD_WAIT{continue;}
         if DIRECT_MSG_WAIT[i].is_some(){
@@ -11968,7 +11968,66 @@ static mut FULL5_WIN_EVENTS:alloc::vec::Vec<DirectWinEvent>=alloc::vec::Vec::new
 struct Full5Pattern{handle:u64,w:usize,h:usize,mono:bool,pixels:alloc::vec::Vec<u32>}
 static mut FULL5_PATTERNS:alloc::vec::Vec<Full5Pattern>=alloc::vec::Vec::new();
 static mut FULL5_MOUSE_BUTTONS:u64=0;
-unsafe fn full5_reset(){(&mut *ptr::addr_of_mut!(FULL5_BSTR)).clear();(&mut *ptr::addr_of_mut!(FULL5_WIN_EVENTS)).clear();(&mut *ptr::addr_of_mut!(FULL5_PATTERNS)).clear();FULL5_MOUSE_BUTTONS=0;}
+#[derive(Clone,Copy)]
+struct Full94Flash{hwnd:u64,start:u64,period:u64,count:u32,until_foreground:bool}
+static mut FULL94_FLASHES:alloc::vec::Vec<Full94Flash>=alloc::vec::Vec::new();
+// A flash cycle is one highlighted and one normal interval. Use the
+// monotonic guest timer, never a fabricated foreground transition.
+fn full94_flash_phase(v:Full94Flash,now:u64,foreground:bool)->Option<bool>{
+    if v.until_foreground&&foreground{return None;}
+    let elapsed=now.saturating_sub(v.start)/v.period.max(1);
+    if !v.until_foreground&&elapsed>=v.count as u64*2{return None;}
+    Some(elapsed%2==0)
+}
+unsafe fn full94_flash_poll(now:u64){
+    let d=&*ptr::addr_of!(DIRECT_DESKTOP);
+    (&mut *ptr::addr_of_mut!(FULL94_FLASHES)).retain(|v|d.rect(v.hwnd).is_some()&&full94_flash_phase(*v,now,FULL2_FOREGROUND==v.hwnd||d.active()==v.hwnd).is_some());
+}
+unsafe fn full94_flash_window(at:u64)->Result<u64,u32>{
+    let p=phys(at,32,false).ok_or(998u32)?;
+    if ptr::read_unaligned(p.cast::<u32>())!=32{return Err(87);}
+    let h=ptr::read_unaligned(p.add(8).cast::<u64>());
+    let flags=ptr::read_unaligned(p.add(16).cast::<u32>());
+    let count=ptr::read_unaligned(p.add(20).cast::<u32>());
+    let ms=ptr::read_unaligned(p.add(24).cast::<u32>());
+    let d=&*ptr::addr_of!(DIRECT_DESKTOP);
+    if direct_window_owner(h)!=Some(DIRECT_THREAD_CURRENT)||d.parent(h)!=Some(0){return Err(1400);}
+    // Caption attention is implemented. Tray and indefinite non-foreground
+    // timer-only modes require the native taskbar integration.
+    if !matches!(flags,0|1|13)||flags==1&&(count==0||count>4096)||ms>60000{return Err(50);}
+    let active=(FULL2_FOREGROUND==h||d.active()==h)as u64;
+    let table=&mut *ptr::addr_of_mut!(FULL94_FLASHES);
+    if flags!=0&&table.iter().all(|v|v.hwnd!=h){if table.len()>=64{return Err(8);}table.try_reserve(1).map_err(|_|8u32)?;}
+    table.retain(|v|v.hwnd!=h);
+    if flags!=0{
+        table.push(Full94Flash{hwnd:h,start:platform::ticks(),period:if ms==0{53}else{(ms as u64).div_ceil(10).max(1)},count,until_foreground:flags==13});
+    }
+    direct_set_error(0);serial::metric("H5K: DIRECT_FLASH_WINDOW_FLAGS=",flags as u64);Ok(active)
+}
+fn full94_beep_spec(kind:u32)->Option<(u16,u64)>{
+    // System-sound themes are not installed in the diagnostic guest.
+    // Use a bounded PC speaker tone instead of claiming waveform playback.
+    let (hz,ms)=match kind{0|u32::MAX=>(800,70),0x10=>(440,100),0x20=>(660,80),0x30=>(550,90),0x40=>(880,60),_=>return None};
+    Some(((1193182u32/hz)as u16,(ms as u64).div_ceil(10)))
+}
+unsafe fn full94_message_beep(kind:u32)->Result<u64,u32>{
+    let (divisor,ticks)=full94_beep_spec(kind).ok_or(87u32)?;
+    // Only guest PIT channel 2. Channel 0 is the scheduler clock.
+    // Do not take over an already active speaker or claim host audio.
+    let gate=platform::input(0x61);
+    if gate&3!=0{return Err(170);}
+    platform::out(0x43,0xb6);
+    platform::out(0x42,divisor as u8);platform::out(0x42,(divisor>>8)as u8);
+    platform::out(0x61,gate|3);
+    let start=platform::ticks();
+    while platform::ticks().saturating_sub(start)<ticks{direct_idle_tick();}
+    let current=platform::input(0x61);
+    platform::out(0x61,(current&!3)|(gate&3));
+    serial::metric("H5K: DIRECT_MESSAGE_BEEP_PIT_DIVISOR=",divisor as u64);
+    serial::metric("H5K: DIRECT_MESSAGE_BEEP_TICKS=",ticks);
+    Ok(1)
+}
+unsafe fn full5_reset(){(&mut *ptr::addr_of_mut!(FULL5_BSTR)).clear();(&mut *ptr::addr_of_mut!(FULL5_WIN_EVENTS)).clear();(&mut *ptr::addr_of_mut!(FULL5_PATTERNS)).clear();(&mut *ptr::addr_of_mut!(FULL94_FLASHES)).clear();FULL5_MOUSE_BUTTONS=0;}
 // Flat popup menus: use the real HMENU item state and queued guest input.
 // Submenus, owner-draw, menu animation and the live desktop overlay remain
 // separate contracts. Never pick an item on behalf of the application.
@@ -12626,6 +12685,8 @@ unsafe fn direct_full5(id:usize,f:&mut Frame)->Result<Option<u64>,u32>{
         877=>full5_mouse_event(f.rcx as u32,f.rdx as i32,f.r8 as i32,f.r9 as u32)?,
         878=>full5_unregister_class(f.rcx,f.rdx)?,
         879|881=>full93_menu_track(id,f)?,
+        880=>full94_flash_window(f.rcx)?,
+        882=>full94_message_beep(f.rcx as u32)?,
         885=>full5_frame_control(f.rcx,f.rdx,f.r8 as u32,f.r9 as u32)?,
         891=>full5_combo_info(f.rcx,f.rdx)?,
         895=>full5_pattern_create(f.rcx)?,
@@ -12680,7 +12741,7 @@ unsafe fn direct_full5_fixture(entry:u64)->bool{
     ok&=direct_full5(857,&mut f)==Ok(Some(1))&&ptr::read_unaligned(p.add(148).cast::<u32>())==4&&ptr::read_unaligned(p.add(164).cast::<u16>())==8443&&ptr::read_unaligned(p.add(160).cast::<u32>())==11;
     f=Frame{rcx:at,..EMPTY_THREAD_FRAME};ok&=direct_full5(855,&mut f)==Ok(Some(0))&&ptr::read_unaligned(p.cast::<u32>())==0;
     ok&=direct_api("USER32.dll","IsDialogMessageW")==Some(890)&&direct_api("OLEAUT32.dll","#4")==Some(911)&&direct_api("OLEAUT32.dll","SysFreeString")==Some(912)&&direct_api("CRYPT32.dll","CryptQueryObject").is_none()&&direct_api("USER32.dll","DialogBoxParamW")==Some(889)&&direct_api("USER32.dll","DialogBoxIndirectParamW")==Some(876)&&direct_api("USER32.dll","EndDialog")==Some(887);
-    ok&=(837..913).filter(|i|full5_active(*i)).count()==41;
+    ok&=(837..913).filter(|i|full5_active(*i)).count()==43;
     // Popup command routing, disabled/separator skipping, cancel, and
     // both return-command and queued WM_COMMAND contracts.
     let menus=&mut *ptr::addr_of_mut!(DIRECT_MENUS);
@@ -12713,6 +12774,26 @@ unsafe fn direct_full5_fixture(entry:u64)->bool{
         &&direct_full5(881,&mut track)==Ok(Some(0))&&(&*ptr::addr_of!(DIRECT_MSG_QUEUE)).len()==qlen;
     ok&=menus.destroy(popup)&&direct_api("USER32.dll","TrackPopupMenu")==Some(879)&&direct_api("USER32.dll","TrackPopupMenuEx")==Some(881);
     if ok{serial::line("H5K: DIRECT_FULL93_POPUP_FIXTURE_OK");}
+    // Final USER32 imports: deterministic flash timing, cancellation,
+    // validation, and the system-sound fallback tone contract.
+    let flash=Full94Flash{hwnd:root,start:100,period:5,count:2,until_foreground:false};
+    ok&=full94_flash_phase(flash,100,false)==Some(true)&&full94_flash_phase(flash,105,false)==Some(false)
+        &&full94_flash_phase(flash,110,false)==Some(true)&&full94_flash_phase(flash,120,false).is_none()
+        &&full94_flash_phase(Full94Flash{until_foreground:true,..flash},120,true).is_none();
+    ptr::write_bytes(p,0,32);write32(at,32);write64(at+8,root);write32(at+16,1);write32(at+20,2);write32(at+24,50);
+    let mut flash_frame=Frame{rcx:at,..EMPTY_THREAD_FRAME};
+    ok&=direct_full5(880,&mut flash_frame).is_ok()&&(&*ptr::addr_of!(FULL94_FLASHES)).iter().any(|v|v.hwnd==root&&v.period==5&&v.count==2);
+    write32(at+16,0);ok&=direct_full5(880,&mut flash_frame).is_ok()&&(&*ptr::addr_of!(FULL94_FLASHES)).is_empty();
+    write32(at+16,2);ok&=direct_full5(880,&mut flash_frame)==Err(50);
+    write32(at,31);ok&=direct_full5(880,&mut flash_frame)==Err(87);
+    ok&=full94_beep_spec(0)==Some((1491,7))&&full94_beep_spec(u32::MAX)==Some((1491,7))&&full94_beep_spec(0x40)==Some((1355,6))&&full94_beep_spec(1).is_none();
+    let mut beep=Frame{rcx:1,..EMPTY_THREAD_FRAME};ok&=direct_full5(882,&mut beep)==Err(87);
+    // Exercise the real guest port path only when the channel is idle.
+    let gate=platform::input(0x61)&3;
+    if gate==0{beep.rcx=0;ok&=direct_full5(882,&mut beep)==Ok(Some(1))&&platform::input(0x61)&3==gate;}
+    else{serial::line("H5K: DIRECT_MESSAGE_BEEP_CHANNEL_BUSY");}
+    ok&=direct_api("USER32.dll","FlashWindowEx")==Some(880)&&direct_api("USER32.dll","MessageBeep")==Some(882);
+    if ok{serial::line("H5K: DIRECT_FULL94_ATTENTION_FIXTURE_OK");}
     // Additional import fixtures, with real state and raster checks.
     let Some(temp_atom)=d.register(b"Hi5ClassRemove",entry)else{return false;};
     let Some(temp)=d.create_sync(temp_atom,0,[0,0,1,1])else{return false;};
@@ -13251,6 +13332,7 @@ unsafe fn direct_messages_reset(){
     DIRECT_EDITOR_INPUT_PHASE=0;DIRECT_EDITOR_INPUT_TARGET=0;DIRECT_EDITOR_INPUT_CHARS=0;
 }
 unsafe fn direct_prune_window_owners(){
+    full94_flash_poll(platform::ticks());
     full4_prune();
     full3_prune();
     if direct_window_owner(DIRECT_CAPTURE_WINDOW).is_none(){DIRECT_CAPTURE_WINDOW=0;}
@@ -15188,6 +15270,14 @@ unsafe fn direct_editor_surface_capture(fb:crate::boot::Framebuffer)->bool{
             let w=(q[2]-q[0])as usize;let h=(q[3]-q[1])as usize;
             if x<fb.width&&y<fb.height{c.rect(x,y,w.min(fb.width-x),h.min(fb.height-y),if caret.gray{[128,128,128]}else{[0,0,0]});serial::metric("H5K: DIRECT_EDITOR_CARET_RENDERED=",caret.hwnd);}
         }
+    }
+    // Present the actual caption attention state in this diagnostic
+    // compositor. A proper live nonclient caption is a later milestone.
+    full94_flash_poll(platform::ticks());
+    if (&*ptr::addr_of!(FULL94_FLASHES)).iter().any(|v|v.hwnd==root&&full94_flash_phase(*v,platform::ticks(),FULL2_FOREGROUND==root||d.active()==root)==Some(true)){
+        let w=(root_rect[2]-root_rect[0]).max(0)as usize;
+        c.rect(8,(offset as usize).saturating_sub(3),w.min(fb.width.saturating_sub(8)),3,[255,180,40]);
+        serial::metric("H5K: DIRECT_FLASH_CAPTION_PRESENTED=",root);
     }
     c.present();serial::metric("H5K: DIRECT_EDITOR_COMPOSED_PIXELS=",drawn);drawn>0
 }
