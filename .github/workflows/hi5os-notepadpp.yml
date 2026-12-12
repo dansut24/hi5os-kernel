@@ -1,4 +1,4 @@
-name: Hi5OS Notepad++ 45 / NT42 - private registry typed reads
+name: Hi5OS Notepad++ 45.1 / NT42 - private registry typed reads
 on:
   push:
     branches: ['lab/hi5compat-nt42-reggetvalue']
@@ -17,7 +17,14 @@ jobs:
         with:
           persist-credentials: false
       - name: Install isolated extraction and PE inspection tools
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends p7zip-full python3-pefile ca-certificates curl
+        run: |
+          set -euo pipefail
+          # Use only the runner's signed Ubuntu sources; unrelated vendor
+          # repositories must not block installation of Ubuntu packages.
+          test -s /etc/apt/sources.list.d/ubuntu.sources
+          apt_sources=(-o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- -o Acquire::Retries=3)
+          sudo apt-get "${apt_sources[@]}" -o APT::Update::Error-Mode=any update
+          sudo apt-get "${apt_sources[@]}" install -y --no-install-recommends p7zip-full python3-pefile ca-certificates curl
       - name: Retrieve official pinned Notepad++ portable release
         run: |
           set -euo pipefail
@@ -57,7 +64,14 @@ jobs:
           name: Hi5OS-NotepadPP-45-Evidence
           path: dist
       - name: Install isolated inventory tools
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends p7zip-full python3-pefile python3-olefile ca-certificates curl
+        run: |
+          set -euo pipefail
+          # Use only the runner's signed Ubuntu sources; unrelated vendor
+          # repositories must not block installation of Ubuntu packages.
+          test -s /etc/apt/sources.list.d/ubuntu.sources
+          apt_sources=(-o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- -o Acquire::Retries=3)
+          sudo apt-get "${apt_sources[@]}" -o APT::Update::Error-Mode=any update
+          sudo apt-get "${apt_sources[@]}" install -y --no-install-recommends p7zip-full python3-pefile python3-olefile ca-certificates curl
       - name: Retrieve and verify original Chrome inventory
         run: |
           set -euo pipefail
@@ -88,7 +102,14 @@ jobs:
         with:
           persist-credentials: false
       - name: Install build and isolated VM tools
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils ovmf mtools dosfstools python3-pil fonts-dejavu-core clang lld p7zip-full python3-pefile python3-olefile python3-cryptography ca-certificates curl msitools
+        run: |
+          set -euo pipefail
+          # Use only the runner's signed Ubuntu sources; unrelated vendor
+          # repositories must not block installation of Ubuntu packages.
+          test -s /etc/apt/sources.list.d/ubuntu.sources
+          apt_sources=(-o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- -o Acquire::Retries=3)
+          sudo apt-get "${apt_sources[@]}" -o APT::Update::Error-Mode=any update
+          sudo apt-get "${apt_sources[@]}" install -y --no-install-recommends qemu-system-x86 qemu-utils ovmf mtools dosfstools python3-pil fonts-dejavu-core clang lld p7zip-full python3-pefile python3-olefile python3-cryptography ca-certificates curl msitools
       - run: rustup target add x86_64-unknown-uefi
       - name: Verify and stage genuine editor
         run: |
