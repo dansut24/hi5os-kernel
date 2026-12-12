@@ -52,6 +52,12 @@ static MONO_BIG:&[u8;97280]=include_bytes!("generated/mono-large.bin");
 static MONO_ADV:&[u8;95]=include_bytes!("generated/mono-adv.bin");
 static MONO_BIG_ADV:&[u8;95]=include_bytes!("generated/mono-large-adv.bin");
 fn office_atlas(style:u8)->(&'static [u8;97280],&'static [u8;95]){match (style&crate::office::MONO!=0,style&crate::office::LARGE!=0){(true,true)=>(MONO_BIG,MONO_BIG_ADV),(true,false)=>(MONO,MONO_ADV),(false,true)=>(BIG,BIG_ADV),_=>(REG,REG_ADV)}}
+// The compatibility font fallback uses the same build-time measured data
+// as the native raster atlas. No guest-controlled font parsing is needed.
+pub fn compat_font_atlas(mono:bool)->(&'static [u8;95],&'static [u8;3]){
+    if mono{(MONO_ADV,include_bytes!("generated/mono-metrics.bin"))}
+    else{(REG_ADV,include_bytes!("generated/regular-metrics.bin"))}
+}
 pub struct Canvas{pub fb:Framebuffer,pub physical:Framebuffer,pub scale:usize,pub buffered:bool}
 impl Canvas{
     pub fn new(fb:Framebuffer)->Self{Self::scaled(fb,100)}
