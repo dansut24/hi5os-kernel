@@ -1,0 +1,76 @@
+#!/usr/bin/env python3
+"""Copy genuine PuTTY from a separate FAT32 disk, then invoke Hi5Explorer."""
+import hashlib, json, pathlib, shutil, socket, subprocess, sys, tempfile, time
+from smoke import ROOT, firmware, validate
+
+def main():
+    source=pathlib.Path(sys.argv[1]).resolve()
+    expected="d01fdb5aae8f112526040a39b0bfb9e27d813003178645e65f8d1cfdb2a26c87"
+    assert hashlib.sha256(source.read_bytes()).hexdigest()==expected
+    code,var=firmware()
+    dist=ROOT/"dist"
+    log=dist/"copied-exe-01.log";log.unlink(missing_ok=True)
+    with tempfile.TemporaryDirectory(prefix="hi5-exe01-") as td:
+        tmp=pathlib.Path(td);data=tmp/"data.img";transfer=tmp/"transfer.img";variables=tmp/"vars.fd"
+        # Sparse expanded volume, separate from both boot and transfer media.
+        subprocess.run([sys.executable,str(ROOT/"scripts/data_image.py"),str(data),"--large"],check=True)
+        with transfer.open("wb") as f:f.truncate(64*1024*1024)
+        subprocess.run(["mkfs.fat","-F","32","-s","1","-n","HI5TRANSFER",str(transfer)],check=True)
+        subprocess.run(["mcopy","-i",str(transfer),str(source),"::PUTTY.EXE"],check=True)
+        original=hashlib.sha256(transfer.read_bytes()).digest()
+        shutil.copyfile(var,variables);qmp=tmp/"qmp.sock"
+        proc=subprocess.Popen(["qemu-system-x86_64","-machine","q35,accel=tcg","-cpu","qemu64,+rdrand","-m","512","-smp","1",
+            "-drive",f"if=pflash,format=raw,readonly=on,file={code}","-drive",f"if=pflash,format=raw,file={variables}",
+            "-drive",f"if=none,id=os,format=raw,readonly=on,file={dist/'hi5os-v0.3.4.img'}","-device","qemu-xhci","-device","usb-storage,drive=os,bootindex=1",
+            "-drive",f"if=none,id=data,format=raw,file={data}","-device","ide-hd,bus=ide.1,drive=data,bootindex=2",
+            "-drive",f"if=none,id=transfer,format=raw,readonly=on,file={transfer}","-device","ide-hd,bus=ide.2,drive=transfer",
+            "-vga","std","-nic","none","-monitor","none","-no-reboot","-serial",f"file:{log}","-display","none","-qmp",f"unix:{qmp},server=on,wait=off"])
+        def wait(marker,seconds=120,prior=0):
+            end=time.monotonic()+seconds
+            while time.monotonic()<end:
+                b=log.read_bytes() if log.exists() else b""
+                if marker in b[prior:]:return b
+                if proc.poll() is not None or b"H5K: FAIL " in b or b"H5K: PANIC" in b:raise RuntimeError("Guest failed: "+b[-3000:].decode(errors="replace"))
+                if b"H5K: COPIED_EXE_ERROR|" in b[prior:]:raise RuntimeError("Copied EXE error: "+b[-3000:].decode(errors="replace"))
+                time.sleep(.1)
+            raise RuntimeError(f"Missing {marker!r}: {b[-3000:]!r}")
+        try:
+            validate(wait(b"H5K: KERNEL_READY"))
+            with socket.socket(socket.AF_UNIX) as sock:
+                sock.settimeout(20);sock.connect(str(qmp));stream=sock.makefile("rwb");json.loads(stream.readline())
+                def call(name,args=None):
+                    stream.write((json.dumps({"execute":name,**({"arguments":args} if args else {})})+"\n").encode());stream.flush()
+                    while True:
+                        reply=json.loads(stream.readline())
+                        if "error" in reply:raise RuntimeError(reply["error"])
+                        if "return" in reply:return reply["return"]
+                call("qmp_capabilities")
+                def key(k):
+                    call("human-monitor-command",{"command-line":"sendkey "+k});time.sleep(.23)
+                def command(t,marker):
+                    prior=log.stat().st_size
+                    for c in t:key({" ":"spc",".":"dot","/":"slash",";":"semicolon","-":"minus"}.get(c,c))
+                    key("ret")
+                    return wait(marker,120,prior)
+                key("f2");wait(b"GUI_FILES_OPEN");key("ctrl-h");wait(b"HI5FS_EXPLORER")
+                command("init",b"HI5FS_MOUNTED")
+                command("cd documents",b"HI5FS_DIRECTORY_OPEN")
+                command("getmedia putty.exe; putty.exe",b"TRANSFER_IMPORTED")
+                report=command("runexe putty.exe",b"COPIED_EXE_EXPLORER_RETURN")
+                for marker in (b"COPIED_EXE_SHA256="+expected.encode(),b"COPIED_EXE_GENUINE_ENTRY_BEGIN",b"COPIED_EXE_CONTAINED"):
+                    assert marker in report,marker
+                # The screenshot is a diagnostic report, not a working PuTTY window.
+                time.sleep(.5)
+                ppm=tmp/"report.ppm"
+                call("screendump",{"filename":str(ppm)})
+                subprocess.run(["/usr/bin/python3","-c","from PIL import Image; import sys; Image.open(sys.argv[1]).save(sys.argv[2])",str(ppm),str(dist/"copied-exe-01.png")],check=True)
+                assert hashlib.sha256(transfer.read_bytes()).digest()==original
+                print("COPIED_EXE_HI5FS_ENTRY_ATTEMPT_QUALIFIED: original file, CPL3 entry, contained return")
+                for line in report.decode(errors="replace").splitlines():
+                    if "COPIED_EXE_" in line and "IMPORT_BOUND|" not in line:print(line)
+        finally:
+            if proc.poll() is None:
+                proc.terminate()
+                try:proc.wait(timeout=5)
+                except subprocess.TimeoutExpired:proc.kill();proc.wait()
+if __name__=="__main__":main()

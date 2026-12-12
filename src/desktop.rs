@@ -493,6 +493,11 @@ impl Ui{
         let Some(fs)=&self.hi5fs else{return;};let Some(e)=fs.entry(id).copied()else{return;};
         self.fs_confirm=None;self.fs_preview.clear();
         if e.dir{self.fs_cwd=id;self.fs_selected=None;self.fs_scroll=0;self.fs_msg="Directory opened";serial::line("H5K: HI5FS_DIRECTORY_OPEN");return;}
+        if e.name().to_ascii_lowercase().ends_with(".exe"){
+            self.fs_selected=Some(id);
+            self.fs_preview=b"Windows executable - Hi5Compat EXE01\nType runexe to attempt the selected trusted EXE.\nOnly publisher-verified PuTTY 0.85 x64 is admitted.\nUse a disposable test VM; no persistent guest writes.\nThis is a bounded launch diagnostic, not a live window.".to_vec();
+            self.fs_msg="EXE selected - explicitly runexe to execute";return;
+        }
         if e.name().to_ascii_lowercase().ends_with(".msi"){
             self.fs_preview=b"MSI package: experimental Hi5Compat installer\nFor the exact qualified Chrome MSI only:\nwininit chrome\nmsiplan chrome; documents/chrome.msi\nmsiprepare chrome; documents/chrome.msi\nchromeinstall\nThis is an isolated installation attempt, not a completed MSI transaction.".to_vec();self.fs_msg="MSI selected - inspect and explicitly launch";return;
         }
@@ -939,9 +944,30 @@ impl Ui{
         })();
         self.fs_msg=match result{Ok(v)=>v,Err(e)=>{serial::line("H5K: COMPAT10_REJECTED");serial::line(e);e}};
     }
+    fn copied_exe_action(&mut self,path:&str){
+        if self.auth.stage!=0{return;}
+        self.fs_preview.clear();self.fs_scroll=0;
+        let result=(||->Result<alloc::string::String,&'static str>{
+            let fs=self.hi5fs.as_ref().ok_or("Mount Hi5FS first")?;
+            let id=if path.is_empty(){self.fs_selected}else{fs.resolve(self.fs_cwd,path)}.ok_or("Select a copied EXE first")?;
+            let e=fs.entry(id).ok_or("File not found")?;
+            if e.dir||e.owner!=1||!e.name().to_ascii_lowercase().ends_with(".exe")||e.len as usize>crate::hi5fs::BUFFERED_MAX{return Err("Select a user EXE no larger than 4 MiB");}
+            let mut disk=self.store.hi5disk().ok_or("Data disk unavailable")?;
+            let data=fs.read(&mut disk,id)?;
+            serial::metric("H5K: COPIED_EXE_HI5FS_BYTES=",data.len()as u64);
+            let hash=crate::update_sha::digest(&data);
+            serial::line(&alloc::format!("H5K: COPIED_EXE_SHA256={}",hash.iter().map(|b|alloc::format!("{:02x}",b)).collect::<alloc::vec::Vec<_>>().join("")));
+            crate::trial::copied_exe_attempt(&data)
+        })();
+        match result{
+            Ok(report)=>{self.fs_preview=report.into_bytes();self.fs_msg="EXE attempt returned to Hi5Explorer";serial::line("H5K: COPIED_EXE_EXPLORER_RETURN");},
+            Err(e)=>{self.fs_msg=e;self.fs_preview=alloc::format!("EXE launch refused or blocked\n{}",e).into_bytes();serial::write("H5K: COPIED_EXE_ERROR|");serial::line(e);}
+        }
+    }
     fn fs_run(&mut self,line:&str){
         let line=line.trim();let (cmd,arg)=line.split_once(' ').unwrap_or((line,""));let arg=arg.trim();
         if cmd!="confirm"{self.fs_confirm=None;}
+        if cmd=="runexe"{self.copied_exe_action(arg);return;}
         if cmd=="regliveprobe"{self.live_registry_action(arg);return;}
         if cmd=="pe32plan"{self.pe32_plan_action(arg);return;}
         if cmd=="pe32nativefile"{self.pe32_native_file_action();return;}
@@ -954,7 +980,7 @@ impl Ui{
         if matches!(cmd,"pkggraph"|"pkgrungui"){self.compat_graph(cmd,arg);return;}
         if matches!(cmd,"pkginspect"|"pkginstall"|"pkgrepair"|"pkgstatus"|"pkgremove"){self.compat_file(cmd,arg);return;}
         match cmd{
-            "help"=>{self.fs_msg="mkdir/new/write/cd/open/copy/move/rename/delete/saveword/savesheet/check";self.fs_preview=b"mkdir path | new path | cd path | open path\nwrite path; text | copy path; destination\nmove path; destination | rename path; name\ndelete path then confirm | saveword path.h5doc\nsavesheet path.h5sheet | exportsheet path.xlsx\nimport | download name | run path | check | ls | up | home\nusbinfo | transfer | getmedia FILE.EXT; destination\ninit | mount | legacy | PgUp/PgDn\nvolume | mkpattern path; bytes (diagnostic file)\nselect path | clipcopy | clipcut | paste [destination]\nfind filename (all mounted entries)\npkginspect path | pkginstall path | pkgrepair path\npkgstatus | pkgremove (approved 7-Zip only)\npkggraph path | pkgrungui path (approved pair only)\nwininit app | winpath app; C:/path\nwinwrite app; C:/path; text | winread app; C:/path\nregset app; HKCU/Software/key; name; dword:42\nregget app; HKCU/Software/key; name\nmsiapply app; path | msistatus app | msiremove app\nmsiget app; HKCU/Software/key; name (registry-only MSI)\nmsiplan/msiprepare chrome; path\nchromeinstall (staged, hash-pinned Chrome attempt)".to_vec();return;},
+            "help"=>{self.fs_msg="mkdir/new/write/cd/open/copy/move/rename/delete/saveword/savesheet/check";self.fs_preview=b"mkdir path | new path | cd path | open path\nwrite path; text | copy path; destination\nmove path; destination | rename path; name\ndelete path then confirm | saveword path.h5doc\nsavesheet path.h5sheet | exportsheet path.xlsx\nimport | download name | run path | check | ls | up | home\nrunexe [path] (trusted x64 Windows EXE attempt)\nusbinfo | transfer | getmedia FILE.EXT; destination\ninit | mount | legacy | PgUp/PgDn\nvolume | mkpattern path; bytes (diagnostic file)\nselect path | clipcopy | clipcut | paste [destination]\nfind filename (all mounted entries)\npkginspect path | pkginstall path | pkgrepair path\npkgstatus | pkgremove (approved 7-Zip only)\npkggraph path | pkgrungui path (approved pair only)\nwininit app | winpath app; C:/path\nwinwrite app; C:/path; text | winread app; C:/path\nregset app; HKCU/Software/key; name; dword:42\nregget app; HKCU/Software/key; name\nmsiapply app; path | msistatus app | msiremove app\nmsiget app; HKCU/Software/key; name (registry-only MSI)\nmsiplan/msiprepare chrome; path\nchromeinstall (staged, hash-pinned Chrome attempt)".to_vec();return;},
             "usbinfo"=>{use core::fmt::Write;let controllers=crate::usb_inventory::scan();let mut report=alloc::string::String::from("USB host controllers (PCI inventory only)\n");for c in &controllers{let _=writeln!(report,"{} {:02x}:{:02x}.{} {:04x}:{:04x}",c.kind,c.bus,c.device,c.function,c.vendor,c.product);if c.kind=="xHCI"{serial::line("H5K: USB_XHCI_FOUND");}}self.fs_preview=report.into_bytes();self.fs_scroll=0;self.fs_msg=if controllers.is_empty(){"No USB controllers detected"}else{"Controllers detected; USB device driver not yet available"};return;},
             "transfer"=>{self.fs_preview.clear();match self.store.transfer_list(){Ok(files)=>{let mut lines=alloc::string::String::from("HI5TRANSFER (read-only SATA)\ngetmedia FILE.EXT; destination\n");for f in files.iter().take(256){use core::fmt::Write;let _=writeln!(lines,"{}  {} bytes",f.name,f.len);}self.fs_preview=lines.into_bytes();self.fs_msg="Transfer disk listed; use getmedia to copy a file";serial::line("H5K: TRANSFER_LIST_OK");},Err(e)=>self.fs_msg=e}self.fs_scroll=0;return;},
             "getmedia"=>{let result=(||->Result<(),&'static str>{let(src,dst)=arg.split_once(';').ok_or("Usage: getmedia FILE.EXT; destination")?;let fs=self.hi5fs.as_mut().ok_or("Mount Hi5FS first")?;let(p,n)=fs.split_path(self.fs_cwd,dst.trim())?;if fs.child(p,&n).is_some(){return Err("Destination exists; choose another name");}let len=self.store.transfer_import(fs,p,&n,src.trim(),crate::security::now().unwrap_or(0))?;serial::metric("H5K: HW8_TRANSFER_BYTES=",len as u64);serial::line("H5K: TRANSFER_IMPORTED");Ok(())})();self.fs_msg=match result{Ok(())=>"Transfer imported and verified",Err(e)=>{serial::write("H5K: TRANSFER_ERROR|");serial::line(e);e}};self.fs_preview.clear();self.fs_scroll=0;return;},

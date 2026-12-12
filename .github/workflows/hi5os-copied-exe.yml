@@ -1,0 +1,52 @@
+name: Hi5OS copied EXE 01 - PuTTY from Hi5FS
+on:
+  push:
+    branches: ['lab/hi5compat-copied-exe']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  copied-exe-guest:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install build and VM tools
+        run: |
+          set -euo pipefail
+          apt_sources=(-o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- -o Acquire::Retries=3)
+          sudo apt-get "${apt_sources[@]}" -o APT::Update::Error-Mode=any update
+          sudo apt-get "${apt_sources[@]}" install -y --no-install-recommends qemu-system-x86 qemu-utils ovmf mtools dosfstools python3-pil fonts-dejavu-core clang lld p7zip-full python3-pefile python3-olefile python3-cryptography ca-certificates curl msitools
+      - run: rustup target add x86_64-unknown-uefi
+      - name: Build Hi5OS without a PuTTY boot payload
+        run: bash scripts/build.sh
+      - name: Download official standalone x64 executable
+        run: |
+          curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --max-filesize 4194304 'https://the.earth.li/~sgtatham/putty/0.85/w64/putty.exe' -o "$RUNNER_TEMP/PUTTY.EXE"
+          echo "d01fdb5aae8f112526040a39b0bfb9e27d813003178645e65f8d1cfdb2a26c87  $RUNNER_TEMP/PUTTY.EXE" | sha256sum -c -
+      - name: Copy executable from separate media and run inside Hi5OS
+        run: python3 scripts/copied_exe_guest.py "$RUNNER_TEMP/PUTTY.EXE"
+      - name: Publish copied EXE diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Hi5OS-Copied-EXE01-Evidence
+          path: |
+            dist/copied-exe-01.log
+            dist/copied-exe-01.png
+          if-no-files-found: warn
+      - name: Publish boot and empty data image for manual tests
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Hi5OS-Copied-EXE01-Lab
+          path: |
+            dist/hi5os-v0.3.4.img
+            dist/hi5os-data-v1.img
+            docs/hi5compat-copied-exe-01.md
+          retention-days: 14
+      - name: Remove downloaded executable
+        if: always()
+        run: rm -f "$RUNNER_TEMP/PUTTY.EXE"

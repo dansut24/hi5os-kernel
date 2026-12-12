@@ -21,6 +21,10 @@ const DIRECT_BASE:u64=BASE+DIRECT_PD as u64*0x200000;
 const DIRECT_TRAPS:u64=BASE+0x3e000000;
 const DIRECT_PIN:[u8;32]=[0x7f,0x26,0xa3,0x70,0x51,0xac,0x79,0x8b,0xbe,0x82,0xb8,0x70,0xf1,0xeb,0x77,0x43,0x63,0x4a,0xe7,0x99,0x02,0xc6,0x35,0xf3,0x02,0x35,0xc9,0x64,0x51,0xb2,0x03,0xd4];
 static mut DIRECT_SOURCE:(*const u8,usize)=(ptr::null(),0);
+// The copied-EXE laboratory admission is intentionally restricted to a
+// publisher-pinned standalone binary while the common runtime is qualified.
+static mut DIRECT_COPIED_APP:bool=false;
+const COPIED_EXE_PIN:[u8;32]=[0xd0,0x1f,0xdb,0x5a,0xae,0x8f,0x11,0x25,0x26,0x04,0x0a,0x39,0xb0,0xbf,0xb9,0xe2,0x7d,0x81,0x30,0x03,0x17,0x86,0x45,0xe6,0x5f,0x8d,0x1c,0xfd,0xb2,0xa2,0x6c,0x87];
 static mut NATIVE_EDITOR_SOURCE:(*const u8,usize)=(ptr::null(),0);
 static mut NATIVE_EDITOR_ACTIVE:bool=false;
 const NATIVE_EDITOR_PIN:[u8;32]=[0x55,0x18,0xad,0x65,0xf5,0x76,0xb9,0x93,0xc4,0x8d,0xa1,0x87,0x8b,0xda,0x83,0xa6,0x2f,0x7a,0x10,0x1d,0x24,0x6a,0xef,0xab,0x47,0x23,0x79,0xca,0x88,0x00,0x39,0x0c];
@@ -3415,6 +3419,7 @@ unsafe fn direct_heap_realloc(v:u64,n:u64,flags:u32)->u64{
 // Other modules, API-set contracts and arbitrary paths fail explicitly.
 fn direct_module_name(s:&[u8])->u64{
     let companion=unsafe{DIRECT_COMPANION_PROBE};
+    if unsafe{DIRECT_COPIED_APP}&&(s.eq_ignore_ascii_case(b"putty.exe")||s.eq_ignore_ascii_case(b"C:\\putty.exe")){return DIRECT_BASE;}
     if unsafe{NATIVE_EDITOR_ACTIVE}&&s.eq_ignore_ascii_case(b"notepad++.exe"){return DIRECT_BASE;}
     if unsafe{DIRECT_CORE_ATTACHED}&&(s.eq_ignore_ascii_case(b"chrome.dll")||s.eq_ignore_ascii_case(b"C:\\chrome.dll")||s.eq_ignore_ascii_case(b"chrome")){DIRECT_CORE_BASE}
     else if unsafe{DIRECT_SHARED_ATTACHED}&&s.eq_ignore_ascii_case(b"chrome_elf.dll"){DIRECT_SHARED_BASE}
@@ -4049,6 +4054,7 @@ unsafe fn direct_string(dst:u64,cap:u64,value:&[u8],wide:bool,module:bool)->u64{
 unsafe fn direct_module_path(h:u64)->Option<&'static [u8]>{
     if h==DIRECT_CORE_BASE&&DIRECT_CORE_ATTACHED{return Some(b"C:\\chrome.dll");}
     if h==DIRECT_SHARED_BASE&&DIRECT_SHARED_ATTACHED{return Some(b"C:\\chrome_elf.dll");}
+    if (h==0||h==DIRECT_BASE)&&DIRECT_COPIED_APP{return Some(b"C:\\putty.exe");}
     if h==0||h==DIRECT_BASE{return Some(if NATIVE_EDITOR_ACTIVE{b"C:\\notepad++.exe"}else if DIRECT_COMPANION_PROBE{b"C:\\chrome_elf.dll"}else{b"C:\\chrome.exe"});}
     match h{DIRECT_KERNEL32_HANDLE=>Some(b"C:\\Windows\\System32\\kernel32.dll"),DIRECT_KERNELBASE_HANDLE=>Some(b"C:\\Windows\\System32\\kernelbase.dll"),DIRECT_BCRYPT_HANDLE=>Some(b"C:\\Windows\\System32\\bcryptprimitives.dll"),DIRECT_ADVAPI_HANDLE=>Some(b"C:\\Windows\\System32\\advapi32.dll"),DIRECT_NTDLL_HANDLE=>Some(b"C:\\Windows\\System32\\ntdll.dll"),DIRECT_WINMM_HANDLE=>Some(b"C:\\Windows\\System32\\winmm.dll"),DIRECT_VERSION_HANDLE=>Some(b"C:\\Windows\\System32\\version.dll"),DIRECT_GDI_HANDLE=>Some(b"C:\\Windows\\System32\\gdi32.dll"),DIRECT_SHLWAPI_HANDLE=>Some(b"C:\\Windows\\System32\\shlwapi.dll"),DIRECT_USER32_HANDLE=>Some(b"C:\\Windows\\System32\\user32.dll"),DIRECT_SHELL32_HANDLE=>Some(b"C:\\Windows\\System32\\shell32.dll"),DIRECT_OLE32_HANDLE=>Some(b"C:\\Windows\\System32\\ole32.dll"),DIRECT_CNG_HANDLE=>Some(b"C:\\Windows\\System32\\bcrypt.dll"),DIRECT_DWM_HANDLE=>Some(b"C:\\Windows\\System32\\dwmapi.dll"),DIRECT_WINTRUST_HANDLE=>Some(b"C:\\Windows\\System32\\wintrust.dll"),DIRECT_COMCTL_HANDLE=>Some(b"C:\\Windows\\System32\\comctl32.dll"),DIRECT_UXTHEME_HANDLE=>Some(b"C:\\Windows\\System32\\uxtheme.dll"),FULL4_IMM_HANDLE=>Some(b"C:\\Windows\\System32\\imm32.dll"),FULL4_MSIMG_HANDLE=>Some(b"C:\\Windows\\System32\\msimg32.dll"),FULL4_DBGHELP_HANDLE=>Some(b"C:\\Windows\\System32\\dbghelp.dll"),FULL5_SENS_HANDLE=>Some(b"C:\\Windows\\System32\\sensapi.dll"),FULL5_WININET_HANDLE=>Some(b"C:\\Windows\\System32\\wininet.dll"),FULL5_OLEAUT_HANDLE=>Some(b"C:\\Windows\\System32\\oleaut32.dll"),_=>None}
 }
@@ -17557,4 +17563,102 @@ pub fn direct_launcher_probe()->bool{unsafe{
         serial::line("H5K: CHROME64_GENUINE_ENTRY_ATTEMPT_OK");Ok(())
     })();
     match result{Ok(())=>true,Err(e)=>{serial::write("H5K: CHROME64_DIAGNOSTIC_ERROR|");serial::line(e);false}}
+}}
+
+// Copied-file launch diagnostic. Source bytes are supplied by Hi5FS after
+// its integrity check; no UEFI payload, bundled substitute or host execution.
+pub fn copied_exe_attempt(file:&[u8])->Result<alloc::string::String,&'static str>{unsafe{
+    if DIRECT_ACTIVE||LIVE||NATIVE_EDITOR_ACTIVE{return Err("Another compatibility guest is active");}
+    if file.is_empty()||file.len()>4*1024*1024||!supported(){return Err("Copied EXE size or CPU unsupported");}
+    if crate::update_sha::digest(file)!=COPIED_EXE_PIN{return Err("Only publisher-verified PuTTY 0.85 x64 is admitted in EXE01");}
+    let read=|off:u64,out:&mut[u8]|->Result<(),&'static str>{
+        let start=usize::try_from(off).map_err(|_|"Copied EXE offset")?;
+        let end=start.checked_add(out.len()).ok_or("Copied EXE range")?;
+        out.copy_from_slice(file.get(start..end).ok_or("Copied EXE read")?);Ok(())
+    };
+    let plan=crate::pe64_pages::Plan::open(file.len()as u64,read)?;
+    if plan.dll||plan.size>6*1024*1024||plan.dirs[14]!=(0,0){return Err("Only standalone native x64 EXE images <=6 MiB are supported");}
+    let mut symbols=alloc::vec::Vec::new();
+    let mut add=|dll:&str,s:imports::Symbol<'_>,rva:u32|{
+        let name=match s{imports::Symbol::Name(v)=>alloc::string::String::from(v),imports::Symbol::Ordinal(v)=>alloc::format!("#{}",v)};
+        symbols.push((alloc::string::String::from(dll),name,rva));
+    };
+    let normal=imports::inspect_slots(file,&mut add)?.functions;
+    let delay=imports::delay_slots(file,&mut add)?;
+    if normal+delay!=symbols.len()||symbols.len()>4096{return Err("Copied EXE import count");}
+    let mut slots=alloc::vec::Vec::new();let mut bound=0usize;
+    for (i,(dll,name,rva)) in symbols.iter().enumerate(){
+        if rva%8!=0||!plan.sections.iter().any(|s|s.flags&0x40000000!=0&&s.flags&0x20000000==0&&*rva>=s.rva&&rva.checked_add(8).is_some_and(|e|e<=s.rva+s.raw)){return Err("Copied EXE unsafe IAT slot");}
+        let value=if let Some(id)=direct_api(dll,name){bound+=1;DIRECT_STUB+id as u64*16}else{DIRECT_TRAPS+i as u64*16};
+        slots.push(crate::pe64_pages::Patch{rva:*rva,value});
+        serial::write(if direct_api(dll,name).is_some(){"H5K: COPIED_EXE_IMPORT_BOUND|"}else{"H5K: COPIED_EXE_IMPORT_OUTSTANDING|"});
+        serial::write(dll);serial::write("|");serial::line(name);
+    }
+    slots.sort_unstable_by_key(|p|p.rva);
+    let mut reloc=plan.relocations(DIRECT_BASE,read)?;
+    reloc.retain(|p|slots.binary_search_by_key(&p.rva,|s|s.rva).is_err());
+    let patches=plan.merge_patches(reloc,&slots)?;
+    let layout=alloc::alloc::Layout::from_size_align(plan.size as usize,4096).map_err(|_|"Copied EXE allocation layout")?;
+    let raw=alloc::alloc::alloc_zeroed(layout);if raw.is_null(){return Err("Copied EXE backing allocation");}
+    let previous_source=DIRECT_SOURCE;
+    let result=(||->Result<alloc::string::String,&'static str>{
+        if raw as u64+plan.size as u64>1<<32{return Err("Copied EXE physical range");}
+        reset();direct_vm_reset();direct_loader_reset();
+        ptr::write_bytes(ptr::addr_of_mut!(HEAP_DATA.0).cast::<u8>(),0,HEAP_BYTES);
+        ptr::write_bytes(ptr::addr_of_mut!(DIRECT_PT).cast::<u64>(),0,2560);
+        let mut mapped=0u64;
+        for rva in (0..plan.size).step_by(4096){
+            if plan.access(rva).is_err(){continue;}
+            let p=raw.add(rva as usize);
+            if !cpu::writable_identity(p as u64){return Err("Copied EXE backing access");}
+            let access=plan.relocated_page(rva,&mut *p.cast::<[u8;4096]>(),&patches,read)?;
+            let flags=match access{crate::pe64_pages::Access::Read=>5|NX,crate::pe64_pages::Access::ReadWrite=>7|NX,crate::pe64_pages::Access::ReadExecute=>5};
+            ptr::addr_of_mut!(DIRECT_PT).cast::<u64>().add(rva as usize/4096).write(p as u64|flags);mapped+=1;
+        }
+        for p in &slots{if ptr::read_unaligned(raw.add(p.rva as usize).cast::<u64>())!=p.value{return Err("Copied EXE IAT verification");}}
+        let d=ptr::addr_of_mut!(DATA.0).cast::<u8>();
+        ptr::write_unaligned(d.add(0x1210).cast::<u64>(),DIRECT_BASE);
+        ptr::write_unaligned(d.add(0x1230).cast::<u64>(),DIRECT_HEAP_HANDLE);
+        ptr::write_bytes(d.add(0x1400),0,512);
+        for(i,c)in "putty.exe".encode_utf16().enumerate(){ptr::write_unaligned(d.add(0x1400+i*2).cast::<u16>(),c);}
+        ptr::write_unaligned(d.add(0x1370).cast::<u16>(),18);
+        ptr::write_unaligned(d.add(0x1372).cast::<u16>(),20);
+        ptr::copy_nonoverlapping(b"putty.exe\0".as_ptr(),d.add(0x1500),10);
+        ptr::write_unaligned(d.add(0x608).cast::<u64>(),0);
+        ARGC=1;
+        direct_make_stubs(d);
+        DIRECT_SOURCE=(file.as_ptr(),file.len());DIRECT_BACKING=(raw,plan.size as usize);DIRECT_ACTIVE=true;DIRECT_COPIED_APP=true;DIRECT_API_CALLS=0;
+        if !direct_shell_seed(){return Err("Copied EXE private shell folders");}
+        let callbacks=direct_static_tls(&plan)?;
+        serial::metric("H5K: COPIED_EXE_MAPPED_PAGES=",mapped);
+        serial::metric("H5K: COPIED_EXE_BOUND_IMPORTS=",bound as u64);
+        serial::metric("H5K: COPIED_EXE_OUTSTANDING_IMPORTS=",(symbols.len()-bound)as u64);
+        let root=cpu::cr3();let mut status=1u64;let mut phase="TLS";
+        for target in callbacks{status=direct_attach_at(DIRECT_BASE,target);if status!=1{break;}}
+        if status==1{
+            phase="entry";H5_TRIAL_RIP=0;H5_TRIAL_FAULT=0;
+            serial::line("H5K: COPIED_EXE_GENUINE_ENTRY_BEGIN");
+            status=enter(DIRECT_BASE+plan.entry as u64,300);
+        }
+        let rip=H5_TRIAL_RIP;let fault=H5_TRIAL_FAULT;
+        serial::metric("H5K: COPIED_EXE_STATUS=",status);
+        serial::metric("H5K: COPIED_EXE_COMPLETED_APIS=",DIRECT_API_CALLS);
+        serial::metric("H5K: COPIED_EXE_RIP=",rip);
+        serial::metric("H5K: COPIED_EXE_FAULT=",fault);
+        let pd=ptr::addr_of!(platform::USER_PD.0).cast::<u64>();
+        if !platform::entry_stack_guard_ok()||cpu::cr3()!=root||!(0..3).all(|i|pd.add(DIRECT_PD+i).read()==0){return Err("Copied EXE mapping/stack restoration");}
+        serial::line("H5K: COPIED_EXE_CONTAINED");
+        let trap=status==2&&rip==fault&&rip>=DIRECT_TRAPS&&rip<DIRECT_TRAPS+symbols.len()as u64*16&&(rip-DIRECT_TRAPS)%16==0;
+        let detail=if trap{
+            let (dll,name,_)=&symbols[((rip-DIRECT_TRAPS)/16)as usize];
+            serial::write("H5K: COPIED_EXE_FIRST_IMPORT|");serial::write(dll);serial::write("|");serial::line(name);
+            alloc::format!("Blocked: {}!{}",dll,name)
+        }else{alloc::format!("Stop status: {} / RIP {:x}",status,rip)};
+        Ok(alloc::format!("PuTTY x64 - copied executable attempt\nPhase: {}\nImports bound: {}/{}\nAPI calls: {}\n{}\nReturned to Hi5OS; no live window qualification",phase,bound,symbols.len(),DIRECT_API_CALLS,detail))
+    })();
+    DIRECT_ACTIVE=false;DIRECT_ATTACH_ACTIVE=false;DIRECT_COPIED_APP=false;DIRECT_SOURCE=previous_source;DIRECT_BACKING=(ptr::null_mut(),0);
+    ptr::write_bytes(ptr::addr_of_mut!(DIRECT_PT).cast::<u64>(),0,2560);
+    ptr::write_bytes(raw,0,plan.size as usize);alloc::alloc::dealloc(raw,layout);
+    direct_vm_reset();direct_loader_reset();reset();
+    result
 }}
