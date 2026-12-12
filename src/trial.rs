@@ -12496,6 +12496,12 @@ unsafe fn direct_window_query(id:usize,x:u64,y:u64,z:u64)->Result<u64,u32>{
             if desk.rect(x).is_none(){return Err(1400);}
             // Only known default message contracts; no close or composition claims.
             match y as u32{0x81=>Ok(1),0x84=>Ok(1),0x0e|0x0d|0x01|0x03|0x18|0x05|0x46|0x47|0x85|0x14=>Ok(0),
+                // Ordinary key and character messages not handled by the
+                // application have no default editing action. TranslateMessage
+                // owns character generation; never insert characters here.
+                // F10/menu activation and system keys remain separate contracts.
+                0x0100|0x0101 if z!=0x79=>{serial::metric("H5K: DIRECT_DEFAULT_KEYBOARD_MESSAGE=",y);Ok(0)},
+                0x0102|0x0103=>{serial::metric("H5K: DIRECT_DEFAULT_KEYBOARD_MESSAGE=",y);Ok(0)},
                 // WM_THEMECHANGED has no default themed resources to release on the classic desktop.
                 0x031a=>Ok(0),
                 // A window timer with no TIMERPROC is application-owned.
@@ -12551,6 +12557,18 @@ unsafe fn direct_window_fixture(entry:u64)->bool{
         &&(&*ptr::addr_of!(DIRECT_DESKTOP)).rect(h)==Some([20,30,320,240])
         &&(&*ptr::addr_of!(DIRECT_DESKTOP)).visible(h);
     if ok{serial::line("H5K: DIRECT_PRIVATE_DEFAULT_FIXTURE_OK");}
+    // An ignored ordinary key must not create a character twice, mutate
+    // the window, or claim system-menu behavior.
+    let queued=(&*ptr::addr_of!(DIRECT_MSG_QUEUE)).len();
+    ok&=direct_window_query(321,h,0x100,0x48)==Ok(0)
+        &&direct_window_query(321,h,0x101,0x48)==Ok(0)
+        &&direct_window_query(321,h,0x102,0x68)==Ok(0)
+        &&direct_window_query(321,h,0x103,0x5e)==Ok(0)
+        &&direct_window_query(321,h,0x100,0x79)==Err(50)
+        &&direct_window_query(321,h,0x104,0x12)==Err(50)
+        &&direct_window_query(321,0,0x100,0x48)==Err(1400)
+        &&(&*ptr::addr_of!(DIRECT_MSG_QUEUE)).len()==queued;
+    if ok{serial::line("H5K: DIRECT_DEFAULT_KEYBOARD_FIXTURE_OK");}
     // Second creation mirrors applications that start with a zero-sized
     // hidden top-level window and size it only after WM_CREATE.
     let mut z=Frame{rip:entry,rsp:TOP-40,..EMPTY_THREAD_FRAME};
