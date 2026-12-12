@@ -60,7 +60,7 @@ pub unsafe fn set_direct_core(p:*const u8,n:usize){DIRECT_CORE_SOURCE=(p,n);}
 static mut DIRECT_API_CALLS:u64=0;
 static mut DIRECT_TIME_CALLS:u64=0;
 const DIRECT_STUB:u64=AUX+0x5000;
-const DIRECT_NAMES:[&str;487]=["GetSystemTimeAsFileTime","GetSystemTimePreciseAsFileTime","GetCurrentProcessId","GetCurrentThreadId","QueryPerformanceCounter","QueryPerformanceFrequency","GetTickCount","GetTickCount64","GetCurrentProcess","GetCurrentThread","InitializeCriticalSectionEx","InitializeCriticalSection","InitializeCriticalSectionAndSpinCount","EnterCriticalSection","TryEnterCriticalSection","LeaveCriticalSection","DeleteCriticalSection","GetLastError","SetLastError","IsProcessorFeaturePresent","FlsAlloc","FlsFree","FlsGetValue","FlsSetValue","TlsAlloc","TlsFree","TlsGetValue","TlsSetValue","VirtualProtect","VirtualAlloc","VirtualFree","VirtualQuery","FlushInstructionCache","GetProcessHeap","HeapAlloc","HeapFree","HeapReAlloc","HeapSize","GetCommandLineA","GetCommandLineW","GetModuleHandleA","GetModuleHandleW","GetStartupInfoA","GetStartupInfoW","GetCurrentProcessorNumber","LoadLibraryExW","LoadLibraryExA","LoadLibraryW","LoadLibraryA","GetProcAddress","FreeLibrary","GetModuleHandleExW","GetModuleHandleExA","ProcessPrng","InitializeSRWLock","AcquireSRWLockExclusive","ReleaseSRWLockExclusive","TryAcquireSRWLockExclusive","AcquireSRWLockShared","ReleaseSRWLockShared","TryAcquireSRWLockShared","InitializeConditionVariable","WakeConditionVariable","WakeAllConditionVariable","SleepConditionVariableSRW","WaitOnAddress","WakeByAddressSingle","WakeByAddressAll","GetStdHandle","SetStdHandle","GetFileType","GetConsoleMode","SetConsoleMode","GetConsoleCP","GetConsoleOutputCP","WriteFile","ReadFile","CloseHandle","CreateFileW","CreateFileA","GetFileSize","GetFileSizeEx","SetFilePointerEx","SetEndOfFile","FlushFileBuffers","GetFileInformationByHandle","GetFileAttributesW","GetFileAttributesA","CreateDirectoryW","RemoveDirectoryW","DeleteFileW","FindFirstFileW","FindNextFileW","FindClose","GetCurrentDirectoryW","GetCurrentDirectoryA","GetTempPathW","GetTempPathA","GetModuleFileNameW","GetModuleFileNameA","GetSystemInfo","GetNativeSystemInfo","GetActiveProcessorCount","GetProcessAffinityMask","GetVersion","GetVersionExW","GetVersionExA","GetEnvironmentVariableW","GetEnvironmentVariableA","GetEnvironmentStringsW","GetEnvironmentStringsA","FreeEnvironmentStringsW","FreeEnvironmentStringsA","GetACP","GetOEMCP","IsValidCodePage","MultiByteToWideChar","WideCharToMultiByte","FlsGetValue2","OutputDebugStringW","OutputDebugStringA","GetLargePageMinimum","GetProcessId","GetThreadId","GetCPInfo","GetCPInfoExW","GetCPInfoExA","GetUserDefaultLCID","GetSystemDefaultLCID","GetThreadLocale","GetUserDefaultLangID","GetSystemDefaultLangID","GetUserDefaultLocaleName","GetSystemDefaultLocaleName","GetLocaleInfoW","GetLocaleInfoA","GetLocaleInfoEx","IsValidLocale","IsValidLocaleName","LCMapStringW","LCMapStringEx","CompareStringW","CompareStringEx","CompareStringOrdinal","GetStringTypeW","lstrcmpiA","lstrcmpiW","GetFullPathNameW","GetFullPathNameA","GetWindowsDirectoryW","GetSystemDirectoryW","ExpandEnvironmentStringsW","ExpandEnvironmentStringsA","GetCurrentThreadStackLimits","IsWow64Process","GetDriveTypeW","LocalFree","InitializeSListHead","InterlockedPushEntrySList","InterlockedPopEntrySList","InterlockedFlushSList","QueryDepthSList","InterlockedPushListSListEx","CreateEventW","CreateEventA","SetEvent","ResetEvent","WaitForSingleObject","WaitForSingleObjectEx","GetHandleInformation","GetErrorMode","SetErrorMode","RegOpenKeyExA","RegOpenKeyExW","RegCreateKeyExA","RegCreateKeyExW","RegSetValueExA","RegSetValueExW","RegQueryValueExA","RegQueryValueExW","RegDeleteValueA","RegDeleteValueW","RegDeleteKeyA","RegDeleteKeyW","RegEnumKeyExA","RegEnumKeyExW","RegEnumValueA","RegEnumValueW","RegCloseKey","RegFlushKey","RegDeleteKeyExA","RegDeleteKeyExW","RegOpenCurrentUser","RegDisablePredefinedCache","NtOpenKeyEx","NtCreateKey","NtQueryValueKey","NtSetValueKey","NtDeleteKey","NtClose","RtlFormatCurrentUserKeyPath","RtlFreeUnicodeString","RtlInitUnicodeString","RtlNtStatusToDosError","RtlGetLastNtStatus","SetUnhandledExceptionFilter","IsDebuggerPresent","timeGetTime","timeGetDevCaps","timeBeginPeriod","timeEndPeriod","SetCurrentDirectoryW","SetCurrentDirectoryA","GetFileAttributesExW","GetFileAttributesExA","SetFileAttributesW","SetFileAttributesA","MoveFileW","MoveFileA","CreateDirectoryA","RemoveDirectoryA","DeleteFileA","AreFileApisANSI","GetLogicalDrives","GetLogicalDriveStringsW","GetLogicalDriveStringsA","GetFileVersionInfoSizeW","GetFileVersionInfoSizeA","GetFileVersionInfoW","GetFileVersionInfoA","VerQueryValueW","GetFileVersionInfoSizeExW","GetFileVersionInfoSizeExA","GetFileVersionInfoExW","GetFileVersionInfoExA","GetProductInfo","VerSetConditionMask","VerifyVersionInfoW","VerifyVersionInfoA","GetMaximumProcessorCount","GetMaximumProcessorGroupCount","GetActiveProcessorGroupCount","GetThreadGroupAffinity","GetWindowsDirectoryA","GetSystemDirectoryA","GetSystemTime","FileTimeToSystemTime","SystemTimeToFileTime","InitializeAcl","IsValidAcl","AddAccessAllowedAce","AddAccessDeniedAce","GetAce","InitializeSecurityDescriptor","SetSecurityDescriptorDacl","GetSecurityDescriptorDacl","InitializeSid","EqualSid","IsValidSid","GetLengthSid","CreateFileMappingW","CreateFileMappingA","MapViewOfFile","UnmapViewOfFile","FlushViewOfFile","DuplicateHandle","RtlPcToFileHeader","RtlLookupFunctionEntry","CreateSolidBrush","CreateHatchBrush","CreatePen","DeleteObject","GetStockObject","GetObjectW","InitOnceInitialize","InitOnceBeginInitialize","InitOnceComplete","InitOnceExecuteOnce","PathRemoveFileSpecW","PathFindFileNameW","PathFindExtensionW","PathRemoveExtensionW","PathStripPathW","PathGetDriveNumberW","PathIsRelativeW","PathIsNetworkPathW","PathCanonicalizeW","PathCombineW","PathAppendW","RtlCaptureStackBackTrace","CreateThread","ExitThread","GetExitCodeThread","ResumeThread","SwitchToThread","Sleep","GetDC","ReleaseDC","GetSysColor","GetSystemMetrics","RegisterClassW","RegisterClassExW","GetDeviceCaps","CreateCompatibleDC","DeleteDC","SelectObject","SetTextColor","SetBkColor","SetBkMode","SetTextAlign","SetROP2","GetROP2","lstrcpynA","lstrcpynW","lstrcpyA","lstrcpyW","lstrlenA","lstrlenW","lstrcmpA","lstrcmpW","CreateWindowExW","DefWindowProcW","ShowWindow","IsWindow","IsWindowVisible","GetClientRect","GetWindowRect","GetParent","RegisterWindowMessageA","RegisterWindowMessageW","PostMessageA","PostMessageW","SendMessageA","SendMessageW","PeekMessageA","PeekMessageW","GetMessageA","GetMessageW","TranslateMessage","DispatchMessageA","DispatchMessageW","PostQuitMessage","CreateMutexA","CreateMutexW","OpenMutexA","OpenMutexW","ReleaseMutex","SHGetFolderPathA","SHGetFolderPathW","SHGetSpecialFolderPathA","SHGetSpecialFolderPathW","SHGetKnownFolderPath","SHGetFolderLocation","SHGetSpecialFolderLocation","SHGetPathFromIDListA","SHGetPathFromIDListW","CoTaskMemAlloc","CoTaskMemFree","ILFree","CopyFileA","CopyFileW","CopyFileExA","CopyFileExW","MoveFileExA","MoveFileExW","GetFileTime","SetFileTime","CompareFileTime","GetDiskFreeSpaceExA","GetDiskFreeSpaceExW","MessageBoxA","MessageBoxW","SystemTimeToTzSpecificLocalTime","TzSpecificLocalTimeToSystemTime","GetTimeZoneInformation","GetDynamicTimeZoneInformation","GetLocalTime","FileTimeToLocalFileTime","LocalFileTimeToFileTime","RaiseException","AddVectoredExceptionHandler","RemoveVectoredExceptionHandler","BCryptOpenAlgorithmProvider","BCryptGetProperty","BCryptCloseAlgorithmProvider","BCryptDestroyHash","BCryptCreateHash","BCryptHashData","BCryptFinishHash","BCryptGenRandom","DwmGetColorizationColor","DwmSetWindowAttribute","DwmGetWindowAttribute","DwmIsCompositionEnabled","ColorRGBToHLS","ColorHLSToRGB","ColorAdjustLuma","MulDiv","MonitorFromPoint","MonitorFromRect","MonitorFromWindow","GetMonitorInfoW","GetMonitorInfoA","GetDpiForWindow","GetDpiForSystem","AllocateAndInitializeSid","FreeSid","GetSidSubAuthority","GetSidSubAuthorityCount","GetSidIdentifierAuthority","CopySid","CheckTokenMembership","OpenProcessToken","GetTokenInformation","WinVerifyTrust","WinVerifyTrustEx","LoadIconW","LoadIconA","LoadCursorW","LoadCursorA","LoadImageW","LoadImageA","DestroyIcon","DestroyCursor","GetWindowLongPtrW","GetWindowLongPtrA","SetWindowLongPtrW","SetWindowLongPtrA","GetWindowLongW","GetWindowLongA","SetWindowLongW","SetWindowLongA","SetPropW","SetPropA","GetPropW","GetPropA","RemovePropW","RemovePropA","SetWindowSubclass","GetWindowSubclass","RemoveWindowSubclass","DefSubclassProc","GetMenu","SetMenu","GetSubMenu","GetMenuItemCount","GetMenuItemID","GetMenuState","CreateMenu","CreatePopupMenu","DestroyMenu","LoadMenuW","LoadMenuA","IsMenu","AppendMenuW","AppendMenuA","RemoveMenu","DeleteMenu","CheckMenuItem","EnableMenuItem","GetMenuStringW","GetMenuStringA","RegisterClipboardFormatW","RegisterClipboardFormatA","GetClipboardFormatNameW","GetClipboardFormatNameA","GetCaretBlinkTime","SetCaretBlinkTime","CreateCaret","DestroyCaret","ShowCaret","HideCaret","SetCaretPos","GetCaretPos","OleInitialize","OleUninitialize","CoInitialize","CoInitializeEx","CoUninitialize","CoGetApartmentType","GetDlgCtrlID","GetDlgItem","IsChild","GetAncestor","GetClassNameW","GetClassNameA","GetWindowThreadProcessId"];
+const DIRECT_NAMES:[&str;492]=["GetSystemTimeAsFileTime","GetSystemTimePreciseAsFileTime","GetCurrentProcessId","GetCurrentThreadId","QueryPerformanceCounter","QueryPerformanceFrequency","GetTickCount","GetTickCount64","GetCurrentProcess","GetCurrentThread","InitializeCriticalSectionEx","InitializeCriticalSection","InitializeCriticalSectionAndSpinCount","EnterCriticalSection","TryEnterCriticalSection","LeaveCriticalSection","DeleteCriticalSection","GetLastError","SetLastError","IsProcessorFeaturePresent","FlsAlloc","FlsFree","FlsGetValue","FlsSetValue","TlsAlloc","TlsFree","TlsGetValue","TlsSetValue","VirtualProtect","VirtualAlloc","VirtualFree","VirtualQuery","FlushInstructionCache","GetProcessHeap","HeapAlloc","HeapFree","HeapReAlloc","HeapSize","GetCommandLineA","GetCommandLineW","GetModuleHandleA","GetModuleHandleW","GetStartupInfoA","GetStartupInfoW","GetCurrentProcessorNumber","LoadLibraryExW","LoadLibraryExA","LoadLibraryW","LoadLibraryA","GetProcAddress","FreeLibrary","GetModuleHandleExW","GetModuleHandleExA","ProcessPrng","InitializeSRWLock","AcquireSRWLockExclusive","ReleaseSRWLockExclusive","TryAcquireSRWLockExclusive","AcquireSRWLockShared","ReleaseSRWLockShared","TryAcquireSRWLockShared","InitializeConditionVariable","WakeConditionVariable","WakeAllConditionVariable","SleepConditionVariableSRW","WaitOnAddress","WakeByAddressSingle","WakeByAddressAll","GetStdHandle","SetStdHandle","GetFileType","GetConsoleMode","SetConsoleMode","GetConsoleCP","GetConsoleOutputCP","WriteFile","ReadFile","CloseHandle","CreateFileW","CreateFileA","GetFileSize","GetFileSizeEx","SetFilePointerEx","SetEndOfFile","FlushFileBuffers","GetFileInformationByHandle","GetFileAttributesW","GetFileAttributesA","CreateDirectoryW","RemoveDirectoryW","DeleteFileW","FindFirstFileW","FindNextFileW","FindClose","GetCurrentDirectoryW","GetCurrentDirectoryA","GetTempPathW","GetTempPathA","GetModuleFileNameW","GetModuleFileNameA","GetSystemInfo","GetNativeSystemInfo","GetActiveProcessorCount","GetProcessAffinityMask","GetVersion","GetVersionExW","GetVersionExA","GetEnvironmentVariableW","GetEnvironmentVariableA","GetEnvironmentStringsW","GetEnvironmentStringsA","FreeEnvironmentStringsW","FreeEnvironmentStringsA","GetACP","GetOEMCP","IsValidCodePage","MultiByteToWideChar","WideCharToMultiByte","FlsGetValue2","OutputDebugStringW","OutputDebugStringA","GetLargePageMinimum","GetProcessId","GetThreadId","GetCPInfo","GetCPInfoExW","GetCPInfoExA","GetUserDefaultLCID","GetSystemDefaultLCID","GetThreadLocale","GetUserDefaultLangID","GetSystemDefaultLangID","GetUserDefaultLocaleName","GetSystemDefaultLocaleName","GetLocaleInfoW","GetLocaleInfoA","GetLocaleInfoEx","IsValidLocale","IsValidLocaleName","LCMapStringW","LCMapStringEx","CompareStringW","CompareStringEx","CompareStringOrdinal","GetStringTypeW","lstrcmpiA","lstrcmpiW","GetFullPathNameW","GetFullPathNameA","GetWindowsDirectoryW","GetSystemDirectoryW","ExpandEnvironmentStringsW","ExpandEnvironmentStringsA","GetCurrentThreadStackLimits","IsWow64Process","GetDriveTypeW","LocalFree","InitializeSListHead","InterlockedPushEntrySList","InterlockedPopEntrySList","InterlockedFlushSList","QueryDepthSList","InterlockedPushListSListEx","CreateEventW","CreateEventA","SetEvent","ResetEvent","WaitForSingleObject","WaitForSingleObjectEx","GetHandleInformation","GetErrorMode","SetErrorMode","RegOpenKeyExA","RegOpenKeyExW","RegCreateKeyExA","RegCreateKeyExW","RegSetValueExA","RegSetValueExW","RegQueryValueExA","RegQueryValueExW","RegDeleteValueA","RegDeleteValueW","RegDeleteKeyA","RegDeleteKeyW","RegEnumKeyExA","RegEnumKeyExW","RegEnumValueA","RegEnumValueW","RegCloseKey","RegFlushKey","RegDeleteKeyExA","RegDeleteKeyExW","RegOpenCurrentUser","RegDisablePredefinedCache","NtOpenKeyEx","NtCreateKey","NtQueryValueKey","NtSetValueKey","NtDeleteKey","NtClose","RtlFormatCurrentUserKeyPath","RtlFreeUnicodeString","RtlInitUnicodeString","RtlNtStatusToDosError","RtlGetLastNtStatus","SetUnhandledExceptionFilter","IsDebuggerPresent","timeGetTime","timeGetDevCaps","timeBeginPeriod","timeEndPeriod","SetCurrentDirectoryW","SetCurrentDirectoryA","GetFileAttributesExW","GetFileAttributesExA","SetFileAttributesW","SetFileAttributesA","MoveFileW","MoveFileA","CreateDirectoryA","RemoveDirectoryA","DeleteFileA","AreFileApisANSI","GetLogicalDrives","GetLogicalDriveStringsW","GetLogicalDriveStringsA","GetFileVersionInfoSizeW","GetFileVersionInfoSizeA","GetFileVersionInfoW","GetFileVersionInfoA","VerQueryValueW","GetFileVersionInfoSizeExW","GetFileVersionInfoSizeExA","GetFileVersionInfoExW","GetFileVersionInfoExA","GetProductInfo","VerSetConditionMask","VerifyVersionInfoW","VerifyVersionInfoA","GetMaximumProcessorCount","GetMaximumProcessorGroupCount","GetActiveProcessorGroupCount","GetThreadGroupAffinity","GetWindowsDirectoryA","GetSystemDirectoryA","GetSystemTime","FileTimeToSystemTime","SystemTimeToFileTime","InitializeAcl","IsValidAcl","AddAccessAllowedAce","AddAccessDeniedAce","GetAce","InitializeSecurityDescriptor","SetSecurityDescriptorDacl","GetSecurityDescriptorDacl","InitializeSid","EqualSid","IsValidSid","GetLengthSid","CreateFileMappingW","CreateFileMappingA","MapViewOfFile","UnmapViewOfFile","FlushViewOfFile","DuplicateHandle","RtlPcToFileHeader","RtlLookupFunctionEntry","CreateSolidBrush","CreateHatchBrush","CreatePen","DeleteObject","GetStockObject","GetObjectW","InitOnceInitialize","InitOnceBeginInitialize","InitOnceComplete","InitOnceExecuteOnce","PathRemoveFileSpecW","PathFindFileNameW","PathFindExtensionW","PathRemoveExtensionW","PathStripPathW","PathGetDriveNumberW","PathIsRelativeW","PathIsNetworkPathW","PathCanonicalizeW","PathCombineW","PathAppendW","RtlCaptureStackBackTrace","CreateThread","ExitThread","GetExitCodeThread","ResumeThread","SwitchToThread","Sleep","GetDC","ReleaseDC","GetSysColor","GetSystemMetrics","RegisterClassW","RegisterClassExW","GetDeviceCaps","CreateCompatibleDC","DeleteDC","SelectObject","SetTextColor","SetBkColor","SetBkMode","SetTextAlign","SetROP2","GetROP2","lstrcpynA","lstrcpynW","lstrcpyA","lstrcpyW","lstrlenA","lstrlenW","lstrcmpA","lstrcmpW","CreateWindowExW","DefWindowProcW","ShowWindow","IsWindow","IsWindowVisible","GetClientRect","GetWindowRect","GetParent","RegisterWindowMessageA","RegisterWindowMessageW","PostMessageA","PostMessageW","SendMessageA","SendMessageW","PeekMessageA","PeekMessageW","GetMessageA","GetMessageW","TranslateMessage","DispatchMessageA","DispatchMessageW","PostQuitMessage","CreateMutexA","CreateMutexW","OpenMutexA","OpenMutexW","ReleaseMutex","SHGetFolderPathA","SHGetFolderPathW","SHGetSpecialFolderPathA","SHGetSpecialFolderPathW","SHGetKnownFolderPath","SHGetFolderLocation","SHGetSpecialFolderLocation","SHGetPathFromIDListA","SHGetPathFromIDListW","CoTaskMemAlloc","CoTaskMemFree","ILFree","CopyFileA","CopyFileW","CopyFileExA","CopyFileExW","MoveFileExA","MoveFileExW","GetFileTime","SetFileTime","CompareFileTime","GetDiskFreeSpaceExA","GetDiskFreeSpaceExW","MessageBoxA","MessageBoxW","SystemTimeToTzSpecificLocalTime","TzSpecificLocalTimeToSystemTime","GetTimeZoneInformation","GetDynamicTimeZoneInformation","GetLocalTime","FileTimeToLocalFileTime","LocalFileTimeToFileTime","RaiseException","AddVectoredExceptionHandler","RemoveVectoredExceptionHandler","BCryptOpenAlgorithmProvider","BCryptGetProperty","BCryptCloseAlgorithmProvider","BCryptDestroyHash","BCryptCreateHash","BCryptHashData","BCryptFinishHash","BCryptGenRandom","DwmGetColorizationColor","DwmSetWindowAttribute","DwmGetWindowAttribute","DwmIsCompositionEnabled","ColorRGBToHLS","ColorHLSToRGB","ColorAdjustLuma","MulDiv","MonitorFromPoint","MonitorFromRect","MonitorFromWindow","GetMonitorInfoW","GetMonitorInfoA","GetDpiForWindow","GetDpiForSystem","AllocateAndInitializeSid","FreeSid","GetSidSubAuthority","GetSidSubAuthorityCount","GetSidIdentifierAuthority","CopySid","CheckTokenMembership","OpenProcessToken","GetTokenInformation","WinVerifyTrust","WinVerifyTrustEx","LoadIconW","LoadIconA","LoadCursorW","LoadCursorA","LoadImageW","LoadImageA","DestroyIcon","DestroyCursor","GetWindowLongPtrW","GetWindowLongPtrA","SetWindowLongPtrW","SetWindowLongPtrA","GetWindowLongW","GetWindowLongA","SetWindowLongW","SetWindowLongA","SetPropW","SetPropA","GetPropW","GetPropA","RemovePropW","RemovePropA","SetWindowSubclass","GetWindowSubclass","RemoveWindowSubclass","DefSubclassProc","GetMenu","SetMenu","GetSubMenu","GetMenuItemCount","GetMenuItemID","GetMenuState","CreateMenu","CreatePopupMenu","DestroyMenu","LoadMenuW","LoadMenuA","IsMenu","AppendMenuW","AppendMenuA","RemoveMenu","DeleteMenu","CheckMenuItem","EnableMenuItem","GetMenuStringW","GetMenuStringA","RegisterClipboardFormatW","RegisterClipboardFormatA","GetClipboardFormatNameW","GetClipboardFormatNameA","GetCaretBlinkTime","SetCaretBlinkTime","CreateCaret","DestroyCaret","ShowCaret","HideCaret","SetCaretPos","GetCaretPos","OleInitialize","OleUninitialize","CoInitialize","CoInitializeEx","CoUninitialize","CoGetApartmentType","GetDlgCtrlID","GetDlgItem","IsChild","GetAncestor","GetClassNameW","GetClassNameA","GetWindowThreadProcessId","InvalidateRect","ValidateRect","GetUpdateRect","BeginPaint","EndPaint"];
 static mut DIRECT_LOCK_INITS:u64=0;
 static mut DIRECT_LOCK_PEAK:usize=0;
 const DIRECT_FLS_LIMIT:usize=128;
@@ -2860,7 +2860,7 @@ fn direct_api(dll:&str,name:&str)->Option<usize>{
     if dll.eq_ignore_ascii_case("advapi32.dll"){return DIRECT_NAMES[172..194].iter().position(|&n|n==name).map(|i|i+172).or_else(||DIRECT_NAMES[248..260].iter().position(|&n|n==name).map(|i|i+248)).or_else(||DIRECT_NAMES[405..414].iter().position(|&n|n==name).map(|i|i+405));}
     if dll.eq_ignore_ascii_case("ntdll.dll"){return DIRECT_NAMES[194..205].iter().position(|&n|n==name).map(|i|i+194).or_else(||DIRECT_NAMES[266..268].iter().position(|&n|n==name).map(|i|i+266)).or_else(||if name=="RtlCaptureStackBackTrace"{Some(289)}else{None});}
     if dll.eq_ignore_ascii_case("gdi32.dll"){return DIRECT_NAMES[268..274].iter().position(|&n|n==name).map(|i|i+268).or_else(||DIRECT_NAMES[302..312].iter().position(|&n|n==name).map(|i|i+302));}
-    if dll.eq_ignore_ascii_case("user32.dll"){return DIRECT_NAMES[296..302].iter().position(|&n|n==name).map(|i|i+296).or_else(||DIRECT_NAMES[320..342].iter().position(|&n|n==name).map(|i|i+320)).or_else(||DIRECT_NAMES[370..372].iter().position(|&n|n==name).map(|i|i+370)).or_else(||DIRECT_NAMES[398..405].iter().position(|&n|n==name).map(|i|i+398)).or_else(||DIRECT_NAMES[416..438].iter().position(|&n|n==name).map(|i|i+416)).or_else(||DIRECT_NAMES[442..474].iter().position(|&n|n==name).map(|i|i+442)).or_else(||DIRECT_NAMES[480..487].iter().position(|&n|n==name).map(|i|i+480));}
+    if dll.eq_ignore_ascii_case("user32.dll"){return DIRECT_NAMES[296..302].iter().position(|&n|n==name).map(|i|i+296).or_else(||DIRECT_NAMES[320..342].iter().position(|&n|n==name).map(|i|i+320)).or_else(||DIRECT_NAMES[370..372].iter().position(|&n|n==name).map(|i|i+370)).or_else(||DIRECT_NAMES[398..405].iter().position(|&n|n==name).map(|i|i+398)).or_else(||DIRECT_NAMES[416..438].iter().position(|&n|n==name).map(|i|i+416)).or_else(||DIRECT_NAMES[442..474].iter().position(|&n|n==name).map(|i|i+442)).or_else(||DIRECT_NAMES[480..492].iter().position(|&n|n==name).map(|i|i+480));}
     if dll.eq_ignore_ascii_case("shlwapi.dll"){return DIRECT_NAMES[278..289].iter().position(|&n|n==name).map(|i|i+278).or_else(||DIRECT_NAMES[394..397].iter().position(|&n|n==name).map(|i|i+394));}
     if dll.eq_ignore_ascii_case("shell32.dll"){return DIRECT_NAMES[347..356].iter().position(|&n|n==name).map(|i|i+347).or_else(||if name=="ILFree"{Some(358)}else{None});}
     if dll.eq_ignore_ascii_case("ole32.dll"){return DIRECT_NAMES[356..358].iter().position(|&n|n==name).map(|i|i+356).or_else(||DIRECT_NAMES[474..480].iter().position(|&n|n==name).map(|i|i+474));}
@@ -3463,7 +3463,7 @@ unsafe fn direct_module_ex(flags:u32,v:u64,out:u64,wide:bool)->bool{
         if DIRECT_CORE_ATTACHED&&v>=DIRECT_CORE_BASE&&v-DIRECT_CORE_BASE<DIRECT_CORE_BACKING.1 as u64&&direct_callback_valid(v){DIRECT_CORE_BASE}
         else if DIRECT_SHARED_ATTACHED&&v>=DIRECT_SHARED_BASE&&v-DIRECT_SHARED_BASE<DIRECT_SHARED_BACKING.1 as u64&&direct_callback_valid(v){DIRECT_SHARED_BASE}
         else if direct_callback_valid(v)&&v>=DIRECT_BASE&&v-DIRECT_BASE<DIRECT_BACKING.1 as u64{DIRECT_BASE}
-        else if v>=DIRECT_STUB&&v<DIRECT_STUB+DIRECT_NAMES.len()as u64*16{match (v-DIRECT_STUB)/16{53=>DIRECT_BCRYPT_HANDLE,172..=193|248..=259|405..=413=>DIRECT_ADVAPI_HANDLE,194..=204=>DIRECT_NTDLL_HANDLE,207..=210=>DIRECT_WINMM_HANDLE,226..=234=>DIRECT_VERSION_HANDLE,268..=273=>DIRECT_GDI_HANDLE,278..=288=>DIRECT_SHLWAPI_HANDLE,296..=301|320..=341|370..=371=>DIRECT_USER32_HANDLE,302..=311=>DIRECT_GDI_HANDLE,347..=355|358=>DIRECT_SHELL32_HANDLE,356..=357|474..=479=>DIRECT_OLE32_HANDLE,382..=389=>DIRECT_CNG_HANDLE,390..=393=>DIRECT_DWM_HANDLE,394..=396=>DIRECT_SHLWAPI_HANDLE,398..=404|416..=437|442..=473|480..=486=>DIRECT_USER32_HANDLE,414..=415=>DIRECT_WINTRUST_HANDLE,438..=441=>DIRECT_COMCTL_HANDLE,_=>DIRECT_KERNEL32_HANDLE}}
+        else if v>=DIRECT_STUB&&v<DIRECT_STUB+DIRECT_NAMES.len()as u64*16{match (v-DIRECT_STUB)/16{53=>DIRECT_BCRYPT_HANDLE,172..=193|248..=259|405..=413=>DIRECT_ADVAPI_HANDLE,194..=204=>DIRECT_NTDLL_HANDLE,207..=210=>DIRECT_WINMM_HANDLE,226..=234=>DIRECT_VERSION_HANDLE,268..=273=>DIRECT_GDI_HANDLE,278..=288=>DIRECT_SHLWAPI_HANDLE,296..=301|320..=341|370..=371=>DIRECT_USER32_HANDLE,302..=311=>DIRECT_GDI_HANDLE,347..=355|358=>DIRECT_SHELL32_HANDLE,356..=357|474..=479=>DIRECT_OLE32_HANDLE,382..=389=>DIRECT_CNG_HANDLE,390..=393=>DIRECT_DWM_HANDLE,394..=396=>DIRECT_SHLWAPI_HANDLE,398..=404|416..=437|442..=473|480..=491=>DIRECT_USER32_HANDLE,414..=415=>DIRECT_WINTRUST_HANDLE,438..=441=>DIRECT_COMCTL_HANDLE,_=>DIRECT_KERNEL32_HANDLE}}
         else{0}
     }else{direct_module(v,wide)};
     if h==0{direct_set_error(126);return false;}
@@ -5689,6 +5689,7 @@ static mut DIRECT_CLASS_OK:u64=0;
 pub fn set_direct_display(width:u32,height:u32){unsafe{DIRECT_DISPLAY=(width,height);}}
 unsafe fn direct_user_reset(){
     direct_messages_reset();
+    (&mut *ptr::addr_of_mut!(DIRECT_PAINT)).clear();DIRECT_PAINT_CALLS=0;
     DIRECT_HIERARCHY_CALLS=0;
     DIRECT_CARETS=[DIRECT_EMPTY_CARET;DIRECT_THREAD_LIMIT];DIRECT_CARET_BLINK=530;DIRECT_CARET_CALLS=0;
     (&mut *ptr::addr_of_mut!(DIRECT_CLIP_FORMATS)).clear();DIRECT_CLIP_FORMAT_OK=0;
@@ -5922,6 +5923,132 @@ unsafe fn direct_hierarchy_fixture(entry:u64)->bool{
         &&direct_hierarchy_api(480,child,0,0)==Ok(99)
         &&direct_hierarchy_api(481,root,99,0)==Ok(child);
     direct_user_reset();ptr::write_bytes(p,0,128);ok
+}
+// Exact clipped dirty rectangles with bounded per-window region complexity.
+// Paint DCs are logical; this layer does not claim pixels were rendered.
+type PaintRect=[i32;4];
+struct DirectPaint{hwnd:u64,owner:usize,dirty:alloc::vec::Vec<PaintRect>,erase:bool,dc:u64,ps:u64}
+static mut DIRECT_PAINT:alloc::vec::Vec<DirectPaint>=alloc::vec::Vec::new();
+static mut DIRECT_PAINT_CALLS:u64=0;
+fn direct_rect_intersect(a:PaintRect,b:PaintRect)->Option<PaintRect>{
+    let r=[a[0].max(b[0]),a[1].max(b[1]),a[2].min(b[2]),a[3].min(b[3])];
+    (r[0]<r[2]&&r[1]<r[3]).then_some(r)
+}
+fn direct_rect_union(a:PaintRect,b:PaintRect)->PaintRect{[a[0].min(b[0]),a[1].min(b[1]),a[2].max(b[2]),a[3].max(b[3])]}
+unsafe fn direct_paint_rect(h:u64,at:u64)->Result<Option<PaintRect>,u32>{
+    let r=(&*ptr::addr_of!(DIRECT_DESKTOP)).rect(h).ok_or(1400u32)?;
+    let client=[0,0,r[2],r[3]];
+    if at==0{return Ok(direct_rect_intersect(client,client));}
+    let p=phys(at,16,false).ok_or(998u32)?;
+    let mut q=[0;4];for(i,v)in q.iter_mut().enumerate(){*v=ptr::read_unaligned(p.add(i*4).cast::<i32>());}
+    Ok(direct_rect_intersect(client,q))
+}
+unsafe fn direct_paint_write_rect(p:*mut u8,r:PaintRect){
+    for(i,v)in r.iter().enumerate(){ptr::write_unaligned(p.add(i*4).cast::<i32>(),*v);}
+}
+unsafe fn direct_paint_api(id:usize,h:u64,y:u64,z:u64)->Result<u64,u32>{
+    let owner=direct_window_owner(h).ok_or(1400u32)?;
+    if owner!=DIRECT_THREAD_CURRENT{return Err(50);}
+    let region=if matches!(id,487|488){direct_paint_rect(h,y)?}else{None};
+    let t=&mut *ptr::addr_of_mut!(DIRECT_PAINT);
+    let i=if let Some(i)=t.iter().position(|v|v.hwnd==h){i}else{
+        if t.len()>=32{return Err(8);}t.try_reserve(1).map_err(|_|8u32)?;
+        t.push(DirectPaint{hwnd:h,owner,dirty:alloc::vec::Vec::new(),erase:false,dc:0,ps:0});t.len()-1
+    };
+    let q=&mut t[i];
+    match id{
+        487=>{
+            if let Some(r)=region{
+                if y==0{q.dirty.clear();}
+                if !q.dirty.contains(&r){
+                    if q.dirty.len()>=128{return Err(8);}
+                    q.dirty.try_reserve(1).map_err(|_|8u32)?;q.dirty.push(r);
+                }
+                q.erase|=z!=0;
+            }Ok(1)
+        },
+        488=>{
+            if y==0{q.dirty.clear();}
+            else if let Some(r)=region{
+                let mut next=alloc::vec::Vec::new();
+                next.try_reserve(q.dirty.len()*4).map_err(|_|8u32)?;
+                for &d in &q.dirty{
+                    if let Some(v)=direct_rect_intersect(d,r){
+                        for p in [[d[0],d[1],d[2],v[1]],[d[0],v[3],d[2],d[3]],[d[0],v[1],v[0],v[3]],[v[2],v[1],d[2],v[3]]]{if p[0]<p[2]&&p[1]<p[3]{next.push(p);}}
+                    }else{next.push(d);}
+                    if next.len()>128{return Err(8);}
+                }q.dirty=next;
+            }
+            if q.dirty.is_empty(){q.erase=false;}Ok(1)
+        },
+        489=>{
+            let bound=q.dirty.iter().copied().reduce(direct_rect_union);
+            if y!=0{let p=phys(y,16,true).ok_or(998u32)?;direct_paint_write_rect(p,bound.unwrap_or([0;4]));}
+            // No background erase callback is delivered by a query yet.
+            if z!=0&&q.erase{serial::line("H5K: DIRECT_PAINT_ERASE_DEFERRED");}
+            Ok(bound.is_some()as u64)
+        },
+        490=>{
+            if q.dc!=0{return Err(170);}
+            let p=phys(y,72,true).ok_or(998u32)?;
+            let dc=direct_user_call(296,h,0)?;
+            let bound=q.dirty.iter().copied().reduce(direct_rect_union).unwrap_or([0;4]);
+            ptr::write_bytes(p,0,72);ptr::write_unaligned(p.cast::<u64>(),dc);
+            ptr::write_unaligned(p.add(8).cast::<u32>(),q.erase as u32);direct_paint_write_rect(p.add(12),bound);
+            q.dirty.clear();q.erase=false;q.dc=dc;q.ps=y;Ok(dc)
+        },
+        491=>{
+            if q.dc==0||q.ps!=y{return Err(87);}
+            let p=phys(y,72,false).ok_or(998u32)?;
+            if ptr::read_unaligned(p.cast::<u64>())!=q.dc{return Err(6);}
+            direct_user_call(297,h,q.dc)?;q.dc=0;q.ps=0;Ok(1)
+        },
+        _=>Err(87)
+    }
+}
+unsafe fn direct_paint_prune(){
+    let t=&mut *ptr::addr_of_mut!(DIRECT_PAINT);
+    let d=&*ptr::addr_of!(DIRECT_DESKTOP);
+    t.retain(|q|{
+        if d.rect(q.hwnd).is_some(){return true;}
+        if q.dc!=0{(&mut *ptr::addr_of_mut!(DIRECT_DC)).release(q.dc,q.owner as u32+1,crate::compat_dc::Target::Window(q.hwnd));}
+        false
+    });
+}
+unsafe fn direct_pending_paint(hwnd:u64,min:u32,max:u32)->Option<DirectMessage>{
+    if hwnd==u64::MAX||!(min==0&&max==0||min<=0x0f&&0x0f<=max){return None;}
+    let desk=&*ptr::addr_of!(DIRECT_DESKTOP);
+    let q=(&*ptr::addr_of!(DIRECT_PAINT)).iter().find(|q|q.owner==DIRECT_THREAD_CURRENT&&q.dc==0&&!q.dirty.is_empty()&&desk.visible(q.hwnd)&&(hwnd==0||q.hwnd==hwnd||desk.is_child(hwnd,q.hwnd)))?;
+    Some(DirectMessage{hwnd:q.hwnd,id:0x0f,wparam:0,lparam:0})
+}
+unsafe fn direct_paint_fixture(entry:u64)->bool{
+    let a=STACK+0x2e00;let b=a+32;let ps=a+64;
+    let Some(p)=phys(a,144,true)else{return false;};ptr::write_bytes(p,0,144);
+    let d=&mut *ptr::addr_of_mut!(DIRECT_DESKTOP);
+    let Some(atom)=d.register(b"Hi5PaintFixture",entry)else{return false;};
+    let Some(h)=d.create_sync(atom,0,[0,0,100,80])else{return false;};
+    DIRECT_WINDOW_OWNERS[0]=(h,DIRECT_THREAD_CURRENT);
+    direct_paint_write_rect(p,[-10,5,40,30]);
+    let mut ok=direct_paint_api(487,h,a,1)==Ok(1)&&direct_paint_api(489,h,b,0)==Ok(1)
+        &&ptr::read_unaligned(p.add(32).cast::<i32>())==0&&ptr::read_unaligned(p.add(44).cast::<i32>())==30
+        &&direct_pending_paint(h,0,0).is_none();
+    ok&=(&mut *ptr::addr_of_mut!(DIRECT_DESKTOP)).show(h,true)&&direct_pending_paint(h,0,0).is_some_and(|m|m.id==0x0f);
+    direct_paint_write_rect(p,[0,5,20,30]);
+    ok&=direct_paint_api(488,h,a,0)==Ok(1)&&direct_paint_api(489,h,b,0)==Ok(1)
+        &&ptr::read_unaligned(p.add(32).cast::<i32>())==20;
+    let dc=direct_paint_api(490,h,ps,0).unwrap_or(0);
+    ok&=dc!=0&&ptr::read_unaligned(p.add(64).cast::<u64>())==dc
+        &&ptr::read_unaligned(p.add(72).cast::<u32>())==1
+        &&ptr::read_unaligned(p.add(76).cast::<i32>())==20
+        &&direct_paint_api(489,h,b,0)==Ok(0)&&direct_pending_paint(h,0,0).is_none()
+        &&direct_paint_api(491,h,a,0)==Err(87)&&direct_paint_api(491,h,ps,0)==Ok(1)
+        &&direct_paint_api(491,h,ps,0)==Err(87)
+        &&direct_paint_api(487,h,0,0)==Ok(1)&&direct_paint_api(488,h,0,0)==Ok(1)
+        &&direct_paint_api(489,h,0,0)==Ok(0)&&direct_paint_api(487,h,1,0)==Err(998)
+        &&direct_api("USER32.dll","InvalidateRect")==Some(487)&&direct_api("KERNEL32.dll","InvalidateRect").is_none();
+    ok&=(&mut *ptr::addr_of_mut!(DIRECT_DESKTOP)).discard_tree(h);
+    direct_prune_window_owners();ok&=(&*ptr::addr_of!(DIRECT_PAINT)).is_empty();
+    direct_user_reset();ptr::write_bytes(p,0,144);ok
 }
 unsafe fn direct_caret_api(id:usize,x:u64,y:u64,z:u64,w:u64)->Result<u64,u32>{
     let c=&mut DIRECT_CARETS[DIRECT_THREAD_CURRENT];
@@ -6811,6 +6938,7 @@ unsafe fn direct_messages_reset(){
     DIRECT_MSG_REGISTER_OK=0;DIRECT_MSG_DELIVERED=0;DIRECT_MSG_EMPTY_WAIT=0;
 }
 unsafe fn direct_prune_window_owners(){
+    direct_paint_prune();
     for c in &mut *ptr::addr_of_mut!(DIRECT_CARETS){if c.hwnd!=0&&(&*ptr::addr_of!(DIRECT_DESKTOP)).rect(c.hwnd).is_none(){*c=DIRECT_EMPTY_CARET;}}
     (&mut *ptr::addr_of_mut!(DIRECT_SUBCLASSES)).retain(|s|(&*ptr::addr_of!(DIRECT_DESKTOP)).rect(s.hwnd).is_some());
     (&mut *ptr::addr_of_mut!(DIRECT_WINDOW_PROPS)).retain(|p|(&*ptr::addr_of!(DIRECT_DESKTOP)).rect(p.hwnd).is_some());
@@ -6855,12 +6983,11 @@ unsafe fn direct_message_peek(at:u64,hwnd:u64,min:u32,max:u32,remove:bool)->Resu
     let p=phys(at,48,true).ok_or(998u32)?;
     let q=&mut *ptr::addr_of_mut!(DIRECT_MSG_QUEUE);
     let i=q.iter().position(|(owner,m,_)|*owner==DIRECT_THREAD_CURRENT&&(m.id==0x12||((hwnd==0||hwnd==u64::MAX&&m.hwnd==0||hwnd==m.hwnd)&&(min==0&&max==0||m.id>=min&&m.id<=max))));
-    let Some(i)=i else{return Ok(None);};
-    let (_,m,time)=q[i];
+    let (m,time)=if let Some(i)=i{let (_,m,time)=q[i];(m,time)}else if let Some(m)=direct_pending_paint(hwnd,min,max){(m,platform::ticks().wrapping_mul(10)as u32)}else{return Ok(None);};
     ptr::write_bytes(p,0,48);ptr::write_unaligned(p.cast::<u64>(),m.hwnd);
     ptr::write_unaligned(p.add(8).cast::<u32>(),m.id);ptr::write_unaligned(p.add(16).cast::<u64>(),m.wparam);
     ptr::write_unaligned(p.add(24).cast::<u64>(),m.lparam);ptr::write_unaligned(p.add(32).cast::<u32>(),time);
-    if remove{q.remove(i);}Ok(Some(m))
+    if remove{if let Some(i)=i{q.remove(i);}}Ok(Some(m))
 }
 unsafe fn direct_message_callback(f:&mut Frame,m:DirectMessage,id:usize)->Result<(),u32>{
     direct_message_callback_at(f,m,id,u64::MAX)
@@ -7722,11 +7849,12 @@ unsafe fn direct_dispatch(f:&mut Frame){
         466..=473=>{match direct_caret_api(id,x,f.rdx,f.r8,f.r9){Ok(v)=>{f.rax=v;DIRECT_CARET_CALLS+=1;serial::write("H5K: DIRECT_CARET_GUEST_OK|");serial::line(DIRECT_NAMES[id]);serial::metric("H5K: DIRECT_CARET_RESULT=",v);},Err(e)=>{direct_set_error(e);serial::metric("H5K: DIRECT_CARET_ERROR=",e as u64);}}true},
         474..=479=>{let v=direct_ole_api(id,x,f.rdx);f.rax=v;DIRECT_OLE_CALLS+=1;serial::write("H5K: DIRECT_OLE_GUEST_CALL|");serial::line(DIRECT_NAMES[id]);serial::metric("H5K: DIRECT_OLE_RESULT=",v);true},
         480..=486=>{match direct_hierarchy_api(id,x,f.rdx,f.r8){Ok(v)=>{f.rax=v;DIRECT_HIERARCHY_CALLS+=1;serial::write("H5K: DIRECT_HIERARCHY_GUEST_OK|");serial::line(DIRECT_NAMES[id]);serial::metric("H5K: DIRECT_HIERARCHY_RESULT=",v);},Err(e)=>{direct_set_error(e);serial::metric("H5K: DIRECT_HIERARCHY_ERROR=",e as u64);}}true},
+        487..=491=>{match direct_paint_api(id,x,f.rdx,f.r8){Ok(v)=>{f.rax=v;DIRECT_PAINT_CALLS+=1;serial::write("H5K: DIRECT_PAINT_GUEST_OK|");serial::line(DIRECT_NAMES[id]);serial::metric("H5K: DIRECT_PAINT_RESULT=",v);},Err(e)=>{direct_set_error(e);serial::metric("H5K: DIRECT_PAINT_ERROR=",e as u64);}}true},
         _=>false
     };
     if !good{serial::write("H5K: CHROME64_API_REJECTED|");serial::line(DIRECT_NAMES[id]);H5_TRIAL_STATUS=4;return;}
     DIRECT_API_CALLS+=1;
-    if DIRECT_API_CALLS<=4096{serial::write("H5K: CHROME64_API_COMPLETED|");serial::write(match id{53=>"bcryptprimitives.dll|",172..=193|248..=259|405..=413=>"ADVAPI32.dll|",194..=204=>"ntdll.dll|",207..=210=>"WINMM.dll|",226..=234=>"VERSION.dll|",268..=273=>"GDI32.dll|",278..=288=>"SHLWAPI.dll|",296..=301|320..=341|370..=371=>"USER32.dll|",302..=311=>"GDI32.dll|",347..=355|358=>"SHELL32.dll|",356..=357|474..=479=>"OLE32.dll|",382..=389=>"bcrypt.dll|",390..=393=>"dwmapi.dll|",394..=396=>"SHLWAPI.dll|",398..=404|416..=437|442..=473|480..=486=>"USER32.dll|",414..=415=>"WINTRUST.dll|",438..=441=>"COMCTL32.dll|",_=>"KERNEL32.dll|"});serial::line(DIRECT_NAMES[id]);}
+    if DIRECT_API_CALLS<=4096{serial::write("H5K: CHROME64_API_COMPLETED|");serial::write(match id{53=>"bcryptprimitives.dll|",172..=193|248..=259|405..=413=>"ADVAPI32.dll|",194..=204=>"ntdll.dll|",207..=210=>"WINMM.dll|",226..=234=>"VERSION.dll|",268..=273=>"GDI32.dll|",278..=288=>"SHLWAPI.dll|",296..=301|320..=341|370..=371=>"USER32.dll|",302..=311=>"GDI32.dll|",347..=355|358=>"SHELL32.dll|",356..=357|474..=479=>"OLE32.dll|",382..=389=>"bcrypt.dll|",390..=393=>"dwmapi.dll|",394..=396=>"SHLWAPI.dll|",398..=404|416..=437|442..=473|480..=491=>"USER32.dll|",414..=415=>"WINTRUST.dll|",438..=441=>"COMCTL32.dll|",_=>"KERNEL32.dll|"});serial::line(DIRECT_NAMES[id]);}
     if NATIVE_EDITOR_ACTIVE&&H5_TRIAL_STATUS==0{let force=(id==290&&f.rax!=0||id==293&&f.rax==1)&&direct_thread_safe_switch();direct_thread_schedule(f,force); }
 }
 // Initialize the genuine static TLS template in the isolated single-thread
@@ -8376,6 +8504,8 @@ unsafe fn native_editor_probe()->bool{
                 serial::line("H5K: NOTEPADPP_OLE_FIXTURE_OK");
                 if !direct_hierarchy_fixture(DIRECT_BASE+plan.entry as u64){return Err("Editor window hierarchy fixture");}
                 serial::line("H5K: NOTEPADPP_HIERARCHY_FIXTURE_OK");
+                if !direct_paint_fixture(DIRECT_BASE+plan.entry as u64){return Err("Editor paint lifecycle fixture");}
+                serial::line("H5K: NOTEPADPP_PAINT_FIXTURE_OK");
                 if !direct_message_fixture(){return Err("Editor message fixture");}
                 serial::line("H5K: NOTEPADPP_MESSAGE_FIXTURE_OK");
                 if !direct_mutex_fixture(){return Err("Editor mutex fixture");}
@@ -8468,6 +8598,7 @@ unsafe fn native_editor_probe()->bool{
             serial::metric("H5K: NOTEPADPP_OLE_CALLS=",DIRECT_OLE_CALLS);
             serial::metric("H5K: NOTEPADPP_OLE_DEPTH=",DIRECT_APARTMENTS[0].ole as u64);
             serial::metric("H5K: NOTEPADPP_HIERARCHY_CALLS=",DIRECT_HIERARCHY_CALLS);
+            serial::metric("H5K: NOTEPADPP_PAINT_CALLS=",DIRECT_PAINT_CALLS);
             serial::metric("H5K: NOTEPADPP_CLIP_FORMAT_OK=",DIRECT_CLIP_FORMAT_OK);
             serial::metric("H5K: NOTEPADPP_CLIP_FORMAT_COUNT=",(&*ptr::addr_of!(DIRECT_CLIP_FORMATS)).len()as u64);
             serial::metric("H5K: NOTEPADPP_THREAD_CAPACITY=",DIRECT_THREAD_LIMIT as u64);
