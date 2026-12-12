@@ -35,3 +35,7 @@ editor after the automatic three-character editing check, require application-re
 4, capture real before/after framebuffers, then send F12 and require clean contained return.
 Mouse interaction, exact Windows layout, native menus/dialogs, persistent file I/O and
 UTM/VMware manual testing remain unqualified.
+
+## Build 102 extension
+
+The same local packaging command and opt-in marker now also route emulated PS/2 and supported VMware absolute pointer motion, left and right button events to the actual visible guest window, respecting ancestor clipping, sibling z-order, tab page exclusions and capture. A pointer is drawn at the actual preview position. The independent QEMU test first uses Home, moves and clicks the pointer in the real Scintilla text area, and requires the application-reported caret position to move from 1 to 5. Mouse menus, drag selection, resize and dialog behavior still need dedicated qualification. The existing package filenames are retained for compatibility.

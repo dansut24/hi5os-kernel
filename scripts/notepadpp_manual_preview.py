@@ -106,6 +106,32 @@ def qualify(source):
                 call("human-monitor-command", {"command-line": "sendkey x 100"})
                 wait_for(b"H5K: DIRECT_MANUAL_DOCUMENT_LENGTH=0x0000000000000004", 45)
                 capture(after)
+                # Keyboard Home establishes a different position; the mouse
+                # must then move the genuine caret to the end of the text.
+                checkpoint = log.stat().st_size
+                call("human-monitor-command", {"command-line": "sendkey home 100"})
+                def wait_new(marker, start, timeout=45):
+                    until = time.monotonic() + timeout
+                    while time.monotonic() < until:
+                        data = log.read_bytes()[start:]
+                        if marker in data:
+                            return data
+                        if proc.poll() is not None or b"H5K: PANIC" in data or b"H5K: FAIL " in data:
+                            raise RuntimeError(f"Guest failed before {marker!r}")
+                        time.sleep(.05)
+                    raise RuntimeError(f"Timed out waiting for fresh {marker!r}")
+                wait_new(b"H5K: DIRECT_MANUAL_DOCUMENT_POSITION=0x0000000000000001", checkpoint)
+                checkpoint = log.stat().st_size
+                call("human-monitor-command", {"command-line": "mouse_move 20 0"})
+                wait_new(b"H5K: DIRECT_MANUAL_POINTER_MOVE_TARGET=", checkpoint)
+                checkpoint = log.stat().st_size
+                call("human-monitor-command", {"command-line": "mouse_button 1"})
+                wait_new(b"H5K: DIRECT_MANUAL_POINTER_CLASS|Scintilla", checkpoint)
+                call("human-monitor-command", {"command-line": "mouse_button 0"})
+                wait_new(b"H5K: DIRECT_MANUAL_POINTER_MESSAGE=0x0000000000000202", checkpoint)
+                wait_new(b"H5K: DIRECT_MANUAL_DOCUMENT_POSITION=0x0000000000000005", checkpoint)
+                capture(DIST / "notepadpp-manual-101-pointer.ppm")
+                print("MANUAL_VM_POINTER_PREVIEW_QUALIFIED: genuine caret position 1 -> 5")
                 call("human-monitor-command", {"command-line": "sendkey f12 100"})
                 wait_for(b"H5K: DIRECT_MANUAL_PREVIEW_END|F12", 30)
                 final = wait_for(b"H5K: NOTEPADPP_EDIT_QUALIFICATION_OK", 45)

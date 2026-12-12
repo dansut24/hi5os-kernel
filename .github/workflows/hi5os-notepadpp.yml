@@ -1,4 +1,4 @@
-name: Hi5OS Notepad++ 101 / GUI01 - full import baseline and manual keyboard preview
+name: Hi5OS Notepad++ 102 / GUI02 - real VM pointer and caret geometry
 on:
   push:
     branches: ['lab/hi5compat-nt45-window-position']
@@ -573,7 +573,7 @@ jobs:
           assert 'H5K: NOTEPADPP_MANUAL_REQUESTED' not in log
           print('BUILD_101_IMPORT_BASELINE_633_OF_633_OK')
           PY
-      - name: Qualify independent live VM keyboard preview
+      - name: Qualify independent live VM keyboard and pointer preview
         run: python3 scripts/notepadpp_manual_preview.py
       - name: Convert actual launch attempt framebuffer to PNG
         if: always()
@@ -618,6 +618,7 @@ jobs:
             dist/notepadpp-manual-101.log
             dist/notepadpp-manual-101-before.png
             dist/notepadpp-manual-101-after.png
+            dist/notepadpp-manual-101-pointer.png
           if-no-files-found: warn
           retention-days: 14
       - name: Remove private diagnostic image and vendor files

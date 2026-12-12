@@ -14646,6 +14646,8 @@ static mut DIRECT_EDITOR_MANUAL_STARTED:bool=false;
 static mut DIRECT_EDITOR_MANUAL_START:u64=0;
 static mut DIRECT_EDITOR_MANUAL_EXT:bool=false;
 static mut DIRECT_EDITOR_MANUAL_DIRTY:bool=false;
+static mut DIRECT_MANUAL_POINTER:[usize;2]=[0;2];
+static mut DIRECT_MANUAL_BUTTONS:u64=0;
 // At 100 Hz this bounds the manual laboratory session to five minutes.
 const DIRECT_EDITOR_MANUAL_TICKS:u64=30_000;
 
@@ -14814,6 +14816,8 @@ unsafe fn direct_editor_manual_redraw()->bool{
         .find(|&h|d.parent(h)==Some(0)&&d.visible(h)&&d.class_name(h).is_some_and(|n|n.eq_ignore_ascii_case(b"Notepad++"))){
         if let Some(length)=direct_editor_input_length(root){
             serial::metric("H5K: DIRECT_MANUAL_DOCUMENT_LENGTH=",length);
+            if let Some(pos)=direct_editor_input_status_number(root,"pos:"){serial::metric("H5K: DIRECT_MANUAL_DOCUMENT_POSITION=",pos);}
+
         }
     }
     DIRECT_THREAD_CURRENT=previous;LAST=last;
@@ -14822,7 +14826,20 @@ unsafe fn direct_editor_manual_redraw()->bool{
 unsafe fn direct_editor_manual_begin()->bool{
     DIRECT_EDITOR_MANUAL_ACTIVE=true;DIRECT_EDITOR_MANUAL_STARTED=true;
     DIRECT_EDITOR_MANUAL_START=platform::ticks();DIRECT_EDITOR_MANUAL_EXT=false;
-    DIRECT_EDITOR_MANUAL_DIRTY=false;
+    DIRECT_EDITOR_MANUAL_DIRTY=false;DIRECT_MANUAL_BUTTONS=0;
+    // Start the preview pointer on the first text row of the editor
+    // that passed the actual typing fixture. This does not change focus.
+    let d=&*ptr::addr_of!(DIRECT_DESKTOP);
+    let Some(r)=d.screen_rect(DIRECT_EDITOR_INPUT_TARGET)else{return false;};
+    let Some(root)=direct_manual_root(d)else{return false;};
+    let Some((left,top))=direct_manual_origin(d,root)else{return false;};
+    let Some(rr)=d.screen_rect(root)else{return false;};
+    let Some(fb)=DIRECT_CAPTURE_FB else{return false;};
+    DIRECT_MANUAL_POINTER=[
+        ((r[0]-rr[0]+100).max(0)as usize+left).min(fb.width.saturating_sub(1)),
+        ((r[1]-rr[1]+8).max(0)as usize+top).min(fb.height.saturating_sub(1))];
+    serial::metric("H5K: DIRECT_MANUAL_POINTER_X=",DIRECT_MANUAL_POINTER[0]as u64);
+    serial::metric("H5K: DIRECT_MANUAL_POINTER_Y=",DIRECT_MANUAL_POINTER[1]as u64);
     // Still retain a finite CPL3 execution watchdog, independent of idle time.
     H5_TRIAL_BUDGET=6000;
     if !direct_editor_manual_redraw(){
@@ -14835,6 +14852,80 @@ unsafe fn direct_editor_manual_end(reason:&str)->bool{
     DIRECT_EDITOR_MANUAL_ACTIVE=false;
     serial::write("H5K: DIRECT_MANUAL_PREVIEW_END|");serial::line(reason);true
 }
+// Use the same root, origin, clipping, and sibling z-order as composition.
+// The tab control's page-area exclusion prevents clicks being swallowed
+// by the tab background when a genuine sibling editor is painted there.
+fn direct_manual_root(d:&crate::winwindow::Desktop)->Option<u64>{
+    (0..crate::winwindow::WINDOW_LIMIT).filter_map(|i|d.handle_at(i))
+        .find(|&h|d.parent(h)==Some(0)&&d.visible(h)&&d.class_name(h).is_some_and(|n|n.eq_ignore_ascii_case(b"Notepad++")))
+}
+unsafe fn direct_manual_origin(d:&crate::winwindow::Desktop,root:u64)->Option<(usize,usize)>{
+    let fb=DIRECT_CAPTURE_FB?;
+    let r=d.screen_rect(root)?;
+    let width=(r[2]-r[0]).max(0)as usize;
+    let left=8usize.min(fb.width.saturating_sub(width)/2);
+    let menu=d.menu(root).unwrap_or(0);
+    let top=if (&*ptr::addr_of!(DIRECT_MENUS)).count(menu).unwrap_or(0)>0{48}else{28};
+    Some((left,top))
+}
+fn direct_manual_contains(r:PaintRect,p:[i32;2])->bool{
+    p[0]>=r[0]&&p[0]<r[2]&&p[1]>=r[1]&&p[1]<r[3]
+}
+unsafe fn direct_manual_hit(d:&crate::winwindow::Desktop,root:u64,p:[i32;2])->Option<u64>{
+    let mut best:Option<(alloc::vec::Vec<usize>,u64)>=None;
+    for h in (0..crate::winwindow::WINDOW_LIMIT).filter_map(|i|d.handle_at(i)){
+        if h!=root&&!d.is_child(root,h)||!d.visible(h)||d.enabled(h)!=Some(true){continue;}
+        let Some(rect)=d.screen_rect(h)else{continue;};
+        if !direct_manual_contains(rect,p){continue;}
+        let mut parent=d.parent(h).unwrap_or(0);let mut valid=true;
+        for _ in 0..crate::winwindow::WINDOW_LIMIT{
+            if parent==0{break;}
+            if !d.visible(parent)||d.enabled(parent)!=Some(true)||!d.screen_rect(parent).is_some_and(|r|direct_manual_contains(r,p)){valid=false;break;}
+            parent=d.parent(parent).unwrap_or(0);
+        }
+        if !valid||direct_tab_page_exclusions(d,h).iter().any(|&r|direct_manual_contains(r,p)){continue;}
+        let Some(path)=direct_composition_path(d,root,h)else{continue;};
+        if best.as_ref().is_none_or(|(old,_)|path.as_slice()>old.as_slice()){best=Some((path,h));}
+    }
+    best.map(|(_,h)|h)
+}
+unsafe fn direct_manual_pointer_event(event:crate::pointer::Event){
+    let Some(fb)=DIRECT_CAPTURE_FB else{return;};
+    let old=DIRECT_MANUAL_POINTER;
+    let (x,y)=event.position(old[0],old[1],fb.width,fb.height);
+    DIRECT_MANUAL_POINTER=[x,y];DIRECT_EDITOR_MANUAL_DIRTY=true;
+    let d=&*ptr::addr_of!(DIRECT_DESKTOP);
+    let Some(root)=direct_manual_root(d)else{return;};
+    let Some((left,top))=direct_manual_origin(d,root)else{return;};
+    let Some(rr)=d.screen_rect(root)else{return;};
+    let point=[(x as i64-left as i64+rr[0]as i64)as i32,(y as i64-top as i64+rr[1]as i64)as i32];
+    FULL3_CURSOR_POS=point;
+    let keys=&(*ptr::addr_of!(DIRECT_KEY_STATE))[0];
+    let mods=(if keys[0x10]&0x80!=0{4}else{0})|(if keys[0x11]&0x80!=0{8}else{0});
+    let old_buttons=DIRECT_MANUAL_BUTTONS;
+    let buttons=(event.pressed as u64)|((event.right as u64)<<1);
+    DIRECT_MANUAL_BUTTONS=buttons;FULL5_MOUSE_BUTTONS=buttons;
+    let captured=DIRECT_CAPTURE_WINDOW;
+    let target=if captured!=0&&direct_window_owner(captured)==Some(0){Some(captured)}
+        else if x>=left&&y>=top{direct_manual_hit(d,root,point)}else{None};
+    let Some(h)=target else{return;};
+    if direct_window_owner(h)!=Some(0){return;}
+    let Some(r)=d.screen_rect(h)else{return;};
+    let lp=(point[0]-r[0])as u16 as u64|(((point[1]-r[1])as u16 as u64)<<16);
+    if [x,y]!=old{
+        let _=direct_message_post(0,DirectMessage{hwnd:h,id:0x200,wparam:buttons|mods,lparam:lp});
+        serial::metric("H5K: DIRECT_MANUAL_POINTER_MOVE_TARGET=",h);
+    }
+    for (mask,down,up) in [(1u64,0x201,0x202),(2u64,0x204,0x205)]{
+        if old_buttons&mask==buttons&mask{continue;}
+        let id=if buttons&mask!=0{down}else{up};
+        if direct_message_post(0,DirectMessage{hwnd:h,id,wparam:buttons|mods,lparam:lp}).is_ok(){
+            serial::metric("H5K: DIRECT_MANUAL_POINTER_MESSAGE=",id as u64);
+            serial::metric("H5K: DIRECT_MANUAL_POINTER_TARGET=",h);
+            serial::write("H5K: DIRECT_MANUAL_POINTER_CLASS|");serial::line(core::str::from_utf8(d.class_name(h).unwrap_or(b"?")).unwrap_or("?"));
+        }
+    }
+}
 unsafe fn direct_editor_manual_poll()->bool{
     if platform::ticks().saturating_sub(DIRECT_EDITOR_MANUAL_START)>=DIRECT_EDITOR_MANUAL_TICKS{
         return direct_editor_manual_end("timeout");
@@ -14843,11 +14934,17 @@ unsafe fn direct_editor_manual_poll()->bool{
         DIRECT_EDITOR_MANUAL_DIRTY=false;
         let _=direct_editor_manual_redraw();
     }
+    if let Some(event)=crate::pointer::next(){direct_manual_pointer_event(event);return false;}
     // Consume one input byte per idle turn so key-down/up order is retained
     // while the real guest translates and dispatches each queued message.
     let status=platform::input(0x64);if status&1==0{return false;}
     let byte=platform::input(0x60);
-    if status&0x20!=0{return false;} // pointer routing is a later milestone
+    if status&0x20!=0{
+        if let Some((dx,dy,pressed,was,right,right_was))=crate::desktop::mouse_byte(byte){
+            direct_manual_pointer_event(crate::pointer::Event{x:dx as i64,y:dy as i64,absolute:false,pressed,was,right,right_was});
+        }
+        return false;
+    }
     if byte==0xe0{DIRECT_EDITOR_MANUAL_EXT=true;return false;}
     let extended=DIRECT_EDITOR_MANUAL_EXT;DIRECT_EDITOR_MANUAL_EXT=false;
     let released=byte&0x80!=0;
@@ -16780,7 +16877,7 @@ unsafe fn direct_editor_surface_capture(fb:crate::boot::Framebuffer)->bool{
     layers.sort_unstable_by(|a,b|a.0.cmp(&b.0));
     let c=crate::ui::Canvas::new(fb);
     c.rect(0,0,fb.width,fb.height,[22,34,48]);
-    c.text_limit(8,8,if DIRECT_EDITOR_MANUAL_ACTIVE{"Hi5Compat manual keyboard preview - F12 exits"}else{"Hi5Compat: partial genuine window surfaces (not interactive)"},[255,255,255],false,fb.width);
+    c.text_limit(8,8,if DIRECT_EDITOR_MANUAL_ACTIVE{"Hi5Compat manual keyboard and pointer preview - F12 exits"}else{"Hi5Compat: partial genuine window surfaces (not interactive)"},[255,255,255],false,fb.width);
     // Do not crop the right edge when the real window exactly fills the framebuffer.
     let root_width=(root_rect[2]-root_rect[0]).max(0)as usize;
     let left=8usize.min(fb.width.saturating_sub(root_width)/2);
@@ -16831,8 +16928,8 @@ unsafe fn direct_editor_surface_capture(fb:crate::boot::Framebuffer)->bool{
     for caret in &*ptr::addr_of!(DIRECT_CARETS){
         if caret.hwnd==0||caret.hidden!=0||d.focus()!=caret.hwnd||!d.visible(caret.hwnd){continue;}
         let Some(r)=d.screen_rect(caret.hwnd)else{continue;};
-        let left=r[0].saturating_add(caret.x);let top=r[1].saturating_add(caret.y);
-        if let Some(q)=direct_rect_intersect(r,[left,top,left.saturating_add(caret.w),top.saturating_add(caret.h)]){
+        let caret_left=r[0].saturating_add(caret.x);let top=r[1].saturating_add(caret.y);
+        if let Some(q)=direct_rect_intersect(r,[caret_left,top,caret_left.saturating_add(caret.w),top.saturating_add(caret.h)]){
             let x=(q[0]as i64-root_rect[0]as i64+left as i64).max(0)as usize;
             let y=(q[1]as i64-root_rect[1]as i64+offset).max(0)as usize;
             let w=(q[2]-q[0])as usize;let h=(q[3]-q[1])as usize;
@@ -16848,6 +16945,14 @@ unsafe fn direct_editor_surface_capture(fb:crate::boot::Framebuffer)->bool{
         serial::metric("H5K: DIRECT_FLASH_CAPTION_PRESENTED=",root);
     }
     full100_tray_draw(&c,fb.width,fb.height);
+    if DIRECT_EDITOR_MANUAL_ACTIVE{
+        let [x,y]=DIRECT_MANUAL_POINTER;
+        for dy in 0..14usize{for dx in 0..=dy/2{
+            if x+dx<fb.width&&y+dy<fb.height{
+                c.pixel(x+dx,y+dy,if dx==0||dx==dy/2||dy==13{[22,32,43]}else{[255,255,255]});
+            }
+        }}
+    }
     c.present();serial::metric("H5K: DIRECT_EDITOR_COMPOSED_PIXELS=",drawn);drawn>0
 }
 unsafe fn direct_editor_capture(status:u64,blocker:Option<(&str,&str)>){

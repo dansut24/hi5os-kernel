@@ -118,7 +118,7 @@ struct Ui{pending_js:Option<PendingBrowserJs>,deferred_graphics:Option<(usize,u6
 // synchronous browser work, never from interrupt context. No nested UI actions.
 struct PointerPacket{bytes:[u8;3],pos:usize,down:bool,right:bool}
 static mut POINTER_PACKET:PointerPacket=PointerPacket{bytes:[0;3],pos:0,down:false,right:false};
-fn mouse_byte(b:u8)->Option<(isize,isize,bool,bool,bool,bool)>{
+pub(crate) fn mouse_byte(b:u8)->Option<(isize,isize,bool,bool,bool,bool)>{
     if crate::pointer::active(){return None;}
     let p=unsafe{&mut *ptr::addr_of_mut!(POINTER_PACKET)};
     if p.pos==0&&b&8==0{return None;}p.bytes[p.pos]=b;p.pos+=1;if p.pos!=3{return None;}p.pos=0;
