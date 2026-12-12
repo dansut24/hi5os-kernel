@@ -1,7 +1,7 @@
-name: Hi5OS Notepad++ 46 / NT43 - owned image lists
+name: Hi5OS Notepad++ 47 / NT44 - icon resource scaling
 on:
   push:
-    branches: ['lab/hi5compat-nt43-image-lists']
+    branches: ['lab/hi5compat-nt44-comctl-ordinal381']
   workflow_dispatch:
 permissions:
   contents: read
@@ -40,7 +40,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5OS-NotepadPP-46-Evidence
+          name: Hi5OS-NotepadPP-47-Evidence
           path: |
             dist/notepadpp-compat.json
             dist/notepadpp-reloc-bind.json
@@ -61,7 +61,7 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
-          name: Hi5OS-NotepadPP-46-Evidence
+          name: Hi5OS-NotepadPP-47-Evidence
           path: dist
       - name: Install isolated inventory tools
         run: |
@@ -84,7 +84,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5Compat-Master-Catalogue-46-Evidence
+          name: Hi5Compat-Master-Catalogue-47-Evidence
           path: |
             dist/hi5compat-master-catalogue.json
             dist/compat-family-inventory.json
@@ -194,6 +194,18 @@ jobs:
           grep -F 'H5K: NOTEPADPP_SUBCLASS_FIXTURE_OK' dist/boot-512m.log
           grep -F 'H5K: NOTEPADPP_COMMON_FIXTURE_OK' dist/boot-512m.log
           grep -F 'H5K: NOTEPADPP_IMAGE_LIST_FIXTURE_OK' dist/boot-512m.log
+          grep -F 'H5K: NOTEPADPP_ICON_SCALE_FIXTURE_OK' dist/boot-512m.log
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          log=Path('dist/boot-512m.log').read_text(errors='replace').split('H5K: NOTEPADPP_GENUINE_ENTRY_BEGIN',1)[1]
+          assert 'H5K: DIRECT_ICON_SCALE_GUEST_CALL|LoadIconWithScaleDown' in log
+          assert 'H5K: DIRECT_ICON_SCALE_RESULT=' in log
+          assert not re.search(r'H5K: NOTEPADPP_FIRST_IMPORT\|comctl32.dll\|#381',log,re.I)
+          assert int(re.search(r'H5K: NOTEPADPP_ICON_SCALE_CALLS=(0x[0-9a-fA-F]+)',log).group(1),16)>0
+          assert int(re.search(r'H5K: NOTEPADPP_COMPLETED_APIS=(0x[0-9a-fA-F]+)',log).group(1),16)>44155
+          print('ICON_SCALE_GENUINE_PROGRESS_OK')
+          PY
           python3 - <<'PY'
           from pathlib import Path
           import re
@@ -451,7 +463,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5OS-NotepadPP-46-Guest-Evidence
+          name: Hi5OS-NotepadPP-47-Guest-Evidence
           path: |
             dist/boot-512m.log
             dist/desktop-512m.ppm
