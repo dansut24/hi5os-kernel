@@ -1,14 +1,14 @@
 //! Bounded single-thread Win32 object/message foundation; no fabricated GUI rendering.
 #[derive(Clone,Copy)]struct Class{atom:u16,proc:u64,name:[u8;64],len:usize}
 const CLASS:Class=Class{atom:0,proc:0,name:[0;64],len:0};
-#[derive(Clone,Copy)]struct Window{handle:u64,atom:u16,parent:u64,rect:[i32;4],visible:bool,menu:u64,id:u64,user:u64,style:u32,ex:u32,proc:u64}
-const WINDOW:Window=Window{handle:0,atom:0,parent:0,rect:[0;4],visible:false,menu:0,id:0,user:0,style:0,ex:0,proc:0};
+#[derive(Clone,Copy)]struct Window{handle:u64,atom:u16,parent:u64,rect:[i32;4],visible:bool,menu:u64,id:u64,user:u64,style:u32,ex:u32,proc:u64,topmost:bool}
+const WINDOW:Window=Window{handle:0,atom:0,parent:0,rect:[0;4],visible:false,menu:0,id:0,user:0,style:0,ex:0,proc:0,topmost:false};
 #[derive(Clone,Copy,PartialEq,Debug)]pub struct Message{pub hwnd:u64,pub id:u32,pub wparam:u64,pub lparam:u64}
 const MSG:Message=Message{hwnd:0,id:0,wparam:0,lparam:0};
 pub const CLASS_LIMIT:usize=64;
-pub struct Desktop{classes:[Class;CLASS_LIMIT],windows:[Window;32],q:[Message;128],head:usize,len:usize,next:u64,focus:u64}
+pub struct Desktop{classes:[Class;CLASS_LIMIT],windows:[Window;32],q:[Message;128],head:usize,len:usize,next:u64,focus:u64,zorder:[u64;32],active:u64}
 impl Desktop{
-    pub const fn new()->Self{Self{classes:[CLASS;CLASS_LIMIT],windows:[WINDOW;32],q:[MSG;128],head:0,len:0,next:1,focus:0}}
+    pub const fn new()->Self{Self{classes:[CLASS;CLASS_LIMIT],windows:[WINDOW;32],q:[MSG;128],head:0,len:0,next:1,focus:0,zorder:[0;32],active:0}}
     pub fn register(&mut self,name:&[u8],proc:u64)->Option<u16>{
         if name.is_empty()||name.len()>64||!name.iter().all(|c|(32..127).contains(c))||proc==0||self.classes.iter().any(|c|c.atom!=0&&c.name[..c.len].eq_ignore_ascii_case(name)){return None;}
         let i=self.classes.iter().position(|c|c.atom==0)?;let atom=(i+1)as u16;let c=&mut self.classes[i];c.atom=atom;c.proc=proc;c.len=name.len();c.name[..name.len()].copy_from_slice(name);Some(atom)
@@ -26,7 +26,7 @@ impl Desktop{
     fn create_mode(&mut self,atom:u16,parent:u64,rect:[i32;4],queued:bool)->Option<u64>{
         if atom==0||!self.classes.iter().any(|c|c.atom==atom)||parent!=0&&self.window(parent).is_none()||rect[2]<0||rect[3]<0||rect[2]>16384||rect[3]>16384||self.len==128{return None;}
         let i=self.windows.iter().position(|w|w.handle==0)?;let h=self.next;self.next=self.next.checked_add(1)?;
-        self.windows[i]=Window{handle:h,atom,parent,rect,visible:false,..WINDOW};if queued{self.post(Message{hwnd:h,id:1,wparam:0,lparam:0});}Some(h)
+        self.windows[i]=Window{handle:h,atom,parent,rect,visible:false,..WINDOW};let n=self.zorder.iter().position(|v|*v==0)?;self.zorder[n]=h;if queued{self.post(Message{hwnd:h,id:1,wparam:0,lparam:0});}Some(h)
     }
     pub fn class_proc(&self,a:u16)->Option<u64>{self.classes.iter().find(|c|c.atom==a&&a!=0).map(|c|c.proc)}
     pub fn procedure(&self,h:u64)->Option<u64>{let w=self.windows[self.window(h)?];if w.proc!=0{Some(w.proc)}else{self.class_proc(w.atom)}}
@@ -41,7 +41,7 @@ impl Desktop{
     pub fn rect(&self,h:u64)->Option<[i32;4]>{Some(self.windows[self.window(h)?].rect)}
     pub fn configure(&mut self,h:u64,style:u32,ex:u32,menu_or_id:u64)->bool{
         let Some(i)=self.window(h)else{return false;};let w=&mut self.windows[i];
-        w.style=style;w.ex=ex;w.visible=style&0x10000000!=0;
+        w.style=style;w.ex=ex;w.visible=style&0x10000000!=0;w.topmost=ex&8!=0;
         if w.parent==0{w.menu=menu_or_id;}else{w.id=menu_or_id;}true
     }
     pub fn parent(&self,h:u64)->Option<u64>{Some(self.windows[self.window(h)?].parent)}
@@ -93,6 +93,40 @@ impl Desktop{
         let Some(i)=self.window(h)else{return false;};if w<0||height<0||w>16384||height>16384{return false;}
         self.windows[i].rect=[x,y,w,height];true
     }
+    // Logical z-order is bottom to top. Only sibling-relative insertion is allowed.
+    pub fn position_valid(&self,h:u64,after:u64,r:[i32;4],flags:u32)->bool{
+        let Some(i)=self.window(h)else{return false;};let w=&self.windows[i];
+        if flags&1==0&&(r[2]<0||r[3]<0||r[2]>16384||r[3]>16384){return false;}
+        if flags&2==0&&(r[0].checked_add(if flags&1!=0{w.rect[2]}else{r[2]}).is_none()||r[1].checked_add(if flags&1!=0{w.rect[3]}else{r[3]}).is_none()){return false;}
+        if flags&4==0&&!matches!(after,0|1|u64::MAX|0xfffffffffffffffe|0xffffffff|0xfffffffe){
+            if after==h||self.window(after).is_none_or(|j|self.windows[j].parent!=w.parent){return false;}
+        }true
+    }
+    pub fn position(&mut self,h:u64,after:u64,r:[i32;4],flags:u32)->bool{
+        if !self.position_valid(h,after,r,flags){return false;}
+        let i=self.window(h).unwrap();let parent=self.windows[i].parent;
+        if flags&4==0{
+            let Some(old)=self.zorder.iter().position(|v|*v==h)else{return false;};
+            self.zorder.copy_within(old+1..32,old);self.zorder[31]=0;
+            let n=self.zorder.iter().position(|v|*v==0).unwrap_or(31);
+            let topmost=match after{u64::MAX|0xffffffff=>true,1|0xfffffffffffffffe|0xfffffffe=>false,0=>self.windows[i].topmost,_=>self.window(after).is_some_and(|j|self.windows[j].topmost)};
+            let at=match after{
+                1=>0,
+                0|u64::MAX|0xfffffffffffffffe|0xffffffff|0xfffffffe=>{
+                    if topmost{n}else{self.zorder[..n].iter().position(|v|self.window(*v).is_some_and(|j|self.windows[j].parent==parent&&self.windows[j].topmost)).unwrap_or(n)}
+                },
+                _=>self.zorder[..n].iter().position(|v|*v==after).unwrap_or(n)
+            };
+            self.zorder.copy_within(at..n,at+1);self.zorder[at]=h;
+            self.windows[i].topmost=topmost;if topmost{self.windows[i].ex|=8;}else{self.windows[i].ex&=!8;}
+        }
+        let w=&mut self.windows[i];if flags&2==0{w.rect[..2].copy_from_slice(&r[..2]);}if flags&1==0{w.rect[2..].copy_from_slice(&r[2..]);}
+        if flags&0x80!=0{w.visible=false;w.style&=!0x10000000;}else if flags&0x40!=0{w.visible=true;w.style|=0x10000000;}
+        if flags&0x10==0&&w.visible&&w.style&0x40000000==0{self.active=h;}
+        if self.active==h&&!w.visible{self.active=0;}true
+    }
+    pub fn z_index(&self,h:u64)->Option<usize>{self.zorder.iter().position(|v|*v==h&&h!=0)}
+    pub fn active(&self)->u64{self.active}
     pub fn focus(&self)->u64{self.focus}
     pub fn set_focus(&mut self,h:u64)->Option<u64>{if h!=0&&self.window(h).is_none(){return None;}let old=self.focus;self.focus=h;Some(old)}
     pub fn post(&mut self,m:Message)->bool{
@@ -104,7 +138,7 @@ impl Desktop{
         let Some(i)=self.window(h)else{return false;};if self.windows.iter().any(|w|w.handle!=0&&w.parent==h){return false;}
         // Do not deliver stale messages for destroyed handles; no callback dispatched here.
         let count=self.len;for _ in 0..count{let m=self.peek(true).unwrap();if m.hwnd!=h{self.post(m);}}
-        if self.focus==h{self.focus=0;}self.windows[i]=WINDOW;true
+        if self.focus==h{self.focus=0;}if self.active==h{self.active=0;}if let Some(at)=self.zorder.iter().position(|v|*v==h){self.zorder.copy_within(at+1..32,at);self.zorder[31]=0;}self.windows[i]=WINDOW;true
     }
 }
 pub fn self_test()->bool{
