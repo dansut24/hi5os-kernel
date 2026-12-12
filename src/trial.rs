@@ -10023,7 +10023,7 @@ unsafe fn direct_user_call(id:usize,x:u64,y:u64)->Result<u64,u32>{
                 306=>(&mut dc.state.text,v&0xffffff),
                 307=>(&mut dc.state.background,v&0xffffff),
                 308=>{if !matches!(v,1|2){return Err(87);}(&mut dc.state.mode,v)},
-                309=>{if v&!0x11f!=0||v&6==2||v&24==16{return Err(87);}(&mut dc.state.align,v)},
+                309=>{if v&!0x11f!=0||v&6==4||v&24==16{return Err(87);}(&mut dc.state.align,v)},
                 310=>{if !(1..=16).contains(&v){return Err(87);}(&mut dc.state.rop,v)},
                 311=>return Ok(dc.state.rop as u64),
                 _=>return Err(87)
@@ -12089,21 +12089,48 @@ unsafe fn full5_draw_text(id:usize,f:&Frame)->Result<u64,u32>{
     }Ok(height as u64)
 }
 unsafe fn full5_exttext(id:usize,f:&Frame)->Result<u64,u32>{
-    let flags=f.r9 as u32;if flags&!6!=0{return Err(50);}
+    let flags=f.r9 as u32;
+    // ETO_OPAQUE, ETO_CLIPPED, ETO_PDY and the non-shaping numeric
+    // default. Glyph-index and bidirectional shaping require real font
+    // glyph mapping, so reject those rather than display wrong characters.
+    if flags&!(6|0x2000)!=0{
+        serial::metric("H5K: DIRECT_EXTTEXT_UNSUPPORTED_FLAGS=",flags as u64);return Err(50);
+    }
     let r=arg(f,40).ok_or(998u32)?;let text=arg(f,48).ok_or(998u32)?;let n=arg(f,56).ok_or(998u32)? as u32;
     let dx=arg(f,64).ok_or(998u32)?;if n>1024{return Err(87);}
+    let(_,dc)=match direct_bitmap_dc(f.rcx){Ok(v)=>v,Err(e)=>{serial::metric("H5K: DIRECT_EXTTEXT_DC_ERROR=",e as u64);return Err(e);}};
+    let align=dc.state.align;
+    if align&!31!=0||align&6==4||align&24==16{
+        serial::metric("H5K: DIRECT_EXTTEXT_UNSUPPORTED_ALIGN=",align as u64);return Err(50);
+    }
+    let rect=if flags&6!=0{Some(direct_rect_read(r)?)}else{None};
+    let clip=if flags&4!=0{rect}else{None};
+    // Scintilla uses zero-character ETO_OPAQUE calls for backgrounds.
+    // No font or text buffer is required when there is nothing to draw.
+    if n==0{
+        if flags&2!=0{direct_tab_print_fill(f.rcx,rect.unwrap(),dc.state.background)?;}
+        return Ok(1);
+    }
     let face=direct_text_face(f.rcx)?;let v=full5_text_units(text,n as i32,id==899)?;
-    let(_,dc)=direct_bitmap_dc(f.rcx)?;if dc.state.align!=0{return Err(50);}
-    let clip=if flags&4!=0{Some(direct_rect_read(r)?)}else{None};
-    let widths=if dx!=0&&n!=0{Some(phys(dx,n as usize*4,false).ok_or(998u32)?)}else{None};
-    if flags&2!=0{let r=direct_rect_read(r)?;let surf=full2_surface(f.rcx)?;if let Some(q)=direct_rect_intersect(r,surf){
-        for y in q[1]..q[3]{for x in q[0]..q[2]{full2_pixel(f.rcx,[x,y],dc.state.background)?;}}
-    }}
-    let mut x=f.rdx as i32;let y=f.r8 as i32;
-    for (k,c) in v.into_iter().enumerate(){let g=if (32..=126).contains(&c){c as usize-32}else{31};
-        let a=widths.map_or(face.adv[g]as i32,|p|ptr::read_unaligned(p.add(k*4).cast::<i32>()));
-        full5_raster(f.rcx,[x,y],c,&face,a,clip)?;x=x.saturating_add(a);
-    }Ok(1)
+    let step=if flags&0x2000!=0{8}else{4};
+    let widths=if dx!=0{Some(phys(dx,n as usize*step,false).ok_or(998u32)?)}else{None};
+    let mut advances=alloc::vec::Vec::new();let mut total=0i32;let mut vertical=0i32;
+    for (k,&c) in v.iter().enumerate(){
+        let g=if (32..=126).contains(&c){c as usize-32}else{31};
+        let a=widths.map_or(face.adv[g]as i32,|p|ptr::read_unaligned(p.add(k*step).cast::<i32>()));
+        let dy=if step==8{widths.map_or(0,|p|ptr::read_unaligned(p.add(k*step+4).cast::<i32>()))}else{0};
+        total=total.saturating_add(a);vertical=vertical.saturating_add(dy);advances.push((a,dy));
+    }
+    if flags&2!=0{direct_tab_print_fill(f.rcx,rect.unwrap(),dc.state.background)?;}
+    let origin=if align&1!=0{full2_dc(f.rcx)?.state.point}else{[f.rdx as i32,f.r8 as i32]};
+    let mut x=match align&6{6=>origin[0].saturating_sub(total/2),2=>origin[0].saturating_sub(total),_=>origin[0]};
+    // TA_RIGHT is 2, TA_CENTER is 6; TA_BASELINE is 24.
+    let mut y=origin[1].saturating_sub(match align&24{8=>(face.ascent+face.descent)as i32,24=>face.ascent as i32,_=>0});
+    for (c,(a,dy)) in v.into_iter().zip(advances){
+        full5_raster(f.rcx,[x,y],c,&face,a,clip)?;x=x.saturating_add(a);y=y.saturating_add(dy);
+    }
+    if align&1!=0{full2_dc(f.rcx)?.state.point=[origin[0].saturating_add(total),origin[1].saturating_add(vertical)];}
+    Ok(1)
 }
 unsafe fn full5_edge(f:&Frame)->Result<u64,u32>{
     let r=direct_rect_read(f.rdx)?;let edge=f.r8 as u32;let flags=f.r9 as u32;
@@ -12274,6 +12301,23 @@ unsafe fn direct_full5_fixture(entry:u64)->bool{
     f=Frame{rcx:at,..EMPTY_THREAD_FRAME};ok&=direct_full5(855,&mut f)==Ok(Some(0))&&ptr::read_unaligned(p.cast::<u32>())==0;
     ok&=direct_api("USER32.dll","IsDialogMessageW")==Some(890)&&direct_api("OLEAUT32.dll","#4")==Some(911)&&direct_api("OLEAUT32.dll","SysFreeString")==Some(912)&&direct_api("CRYPT32.dll","CryptQueryObject").is_none()&&direct_api("USER32.dll","DialogBoxParamW").is_none();
     ok&=(837..913).filter(|i|full5_active(*i)).count()==28;
+    // Raster regression: baseline-aligned text and empty opaque fills.
+    let Ok(dc)=direct_user_call(303,0,0)else{return false;};
+    let Ok(bm)=direct_bitmap_create(64,32,32,0)else{return false;};
+    ok&=direct_user_call(305,dc,bm).is_ok()&&direct_user_call(307,dc,0xffffff).is_ok()
+        &&direct_user_call(309,dc,24).is_ok();
+    let sp=at+256;direct_paint_write_rect(p,[0,0,64,32]);
+    f=Frame{rcx:dc,rdx:3,r8:20,r9:2,rsp:sp,..EMPTY_THREAD_FRAME};
+    ok&=write64(sp+40,at)&&write64(sp+48,0)&&write64(sp+56,0)&&write64(sp+64,0)
+        &&full5_exttext(899,&f)==Ok(1)&&direct_bitmap_pixel(dc,63,31,None)==Ok(0xffffff);
+    ok&=full2_write_w(at+64,&[65]).is_ok()&&write64(sp+48,at+64)&&write64(sp+56,1);
+    f.r9=4;
+    ok&=full5_exttext(899,&f)==Ok(1)&&direct_bitmap_index(bm).is_some_and(|i|(*ptr::addr_of!(DIRECT_BITMAPS))[i].pixels.iter().any(|&v|v!=0xffffff));
+    ok&=direct_user_call(304,dc,0)==Ok(1)&&direct_gdi_call(271,bm,0,0)==Ok(1);
+    // A reparented child must sort after its parent, regardless of its
+    // original global z-order index.
+    ok&=d.reparent(b1,b2)==Some(root)&&direct_composition_path(d,root,b2).is_some_and(|a|direct_composition_path(d,root,b1).is_some_and(|b|b.starts_with(&a)&&a<b));
+    if ok{serial::line("H5K: DIRECT_EXTTEXT_AND_COMPOSITION_FIXTURE_OK");}
     direct_user_reset();ptr::write_bytes(p,0,512);direct_set_error(0);ok
 }
 
@@ -14400,6 +14444,14 @@ unsafe fn direct_shared_probe(
 // QMP can record the framebuffer even when no GUI is available.
 // Compose only retained pixels produced by actual guest GDI operations.
  // No synthetic editor contents, menu labels or application chrome.
+fn direct_composition_path(d:&crate::winwindow::Desktop,root:u64,h:u64)->Option<alloc::vec::Vec<usize>>{
+    let mut p=alloc::vec::Vec::new();let mut cur=h;
+    for _ in 0..crate::winwindow::WINDOW_LIMIT{
+        if cur==root{p.reverse();return Some(p);}
+        p.push(d.z_index(cur)?);cur=d.parent(cur)?;
+        if cur==0{return None;}
+    }None
+}
 unsafe fn direct_editor_surface_capture(fb:crate::boot::Framebuffer)->bool{
     let d=&*ptr::addr_of!(DIRECT_DESKTOP);
     let root=(0..crate::winwindow::WINDOW_LIMIT).filter_map(|i|d.handle_at(i))
@@ -14416,7 +14468,7 @@ unsafe fn direct_editor_surface_capture(fb:crate::boot::Framebuffer)->bool{
             let _=direct_bar_paint(i,DirectMessage{hwnd:h,id:0x0f,wparam:0,lparam:0});
         }
     }
-    let mut layers:alloc::vec::Vec<(usize,u64,u64,PaintRect)>=alloc::vec::Vec::new();
+    let mut layers:alloc::vec::Vec<(alloc::vec::Vec<usize>,u64,u64,PaintRect)>=alloc::vec::Vec::new();
     for i in 0..crate::winwindow::WINDOW_LIMIT{
         let Some(h)=d.handle_at(i)else{continue;};
         if h==root||d.is_child(root,h){
@@ -14440,10 +14492,14 @@ unsafe fn direct_editor_surface_capture(fb:crate::boot::Framebuffer)->bool{
         if !valid{continue;}
         let bitmap=(&*ptr::addr_of!(DIRECT_COMMON_WINDOWS)).iter().find(|c|c.hwnd==h).map_or_else(
             ||(&*ptr::addr_of!(DIRECT_WINDOW_SURFACES)).iter().find(|v|v.0==h).map_or(0,|v|v.1),|c|c.paint_bitmap);
-        if direct_bitmap_index(bitmap).is_some(){layers.push((d.z_index(h).unwrap_or(i),h,bitmap,clip));}
+        if direct_bitmap_index(bitmap).is_some(){
+            if let Some(path)=direct_composition_path(d,root,h){layers.push((path,h,bitmap,clip));}
+        }
     }
     if layers.is_empty(){return false;}
-    layers.sort_unstable_by_key(|v|v.0);
+    // Depth-first sibling z-order: a parent is below its own children,
+    // and a lower sibling's subtree is below the entire higher subtree.
+    layers.sort_unstable_by(|a,b|a.0.cmp(&b.0));
     let c=crate::ui::Canvas::new(fb);
     c.rect(0,0,fb.width,fb.height,[22,34,48]);
     c.text_limit(8,8,"Hi5Compat: partial genuine window surfaces (not interactive)",[255,255,255],false,fb.width);
@@ -14470,6 +14526,8 @@ unsafe fn direct_editor_surface_capture(fb:crate::boot::Framebuffer)->bool{
         let Some(r)=d.screen_rect(h)else{continue;};
         let Some(i)=direct_bitmap_index(bitmap)else{continue;};
         let b=&(*ptr::addr_of!(DIRECT_BITMAPS))[i];
+        serial::metric("H5K: DIRECT_COMPOSE_LAYER_HWND=",h);
+        serial::metric("H5K: DIRECT_COMPOSE_LAYER_NONZERO_PIXELS=",b.pixels.iter().filter(|&&p|p!=0).count()as u64);
         for y in clip[1]..clip[3]{
             let dy=y as i64-root_rect[1]as i64+offset;
             let sy=y as i64-r[1]as i64;
