@@ -30,6 +30,20 @@ impl Menus{
             if v.sub!=0{if let Some(found)=self.locate_command(v.sub,key,depth+1){return Some(found);}}
         }None
     }
+    pub fn set_default(&mut self,h:u64,key:u32,by_pos:bool)->bool{
+        let Some(i)=self.index(h)else{return false;};
+        let p=if key==u32::MAX{None}else{let Some(p)=self.pos(h,key,by_pos)else{return false;};Some(p)};
+        for (j,item) in self.slots[i].items.iter_mut().enumerate(){item.state&=!0x1000;if Some(j)==p{item.state|=0x1000;}}
+        true
+    }
+    pub fn default_item(&self,h:u64,by_pos:bool,flags:u32,depth:usize)->Option<u32>{
+        if depth>=MAX_MENUS{return None;}
+        let m=&self.slots[self.index(h)?];
+        let (p,v)=m.items[..m.len].iter().enumerate().find(|(_,v)|v.state&0x1000!=0)?;
+        if v.state&3!=0&&flags&1==0{return None;}
+        if v.sub!=0&&flags&2!=0{if let Some(k)=self.default_item(v.sub,by_pos,flags,depth+1){return Some(k);}}
+        Some(if by_pos{p as u32}else{v.id})
+    }
     pub fn attached(&self,h:u64)->bool{self.slots.iter().any(|m|m.handle!=0&&m.items[..m.len].iter().any(|i|i.sub==h))}
     fn reaches(&self,h:u64,target:u64,depth:usize)->bool{if h==target||depth>=MAX_MENUS{return true;}let Some(i)=self.index(h)else{return false;};self.slots[i].items[..self.slots[i].len].iter().any(|v|v.sub!=0&&self.reaches(v.sub,target,depth+1))}
     fn acceptable(&self,h:u64,item:Item,old:u64)->bool{item.len<LABEL&&item.typ&!0x4b60==0&&item.state&!0x108b==0&&(item.sub==0||self.valid(item.sub)&&!self.reaches(item.sub,h,0)&&(item.sub==old||!self.attached(item.sub)))}
