@@ -1,6 +1,6 @@
 //! Shared bounded GDI object store; no DC or drawing implementation here.
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
-pub enum Object{Brush{style:u32,color:u32,hatch:u64},Pen{style:u32,width:i32,color:u32}}
+pub enum Object{Brush{style:u32,color:u32,hatch:u64},Pen{style:u32,width:i32,color:u32},Font{logfont:[u8;92]}}
 pub const BASE:u64=0x48600000;
 const STOCK:u64=BASE+0x10000;
 pub struct Store{slots:alloc::vec::Vec<(u64,Object)>,next:u64}
@@ -28,6 +28,13 @@ fn stock(id:u32)->Option<Object>{
     Some(match id{
         0=>brush(0,0xffffff),1=>brush(0,0xc0c0c0),2=>brush(0,0x808080),3=>brush(0,0x404040),4=>brush(0,0),5=>brush(1,0),
         6=>pen(0,0xffffff),7=>pen(0,0),8=>pen(5,0),
+        10|11|12|13|14|16|17=>{
+            let mut logfont=[0u8;92];logfont[..4].copy_from_slice(&(-12i32).to_le_bytes());
+            logfont[16..20].copy_from_slice(&400i32.to_le_bytes());logfont[23]=1;
+            let name=match id{10|16=>"Courier",11=>"Arial",12=>"Courier New",14=>"Terminal",17=>"MS Shell Dlg",_=>"System"};
+            for(i,c)in name.encode_utf16().enumerate(){logfont[28+i*2..30+i*2].copy_from_slice(&c.to_le_bytes());}
+            Object::Font{logfont}
+        },
         _=>return None
     })
 }
@@ -38,5 +45,5 @@ pub fn self_test()->bool{
     let Some(h)=t.create(a)else{return false;};
     let Some(k)=t.create(b)else{return false;};
     let Some(stock)=Store::stock_handle(0)else{return false;};
-    h!=k&&t.get(h)==Some(a)&&t.get(k)==Some(b)&&t.delete(h)&&!t.delete(h)&&t.get(h).is_none()&&t.delete(stock)&&t.get(stock).is_some()&&Store::stock_handle(17).is_none()
+    h!=k&&t.get(h)==Some(a)&&t.get(k)==Some(b)&&t.delete(h)&&!t.delete(h)&&t.get(h).is_none()&&t.delete(stock)&&t.get(stock).is_some()&&Store::stock_handle(17).is_some()&&Store::stock_handle(99).is_none()
 }
