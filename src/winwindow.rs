@@ -45,6 +45,40 @@ impl Desktop{
         if w.parent==0{w.menu=menu_or_id;}else{w.id=menu_or_id;}true
     }
     pub fn parent(&self,h:u64)->Option<u64>{Some(self.windows[self.window(h)?].parent)}
+    // Retain the old screen origin while changing the logical parent.
+    // Reject all relationship cycles before mutating any window record.
+    pub fn reparent(&mut self,h:u64,parent:u64)->Option<u64>{
+        let i=self.window(h)?;let old=self.windows[i].parent;
+        if parent==old{return Some(old);}
+        let mut cur=parent;
+        for _ in 0..32{
+            if cur==0{break;}if cur==h{return None;}
+            cur=self.windows[self.window(cur)?].parent;
+        }
+        if cur!=0{return None;}
+        let screen=self.screen_rect(h)?;
+        let origin=if parent==0{[0,0]}else{let p=self.screen_rect(parent)?;[p[0],p[1]]};
+        let x=screen[0].checked_sub(origin[0])?;let y=screen[1].checked_sub(origin[1])?;
+        let w=&mut self.windows[i];w.parent=parent;w.rect[0]=x;w.rect[1]=y;
+        Some(old)
+    }
+    pub fn enabled(&self,h:u64)->Option<bool>{Some(self.windows[self.window(h)?].style&0x08000000==0)}
+    pub fn relative(&self,h:u64,rel:u32)->Option<u64>{
+        let i=self.window(h)?;let w=self.windows[i];
+        let group=if w.style&0x40000000!=0{w.parent}else{0};
+        let same=|v:u64|self.window(v).is_some_and(|j|{let q=self.windows[j];(if q.style&0x40000000!=0{q.parent}else{0})==group});
+        let pos=self.z_index(h)?;
+        Some(match rel{
+            0=>self.zorder.iter().rev().copied().find(|v|same(*v)).unwrap_or(0),
+            1=>self.zorder.iter().copied().find(|v|same(*v)).unwrap_or(0),
+            2=>self.zorder[..pos].iter().rev().copied().find(|v|same(*v)).unwrap_or(0),
+            3=>self.zorder[pos+1..].iter().copied().find(|v|same(*v)).unwrap_or(0),
+            4=>if w.style&0x40000000==0{w.parent}else{0},
+            5=>self.zorder.iter().rev().copied().find(|v|self.child_parent(*v)==Some(h)).unwrap_or(0),
+            6=>self.zorder.iter().rev().copied().find(|v|self.window(*v).is_some_and(|j|{let q=self.windows[j];q.parent==h&&q.style&0x40000000==0&&q.visible&&q.style&0x08000000==0})).unwrap_or(0),
+            _=>return None,
+        })
+    }
     pub fn menu(&self,h:u64)->Option<u64>{Some(self.windows[self.window(h)?].menu)}
     pub fn set_menu(&mut self,h:u64,menu:u64)->bool{let Some(i)=self.window(h)else{return false;};if self.windows[i].parent!=0{return false;}self.windows[i].menu=menu;true}
     pub fn id(&self,h:u64)->Option<u64>{Some(self.windows[self.window(h)?].id)}
