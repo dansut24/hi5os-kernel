@@ -1,7 +1,7 @@
-name: Hi5OS Notepad++ 41 / NT38 - USER32 bounded formatting
+name: Hi5OS Notepad++ 42 / NT39 - Gregorian date and time formatting
 on:
   push:
-    branches: ['lab/hi5compat-nt38-wsprintf']
+    branches: ['lab/hi5compat-nt39-date-time-format']
   workflow_dispatch:
 permissions:
   contents: read
@@ -33,7 +33,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5OS-NotepadPP-41-Evidence
+          name: Hi5OS-NotepadPP-42-Evidence
           path: |
             dist/notepadpp-compat.json
             dist/notepadpp-reloc-bind.json
@@ -54,7 +54,7 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
-          name: Hi5OS-NotepadPP-41-Evidence
+          name: Hi5OS-NotepadPP-42-Evidence
           path: dist
       - name: Install isolated inventory tools
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends p7zip-full python3-pefile python3-olefile ca-certificates curl
@@ -70,7 +70,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5Compat-Master-Catalogue-41-Evidence
+          name: Hi5Compat-Master-Catalogue-42-Evidence
           path: |
             dist/hi5compat-master-catalogue.json
             dist/compat-family-inventory.json
@@ -238,6 +238,17 @@ jobs:
           grep -F 'H5K: NOTEPADPP_FILE_FAMILY_FIXTURE_OK' dist/boot-512m.log
           grep -F 'H5K: NOTEPADPP_CONFIG_READ_BYTES=' dist/boot-512m.log
           grep -F 'H5K: NOTEPADPP_TZ_FIXTURE_OK' dist/boot-512m.log
+          grep -F 'H5K: NOTEPADPP_CALENDAR_FORMAT_FIXTURE_OK' dist/boot-512m.log
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          log=Path('dist/boot-512m.log').read_text(errors='replace').split('H5K: NOTEPADPP_GENUINE_ENTRY_BEGIN',1)[1]
+          assert 'H5K: DIRECT_CALENDAR_FORMAT_GUEST_OK|GetDateFormatW' in log
+          assert not re.search(r'H5K: NOTEPADPP_FIRST_IMPORT\|kernel32.dll\|GetDateFormatW',log,re.I)
+          assert int(re.search(r'H5K: NOTEPADPP_DATE_FORMAT_OK=(0x[0-9a-fA-F]+)',log).group(1),16)>0
+          assert int(re.search(r'H5K: NOTEPADPP_COMPLETED_APIS=(0x[0-9a-fA-F]+)',log).group(1),16)>42867
+          print('CALENDAR_FORMAT_GENUINE_PROGRESS_OK')
+          PY
           grep -F 'H5K: NOTEPADPP_EXCEPTION_FIXTURE_OK' dist/boot-512m.log
           grep -F 'H5K: NOTEPADPP_CNG_FIXTURE_OK' dist/boot-512m.log
           grep -F 'H5K: NOTEPADPP_DWM_FIXTURE_OK' dist/boot-512m.log
@@ -368,7 +379,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5OS-NotepadPP-41-Guest-Evidence
+          name: Hi5OS-NotepadPP-42-Guest-Evidence
           path: |
             dist/boot-512m.log
             dist/desktop-512m.ppm
