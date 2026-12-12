@@ -2900,7 +2900,7 @@ pub fn large_pe64_guest_probe()->bool{unsafe{
 // Only these exact approved Kernel32 exports are bound. Unlike the legacy
 // 7-Zip path, the direct diagnostic rejects every other interrupt entry.
 fn direct_api(dll:&str,name:&str)->Option<usize>{
-    let full5_active=|id:usize|matches!(id,841|843|846|855|856|857|858|859|866|868|870|872|873|874|875|877|878|883|884|885|886|888|890|891|892|893|894|895|899|902|905|906|908|910|911|912);
+    let full5_active=|id:usize|matches!(id,841|843|846|855|856|857|858|859|866|868|870|872|873|874|875|876|877|878|883|884|885|886|887|888|889|890|891|892|893|894|895|899|902|905|906|908|910|911|912);
     if dll.eq_ignore_ascii_case("comctl32.dll"){if let Some(i)=DIRECT_NAMES[837..838].iter().position(|&n|n==name){let id=i+837;return if full5_active(id){Some(id)}else{None};}}
     if dll.eq_ignore_ascii_case("shlwapi.dll"){if let Some(i)=DIRECT_NAMES[838..839].iter().position(|&n|n==name){let id=i+838;return if full5_active(id){Some(id)}else{None};}}
     if dll.eq_ignore_ascii_case("shell32.dll"){if let Some(i)=DIRECT_NAMES[839..847].iter().position(|&n|n==name){let id=i+839;return if full5_active(id){Some(id)}else{None};}}
@@ -6715,7 +6715,7 @@ unsafe fn direct_user_reset(){
     DIRECT_DESKTOP=crate::winwindow::Desktop::new();
     DIRECT_CLASS_INFO=[[0;80];crate::winwindow::CLASS_LIMIT];for v in &mut *ptr::addr_of_mut!(DIRECT_WINDOW_EXTRA){*v=EMPTY_WINDOW_EXTRA;}
     (&mut *ptr::addr_of_mut!(DIRECT_DC)).clear();
-    DIRECT_GETDC_OK=0;DIRECT_CLASS_OK=0;DIRECT_STRING_OK=0;DIRECT_WINDOW_OK=0;DIRECT_WINDOW_TAIL_CALLS=0;DIRECT_CREATE_DEPTH=0;DIRECT_CREATES=[DIRECT_EMPTY_CREATE;8];
+    DIRECT_GETDC_OK=0;DIRECT_CLASS_OK=0;DIRECT_STRING_OK=0;DIRECT_WINDOW_OK=0;DIRECT_WINDOW_TAIL_CALLS=0;DIRECT_CREATE_DEPTH=0;DIRECT_CREATES=[DIRECT_EMPTY_CREATE;8];FULL92_MODAL=[FULL92_EMPTY_MODAL;8];
 }
 // The resource object retains the genuine PE group and selected image RVA.
 // Rendering/decoding and file-based image loading are separate services.
@@ -10249,6 +10249,81 @@ struct DirectCreate{handle:u64,proc:u64,sp:u64,rip:u64,callback_sp:u64,at:u64,ph
 const DIRECT_EMPTY_CREATE:DirectCreate=DirectCreate{handle:0,proc:0,sp:0,rip:0,callback_sp:0,at:0,phase:0,visible:false,owned_menu:0};
 static mut DIRECT_CREATES:[DirectCreate;8]=[DIRECT_EMPTY_CREATE;8];
 static mut DIRECT_CREATE_DEPTH:usize=0;
+#[derive(Clone,Copy)]
+struct Full92Modal{owner:u64,owner_enabled:bool,old_focus:u64,first:u64,result:Option<u64>,steps:u32,last_paint:u64}
+const FULL92_EMPTY_MODAL:Full92Modal=Full92Modal{owner:0,owner_enabled:false,old_focus:0,first:0,result:None,steps:0,last_paint:0};
+static mut FULL92_MODAL:[Full92Modal;8]=[FULL92_EMPTY_MODAL;8];
+unsafe fn full92_end_dialog(h:u64,result:u64)->Result<u64,u32>{
+    if direct_window_owner(h)!=Some(DIRECT_THREAD_CURRENT){return Err(1400);}
+    let i=(0..DIRECT_CREATE_DEPTH).rev().find(|&i|DIRECT_CREATES[i].handle==h&&matches!(DIRECT_CREATES[i].at,876|889)).ok_or(1400u32)?;
+    // Only the innermost active modal dialog can be ended.
+    if (i+1..DIRECT_CREATE_DEPTH).any(|j|matches!(DIRECT_CREATES[j].at,876|889)){return Err(50);}
+    FULL92_MODAL[i].result=Some(result);
+    serial::metric("H5K: DIRECT_MODAL_END_REQUEST=",result);Ok(1)
+}
+unsafe fn full92_modal_finish(f:&mut Frame,i:usize,result:u64,error:Option<u32>)->bool{
+    let c=DIRECT_CREATES[i];let m=FULL92_MODAL[i];
+    let d=&mut *ptr::addr_of_mut!(DIRECT_DESKTOP);
+    let q=&mut *ptr::addr_of_mut!(DIRECT_MSG_QUEUE);
+    q.retain(|(_,msg,_)|msg.hwnd!=c.handle&&!d.is_child(c.handle,msg.hwnd));
+    d.discard_tree(c.handle);
+    direct_prune_window_owners();
+    if m.owner_enabled{if let Some(style)=d.long(m.owner,-16){d.set_long(m.owner,-16,style&!0x08000000);}}
+    if m.old_focus==0||d.rect(m.old_focus).is_some(){d.set_focus(m.old_focus);}
+    FULL92_MODAL[i]=FULL92_EMPTY_MODAL;DIRECT_CREATES[i]=DIRECT_EMPTY_CREATE;DIRECT_CREATE_DEPTH-=1;
+    f.rsp=c.sp;f.rip=c.rip;f.rax=result;
+    if let Some(e)=error{direct_set_error(e);serial::metric("H5K: DIRECT_MODAL_ERROR=",e as u64);}
+    else{DIRECT_API_CALLS+=1;serial::metric("H5K: DIRECT_MODAL_RESULT=",result);}
+    true
+}
+unsafe fn full92_modal_next(f:&mut Frame,i:usize)->bool{
+    let c=DIRECT_CREATES[i];
+    if let Some(result)=FULL92_MODAL[i].result{return full92_modal_finish(f,i,result,None);}
+    // A bounded private message pump: it consumes only dialog-owned
+    // messages, never other windows' queued input. No fabricated dismissal.
+    let start=platform::ticks();
+    loop{
+        if FULL92_MODAL[i].steps>=512||platform::ticks().saturating_sub(start)>=300{
+            return full92_modal_finish(f,i,u64::MAX,Some(1460));
+        }
+        full3_poll_timers();
+        let d=&*ptr::addr_of!(DIRECT_DESKTOP);
+        let q=&mut *ptr::addr_of_mut!(DIRECT_MSG_QUEUE);
+        if q.iter().any(|(o,m,_)|*o==DIRECT_THREAD_CURRENT&&m.id==0x12){return full92_modal_finish(f,i,u64::MAX,Some(1223));}
+        let message=q.iter().position(|(o,m,_)|*o==DIRECT_THREAD_CURRENT&&(m.hwnd==c.handle||d.is_child(c.handle,m.hwnd))).map(|j|q.remove(j).1)
+            .or_else(||direct_pending_paint(c.handle,0,0));
+        let Some(mut msg)=message else{direct_idle_tick();continue;};
+        FULL92_MODAL[i].steps+=1;
+        if msg.id==0x100&&matches!(msg.wparam,13|27){
+            let target=if msg.wparam==27{2}else{let h=d.focus();if d.is_child(c.handle,h)&&d.class_name(h).is_some_and(|n|n.eq_ignore_ascii_case(b"Button")){d.id(h).unwrap_or(1)as u32}else{1}};
+            if let Some(h)=d.dialog_item(c.handle,target){if d.enabled(h)==Some(true){msg=DirectMessage{hwnd:c.handle,id:0x111,wparam:target as u64,lparam:h};}}
+        }
+        if msg.hwnd!=c.handle{
+            if d.procedure(msg.hwnd)!=Some(DIRECT_COMMON_PROC)||direct_subclass_select(msg.hwnd,u64::MAX).is_some(){
+                return full92_modal_finish(f,i,u64::MAX,Some(50));
+            }
+            // Standard pushbutton click is delivered as WM_COMMAND;
+            // richer control interaction remains outside this subset.
+            if d.class_name(msg.hwnd).is_some_and(|n|n.eq_ignore_ascii_case(b"Button"))&&d.enabled(msg.hwnd)==Some(true)&&matches!(msg.id,0x201|0x202){
+                let h=msg.hwnd;let rect=d.rect(h).unwrap_or([0;4]);let x=msg.lparam as u16 as i16 as i32;let y=(msg.lparam>>16)as u16 as i16 as i32;
+                let inside=x>=0&&y>=0&&x<rect[2]&&y<rect[3];
+                let Some(slot)=(&mut *ptr::addr_of_mut!(DIRECT_COMMON_WINDOWS)).iter_mut().find(|v|v.hwnd==h)else{return full92_modal_finish(f,i,u64::MAX,Some(1400));};
+                let was=slot.button_pushed;slot.button_pushed=msg.id==0x201&&inside;
+                if msg.id==0x201&&inside{(&mut *ptr::addr_of_mut!(DIRECT_DESKTOP)).set_focus(h);}
+                if msg.id==0x202&&was&&inside{msg=DirectMessage{hwnd:c.handle,id:0x111,wparam:d.id(h).unwrap_or(0)&0xffff,lparam:h};}
+                else{continue;}
+            }else{
+                let handled=direct_common_message(msg,true);
+                if handled.is_err()&&msg.id==0x0f{let _=direct_default_paint(msg.hwnd);}
+                else if let Err(e)=handled{return full92_modal_finish(f,i,u64::MAX,Some(e));}
+                continue;
+            }
+        }
+        if !write64(c.callback_sp,DIRECT_WINDOW_RETURN){return full92_modal_finish(f,i,u64::MAX,Some(998));}
+        FULL92_MODAL[i].last_paint=if msg.id==0x0f{msg.hwnd}else{0};
+        f.rsp=c.callback_sp;f.rip=c.proc;f.rcx=c.handle;f.rdx=msg.id as u64;f.r8=msg.wparam;f.r9=msg.lparam;return true;
+    }
+}
 unsafe fn direct_window_begin(f:&mut Frame,rect:[i32;4],class:u64,title:u64,style:u32,ex:u32,parent:u64,menu:u64,instance:u64,param:u64)->Result<(),u32>{
     if DIRECT_CREATE_DEPTH>=8{return Err(87);}
     let (caption,caption_len)=direct_common_text(title,true)?;
@@ -10353,12 +10428,13 @@ unsafe fn direct_dialog_begin(f:&mut Frame,id:usize,module:u64,template:u64,pare
     if module!=0&&module!=DIRECT_BASE{return Err(6);}
     if proc==0||!direct_callback_valid(proc)||DIRECT_CREATE_DEPTH>=8{return Err(87);}
     if parent!=0&&direct_window_owner(parent)!=Some(DIRECT_THREAD_CURRENT){return Err(1400);}
-    let template=if id==548{
+    let modal=matches!(id,876|889);
+    let template=if matches!(id,548|889){
         let h=direct_pe_resource_api(540,module,template,5,0)?;
         let d=direct_pe_resource_api(542,module,h,0,0)?;direct_pe_resource_api(543,d,0,0,0)?
     }else{template};
     let spec=direct_dialog_template(template)?;
-    if spec.style&0x40000000!=0&&parent==0{return Err(1400);}
+    if spec.style&0x40000000!=0&&(parent==0||modal){return Err(1400);}
     let (bottom,top)=direct_thread_bounds();
     let sp=f.rsp.checked_sub(96).map(|v|(v&!15)-8).ok_or(998u32)?;
     if sp<bottom||sp.checked_add(64).is_none_or(|v|v>top)||phys(sp,64,true).is_none()||!write64(sp,DIRECT_WINDOW_RETURN){return Err(998);}
@@ -10390,6 +10466,16 @@ unsafe fn direct_dialog_begin(f:&mut Frame,id:usize,module:u64,template:u64,pare
         Ok(())
     })();
     if let Err(e)=result{(&mut *ptr::addr_of_mut!(DIRECT_DESKTOP)).discard_tree(h);direct_prune_window_owners();DIRECT_WINDOW_OK=saved_windows;DIRECT_COMMON_CREATED=saved_common;return Err(e);}
+    if modal{
+        let d=&mut *ptr::addr_of_mut!(DIRECT_DESKTOP);
+        let old_focus=d.focus();
+        let owner_enabled=parent!=0&&d.enabled(parent)==Some(true);
+        if owner_enabled{
+            let style=d.long(parent,-16).unwrap_or(0);
+            d.set_long(parent,-16,style|0x08000000);
+        }
+        FULL92_MODAL[DIRECT_CREATE_DEPTH]=Full92Modal{owner:parent,owner_enabled,old_focus,first,result:None,steps:0,last_paint:0};
+    }
     DIRECT_CREATES[DIRECT_CREATE_DEPTH]=DirectCreate{handle:h,proc,sp:f.rsp,rip:f.rip,callback_sp:sp,at:id as u64,phase:3,visible:spec.style&0x10000000!=0,owned_menu:0};
     DIRECT_CREATE_DEPTH+=1;
     serial::metric("H5K: DIRECT_DIALOG_TEMPLATE_CHILDREN=",spec.children.len() as u64);
@@ -10416,12 +10502,48 @@ unsafe fn direct_dialog_fixture(entry:u64)->bool{
     ok&=child!=0&&(&*ptr::addr_of!(DIRECT_COMMON_WINDOWS)).iter().any(|v|v.hwnd==child&&v.len==1&&v.text[0]==65);
     f.rsp=sp+8;ok&=direct_window_return(&mut f,0)&&f.rax==h&&DIRECT_CREATE_DEPTH==0;
     ok&=(&mut *ptr::addr_of_mut!(DIRECT_DESKTOP)).discard_tree(h);
-    direct_prune_window_owners();direct_user_reset();DIRECT_API_CALLS=saved;ptr::write_bytes(p,0,b.len());ok
+    direct_prune_window_owners();
+    // Modal dialog returns its actual EndDialog result, rather than an HWND.
+    let d=&mut *ptr::addr_of_mut!(DIRECT_DESKTOP);
+    let Some(owner_atom)=d.register(b"Hi5ModalOwner",entry)else{return false;};
+    let Some(owner)=d.create_sync(owner_atom,0,[0,0,160,100])else{return false;};
+    let Some(slot)=(&*ptr::addr_of!(DIRECT_WINDOW_OWNERS)).iter().position(|v|v.0==0)else{return false;};
+    DIRECT_WINDOW_OWNERS[slot]=(owner,DIRECT_THREAD_CURRENT);d.configure(owner,0x10000000,0,0);d.set_focus(owner);
+    f=Frame{rip:entry,rsp:TOP-40,cs:0x23,..EMPTY_THREAD_FRAME};
+    ok&=direct_dialog_begin(&mut f,876,DIRECT_BASE,at,owner,entry,0x1234).is_ok();
+    let h=f.rcx;let sp=f.rsp;
+    ok&=d.enabled(owner)==Some(false)&&f.rdx==0x110&&full92_end_dialog(owner,1)==Err(1400);
+    ok&=direct_message_post(DIRECT_THREAD_CURRENT,DirectMessage{hwnd:h,id:0x111,wparam:77,lparam:0}).is_ok();
+    f.rsp=sp+8;ok&=direct_window_return(&mut f,1)&&f.rdx==0x111&&f.r8==77&&DIRECT_CREATE_DEPTH==1;
+    ok&=full92_end_dialog(h,0x123456789abcdef0)==Ok(1);
+    f.rsp=sp+8;ok&=direct_window_return(&mut f,1)&&f.rax==0x123456789abcdef0&&f.rsp==TOP-40
+        &&DIRECT_CREATE_DEPTH==0&&d.rect(h).is_none()&&d.enabled(owner)==Some(true)&&d.focus()==owner;
+    // EndDialog during WM_INITDIALOG also returns without showing a window.
+    f=Frame{rip:entry,rsp:TOP-40,cs:0x23,..EMPTY_THREAD_FRAME};
+    ok&=direct_dialog_begin(&mut f,876,DIRECT_BASE,at,owner,entry,0).is_ok();
+    let h=f.rcx;let sp=f.rsp;ok&=full92_end_dialog(h,0)==Ok(1);
+    f.rsp=sp+8;ok&=direct_window_return(&mut f,0)&&f.rax==0&&d.rect(h).is_none()&&d.enabled(owner)==Some(true);
+    ok&=direct_dialog_begin(&mut f,889,u64::MAX,1,owner,entry,0)==Err(6);
+    if ok{serial::line("H5K: DIRECT_FULL92_MODAL_FIXTURE_OK");}
+    direct_user_reset();DIRECT_API_CALLS=saved;ptr::write_bytes(p,0,b.len());ok
 }
 unsafe fn direct_window_return(f:&mut Frame,value:u64)->bool{
     if DIRECT_CREATE_DEPTH==0||f.cs!=0x23{return false;}
     let i=DIRECT_CREATE_DEPTH-1;let c=DIRECT_CREATES[i];
     if f.rsp!=c.callback_sp+8{return false;}
+    if matches!(c.at,876|889)&&matches!(c.phase,3|4){
+        if FULL92_MODAL[i].result.is_some(){return full92_modal_next(f,i);}
+        if c.phase==3{
+            let d=&mut *ptr::addr_of_mut!(DIRECT_DESKTOP);
+            if !direct_show_state(d,c.handle,true){return full92_modal_finish(f,i,u64::MAX,Some(1400));}
+            if value!=0{let first=FULL92_MODAL[i].first;d.set_focus(if first!=0{first}else{c.handle});}
+            DIRECT_CREATES[i].phase=4;
+            serial::line("H5K: DIRECT_MODAL_INIT_RETURNED");
+        }else if FULL92_MODAL[i].last_paint!=0&&value==0{
+            let _=direct_default_paint(FULL92_MODAL[i].last_paint);
+        }
+        return full92_modal_next(f,i);
+    }
     if c.phase==3{
         DIRECT_CREATES[i]=DIRECT_EMPTY_CREATE;DIRECT_CREATE_DEPTH-=1;f.rsp=c.sp;f.rip=c.rip;
         let desk=&mut *ptr::addr_of_mut!(DIRECT_DESKTOP);
@@ -12422,6 +12544,8 @@ unsafe fn direct_full5(id:usize,f:&mut Frame)->Result<Option<u64>,u32>{
         868=>return full5_unhandled_filter(f),
         873=>full5_scroll_window(f.rcx,f.rdx as i32,f.r8 as i32,f.r9,arg(f,40).ok_or(998u32)?)?,
         875=>full5_notify_event(f.rcx as u32,f.rdx,f.r8 as i32,f.r9 as i32)?,
+        876|889=>{let param=arg(f,40).ok_or(998u32)?;direct_dialog_begin(f,id,f.rcx,f.rdx,f.r8,f.r9,param)?;return Ok(None);},
+        887=>full92_end_dialog(f.rcx,f.rdx)?,
         877=>full5_mouse_event(f.rcx as u32,f.rdx as i32,f.r8 as i32,f.r9 as u32)?,
         878=>full5_unregister_class(f.rcx,f.rdx)?,
         885=>full5_frame_control(f.rcx,f.rdx,f.r8 as u32,f.r9 as u32)?,
@@ -12477,8 +12601,8 @@ unsafe fn direct_full5_fixture(entry:u64)->bool{
     f=Frame{rcx:at,r9:at+128,..EMPTY_THREAD_FRAME};
     ok&=direct_full5(857,&mut f)==Ok(Some(1))&&ptr::read_unaligned(p.add(148).cast::<u32>())==4&&ptr::read_unaligned(p.add(164).cast::<u16>())==8443&&ptr::read_unaligned(p.add(160).cast::<u32>())==11;
     f=Frame{rcx:at,..EMPTY_THREAD_FRAME};ok&=direct_full5(855,&mut f)==Ok(Some(0))&&ptr::read_unaligned(p.cast::<u32>())==0;
-    ok&=direct_api("USER32.dll","IsDialogMessageW")==Some(890)&&direct_api("OLEAUT32.dll","#4")==Some(911)&&direct_api("OLEAUT32.dll","SysFreeString")==Some(912)&&direct_api("CRYPT32.dll","CryptQueryObject").is_none()&&direct_api("USER32.dll","DialogBoxParamW").is_none();
-    ok&=(837..913).filter(|i|full5_active(*i)).count()==36;
+    ok&=direct_api("USER32.dll","IsDialogMessageW")==Some(890)&&direct_api("OLEAUT32.dll","#4")==Some(911)&&direct_api("OLEAUT32.dll","SysFreeString")==Some(912)&&direct_api("CRYPT32.dll","CryptQueryObject").is_none()&&direct_api("USER32.dll","DialogBoxParamW")==Some(889)&&direct_api("USER32.dll","DialogBoxIndirectParamW")==Some(876)&&direct_api("USER32.dll","EndDialog")==Some(887);
+    ok&=(837..913).filter(|i|full5_active(*i)).count()==39;
     // Additional import fixtures, with real state and raster checks.
     let Some(temp_atom)=d.register(b"Hi5ClassRemove",entry)else{return false;};
     let Some(temp)=d.create_sync(temp_atom,0,[0,0,1,1])else{return false;};
@@ -14209,7 +14333,7 @@ unsafe fn direct_dispatch(f:&mut Frame){
         520|521=>{let result=match arg(f,40){Some(flags)=>direct_font_enum_begin(id,f,flags),None=>Err(998)};match result{Ok(None)=>return,Ok(Some(v))=>{f.rax=v;DIRECT_FONT_ENUM_OK+=1;serial::line("H5K: DIRECT_FONT_ENUM_EMPTY");},Err(e)=>{direct_set_error(e);serial::metric("H5K: DIRECT_FONT_ENUM_ERROR=",e as u64);}}true},
         522|523=>{match direct_common_api(id,x){Ok(v)=>{f.rax=v;DIRECT_COMMON_INIT_OK+=1;serial::write("H5K: DIRECT_COMMON_INIT_GUEST_OK|");serial::line(DIRECT_NAMES[id]);serial::metric("H5K: DIRECT_COMMON_MASK=",DIRECT_COMMON_MASK as u64);},Err(e)=>{direct_set_error(e);serial::metric("H5K: DIRECT_COMMON_INIT_ERROR=",e as u64);}}true},
         524|525=>{f.rax=direct_reg_get(f,id)as u64;true},
-        837..=912=>{if !full5_active(id){serial::write("H5K: DIRECT_FULL5_RESERVED|");serial::line(DIRECT_NAMES[id]);false}else{match direct_full5(id,f){Ok(None)=>return,Ok(Some(v))=>{f.rax=v;serial::write("H5K: DIRECT_FULL5_GUEST_RETURN|");serial::line(DIRECT_NAMES[id]);},Err(e)=>{f.rax=match id{841|908=>0x80070000u64|(e as u64&0xffff),843|846|905=>e as u64,874=>u32::MAX as u64,_=>0};direct_set_error(e);serial::write("H5K: DIRECT_FULL5_GUEST_ERROR|");serial::line(DIRECT_NAMES[id]);serial::metric("H5K: DIRECT_FULL5_ERROR=",e as u64);if matches!(id,866|910|912){H5_TRIAL_STATUS=4;return;}}}true}},
+        837..=912=>{if !full5_active(id){serial::write("H5K: DIRECT_FULL5_RESERVED|");serial::line(DIRECT_NAMES[id]);false}else{match direct_full5(id,f){Ok(None)=>return,Ok(Some(v))=>{f.rax=v;serial::write("H5K: DIRECT_FULL5_GUEST_RETURN|");serial::line(DIRECT_NAMES[id]);},Err(e)=>{f.rax=match id{841|908=>0x80070000u64|(e as u64&0xffff),843|846|905=>e as u64,874=>u32::MAX as u64,876|889=>u64::MAX,_=>0};direct_set_error(e);serial::write("H5K: DIRECT_FULL5_GUEST_ERROR|");serial::line(DIRECT_NAMES[id]);serial::metric("H5K: DIRECT_FULL5_ERROR=",e as u64);if matches!(id,866|910|912){H5_TRIAL_STATUS=4;return;}}}true}},
         787..=836=>{match direct_full4(id,f){Ok(None)=>return,Ok(Some(v))=>{f.rax=v;serial::write("H5K: DIRECT_FULL4_GUEST_RETURN|");serial::line(DIRECT_NAMES[id]);},Err(e)=>{f.rax=match id{800=>u32::MAX as u64,827=>u32::MAX as u64,_=>0};direct_set_error(e);serial::write("H5K: DIRECT_FULL4_GUEST_ERROR|");serial::line(DIRECT_NAMES[id]);serial::metric("H5K: DIRECT_FULL4_ERROR=",e as u64);}}true},
         737..=786=>{match direct_full3(id,f){Ok(None)=>return,Ok(Some(v))=>{f.rax=v;serial::write("H5K: DIRECT_FULL3_GUEST_OK|");serial::line(DIRECT_NAMES[id]);},Err(e)=>{f.rax=match id{766|767|770=>u64::MAX,783=>0x80070000u64|e as u64,779=>u32::MAX as u64,_=>0};direct_set_error(e);serial::write("H5K: DIRECT_FULL3_GUEST_ERROR|");serial::line(DIRECT_NAMES[id]);serial::metric("H5K: DIRECT_FULL3_ERROR=",e as u64);}}true},
         687..=736=>{
