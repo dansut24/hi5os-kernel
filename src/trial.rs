@@ -2902,7 +2902,7 @@ pub fn large_pe64_guest_probe()->bool{unsafe{
 // Only these exact approved Kernel32 exports are bound. Unlike the legacy
 // 7-Zip path, the direct diagnostic rejects every other interrupt entry.
 fn direct_api(dll:&str,name:&str)->Option<usize>{
-    let full5_active=|id:usize|matches!(id,841|843|846|855|856|857|858|859|866|868|870|872|873|874|875|876|877|878|879|880|881|882|883|884|885|886|887|888|889|890|891|892|893|894|895|896|899|902|905|906|908|910|911|912);
+    let full5_active=|id:usize|matches!(id,841|843|846|855|856|857|858|859|866|868|870|872|873|874|875|876|877|878|879|880|881|882|883|884|885|886|887|888|889|890|891|892|893|894|895|896|897|898|899|900|901|902|903|905|906|908|910|911|912);
     if dll.eq_ignore_ascii_case("comctl32.dll"){if let Some(i)=DIRECT_NAMES[837..838].iter().position(|&n|n==name){let id=i+837;return if full5_active(id){Some(id)}else{None};}}
     if dll.eq_ignore_ascii_case("shlwapi.dll"){if let Some(i)=DIRECT_NAMES[838..839].iter().position(|&n|n==name){let id=i+838;return if full5_active(id){Some(id)}else{None};}}
     if dll.eq_ignore_ascii_case("shell32.dll"){if let Some(i)=DIRECT_NAMES[839..847].iter().position(|&n|n==name){let id=i+839;return if full5_active(id){Some(id)}else{None};}}
@@ -10012,6 +10012,7 @@ unsafe fn direct_user_call(id:usize,x:u64,y:u64)->Result<u64,u32>{
         300|301=>direct_register_class(x,id==301),
         302=>{
             let _=t.get(x,owner).ok_or(6u32)?;
+            if full96_print_is_dc(x){return full96_print_caps(y as i32).map(|v|v as u64).ok_or(50u32);}
             dc::caps(width,height,y as i32).map(|v|v as u64).ok_or(50u32)
         },
         303=>{
@@ -10019,8 +10020,9 @@ unsafe fn direct_user_call(id:usize,x:u64,y:u64)->Result<u64,u32>{
             if x!=0&&t.get(x,owner).is_none(){return Err(6);}
             t.create(Target::Memory,owner).ok_or(8u32)
         },
-        304=>if t.release(x,owner,Target::Memory){(&mut *ptr::addr_of_mut!(FULL2_DCS)).retain(|v|v.h!=x);Ok(1)}else{Err(6)},
+        304=>if t.release(x,owner,Target::Memory){(&mut *ptr::addr_of_mut!(FULL2_DCS)).retain(|v|v.h!=x);full96_print_delete(x);Ok(1)}else{Err(6)},
         305=>{
+            if full96_print_is_dc(x)&&(y==BITMAP_BASE||direct_bitmap_index(y).is_some()){return Err(50);}
             if y==BITMAP_BASE||direct_bitmap_index(y).is_some(){
                 let old=t.get(x,owner).ok_or(6u32)?;
                 if old.target!=Target::Memory{return Err(87);}
@@ -12122,7 +12124,206 @@ unsafe fn full95_dib_fixture(at:u64)->bool{
     ptr::write_bytes(p,0,256);ok
 }
 
-unsafe fn full5_reset(){full95_dib_reset();(&mut *ptr::addr_of_mut!(FULL5_BSTR)).clear();(&mut *ptr::addr_of_mut!(FULL5_WIN_EVENTS)).clear();(&mut *ptr::addr_of_mut!(FULL5_PATTERNS)).clear();(&mut *ptr::addr_of_mut!(FULL94_FLASHES)).clear();FULL5_MOUSE_BUTTONS=0;}
+
+/* Build 96: a guest-local virtual A4 raster PDF printer. No physical
+   spooler, host filesystem, printer picker or unattended dialog approval.
+   Only PD_RETURNDEFAULT, optionally PD_RETURNDC, is supported. */
+const FULL96_PW:usize=248;
+const FULL96_PH:usize=351;
+struct Full96Print{
+    dc:u64,bitmap:u64,job:u32,path:Option<crate::trialfs::Path>,
+    page:bool,pages:alloc::vec::Vec<alloc::vec::Vec<u8>>
+}
+static mut FULL96_PRINT:alloc::vec::Vec<Full96Print>=alloc::vec::Vec::new();
+static mut FULL96_PRINT_NEXT:u32=1;
+unsafe fn full96_print_reset(){
+    (&mut *ptr::addr_of_mut!(FULL96_PRINT)).clear();FULL96_PRINT_NEXT=1;
+}
+unsafe fn full96_print_is_dc(h:u64)->bool{
+    (&*ptr::addr_of!(FULL96_PRINT)).iter().any(|v|v.dc==h)
+}
+fn full96_print_caps(i:i32)->Option<u32>{
+    Some(match i{
+        0=>0x300,2=>2,4=>210,6=>297,8=>FULL96_PW as u32,10=>FULL96_PH as u32,
+        12=>32,14=>1,24=>u32::MAX,88|90=>30,104=>FULL96_PW as u32,105=>FULL96_PH as u32,106|107=>0,108|109=>0,
+        116=>0,117=>FULL96_PH as u32,118=>FULL96_PW as u32,
+        _=>return None
+    })
+}
+unsafe fn full96_print_delete(h:u64){
+    let t=&mut *ptr::addr_of_mut!(FULL96_PRINT);
+    if let Some(i)=t.iter().position(|v|v.dc==h){
+        let v=t.swap_remove(i);if let Some(i)=direct_bitmap_index(v.bitmap){(&mut *ptr::addr_of_mut!(DIRECT_BITMAPS)).swap_remove(i);}
+    }
+}
+unsafe fn full96_global(n:u64)->Result<(u64,u64),u32>{
+    let h=direct_kernel_bulk(679,&Frame{rcx:0x42,rdx:n,..EMPTY_THREAD_FRAME})?;
+    let p=(&*ptr::addr_of!(DIRECT_GLOBAL)).iter().find(|v|v.h==h).ok_or(6u32)?.ptr;
+    Ok((h,p))
+}
+unsafe fn full96_global_free(h:u64){
+    let _=direct_kernel_bulk(680,&Frame{rcx:h,..EMPTY_THREAD_FRAME});
+}
+unsafe fn full96_print_dialog(at:u64)->Result<u64,u32>{
+    let p=phys(at,120,true).ok_or(998u32)?;
+    if ptr::read_unaligned(p.cast::<u32>())!=120{return Err(87);}
+    let rd=|off:usize|ptr::read_unaligned(p.add(off).cast::<u64>());
+    let flags=ptr::read_unaligned(p.add(40).cast::<u32>());
+    if !matches!(flags,0x400|0x500)||rd(16)!=0||rd(24)!=0||rd(32)!=0{return Err(50);}
+    if rd(8)!=0&&direct_window_owner(rd(8)).is_none(){return Err(1400);}
+    let (mode,mp)=full96_global(220)?;
+    let (names,np)=match full96_global(128){Ok(v)=>v,Err(e)=>{full96_global_free(mode);return Err(e);}};
+    let setup=(||->Result<u64,u32>{
+        let m=phys(mp,220,true).ok_or(998u32)?;let n=phys(np,128,true).ok_or(998u32)?;
+        for (i,c) in "Hi5 PDF".encode_utf16().enumerate(){ptr::write_unaligned(m.add(i*2).cast::<u16>(),c);}
+        for (off,v) in [(64,0x401u16),(66,1),(68,220),(76,1),(78,9),(86,1),(90,30),(92,2),(96,30)]{
+            ptr::write_unaligned(m.add(off).cast::<u16>(),v);
+        }
+        ptr::write_unaligned(m.add(72).cast::<u32>(),0x00002d03);
+        let mut off=4usize;
+        for (i,name) in ["Hi5PDF","Hi5 PDF","Hi5Print:"].iter().enumerate(){
+            ptr::write_unaligned(n.add(i*2).cast::<u16>(),off as u16);
+            for c in name.encode_utf16(){ptr::write_unaligned(n.add(off*2).cast::<u16>(),c);off+=1;}
+            off+=1;
+        }
+        ptr::write_unaligned(n.add(6).cast::<u16>(),1);
+        if flags&0x100==0{return Ok(0);}
+        let table=&mut *ptr::addr_of_mut!(FULL96_PRINT);
+        if table.len()>=4{return Err(8);}table.try_reserve(1).map_err(|_|8u32)?;
+        let dc=direct_user_call(303,0,0)?;
+        let bm=match direct_bitmap_create(FULL96_PW as i32,FULL96_PH as i32,32,0){
+            Ok(v)=>v,Err(e)=>{let _=direct_user_call(304,dc,0);return Err(e);}
+        };
+        if let Err(e)=direct_user_call(305,dc,bm){let _=direct_user_call(304,dc,0);let _=direct_gdi_call(271,bm,0,0);return Err(e);}
+        table.push(Full96Print{dc,bitmap:bm,job:0,path:None,page:false,pages:alloc::vec::Vec::new()});
+        Ok(dc)
+    })();
+    let dc=match setup{Ok(v)=>v,Err(e)=>{full96_global_free(mode);full96_global_free(names);return Err(e);}};
+    for (off,v) in [(16,mode),(24,names),(32,dc)]{ptr::write_unaligned(p.add(off).cast::<u64>(),v);}
+    ptr::write_unaligned(p.add(52).cast::<u16>(),1);Ok(1)
+}
+fn full96_pdf(pages:&[alloc::vec::Vec<u8>])->Result<alloc::vec::Vec<u8>,u32>{
+    if pages.is_empty()||pages.len()>3||pages.iter().any(|p|p.len()!=FULL96_PW*FULL96_PH*3){return Err(87);}
+    let mut out=alloc::vec::Vec::new();
+    out.try_reserve_exact(pages.len()*FULL96_PW*FULL96_PH*3+8192).map_err(|_|8u32)?;
+    out.extend_from_slice(b"%PDF-1.4\n%\xe2\xe3\xcf\xd3\n");
+    let mut offsets=alloc::vec![0usize;3+pages.len()*3];
+    fn obj(out:&mut alloc::vec::Vec<u8>,offsets:&mut[usize],id:usize,body:&[u8]){
+        offsets[id]=out.len();out.extend_from_slice(alloc::format!("{} 0 obj\n",id).as_bytes());
+        out.extend_from_slice(body);out.extend_from_slice(b"\nendobj\n");
+    }
+    obj(&mut out,&mut offsets,1,b"<< /Type /Catalog /Pages 2 0 R >>");
+    let mut kids=alloc::string::String::new();
+    for i in 0..pages.len(){kids.push_str(&alloc::format!("{} 0 R ",3+i*3));}
+    obj(&mut out,&mut offsets,2,alloc::format!("<< /Type /Pages /Count {} /Kids [{}] >>",pages.len(),kids).as_bytes());
+    for (i,p) in pages.iter().enumerate(){
+        let id=3+i*3;
+        obj(&mut out,&mut offsets,id,alloc::format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /XObject << /Im0 {} 0 R >> >> /Contents {} 0 R >>",id+2,id+1).as_bytes());
+        let cmds=b"q\n595 0 0 842 0 0 cm\n/Im0 Do\nQ\n";
+        offsets[id+1]=out.len();
+        out.extend_from_slice(alloc::format!("{} 0 obj\n<< /Length {} >>\nstream\n",id+1,cmds.len()).as_bytes());
+        out.extend_from_slice(cmds);out.extend_from_slice(b"endstream\nendobj\n");
+        offsets[id+2]=out.len();
+        out.extend_from_slice(alloc::format!("{} 0 obj\n<< /Type /XObject /Subtype /Image /Width {} /Height {} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Length {} >>\nstream\n",id+2,FULL96_PW,FULL96_PH,p.len()).as_bytes());
+        out.extend_from_slice(p);out.extend_from_slice(b"\nendstream\nendobj\n");
+    }
+    let xref=out.len();
+    out.extend_from_slice(alloc::format!("xref\n0 {}\n0000000000 65535 f \n",offsets.len()).as_bytes());
+    for n in offsets.iter().skip(1){out.extend_from_slice(alloc::format!("{:010} 00000 n \n",n).as_bytes());}
+    out.extend_from_slice(alloc::format!("trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{}\n%%EOF\n",offsets.len(),xref).as_bytes());
+    Ok(out)
+}
+unsafe fn full96_print_api(id:usize,f:&Frame)->Result<u64,u32>{
+    let h=f.rcx;
+    if (&*ptr::addr_of!(DIRECT_DC)).get(h,DIRECT_THREAD_CURRENT as u32+1).is_none(){return Err(6);}
+    let t=&mut *ptr::addr_of_mut!(FULL96_PRINT);
+    let v=t.iter_mut().find(|v|v.dc==h).ok_or(6u32)?;
+    match id{
+        898=>{
+            if v.job!=0{return Err(170);}
+            let p=phys(f.rdx,40,false).ok_or(998u32)?;
+            if ptr::read_unaligned(p.cast::<u32>())!=40{return Err(87);}
+            let name=ptr::read_unaligned(p.add(8).cast::<u64>());
+            let output=ptr::read_unaligned(p.add(16).cast::<u64>());
+            if ptr::read_unaligned(p.add(24).cast::<u64>())!=0||ptr::read_unaligned(p.add(32).cast::<u32>())!=0{return Err(50);}
+            if full2_read_w(name,260)?.is_empty(){return Err(87);}
+            let job=FULL96_PRINT_NEXT;
+            if job==0||job>=i32::MAX as u32{return Err(8);}
+            let path=if output==0{
+                if !direct_shell_ensure(b"C:\\Hi5Print"){return Err(3);}
+                crate::trialfs::Path::parse(alloc::format!("C:\\Hi5Print\\job-{}.pdf",job).as_bytes()).ok_or(123u32)?
+            }else{direct_path(output,true).ok_or(123u32)?};
+            if !path.name().ends_with(b".pdf"){return Err(87);}
+            if fs().info(path).is_some(){return Err(183);}
+            FULL96_PRINT_NEXT+=1;v.job=job;v.path=Some(path);v.page=false;v.pages.clear();Ok(job as u64)
+        },
+        901=>{
+            if v.job==0||v.page||v.pages.len()>=3{return Err(87);}
+            let i=direct_bitmap_index(v.bitmap).ok_or(6u32)?;
+            let dc=(&*ptr::addr_of!(DIRECT_DC)).get(h,DIRECT_THREAD_CURRENT as u32+1).ok_or(6u32)?;
+            if dc.state.bitmap!=v.bitmap{return Err(50);}
+            (&mut *ptr::addr_of_mut!(DIRECT_BITMAPS))[i].pixels.fill(0xffffff);
+            v.page=true;Ok(1)
+        },
+        897=>{
+            if !v.page||v.job==0{return Err(87);}
+            let i=direct_bitmap_index(v.bitmap).ok_or(6u32)?;
+            let b=&(&*ptr::addr_of!(DIRECT_BITMAPS))[i];
+            let mut rgb=alloc::vec::Vec::new();rgb.try_reserve_exact(b.pixels.len()*3).map_err(|_|8u32)?;
+            for &c in &b.pixels{rgb.extend_from_slice(&[c as u8,(c>>8)as u8,(c>>16)as u8]);}
+            v.pages.try_reserve(1).map_err(|_|8u32)?;v.pages.push(rgb);v.page=false;Ok(1)
+        },
+        900=>{
+            if v.job==0||v.page{return Err(87);}
+            let path=v.path.ok_or(87u32)?;let pdf=full96_pdf(&v.pages)?;
+            let (file,_)=fs().open(path,0x40000000,0,1)?;
+            let result=fs().write(file,&pdf);let closed=fs().close(file);
+            if result!=Ok(pdf.len())||closed.is_err(){let _=fs().delete(path);return Err(112);}
+            serial::metric("H5K: DIRECT_FULL96_PRINT_BYTES=",pdf.len()as u64);
+            v.job=0;v.path=None;v.pages.clear();Ok(1)
+        },
+        _=>Err(87)
+    }
+}
+unsafe fn full96_print_fixture(at:u64)->bool{
+    let Some(p)=phys(at,512,true)else{return false;};ptr::write_bytes(p,0,512);
+    write32(at,120);write32(at+40,0x500);
+    if full96_print_dialog(at)!=Ok(1){return false;}
+    let mode=ptr::read_unaligned(p.add(16).cast::<u64>());
+    let names=ptr::read_unaligned(p.add(24).cast::<u64>());
+    let dc=ptr::read_unaligned(p.add(32).cast::<u64>());
+    let mut ok=mode!=0&&names!=0&&direct_user_call(302,dc,2)==Ok(2)
+        &&direct_user_call(302,dc,8)==Ok(FULL96_PW as u64)
+        &&direct_user_call(302,dc,88)==Ok(30);
+    write32(at+128,40);write64(at+136,at+192);
+    ok&=full2_write_w(at+192,&[84,101,115,116]).is_ok();
+    let f=Frame{rcx:dc,rdx:at+128,..EMPTY_THREAD_FRAME};
+    ok&=full96_print_api(897,&f)==Err(87)&&full96_print_api(901,&f)==Err(87);
+    let Ok(job)=full96_print_api(898,&f)else{return false;};
+    ok&=job>0&&full96_print_api(898,&f)==Err(170)&&full96_print_api(901,&f)==Ok(1)
+        &&full96_print_api(901,&f)==Err(87)
+        &&direct_bitmap_pixel(dc,0,0,None)==Ok(0xffffff)
+        &&direct_bitmap_pixel(dc,0,0,Some(0x332211))==Ok(0x332211)
+        &&full96_print_api(900,&f)==Err(87)&&full96_print_api(897,&f)==Ok(1)
+        &&full96_print_api(901,&f)==Ok(1)&&direct_bitmap_pixel(dc,0,0,None)==Ok(0xffffff)
+        &&full96_print_api(897,&f)==Ok(1)&&full96_print_api(900,&f)==Ok(1);
+    let Some(path)=crate::trialfs::Path::parse(alloc::format!("C:\\Hi5Print\\job-{}.pdf",job).as_bytes())else{return false;};
+    if let Ok((h,_))=fs().open(path,0x80000000,1,3){
+        let n=fs().size(h).unwrap_or(0)as usize;let mut data=alloc::vec![0u8;n];
+        ok&=n>FULL96_PW*FULL96_PH*6&&fs().read(h,&mut data)==Ok(n)&&data.starts_with(b"%PDF-1.4")
+            &&data.ends_with(b"%%EOF\n")&&data.windows(8).any(|w|w==b"/Count 2")
+            &&data.windows(10).any(|w|w==b"stream\n\x11\x22\x33");
+        ok&=fs().close(h).is_ok()&&fs().delete(path).is_ok();
+    }else{ok=false;}
+    full96_global_free(mode);full96_global_free(names);
+    ok&=direct_user_call(304,dc,0)==Ok(1)&&!full96_print_is_dc(dc);
+    for (dll,id) in [("GDI32.dll",897),("GDI32.dll",898),("GDI32.dll",900),("GDI32.dll",901),("COMDLG32.dll",903)]{
+        ok&=direct_api(dll,DIRECT_NAMES[id])==Some(id);
+    }
+    ptr::write_bytes(p,0,512);ok
+}
+
+unsafe fn full5_reset(){full96_print_reset();full95_dib_reset();(&mut *ptr::addr_of_mut!(FULL5_BSTR)).clear();(&mut *ptr::addr_of_mut!(FULL5_WIN_EVENTS)).clear();(&mut *ptr::addr_of_mut!(FULL5_PATTERNS)).clear();(&mut *ptr::addr_of_mut!(FULL94_FLASHES)).clear();FULL5_MOUSE_BUTTONS=0;}
 // Flat popup menus: use the real HMENU item state and queued guest input.
 // Submenus, owner-draw, menu animation and the live desktop overlay remain
 // separate contracts. Never pick an item on behalf of the application.
@@ -12786,6 +12987,8 @@ unsafe fn direct_full5(id:usize,f:&mut Frame)->Result<Option<u64>,u32>{
         891=>full5_combo_info(f.rcx,f.rdx)?,
         895=>full5_pattern_create(f.rcx)?,
         896=>full95_dib_create(f)?,
+        897|898|900|901=>full96_print_api(id,f)?,
+        903=>full96_print_dialog(f.rcx)?,
         883|892=>full5_draw_text(id,f)?,
         884=>full5_edge(f)?,
         886=>{
@@ -12837,7 +13040,7 @@ unsafe fn direct_full5_fixture(entry:u64)->bool{
     ok&=direct_full5(857,&mut f)==Ok(Some(1))&&ptr::read_unaligned(p.add(148).cast::<u32>())==4&&ptr::read_unaligned(p.add(164).cast::<u16>())==8443&&ptr::read_unaligned(p.add(160).cast::<u32>())==11;
     f=Frame{rcx:at,..EMPTY_THREAD_FRAME};ok&=direct_full5(855,&mut f)==Ok(Some(0))&&ptr::read_unaligned(p.cast::<u32>())==0;
     ok&=direct_api("USER32.dll","IsDialogMessageW")==Some(890)&&direct_api("OLEAUT32.dll","#4")==Some(911)&&direct_api("OLEAUT32.dll","SysFreeString")==Some(912)&&direct_api("CRYPT32.dll","CryptQueryObject").is_none()&&direct_api("USER32.dll","DialogBoxParamW")==Some(889)&&direct_api("USER32.dll","DialogBoxIndirectParamW")==Some(876)&&direct_api("USER32.dll","EndDialog")==Some(887);
-    ok&=(837..913).filter(|i|full5_active(*i)).count()==44;
+    ok&=(837..913).filter(|i|full5_active(*i)).count()==49;
     // Popup command routing, disabled/separator skipping, cancel, and
     // both return-command and queued WM_COMMAND contracts.
     let menus=&mut *ptr::addr_of_mut!(DIRECT_MENUS);
@@ -12892,6 +13095,8 @@ unsafe fn direct_full5_fixture(entry:u64)->bool{
     if ok{serial::line("H5K: DIRECT_FULL94_ATTENTION_FIXTURE_OK");}
     ok&=full95_dib_fixture(at);
     if ok{serial::line("H5K: DIRECT_FULL95_DIB_FIXTURE_OK");}
+    ok&=full96_print_fixture(at);
+    if ok{serial::line("H5K: DIRECT_FULL96_PRINT_FIXTURE_OK");}
     // Additional import fixtures, with real state and raster checks.
     let Some(temp_atom)=d.register(b"Hi5ClassRemove",entry)else{return false;};
     let Some(temp)=d.create_sync(temp_atom,0,[0,0,1,1])else{return false;};
@@ -14623,7 +14828,7 @@ unsafe fn direct_dispatch(f:&mut Frame){
         520|521=>{let result=match arg(f,40){Some(flags)=>direct_font_enum_begin(id,f,flags),None=>Err(998)};match result{Ok(None)=>return,Ok(Some(v))=>{f.rax=v;DIRECT_FONT_ENUM_OK+=1;serial::line("H5K: DIRECT_FONT_ENUM_EMPTY");},Err(e)=>{direct_set_error(e);serial::metric("H5K: DIRECT_FONT_ENUM_ERROR=",e as u64);}}true},
         522|523=>{match direct_common_api(id,x){Ok(v)=>{f.rax=v;DIRECT_COMMON_INIT_OK+=1;serial::write("H5K: DIRECT_COMMON_INIT_GUEST_OK|");serial::line(DIRECT_NAMES[id]);serial::metric("H5K: DIRECT_COMMON_MASK=",DIRECT_COMMON_MASK as u64);},Err(e)=>{direct_set_error(e);serial::metric("H5K: DIRECT_COMMON_INIT_ERROR=",e as u64);}}true},
         524|525=>{f.rax=direct_reg_get(f,id)as u64;true},
-        837..=912=>{if !full5_active(id){serial::write("H5K: DIRECT_FULL5_RESERVED|");serial::line(DIRECT_NAMES[id]);false}else{match direct_full5(id,f){Ok(None)=>return,Ok(Some(v))=>{f.rax=v;serial::write("H5K: DIRECT_FULL5_GUEST_RETURN|");serial::line(DIRECT_NAMES[id]);},Err(e)=>{f.rax=match id{841|908=>0x80070000u64|(e as u64&0xffff),843|846|905=>e as u64,874=>u32::MAX as u64,876|889=>u64::MAX,_=>0};direct_set_error(e);serial::write("H5K: DIRECT_FULL5_GUEST_ERROR|");serial::line(DIRECT_NAMES[id]);serial::metric("H5K: DIRECT_FULL5_ERROR=",e as u64);if matches!(id,866|910|912){H5_TRIAL_STATUS=4;return;}}}true}},
+        837..=912=>{if !full5_active(id){serial::write("H5K: DIRECT_FULL5_RESERVED|");serial::line(DIRECT_NAMES[id]);false}else{match direct_full5(id,f){Ok(None)=>return,Ok(Some(v))=>{f.rax=v;serial::write("H5K: DIRECT_FULL5_GUEST_RETURN|");serial::line(DIRECT_NAMES[id]);},Err(e)=>{f.rax=match id{841|908=>0x80070000u64|(e as u64&0xffff),843|846|905=>e as u64,874|897|898|900|901=>u32::MAX as u64,876|889=>u64::MAX,_=>0};direct_set_error(e);serial::write("H5K: DIRECT_FULL5_GUEST_ERROR|");serial::line(DIRECT_NAMES[id]);serial::metric("H5K: DIRECT_FULL5_ERROR=",e as u64);if matches!(id,866|910|912){H5_TRIAL_STATUS=4;return;}}}true}},
         787..=836=>{match direct_full4(id,f){Ok(None)=>return,Ok(Some(v))=>{f.rax=v;serial::write("H5K: DIRECT_FULL4_GUEST_RETURN|");serial::line(DIRECT_NAMES[id]);},Err(e)=>{f.rax=match id{800=>u32::MAX as u64,827=>u32::MAX as u64,_=>0};direct_set_error(e);serial::write("H5K: DIRECT_FULL4_GUEST_ERROR|");serial::line(DIRECT_NAMES[id]);serial::metric("H5K: DIRECT_FULL4_ERROR=",e as u64);}}true},
         737..=786=>{match direct_full3(id,f){Ok(None)=>return,Ok(Some(v))=>{f.rax=v;serial::write("H5K: DIRECT_FULL3_GUEST_OK|");serial::line(DIRECT_NAMES[id]);},Err(e)=>{f.rax=match id{766|767|770=>u64::MAX,783=>0x80070000u64|e as u64,779=>u32::MAX as u64,_=>0};direct_set_error(e);serial::write("H5K: DIRECT_FULL3_GUEST_ERROR|");serial::line(DIRECT_NAMES[id]);serial::metric("H5K: DIRECT_FULL3_ERROR=",e as u64);}}true},
         687..=736=>{
