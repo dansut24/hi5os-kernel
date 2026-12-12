@@ -72,11 +72,19 @@ def main():
                 key("ret")
                 deadline=time.monotonic()+120
                 seen=0
+                preview_seen=False
                 while True:
                     report=log.read_bytes()
                     tail=report[prior:]
                     if b"COPIED_EXE_EXPLORER_RETURN" in tail:break
                     if proc.poll() is not None or b"COPIED_EXE_ERROR|" in tail or b"H5K: PANIC" in tail:raise RuntimeError(tail[-6000:].decode(errors="replace"))
+                    if b"COPIED_EXE_WINDOW_PREVIEW_READY" in tail and not preview_seen:
+                        preview_seen=True
+                        time.sleep(.3)
+                        ppm=tmp/"window.ppm"
+                        call("screendump",{"filename":str(ppm)})
+                        subprocess.run(["/usr/bin/python3","-c","from PIL import Image; import sys; Image.open(sys.argv[1]).save(sys.argv[2])",str(ppm),str(dist/"copied-exe-window.png")],check=True)
+                        key("f12")
                     pending=tail.count(b"COPIED_EXE_MESSAGE_PENDING")
                     if pending>seen:
                         seen=pending
@@ -109,6 +117,12 @@ def main():
                 assert b"COPIED_EXE_STACK_GUARD_NX_OK" in report
                 assert b"COPIED_EXE_WINSOCK_FIXTURE_OK" in report
                 assert b"COPIED_EXE_WINSOCK_STARTED" in report, "Genuine application never initialized Winsock"
+                for line in report.decode(errors="replace").splitlines():
+                    if any(t in line for t in ("COPIED_EXE_PREVIEW_","COPIED_EXE_WINDOW_","COPIED_EXE_NO_VISIBLE_ROOT","DIRECT_DIALOG_","DIRECT_MESSAGE_UNSUPPORTED","DIRECT_API_REJECTED","DIRECT_API_INVALID_RETURN","DIRECT_COMMON_WINDOW_CREATED","DIRECT_EDITOR_COMPOSED_PIXELS")):print("EXE06_GUI:",line)
+                assert preview_seen, "No genuine window preview captured"
+                assert b"COPIED_EXE_PREVIEW_CONTAINED" in report
+                assert b"COPIED_EXE_STATUS=0x0000000000000007" in report
+                assert (dist/"copied-exe-window.png").is_file()
                 assert b"Unable to load any WinSock library" not in report
                 for line in report.decode(errors="replace").splitlines():
                     if "EXE05_WINSOCK_" in line:print(line)

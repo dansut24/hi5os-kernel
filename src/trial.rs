@@ -9760,6 +9760,10 @@ unsafe fn direct_common_paint(i:usize,tab:bool,m:DirectMessage)->Result<u64,u32>
 unsafe fn direct_common_message(m:DirectMessage,wide:bool)->Result<u64,u32>{
     let i=(&*ptr::addr_of!(DIRECT_COMMON_WINDOWS)).iter().position(|v|v.hwnd==m.hwnd&&m.hwnd!=0).ok_or(1400u32)?;
     let name=(&*ptr::addr_of!(DIRECT_DESKTOP)).class_name(m.hwnd).ok_or(1400u32)?;
+    if DIRECT_COPIED_APP&&m.id==0x0f&&m.wparam==0&&(name.eq_ignore_ascii_case(b"Static")||name.eq_ignore_ascii_case(b"Edit")){
+        if exe06_basic_paint(i).is_ok(){return Ok(0);}
+        return direct_default_paint(m.hwnd);
+    }
     let status=name.eq_ignore_ascii_case(b"msctls_statusbar32");
     let tab=name.eq_ignore_ascii_case(b"SysTabControl32");
     let toolbar=name.eq_ignore_ascii_case(b"ToolbarWindow32");
@@ -14932,6 +14936,13 @@ unsafe fn direct_editor_manual_end(reason:&str)->bool{
 // The tab control's page-area exclusion prevents clicks being swallowed
 // by the tab background when a genuine sibling editor is painted there.
 fn direct_manual_root(d:&crate::winwindow::Desktop)->Option<u64>{
+    if unsafe{DIRECT_COPIED_APP}{
+        // Pick a genuine visible top-level guest window with a nonempty
+        // rectangle and actual visible child HWNDs. No application-name match.
+        return (0..crate::winwindow::WINDOW_LIMIT).filter_map(|i|d.handle_at(i))
+            .filter(|&h|d.parent(h)==Some(0)&&d.visible(h)&&d.rect(h).is_some_and(|r|r[2]>0&&r[3]>0))
+            .max_by_key(|&h|(0..crate::winwindow::WINDOW_LIMIT).filter_map(|i|d.handle_at(i)).filter(|&v|d.visible(v)&&d.is_child(h,v)).count());
+    }
     (0..crate::winwindow::WINDOW_LIMIT).filter_map(|i|d.handle_at(i))
         .find(|&h|d.parent(h)==Some(0)&&d.visible(h)&&d.class_name(h).is_some_and(|n|n.eq_ignore_ascii_case(b"Notepad++")))
 }
@@ -15338,6 +15349,76 @@ unsafe fn direct_translate_message(m:DirectMessage)->Result<u64,u32>{
     }
     Ok(1)
 }
+
+// Native classic text surfaces for the actual Static/Edit HWND state.
+// No invented list/tree items, owner-draw content or application callbacks.
+unsafe fn exe06_basic_paint(i:usize)->Result<(),u32>{
+    let c=DIRECT_COMMON_WINDOWS[i];
+    let d=&*ptr::addr_of!(DIRECT_DESKTOP);
+    let name=d.class_name(c.hwnd).ok_or(1400u32)?;
+    let edit=name.eq_ignore_ascii_case(b"Edit");
+    let style=d.long(c.hwnd,-16).ok_or(1400u32)? as u32;
+    if !edit&&style&0x1f>2{return Err(50);}
+    if edit&&style&0x20!=0{return Err(50);} // password edit not rendered
+    let r=d.rect(c.hwnd).ok_or(1400u32)?;
+    if r[2]<=0||r[3]<=0{return Ok(());}
+    let bitmap=direct_window_surface(c.hwnd)?;
+    let dc=direct_user_call(303,0,0)?;
+    let result=(||->Result<(),u32>{
+        direct_user_call(305,dc,bitmap)?;
+        let client=[0,0,r[2],r[3]];
+        let face=crate::compat_dc::system_color(15).ok_or(50u32)?;
+        let white=crate::compat_dc::system_color(5).ok_or(50u32)?;
+        let shadow=crate::compat_dc::system_color(16).ok_or(50u32)?;
+        direct_tab_print_fill(dc,client,if edit{shadow}else{face})?;
+        let inner=if edit{let rect=[1,1,r[2]-1,r[3]-1];direct_tab_print_fill(dc,rect,white)?;rect}else{client};
+        direct_user_call(306,dc,if c.enabled{0}else{shadow as u64})?;
+        direct_user_call(308,dc,1)?;
+        direct_bar_text(dc,c.font,&c.text[..c.len.min(c.text.len())],inner)?;
+        Ok(())
+    })();
+    let cleanup=direct_user_call(304,dc,0);result?;cleanup?;
+    direct_paint_api(488,c.hwnd,0,0)?;
+    Ok(())
+}
+// At an actual empty GetMessage call, retain the live guest window tree
+// long enough for a screenshot. This is a bounded preview, not a fake
+// GetMessage result and not yet a general interactive process scheduler.
+unsafe fn exe06_copied_message_idle(f:&mut Frame,out:u64,hwnd:u64,min:u32,max:u32)->Result<Option<u64>,u32>{
+    let d=&*ptr::addr_of!(DIRECT_DESKTOP);
+    let Some(root)=direct_manual_root(d)else{serial::line("H5K: COPIED_EXE_NO_VISIBLE_ROOT");return Err(120);};
+    let children=(0..crate::winwindow::WINDOW_LIMIT).filter_map(|i|d.handle_at(i))
+        .filter(|&h|d.is_child(root,h)&&d.visible(h)).count();
+    let caption=(&*ptr::addr_of!(DIRECT_COMMON_WINDOWS)).iter().find(|v|v.hwnd==root)
+        .map(|v|alloc::string::String::from_utf16_lossy(&v.text[..v.len.min(v.text.len())]))
+        .or_else(||(&*ptr::addr_of!(DIRECT_CAPTIONS)).iter().find(|v|v.hwnd==root).map(|v|alloc::string::String::from_utf16_lossy(&v.text[..v.len.min(v.text.len())])))
+        .unwrap_or_default();
+    serial::metric("H5K: COPIED_EXE_PREVIEW_ROOT=",root);
+    serial::metric("H5K: COPIED_EXE_PREVIEW_CHILDREN=",children as u64);
+    serial::write("H5K: COPIED_EXE_PREVIEW_TITLE|");serial::line(&caption);
+    if children==0||caption.is_empty(){return Err(120);}
+    let fb=DIRECT_CAPTURE_FB.ok_or(120u32)?;
+    if !direct_editor_surface_capture(fb){return Err(120);}
+    serial::line("H5K: COPIED_EXE_WINDOW_PREVIEW_READY");
+    let start=platform::ticks();
+    loop{
+        if platform::ticks().saturating_sub(start)>=1500{break;}
+        let status=platform::input(0x64);
+        if status&0x21==1{
+            let key=platform::input(0x60);
+            if key==0x58{break;}
+        }
+        if let Some(m)=direct_message_peek(out,hwnd,min,max,true)?{
+            return Ok(Some((m.id!=0x12)as u64));
+        }
+        direct_idle_tick();
+    }
+    // Contain without returning a fabricated WM_QUIT or successful API.
+    H5_TRIAL_RIP=f.rip;H5_TRIAL_STATUS=7;
+    serial::line("H5K: COPIED_EXE_PREVIEW_CONTAINED");
+    Ok(None)
+}
+
 unsafe fn direct_message_call(id:usize,f:&mut Frame,x:u64)->Result<Option<u64>,u32>{
     let y=f.rdx;let z=f.r8;let w=f.r9;
     match id{
@@ -15352,6 +15433,7 @@ unsafe fn direct_message_call(id:usize,f:&mut Frame,x:u64)->Result<Option<u64>,u
             Ok(Some(direct_message_peek(x,y,z as u32,w as u32,flags==1)?.is_some()as u64))},
         336|337=>{
             if let Some(m)=direct_message_peek(x,y,z as u32,w as u32,true)?{return Ok(Some((m.id!=0x12)as u64));}
+            if DIRECT_COPIED_APP&&DIRECT_THREAD_CURRENT==0{return exe06_copied_message_idle(f,x,y,z as u32,w as u32);}
             if !NATIVE_EDITOR_ACTIVE||!direct_thread_safe_switch(){return Err(120);}
             DIRECT_MSG_EMPTY_WAIT+=1;
             serial::line("H5K: DIRECT_MESSAGE_LOOP_BLOCKED");
@@ -17317,12 +17399,24 @@ fn direct_preview_menu_label(text:&[u16])->alloc::string::String{
 }
 unsafe fn direct_editor_surface_capture(fb:crate::boot::Framebuffer)->bool{
     let d=&*ptr::addr_of!(DIRECT_DESKTOP);
-    let root=(0..crate::winwindow::WINDOW_LIMIT).filter_map(|i|d.handle_at(i))
-        .find(|&h|d.parent(h)==Some(0)&&d.visible(h)&&d.class_name(h).is_some_and(|n|n.eq_ignore_ascii_case(b"Notepad++")));
-    let Some(root)=root else{return false;};
+    let Some(root)=direct_manual_root(d) else{return false;};
     let Some(root_rect)=d.screen_rect(root)else{return false;};
     // Refresh only native common-control surfaces from their actual state.
     // Do not draw or manufacture a hidden Scintilla application's contents.
+    if DIRECT_COPIED_APP{
+        // The dialog manager owns the classic background, not a fabricated
+        // application paint callback. Preserve any surface already drawn.
+        let existing=(&*ptr::addr_of!(DIRECT_COMMON_WINDOWS)).iter().find(|v|v.hwnd==root).map_or_else(
+            ||(&*ptr::addr_of!(DIRECT_WINDOW_SURFACES)).iter().find(|v|v.0==root).map_or(0,|v|v.1),|v|v.paint_bitmap);
+        if direct_bitmap_index(existing).is_none()&&d.class_name(root)==Some(b"#32770".as_slice()){
+            if let Ok(bitmap)=direct_window_surface(root){
+                if let Some(i)=direct_bitmap_index(bitmap){
+                    let b=&mut (*ptr::addr_of_mut!(DIRECT_BITMAPS))[i];
+                    b.pixels.fill(crate::compat_dc::system_color(15).unwrap_or(0xc0c0c0));
+                }
+            }
+        }
+    }
     for i in 0..crate::winwindow::WINDOW_LIMIT{
         let h=DIRECT_COMMON_WINDOWS[i].hwnd;
         if h==0||!d.visible(h)||!d.is_child(root,h){continue;}
@@ -17331,6 +17425,12 @@ unsafe fn direct_editor_surface_capture(fb:crate::boot::Framebuffer)->bool{
             let _=direct_bar_paint(i,DirectMessage{hwnd:h,id:0x0f,wparam:0,lparam:0});
         }else if name.eq_ignore_ascii_case(b"SysTabControl32"){
             let _=direct_common_paint(i,true,DirectMessage{hwnd:h,id:0x0f,wparam:0,lparam:0});
+        }else if DIRECT_COPIED_APP&&d.procedure(h)==Some(DIRECT_COMMON_PROC){
+            if name.eq_ignore_ascii_case(b"Button"){
+                let _=direct_common_paint(i,false,DirectMessage{hwnd:h,id:0x0f,wparam:0,lparam:0});
+            }else if name.eq_ignore_ascii_case(b"Static")||name.eq_ignore_ascii_case(b"Edit"){
+                let _=exe06_basic_paint(i);
+            }
         }
     }
     let mut layers:alloc::vec::Vec<(alloc::vec::Vec<usize>,u64,u64,PaintRect)>=alloc::vec::Vec::new();
@@ -17387,6 +17487,12 @@ unsafe fn direct_editor_surface_capture(fb:crate::boot::Framebuffer)->bool{
     if let Some(v)=caption{
         let title=alloc::string::String::from_utf16_lossy(&v.text[..v.len.min(v.text.len())]);
         if !title.is_empty(){
+            c.text_limit(left+8,5,&title,[22,32,43],false,right);
+            serial::metric("H5K: DIRECT_EDITOR_CAPTION_RENDERED_CHARS=",v.len as u64);
+        }
+    }else if DIRECT_COPIED_APP{
+        if let Some(v)=(&*ptr::addr_of!(DIRECT_COMMON_WINDOWS)).iter().find(|v|v.hwnd==root){
+            let title=alloc::string::String::from_utf16_lossy(&v.text[..v.len.min(v.text.len())]);
             c.text_limit(left+8,5,&title,[22,32,43],false,right);
             serial::metric("H5K: DIRECT_EDITOR_CAPTION_RENDERED_CHARS=",v.len as u64);
         }
@@ -17467,7 +17573,7 @@ unsafe fn direct_editor_surface_capture(fb:crate::boot::Framebuffer)->bool{
     }
     // Keep diagnostic state outside the client area; never overlay editor text.
     if offset.saturating_add(root_height).saturating_add(20)<=fb.height{
-        let note=if DIRECT_EDITOR_MANUAL_ACTIVE{"Hi5Compat lab preview - F12 exits"}else{"Hi5Compat lab capture - input preview inactive"};
+        let note=if DIRECT_COPIED_APP{"Hi5Compat copied EXE preview - F12 returns"}else if DIRECT_EDITOR_MANUAL_ACTIVE{"Hi5Compat lab preview - F12 exits"}else{"Hi5Compat lab capture - input preview inactive"};
         c.text_limit(left,offset+root_height+2,note,[230,235,240],false,fb.width);
     }
     c.present();serial::metric("H5K: DIRECT_EDITOR_COMPOSED_PIXELS=",drawn);drawn>0
@@ -18122,8 +18228,8 @@ pub fn copied_exe_attempt(file:&[u8])->Result<alloc::string::String,&'static str
             let (dll,name,_)=&symbols[((rip-DIRECT_TRAPS)/16)as usize];
             serial::write("H5K: COPIED_EXE_FIRST_IMPORT|");serial::write(dll);serial::write("|");serial::line(name);
             alloc::format!("Blocked: {}!{}",dll,name)
-        }else if status==1{alloc::format!("Process exit code: {}",EXIT)}else{alloc::format!("Stop status: {} / RIP {:x}",status,rip)};
-        Ok(alloc::format!("PuTTY x64 - copied executable attempt\nPhase: {}\nImports bound: {}/{}\nAPI calls: {}\n{}\nReturned to Hi5OS; no live window qualification",phase,bound,symbols.len(),DIRECT_API_CALLS,detail))
+        }else if status==1{alloc::format!("Process exit code: {}",EXIT)}else if status==7{alloc::format!("Genuine window preview reached; returned at idle")}else{alloc::format!("Stop status: {} / RIP {:x}",status,rip)};
+        Ok(alloc::format!("PuTTY x64 - copied executable attempt\nPhase: {}\nImports bound: {}/{}\nAPI calls: {}\n{}\nReturned to Hi5OS; interactive GUI not qualified",phase,bound,symbols.len(),DIRECT_API_CALLS,detail))
     })();
     DIRECT_ACTIVE=false;DIRECT_ATTACH_ACTIVE=false;DIRECT_COPIED_APP=false;DIRECT_COPIED_STACK=(0,0);DIRECT_SOURCE=previous_source;DIRECT_BACKING=(ptr::null_mut(),0);
     ptr::write_bytes(ptr::addr_of_mut!(DIRECT_PT).cast::<u64>(),0,2560);
