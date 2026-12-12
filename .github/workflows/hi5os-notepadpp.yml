@@ -1,4 +1,4 @@
-name: Hi5OS Notepad++ 53 / NT50 - thread-local window hooks and geometry helpers
+name: Hi5OS Notepad++ 54 / NT51 - pixel-backed GDI bitmap surfaces
 on:
   push:
     branches: ['lab/hi5compat-nt45-window-position']
@@ -40,7 +40,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5OS-NotepadPP-53-Evidence
+          name: Hi5OS-NotepadPP-54-Evidence
           path: |
             dist/notepadpp-compat.json
             dist/notepadpp-reloc-bind.json
@@ -61,7 +61,7 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
-          name: Hi5OS-NotepadPP-53-Evidence
+          name: Hi5OS-NotepadPP-54-Evidence
           path: dist
       - name: Install isolated inventory tools
         run: |
@@ -84,7 +84,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5Compat-Master-Catalogue-53-Evidence
+          name: Hi5Compat-Master-Catalogue-54-Evidence
           path: |
             dist/hi5compat-master-catalogue.json
             dist/compat-family-inventory.json
@@ -328,6 +328,10 @@ jobs:
           assert not re.search(r'H5K: NOTEPADPP_FIRST_IMPORT\|user32.dll\|SetWindowsHookExW',log,re.I)
           assert int(re.search(r'H5K: NOTEPADPP_COMPLETED_APIS=(0x[0-9a-fA-F]+)',log).group(1),16)>45929
           print('WINDOW_HOOK_GENUINE_PROGRESS_OK')
+          assert 'H5K: DIRECT_BITMAP_GUEST_OK|CreateCompatibleBitmap' in log
+          assert not re.search(r'H5K: NOTEPADPP_FIRST_IMPORT\|gdi32.dll\|CreateCompatibleBitmap',log,re.I)
+          assert int(re.search(r'H5K: NOTEPADPP_COMPLETED_APIS=(0x[0-9a-fA-F]+)',log).group(1),16)>46004
+          print('BITMAP_SURFACE_GENUINE_PROGRESS_OK')
           PY
           grep -F 'H5K: NOTEPADPP_PAINT_FIXTURE_OK' dist/boot-512m.log
           grep -F 'H5K: NOTEPADPP_SPI_FIXTURE_OK' dist/boot-512m.log
@@ -401,6 +405,7 @@ jobs:
           grep -F 'H5K: NOTEPADPP_DIALOG_TEMPLATE_FIXTURE_OK' dist/boot-512m.log
           grep -F 'H5K: NOTEPADPP_WINDOW_FAMILY_FIXTURE_OK' dist/boot-512m.log
           grep -F 'H5K: NOTEPADPP_HOOK_FIXTURE_OK' dist/boot-512m.log
+          grep -F 'H5K: NOTEPADPP_BITMAP_FIXTURE_OK' dist/boot-512m.log
           grep -F 'H5K: DIRECT_GUI_RESOURCE_GUEST_OK|LoadIconW' dist/boot-512m.log
           tr -d '\r' < dist/boot-512m.log | grep -E 'H5K: NOTEPADPP_GUI_RESOURCE_OK=0x[0-9a-fA-F]*[1-9a-fA-F][0-9a-fA-F]*$'
           if grep -Ei 'H5K: NOTEPADPP_FIRST_IMPORT\|USER32.dll\|LoadIconW' dist/boot-512m.log; then exit 1; fi
@@ -523,7 +528,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5OS-NotepadPP-53-Guest-Evidence
+          name: Hi5OS-NotepadPP-54-Guest-Evidence
           path: |
             dist/boot-512m.log
             dist/boot-512m.cpu-trace.txt

@@ -3,9 +3,9 @@
 //! drawing, bitmap allocation, or font rendering are implied by these handles.
 use crate::compat_gdi::{Object,Store};
 #[derive(Clone,Copy,PartialEq,Eq)]pub enum Target{Screen,Window(u64),Memory}
-#[derive(Clone,Copy)]pub struct State{pub brush:u64,pub pen:u64,pub font:u64,pub text:u32,pub background:u32,pub mode:u32,pub align:u32,pub rop:u32}
+#[derive(Clone,Copy)]pub struct State{pub bitmap:u64,pub stretch:u32,pub brush:u64,pub pen:u64,pub font:u64,pub text:u32,pub background:u32,pub mode:u32,pub align:u32,pub rop:u32}
 impl State{
-    fn new()->Self{Self{brush:Store::stock_handle(0).unwrap(),pen:Store::stock_handle(7).unwrap(),font:Store::stock_handle(13).unwrap(),text:0,background:0xffffff,mode:2,align:0,rop:13}}
+    fn new()->Self{Self{bitmap:0,stretch:1,brush:Store::stock_handle(0).unwrap(),pen:Store::stock_handle(7).unwrap(),font:Store::stock_handle(13).unwrap(),text:0,background:0xffffff,mode:2,align:0,rop:13}}
 }
 #[derive(Clone,Copy)]pub struct Dc{pub target:Target,pub owner:u32,pub state:State}
 pub const BASE:u64=0x48700000;
@@ -24,7 +24,7 @@ impl Table{
     pub fn release(&mut self,h:u64,owner:u32,target:Target)->bool{
         if let Some(i)=self.slots.iter().position(|x|x.0==h&&x.1.owner==owner&&x.1.target==target){self.slots.swap_remove(i);true}else{false}
     }
-    pub fn selected(&self,h:u64)->bool{self.slots.iter().any(|x|x.1.state.brush==h||x.1.state.pen==h||x.1.state.font==h)}
+    pub fn selected(&self,h:u64)->bool{self.slots.iter().any(|x|x.1.state.bitmap==h||x.1.state.brush==h||x.1.state.pen==h||x.1.state.font==h)}
     pub fn select(&mut self,h:u64,owner:u32,obj:u64,gdi:&Store)->Option<u64>{
         let o=gdi.get(obj)?;let dc=self.get_mut(h,owner)?;
         let slot=match o{Object::Brush{..}=>&mut dc.state.brush,Object::Pen{..}=>&mut dc.state.pen,Object::Font{..}=>&mut dc.state.font};
