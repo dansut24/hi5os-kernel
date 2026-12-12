@@ -13387,7 +13387,7 @@ unsafe fn full100_drag_begin(f:&mut Frame)->Result<Option<u64>,u32>{
     if DIRECT_APARTMENTS[DIRECT_THREAD_CURRENT].ole==0{return Ok(Some(DIRECT_CO_NOT_INITIALIZED));}
     if FULL100_DRAG.is_some()||f.r8&!7!=0||f.r8==0||phys(f.r9,4,true).is_none(){return Err(87);}
     for i in 0..12{full100_method(f.rcx,i)?;}for i in 0..5{full100_method(f.rdx,i)?;}
-    let cb=full100_method(f.rdx,3)?;let source=f.rdx;let keys=FULL5_MOUSE_BUTTONS&0x1f;
+    let cb=full100_method(f.rdx,3)?;let source=f.rdx;let keys=(FULL5_MOUSE_BUTTONS&0x1f) as u32;
     let d=Full100Drag{source,data:f.rcx,output:f.r9,allowed:f.r8 as u32,phase:0,escape:false,keys,attempts:0};
     write32(f.r9,0);
     let result=full3_callback_begin(f,907,cb,[source,0,keys as u64,0],[0;64],1,0)?;
