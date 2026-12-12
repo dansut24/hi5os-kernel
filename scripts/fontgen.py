@@ -26,6 +26,8 @@ for size, label in [(16, "regular"), (24, "large"), (16, "mono"), (24, "mono-lar
         advances.append(max(3, min(31, round(face.getlength(chr(cp))))))
     (OUT / f"{label}.bin").write_bytes(data)
     (OUT / f"{label}-adv.bin").write_bytes(advances)
+    # Nominal em size and the actual FreeType ascent/descent for this atlas.
+    (OUT / f"{label}-metrics.bin").write_bytes(bytes((size, asc, desc)))
     assert len(data) == 95 * 1024 and len(advances) == 95
 dist = ROOT / "dist"
 dist.mkdir(exist_ok=True)
