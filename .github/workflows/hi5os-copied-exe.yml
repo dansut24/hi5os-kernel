@@ -1,4 +1,4 @@
-name: Hi5OS copied EXE 14B - classic group frame composition and live Edit input
+name: Hi5OS copied EXE 14C - dialog keyboard translation and live Edit input
 on:
   push:
     branches: ['lab/hi5compat-copied-exe']
@@ -51,7 +51,7 @@ jobs:
       - name: Publish verified PuTTY transfer and expanded data drives
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5OS-Copied-EXE14B-Transfer-Media
+          name: Hi5OS-Copied-EXE14C-Transfer-Media
           path: ${{ runner.temp }}/hi5-manual/
           if-no-files-found: error
           retention-days: 14
@@ -63,7 +63,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5OS-Copied-EXE14B-Evidence
+          name: Hi5OS-Copied-EXE14C-Evidence
           path: |
             dist/copied-exe-01.log
             dist/copied-exe-01.png
@@ -75,7 +75,7 @@ jobs:
         if: success()
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5OS-Copied-EXE14B-Lab
+          name: Hi5OS-Copied-EXE14C-Lab
           path: |
             dist/hi5os-v0.3.4.img
             docs/hi5compat-copied-exe-01.md

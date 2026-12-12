@@ -14410,6 +14410,18 @@ unsafe fn full5_dialog_message(f:&mut Frame)->Result<Option<u64>,u32>{
     if direct_window_owner(root)!=Some(DIRECT_THREAD_CURRENT){return Err(1400);}
     let m=direct_message_read(f.rdx)?;
     if m.hwnd!=root&&!d.is_child(root,m.hwnd){return Ok(Some(0));}
+    // IsDialogMessage owns translation and dispatch for accepted dialog
+    // keyboard messages. A standard writable, focused single-line Edit
+    // needs queued WM_CHAR even if the outer loop omits TranslateMessage.
+    let copied_edit= DIRECT_COPIED_APP&&copied_session_active()&&d.focus()==m.hwnd&&copied_edit_supported(m.hwnd);
+    if copied_edit&&matches!(m.id,0x101|0x102){
+        let accepted=if m.id==0x101{matches!(m.wparam,8|32|48..=57|65..=90|186..=192|219..=222)}
+            else{matches!(m.wparam,8|32..=126)};
+        if accepted{
+            serial::metric("H5K: EXE14_DIALOG_KEY_MESSAGE=",m.id as u64);
+            direct_message_callback(f,m,890)?;return Ok(None);
+        }
+    }
     if m.id!=0x100{return Ok(Some(0));}
     // Do not steal keyboard input from a custom/subclassed WNDPROC or
     // multiline edit control before a synchronous WM_GETDLGCODE path exists.
@@ -14420,6 +14432,13 @@ unsafe fn full5_dialog_message(f:&mut Frame)->Result<Option<u64>,u32>{
     }
     let keys=&(*ptr::addr_of!(DIRECT_KEY_STATE))[DIRECT_THREAD_CURRENT];
     if keys[0x11]&0x80!=0||keys[0x12]&0x80!=0{return Ok(Some(0));}
+    if copied_edit&&matches!(m.wparam,8|32|48..=57|65..=90|186..=192|219..=222){
+        // Use the existing translation routine. Consume the key once and
+        // let GetMessage deliver the character through the dialog manager.
+        direct_translate_message(m)?;
+        serial::metric("H5K: EXE14_DIALOG_KEY_MESSAGE=",m.id as u64);
+        direct_message_callback(f,m,890)?;return Ok(None);
+    }
     if m.wparam==9{
         let mut targets=alloc::vec::Vec::new();
         for i in 0..crate::winwindow::WINDOW_LIMIT{if let Some(h)=d.handle_at(i){

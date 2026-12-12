@@ -140,6 +140,12 @@ def main():
                     p0=log.stat().st_size;key(k);wait(b"EXE14_NATIVE_REPAINT",30,p0)
                     turn=log.read_bytes()[p0:]
                     assert b"EXE14_EDIT_CHANGED" in turn and b"EXE13_GUEST_SUSPENDED" in turn
+                    # Prove that the actual dialog manager translated and
+                    # dispatched each physical key, including Backspace.
+                    for msg in (0x100,0x101,0x102):
+                        assert f"EXE14_DIALOG_KEY_MESSAGE=0x{msg:016x}".encode() in turn
+                    char=8 if k=="backspace" else ord(k)
+                    assert metric(b"DIRECT_TRANSLATED_CHARACTER",turn)==char
                     assert metric(b"EXE14_EDIT_HWND",turn)==target
                     assert metric(b"EXE14_EDIT_LENGTH_AFTER",turn)-metric(b"EXE14_EDIT_LENGTH_BEFORE",turn)==delta
                     assert metric(b"EXE14_EDIT_NOTIFY_DISPATCH",turn)==target
@@ -235,7 +241,7 @@ def main():
         except Exception:
             if log.exists():
                 for line in log.read_text(errors="replace").splitlines():
-                    if any(k in line for k in ("EXE14_", "EXE13_", "DIRECT_API_REJECTED", "DIRECT_COMMON_MESSAGE_UNSUPPORTED", "EXE12_NATIVE_WINDOW_")):
+                    if any(k in line for k in ("EXE14_", "EXE13_", "DIRECT_TRANSLATED_CHARACTER", "DIRECT_API_REJECTED", "DIRECT_COMMON_MESSAGE_UNSUPPORTED", "EXE12_NATIVE_WINDOW_")):
                         print("EXE14_DIAGNOSTIC:",line,flush=True)
             raise
         finally:
