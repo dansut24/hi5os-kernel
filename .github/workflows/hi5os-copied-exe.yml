@@ -1,4 +1,4 @@
-name: Hi5OS copied EXE 13 - resumable copied guest and native Tab navigation
+name: Hi5OS copied EXE 14 - native pointer focus and live Edit input
 on:
   push:
     branches: ['lab/hi5compat-copied-exe']
@@ -51,7 +51,7 @@ jobs:
       - name: Publish verified PuTTY transfer and expanded data drives
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5OS-Copied-EXE13-Transfer-Media
+          name: Hi5OS-Copied-EXE14-Transfer-Media
           path: ${{ runner.temp }}/hi5-manual/
           if-no-files-found: error
           retention-days: 14
@@ -63,7 +63,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5OS-Copied-EXE13-Evidence
+          name: Hi5OS-Copied-EXE14-Evidence
           path: |
             dist/copied-exe-01.log
             dist/copied-exe-01.png
@@ -75,7 +75,7 @@ jobs:
         if: success()
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5OS-Copied-EXE13-Lab
+          name: Hi5OS-Copied-EXE14-Lab
           path: |
             dist/hi5os-v0.3.4.img
             docs/hi5compat-copied-exe-01.md
@@ -91,6 +91,7 @@ jobs:
             docs/hi5compat-copied-exe-11.md
             docs/hi5compat-copied-exe-12.md
             docs/hi5compat-copied-exe-13.md
+            docs/hi5compat-copied-exe-14.md
           retention-days: 14
       - name: Remove downloaded executable
         if: always()

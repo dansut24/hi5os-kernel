@@ -112,9 +112,39 @@ def main():
                     turn=log.read_bytes()[p0:]
                     assert b"EXE13_TAB_FOCUS_CHANGED" in turn
                     assert b"EXE13_GUEST_SUSPENDED" in turn
+                # Physical pointer input through QEMU, not a guest API call.
+                import re
+                def metric(name, data=None):
+                    matches=re.findall(rb"H5K: "+name+rb"=0x([0-9a-fA-F]+)", log.read_bytes() if data is None else data)
+                    assert matches,name
+                    return int(matches[-1],16)
+                point=metric(b"EXE14_TEST_EDIT_POINT");x,y=point>>32,point&0xffffffff
+                target=metric(b"EXE14_TEST_EDIT_HWND")
+                for _ in range(40):
+                    pos=metric(b"EXE14_POINTER");px,py=pos>>32,pos&0xffffffff
+                    if abs(px-x)<=2 and abs(py-y)<=2:break
+                    dx=max(-80,min(80,x-px));dy=max(-80,min(80,y-py))
+                    call("human-monitor-command",{"command-line":f"mouse_move {dx} {dy}"});time.sleep(.18)
+                else:raise RuntimeError("Native pointer failed to reach Edit")
+                p0=log.stat().st_size
+                call("human-monitor-command",{"command-line":"mouse_button 1"})
+                wait(b"EXE14_NATIVE_REPAINT",30,p0)
+                assert metric(b"EXE14_POINTER_FOCUS",log.read_bytes()[p0:])==target
+                p0=log.stat().st_size
+                call("human-monitor-command",{"command-line":"mouse_button 0"})
+                wait(b"EXE14_POINTER_RELEASED",30,p0)
+                wait(b"EXE14_NATIVE_REPAINT",30,p0)
+                ppm=tmp/"pre-edit.ppm";call("screendump",{"filename":str(ppm)})
+                for k,delta in [("h",1),("5",1),("c",1),("backspace",-1)]:
+                    p0=log.stat().st_size;key(k);wait(b"EXE14_NATIVE_REPAINT",30,p0)
+                    turn=log.read_bytes()[p0:]
+                    assert b"EXE14_EDIT_CHANGED" in turn and b"EXE13_GUEST_SUSPENDED" in turn
+                    assert metric(b"EXE14_EDIT_HWND",turn)==target
+                    assert metric(b"EXE14_EDIT_LENGTH_AFTER",turn)-metric(b"EXE14_EDIT_LENGTH_BEFORE",turn)==delta
+                    assert metric(b"EXE14_EDIT_NOTIFY_DISPATCH",turn)==target
                 ppm=tmp/"live.ppm"
                 call("screendump",{"filename":str(ppm)})
-                subprocess.run(["/usr/bin/python3","-c","from PIL import Image; import sys; Image.open(sys.argv[1]).save(sys.argv[2])",str(ppm),str(dist/"copied-exe-live.png")],check=True)
+                subprocess.run(["/usr/bin/python3","-c","from PIL import Image; import sys; a=Image.open(sys.argv[1]); b=Image.open(sys.argv[2]); assert a.tobytes()!=b.tobytes(), 'No visual change'; b.save(sys.argv[3])",str(tmp/"pre-edit.ppm"),str(ppm),str(dist/"copied-exe-live.png")],check=True)
                 p0=log.stat().st_size
                 key("esc");wait(b"EXE12_NATIVE_WINDOW_CLOSED",30,p0)
                 assert b"EXE13_GUEST_RELEASED" in log.read_bytes()[p0:]
@@ -150,7 +180,7 @@ def main():
                 assert b"COPIED_EXE_WINSOCK_FIXTURE_OK" in report
                 assert b"COPIED_EXE_WINSOCK_STARTED" in report, "Genuine application never initialized Winsock"
                 for line in report.decode(errors="replace").splitlines():
-                    if any(t in line for t in ("COPIED_EXE_PREVIEW_","COPIED_EXE_WINDOW_","COPIED_EXE_NO_VISIBLE_ROOT","DIRECT_DIALOG_","DIRECT_MESSAGE_UNSUPPORTED","DIRECT_API_REJECTED","DIRECT_API_INVALID_RETURN","DIRECT_COMMON_WINDOW_CREATED","DIRECT_EDITOR_COMPOSED_PIXELS","DIRECT_USER32_CLASS|","DIRECT_SHOW_","EXE07_","EXE08_","EXE09_","EXE10_","EXE11_","EXE12_","EXE13_","DIRECT_COMMON_UNSUPPORTED_","DIRECT_COMMON_MESSAGE_UNSUPPORTED=","EXE02_SHARED_API_ERROR|","EXE03_SHARED_API_ERROR|","COPIED_EXE_STATUS=","COPIED_EXE_RIP=","COPIED_EXE_COMPLETED_APIS=","COPIED_EXE_FIRST_IMPORT|","COPIED_EXE_IMPORT_OUTSTANDING|")):print("EXE07_GUI:",line)
+                    if any(t in line for t in ("COPIED_EXE_PREVIEW_","COPIED_EXE_WINDOW_","COPIED_EXE_NO_VISIBLE_ROOT","DIRECT_DIALOG_","DIRECT_MESSAGE_UNSUPPORTED","DIRECT_API_REJECTED","DIRECT_API_INVALID_RETURN","DIRECT_COMMON_WINDOW_CREATED","DIRECT_EDITOR_COMPOSED_PIXELS","DIRECT_USER32_CLASS|","DIRECT_SHOW_","EXE07_","EXE08_","EXE09_","EXE10_","EXE11_","EXE12_","EXE13_","EXE14_","DIRECT_COMMON_UNSUPPORTED_","DIRECT_COMMON_MESSAGE_UNSUPPORTED=","EXE02_SHARED_API_ERROR|","EXE03_SHARED_API_ERROR|","COPIED_EXE_STATUS=","COPIED_EXE_RIP=","COPIED_EXE_COMPLETED_APIS=","COPIED_EXE_FIRST_IMPORT|","COPIED_EXE_IMPORT_OUTSTANDING|")):print("EXE07_GUI:",line)
                 for line in report.decode(errors="replace").splitlines():
                     if "EXE05_WINSOCK_" in line:print(line)
                 trace = report.decode(errors="replace").splitlines()

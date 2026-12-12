@@ -945,6 +945,19 @@ impl Ui{
         })();
         self.fs_msg=match result{Ok(v)=>v,Err(e)=>{serial::line("H5K: COMPAT10_REJECTED");serial::line(e);e}};
     }
+    fn copied_client_rect(&self)->Option<(Rect,usize,usize)>{
+        let s=&self.copied_window.as_ref()?.client;let r=self.win;
+        let aw=r.w.saturating_sub(16);let ah=r.h.saturating_sub(58);let (w,h)=copied_client_fit(s.w,s.h,aw,ah);
+        if w==0||h==0{return None;}
+        Some((Rect{x:r.x+8+(aw-w)/2,y:r.y+49+(ah-h)/2,w,h},s.w,s.h))
+    }
+    fn copied_input_result(&mut self,result:Result<bool,&'static str>){
+        match result{
+            Ok(true)=>{if let Some(surface)=crate::trial::take_copied_window(){self.copied_window=Some(surface);}self.draw();serial::line("H5K: EXE14_NATIVE_REPAINT");},
+            Ok(false)=>{},
+            Err(e)=>{self.fs_msg=e;serial::write("H5K: EXE14_INPUT_ERROR|");serial::line(e);self.close();}
+        }
+    }
     fn copied_window_open(&mut self,surface:crate::trial::CopiedWindowSurface){
         self.copied_window=Some(surface);
         let _=self.take_window(App::WinCopied);
@@ -962,6 +975,11 @@ impl Ui{
         serial::metric("H5K: EXE12_NATIVE_WINDOW_H=",self.win.h as u64);
         serial::metric("H5K: EXE12_NATIVE_DOCK_Y=",self.bar_y() as u64);
         if self.background.iter().flatten().any(|s|s.app==App::Files){serial::line("H5K: EXE12_EXPLORER_RETAINED");}
+        if let (Some((r,sw,sh)),Some((x,y)))=(self.copied_client_rect(),crate::trial::copied_edit_target()){
+            let px=r.x+x*r.w/sw;let py=r.y+y*r.h/sh;
+            serial::metric("H5K: EXE14_TEST_EDIT_POINT=",((px as u64)<<32)|py as u64);
+        }
+        serial::metric("H5K: EXE14_POINTER=",((self.mx as u64)<<32)|self.my as u64);
         serial::line("H5K: EXE12_NATIVE_WINDOW_PRESENTED");
     }
     fn copied_exe_action(&mut self,path:&str){
@@ -2297,6 +2315,8 @@ impl Ui{
                     Ok(())=>{if let Some(surface)=crate::trial::take_copied_window(){self.copied_window=Some(surface);}self.draw();serial::line("H5K: EXE13_NATIVE_REPAINT");},
                     Err(e)=>{self.fs_msg=e;serial::write("H5K: EXE13_INPUT_ERROR|");serial::line(e);self.close();}
                 }
+            }else if !self.ctrl&&!self.alt{
+                let result=crate::trial::copied_edit_key(key,self.term.shift);self.copied_input_result(result);
             }return;
         }
         if self.app==Some(App::Store)&&!self.menu&&!self.minimized{match key{0x17=>self.package_action(true),0x16=>self.package_action(false),0x22=>self.launch_registered(),0x23=>self.launch_registered_shared(true),0x24=>self.launch_registered_native(),0x3c=>self.select(App::Files),0x1c=>self.select(App::Terminal),_=>{}}return;}
@@ -2391,7 +2411,11 @@ impl Ui{
             if !self.maximized&&a!=App::WinLive{let edges=(if x<r.x+5{LEFT}else{0})|(if x>=r.x+r.w-5{RIGHT}else{0})|(if y<r.y+4{TOP}else{0})|(if y>=r.y+r.h-5{BOTTOM}else{0});if edges!=0{self.resize=Some(Resize{old:r,x,y,edges});self.resize_preview();return;}}
             if y<r.y+42{if x>=r.x+r.w-38{self.close();}else if x>=r.x+r.w-73{self.maximize();}else if x>=r.x+r.w-108{self.minimize_window();}else if !self.maximized{self.begin_drag(x-r.x,y-r.y);}return;}
             let bx=self.content_x(a);let yy=r.y+58;
-            if a==App::WinCopied{return;}
+            if a==App::WinCopied{
+                if let Some((r,sw,sh))=self.copied_client_rect(){if r.hit(x,y){
+                    let result=crate::trial::copied_edit_pointer((x-r.x)*sw/r.w,(y-r.y)*sh/r.h);self.copied_input_result(result);
+                }}return;
+            }
             if a==App::WinLive{if x>=bx&&y>=yy{crate::trial::live_modifiers(self.term.shift,self.ctrl,self.alt);crate::trial::live_click(x-bx,y-yy);if !crate::trial::live_active(){self.winlive_finished();}else{self.draw();}}return;}
             if a==App::Store&&x>=bx+240&&x<bx+455&&y>=yy+144&&y<yy+178{self.launch_registered();return;}
             if a==App::Store&&x>=bx&&x<bx+230{if y>=yy+98&&y<yy+132{self.package_action(x<bx+120);return;}if y>=yy+144&&y<yy+178{self.select(App::Terminal);return;}}
@@ -2530,6 +2554,12 @@ impl Ui{
     }
     fn pointer_event(&mut self,e:crate::pointer::Event){
         self.cursor_hide();self.mouse=true;let (x,y)=e.position(self.mx,self.my,self.c.fb.width,self.c.fb.height);if self.app==Some(App::Browser)&&self.pending_js.as_ref().is_some_and(|p|p.work.worker_slice())&&(x!=self.mx||y!=self.my){serial::line("H5K: BROWSER_JS_QUEUE_POINTER_MOVED");}if self.auth.stage==0&&(x!=self.mx||y!=self.my||e.pressed&&!e.was||e.right&&!e.right_was){self.auth.guard.touch(p::ticks());}self.mx=x;self.my=y;if self.app==Some(App::WinLive){serial::metric("H5K: COMPAT1041_POINTER=",((x as u64)<<32)|y as u64);}let (pressed,was)=(e.pressed,e.was);
+        if self.app==Some(App::WinCopied){
+            serial::metric("H5K: EXE14_POINTER=",((x as u64)<<32)|y as u64);
+            if !pressed&&was&&!self.minimized&&!self.menu&&self.auth.stage==0&&self.drag.is_none()&&self.resize.is_none()&&!self.power_menu&&self.picker.is_none(){
+                let result=crate::trial::copied_edit_release();self.copied_input_result(result);
+            }
+        }
         if (e.right&&!e.right_was)||(pressed&&!was){self.cancel_motion();self.cursor_hide();}
         if e.right&&!e.right_was{self.right_click();if !self.saved_valid{self.cursor_show();}return;}
         if self.resize.is_some(){if !pressed&&was{self.finish_resize(true);return;}if pressed{self.resize_preview();}if !self.saved_valid{self.cursor_show();}return;}

@@ -6775,6 +6775,7 @@ unsafe fn copied_release(raw:*mut u8,layout:alloc::alloc::Layout,previous_source
     ptr::write_bytes(ptr::addr_of_mut!(H5_GUEST_FRAME).cast::<u64>(),0,10);
 }
 pub fn copied_session_close(){unsafe{
+    COPIED_EDIT_PRESSED=None;
     if let Some(mut session)=(&mut *ptr::addr_of_mut!(COPIED_SESSION)).take(){
         let raw=DIRECT_BACKING.0;
         copied_release(raw,session.layout,session.previous_source);
@@ -6808,6 +6809,69 @@ pub fn copied_session_tab(reverse:bool)->Result<(), &'static str>{unsafe{
     if DIRECT_API_CALLS<=calls||new==0||new==old||!(&*ptr::addr_of!(DIRECT_DESKTOP)).is_child(root,new)||(&*ptr::addr_of!(COPIED_WINDOW_SURFACE)).is_none(){return Err("Guest Tab did not change dialog focus");}
     serial::line("H5K: EXE13_TAB_FOCUS_CHANGED");
     Ok(())
+}}
+// Single-line native Edit input, delivered through the existing guest loop.
+static mut COPIED_EDIT_PRESSED:Option<(u64,u64)>=None;
+unsafe fn copied_edit_supported(h:u64)->bool{
+    let d=&*ptr::addr_of!(DIRECT_DESKTOP);
+    direct_window_owner(h)==Some(0)&&d.visible(h)&&d.enabled(h)==Some(true)
+        &&d.class_name(h).is_some_and(|n|n.eq_ignore_ascii_case(b"Edit"))
+        &&d.procedure(h)==Some(DIRECT_COMMON_PROC)&&direct_subclass_select(h,u64::MAX).is_none()
+        &&d.long(h,-16).is_some_and(|s|s&0x824==0)
+}
+unsafe fn copied_input_turn()->Result<(), &'static str>{
+    if !copied_session_active()||H5_TRIAL_STATUS!=5{return Err("Copied guest is not suspended");}
+    let calls=DIRECT_API_CALLS;let root=cpu::cr3();H5_RESUME=1;
+    let status=enter(0,300);
+    let pd=ptr::addr_of!(platform::USER_PD.0).cast::<u64>();
+    if status!=5||cpu::cr3()!=root||!platform::entry_stack_guard_ok()||!(0..3).all(|i|pd.add(DIRECT_PD+i).read()==0)||phys(DIRECT_COPIED_STACK.0,1,false).is_some(){
+        serial::metric("H5K: EXE14_RESUME_STOP_STATUS=",status);return Err("Copied guest stopped during input");
+    }
+    if DIRECT_API_CALLS<=calls||(&*ptr::addr_of!(COPIED_WINDOW_SURFACE)).is_none(){return Err("Copied guest did not repaint");}
+    serial::metric("H5K: EXE14_RESUMED_API_CALLS=",DIRECT_API_CALLS-calls);Ok(())
+}
+pub fn copied_edit_key(scan:u8,shift:bool)->Result<bool,&'static str>{unsafe{
+    if !copied_session_active(){return Ok(false);}
+    let h=(&*ptr::addr_of!(DIRECT_DESKTOP)).focus();
+    if !copied_edit_supported(h){return Ok(false);}
+    let vk=direct_key_map(scan as u32,1).unwrap_or(0);
+    if !matches!(vk,8|32|48..=57|65..=90|186..=192|219..=222){return Ok(false);}
+    let keys=&mut (*ptr::addr_of_mut!(DIRECT_KEY_STATE))[0];keys[0x10]=if shift{0x80}else{0};keys[0xa0]=keys[0x10];
+    let lp=1|((scan as u64)<<16);
+    direct_message_post(0,DirectMessage{hwnd:h,id:0x100,wparam:vk,lparam:lp}).map_err(|_|"Guest message queue full")?;
+    direct_message_post(0,DirectMessage{hwnd:h,id:0x101,wparam:vk,lparam:lp|0xc0000000}).map_err(|_|"Guest message queue full")?;
+    let result=copied_input_turn();
+    (*ptr::addr_of_mut!(DIRECT_KEY_STATE))[0][0x10]=0;(*ptr::addr_of_mut!(DIRECT_KEY_STATE))[0][0xa0]=0;
+    result.map(|_|true)
+}}
+pub fn copied_edit_target()->Option<(usize,usize)>{unsafe{
+    if !copied_session_active(){return None;}
+    let d=&*ptr::addr_of!(DIRECT_DESKTOP);let root=direct_manual_root(d)?;let r=d.screen_rect(root)?;
+    // Report the centre of a visible, enabled edit for physical-input CI.
+    for h in (0..crate::winwindow::WINDOW_LIMIT).filter_map(|i|d.handle_at(i)).filter(|&h|d.is_child(root,h)&&copied_edit_supported(h)){
+        let Some(q)=d.screen_rect(h)else{continue;};let x=q[0]+(q[2]-q[0])/2-r[0];let y=q[1]+(q[3]-q[1])/2-r[1];
+        if x<0||y<0||direct_manual_hit(d,root,[x+r[0],y+r[1]])!=Some(h){continue;}
+        serial::metric("H5K: EXE14_TEST_EDIT_HWND=",h);return Some((x as usize,y as usize));
+    }None
+}}
+pub fn copied_edit_pointer(x:usize,y:usize)->Result<bool,&'static str>{unsafe{
+    if !copied_session_active(){return Ok(false);}
+    let d=&*ptr::addr_of!(DIRECT_DESKTOP);
+    let Some(root)=direct_manual_root(d)else{return Ok(false);};let Some(r)=d.screen_rect(root)else{return Ok(false);};
+    let point=[r[0]+x as i32,r[1]+y as i32];let Some(h)=direct_manual_hit(d,root,point)else{return Ok(false);};
+    if !copied_edit_supported(h){return Ok(false);}
+    let q=d.screen_rect(h).ok_or("Guest edit rectangle missing")?;
+    let lp=(point[0]-q[0])as u16 as u64|(((point[1]-q[1])as u16 as u64)<<16);
+    direct_message_post(0,DirectMessage{hwnd:h,id:0x201,wparam:1,lparam:lp}).map_err(|_|"Guest message queue full")?;
+    COPIED_EDIT_PRESSED=Some((h,lp));copied_input_turn()?;
+    if (&*ptr::addr_of!(DIRECT_DESKTOP)).focus()!=h{return Err("Guest edit did not receive focus");}
+    serial::metric("H5K: EXE14_POINTER_FOCUS=",h);Ok(true)
+}}
+pub fn copied_edit_release()->Result<bool,&'static str>{unsafe{
+    let Some((h,lp))=(&mut *ptr::addr_of_mut!(COPIED_EDIT_PRESSED)).take()else{return Ok(false);};
+    if !copied_session_active()||!copied_edit_supported(h){return Ok(false);}
+    direct_message_post(0,DirectMessage{hwnd:h,id:0x202,wparam:0,lparam:lp}).map_err(|_|"Guest message queue full")?;
+    copied_input_turn()?;serial::line("H5K: EXE14_POINTER_RELEASED");Ok(true)
 }}
 pub fn take_copied_window()->Option<CopiedWindowSurface>{unsafe{(&mut *ptr::addr_of_mut!(COPIED_WINDOW_SURFACE)).take()}}
 static mut DIRECT_CAPTURE_FB:Option<crate::boot::Framebuffer>=None;
@@ -10182,6 +10246,35 @@ unsafe fn direct_common_message(m:DirectMessage,wide:bool)->Result<u64,u32>{
     let i=(&*ptr::addr_of!(DIRECT_COMMON_WINDOWS)).iter().position(|v|v.hwnd==m.hwnd&&m.hwnd!=0).ok_or(1400u32)?;
     let name=(&*ptr::addr_of!(DIRECT_DESKTOP)).class_name(m.hwnd).ok_or(1400u32)?;
     if matches!(m.id,7|8){return exe11_common_focus(i,m,name.eq_ignore_ascii_case(b"Edit"));}
+    if DIRECT_COPIED_APP&&copied_session_active()&&copied_edit_supported(m.hwnd)&&matches!(m.id,0x100|0x101|0x102|0x201|0x202){
+        if m.id==0x201{
+            let d=&mut *ptr::addr_of_mut!(DIRECT_DESKTOP);
+            let old=d.set_focus(m.hwnd).ok_or(1400u32)?;
+            if old!=m.hwnd{
+                if let Some(o)=direct_window_owner(old){direct_message_post(o,DirectMessage{hwnd:old,id:8,wparam:m.hwnd,lparam:0})?;}
+                direct_message_post(0,DirectMessage{hwnd:m.hwnd,id:7,wparam:old,lparam:0})?;
+            }return Ok(0);
+        }
+        if m.id!=0x102{return Ok(0);}
+        let c=&mut (*ptr::addr_of_mut!(DIRECT_COMMON_WINDOWS))[i];let before=c.len;
+        // End-of-line editing only; selection and clipboard are not simulated.
+        if m.wparam==8&&c.len>0{c.len-=1;c.text[c.len]=0;}
+        else if (32..=126).contains(&m.wparam)&&c.len+1<c.text.len(){c.text[c.len]=m.wparam as u16;c.len+=1;c.text[c.len]=0;}
+        if c.len!=before{
+            let after=c.len;let d=&*ptr::addr_of!(DIRECT_DESKTOP);let parent=d.parent(m.hwnd).ok_or(1400u32)?;
+            let id=d.id(m.hwnd).ok_or(1400u32)?&0xffff;
+            if parent!=0{
+                let owner=direct_window_owner(parent).ok_or(1400u32)?;
+                for code in [0x400u64,0x300u64]{direct_message_post(owner,DirectMessage{hwnd:parent,id:0x111,wparam:id|(code<<16),lparam:m.hwnd})?;}
+            }
+            direct_paint_api(487,m.hwnd,0,1)?;
+            let _=exe11_common_focus(i,DirectMessage{hwnd:m.hwnd,id:7,wparam:0,lparam:0},true);
+            serial::metric("H5K: EXE14_EDIT_HWND=",m.hwnd);
+            serial::metric("H5K: EXE14_EDIT_LENGTH_BEFORE=",before as u64);
+            serial::metric("H5K: EXE14_EDIT_LENGTH_AFTER=",after as u64);
+            serial::line("H5K: EXE14_EDIT_CHANGED");
+        }return Ok(0);
+    }
     if m.id==0x0b{return exe10_redraw(i,m.wparam!=0);}
     if m.id==0x0f&&!DIRECT_COMMON_WINDOWS[i].redraw{return Ok(0);}
     let combo=name.eq_ignore_ascii_case(b"ComboBox");let list=name.eq_ignore_ascii_case(b"ListBox");
@@ -15779,6 +15872,9 @@ unsafe fn direct_message_callback_at(f:&mut Frame,m:DirectMessage,id:usize,befor
         if let Some(c)=(&*ptr::addr_of!(DIRECT_COMMON_WINDOWS)).iter().find(|c|c.hwnd==m.hwnd){
             f.rax=c.font;DIRECT_API_CALLS+=1;return Ok(());
         }
+    }
+    if DIRECT_COPIED_APP&&copied_session_active()&&matches!(id,339|340)&&m.id==0x111&&m.wparam>>16==0x300&&copied_edit_supported(m.lparam){
+        serial::metric("H5K: EXE14_EDIT_NOTIFY_DISPATCH=",m.lparam);
     }
     let subclass=direct_subclass_select(m.hwnd,before);
     let proc=match subclass{Some(s)=>s.proc,None=>(&*ptr::addr_of!(DIRECT_DESKTOP)).procedure(m.hwnd).ok_or(1400u32)?};
