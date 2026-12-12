@@ -6542,6 +6542,10 @@ unsafe fn direct_thread_poll(){
     let now=platform::ticks();
     for i in 0..DIRECT_THREAD_LIMIT{
         let t=DIRECT_THREADS[i];if t.state!=THREAD_WAIT{continue;}
+        if DIRECT_MSG_WAIT[i].is_some(){
+            if let Some(v)=direct_message_wait_poll(i){DIRECT_THREADS[i].frame.rax=v;DIRECT_THREADS[i].state=THREAD_READY;}
+            continue;
+        }
         let result=if t.wait==0{
             if now>=t.deadline{Some(0)}else{None}
         }else if let Some(j)=direct_thread_handle(t.wait,0x100000){
@@ -6566,12 +6570,26 @@ unsafe fn direct_thread_schedule(f:&mut Frame,force:bool)->bool{
     }
     DIRECT_THREADS[current].state=state;
     DIRECT_THREADS[current].frame=*f;DIRECT_THREADS[current].nv=H5_DIRECT_NV;DIRECT_THREADS[current].fx=H5_DIRECT_FX.0;DIRECT_THREADS[current].last=LAST;
-    direct_thread_poll();
-    let next=(1..=DIRECT_THREAD_LIMIT).map(|n|(current+n)%DIRECT_THREAD_LIMIT).find(|&i|DIRECT_THREADS[i].state==THREAD_READY);
-    let Some(next)=next else{
-        if (&*ptr::addr_of!(DIRECT_THREADS)).iter().all(|t|matches!(t.state,THREAD_FREE|THREAD_EXITED)){H5_TRIAL_STATUS=1;}
-        else{serial::line("H5K: DIRECT_THREAD_NO_RUNNABLE");H5_TRIAL_STATUS=4;}
-        return false;
+    let wait_start=platform::ticks();
+    let next=loop{
+        direct_thread_poll();
+        if let Some(i)=(1..=DIRECT_THREAD_LIMIT).map(|n|(current+n)%DIRECT_THREAD_LIMIT).find(|&i|DIRECT_THREADS[i].state==THREAD_READY){break i;}
+        if (&*ptr::addr_of!(DIRECT_THREADS)).iter().all(|t|matches!(t.state,THREAD_FREE|THREAD_EXITED)){
+            H5_TRIAL_STATUS=1;return false;
+        }
+        if DIRECT_MSG_WAIT[0].is_some(){
+            let now=platform::ticks();
+            let start=match DIRECT_MSG_IDLE_START{Some(v)=>v,None=>{DIRECT_MSG_IDLE_START=Some(now);now}};
+            if now.saturating_sub(start)>=300{
+                if direct_editor_idle_checkpoint(){
+                    serial::line("H5K: DIRECT_EDITOR_IDLE_CHECKPOINT_OK");H5_TRIAL_STATUS=7;
+                }else{serial::line("H5K: DIRECT_EDITOR_IDLE_CHECKPOINT_UNQUALIFIED");H5_TRIAL_STATUS=4;}
+                return false;
+            }
+        }else if platform::ticks().saturating_sub(wait_start)>=300{
+            serial::line("H5K: DIRECT_THREAD_NO_RUNNABLE");H5_TRIAL_STATUS=4;return false;
+        }
+        direct_idle_tick();
     };
     DIRECT_THREADS[next].state=THREAD_RUNNING;
     *f=DIRECT_THREADS[next].frame;
@@ -12308,6 +12326,64 @@ static mut DIRECT_WINDOW_OWNERS:[(u64,usize);crate::winwindow::WINDOW_LIMIT]=[(0
 static mut DIRECT_MSG_REGISTER_OK:u64=0;
 static mut DIRECT_MSG_DELIVERED:u64=0;
 static mut DIRECT_MSG_EMPTY_WAIT:u64=0;
+#[derive(Clone,Copy)]
+struct DirectMessageWait{out:u64,hwnd:u64,min:u32,max:u32}
+static mut DIRECT_MSG_WAIT:[Option<DirectMessageWait>;DIRECT_THREAD_LIMIT]=[None;DIRECT_THREAD_LIMIT];
+static mut DIRECT_MSG_WAKE:u64=0;
+static mut DIRECT_MSG_IDLE_START:Option<u64>=None;
+static mut DIRECT_MSG_IDLE_QUALIFIED:bool=false;
+// PIT is the only unmasked IRQ. Preserve the caller's interrupt state
+// across the bounded idle tick; ring-0 timer interrupts do not consume
+// the CPL3 watchdog budget.
+unsafe fn direct_idle_tick(){
+    let flags:u64;
+    asm!("pushfq","pop {}",out(reg)flags);
+    asm!("sti","hlt","cli",options(nomem,nostack));
+    if flags&0x200!=0{asm!("sti",options(nomem,nostack));}
+}
+unsafe fn direct_message_wait_poll(i:usize)->Option<u64>{
+    let w=DIRECT_MSG_WAIT[i]?;
+    let previous=DIRECT_THREAD_CURRENT;
+    // The entire process address space is shared. Only owner/filter
+    // selection changes; no guest code or callbacks run during polling.
+    DIRECT_THREAD_CURRENT=i;
+    let result=direct_message_peek(w.out,w.hwnd,w.min,w.max,true);
+    DIRECT_THREAD_CURRENT=previous;
+    match result{
+        Ok(None)=>None,
+        Ok(Some(m))=>{
+            DIRECT_MSG_WAIT[i]=None;DIRECT_MSG_WAKE+=1;DIRECT_API_CALLS+=1;
+            serial::metric("H5K: DIRECT_MESSAGE_WAIT_WAKE=",m.id as u64);
+            Some((m.id!=0x12)as u64)
+        },
+        Err(e)=>{
+            DIRECT_MSG_WAIT[i]=None;DIRECT_THREADS[i].last=e;
+            let _=write32(DIRECT_THREADS[i].teb+0x68,e);
+            Some(u32::MAX as u64)
+        }
+    }
+}
+// This is a bounded qualification checkpoint, not a process exit or a
+// successful return from GetMessage. Require the actual editor window
+// and a real Scintilla control before recording an idle session.
+unsafe fn direct_editor_idle_checkpoint()->bool{
+    let d=&*ptr::addr_of!(DIRECT_DESKTOP);
+    let mut root=0;let mut scintilla=0u64;
+    for i in 0..crate::winwindow::WINDOW_LIMIT{
+        if let Some(h)=d.handle_at(i){
+            let name=d.class_name(h).unwrap_or(b"");
+            if name.eq_ignore_ascii_case(b"Notepad++")&&d.parent(h)==Some(0)&&d.visible(h)
+                &&d.rect(h).is_some_and(|r|r[2]>0&&r[3]>0){root=h;}
+            if name.eq_ignore_ascii_case(b"Scintilla"){scintilla+=1;}
+        }
+    }
+    if root==0||scintilla==0||DIRECT_MSG_WAIT[0].is_none(){return false;}
+    serial::metric("H5K: DIRECT_EDITOR_IDLE_ROOT=",root);
+    serial::metric("H5K: DIRECT_EDITOR_IDLE_SCINTILLA_COUNT=",scintilla);
+    serial::metric("H5K: DIRECT_EDITOR_IDLE_REAL_WAKES=",DIRECT_MSG_WAKE);
+    DIRECT_MSG_IDLE_QUALIFIED=true;
+    true
+}
 const DIRECT_MSG_RETURN:u64=DIRECT_GATE+1*16;
 #[derive(Clone,Copy)]struct DirectMsgFrame{sp:u64,rip:u64,callback_sp:u64,id:usize,hwnd:u64,sub_seq:u64}
 const EMPTY_MSG_FRAME:DirectMsgFrame=DirectMsgFrame{sp:0,rip:0,callback_sp:0,id:0,hwnd:0,sub_seq:0};
@@ -12319,6 +12395,7 @@ unsafe fn direct_messages_reset(){
     (&mut *ptr::addr_of_mut!(DIRECT_MSG_QUEUE)).clear();
     DIRECT_WINDOW_OWNERS=[(0,0);crate::winwindow::WINDOW_LIMIT];DIRECT_MSG_DEPTH=0;DIRECT_MSG_FRAMES=[EMPTY_MSG_FRAME;8];
     DIRECT_MSG_REGISTER_OK=0;DIRECT_MSG_DELIVERED=0;DIRECT_MSG_EMPTY_WAIT=0;
+    DIRECT_MSG_WAIT=[None;DIRECT_THREAD_LIMIT];DIRECT_MSG_WAKE=0;DIRECT_MSG_IDLE_START=None;DIRECT_MSG_IDLE_QUALIFIED=false;
 }
 unsafe fn direct_prune_window_owners(){
     full4_prune();
@@ -12535,10 +12612,16 @@ unsafe fn direct_message_call(id:usize,f:&mut Frame,x:u64)->Result<Option<u64>,u
             Ok(Some(direct_message_peek(x,y,z as u32,w as u32,flags==1)?.is_some()as u64))},
         336|337=>{
             if let Some(m)=direct_message_peek(x,y,z as u32,w as u32,true)?{return Ok(Some((m.id!=0x12)as u64));}
-            // No fabricated WM_QUIT or successful wake. Mark the exact
-            // boundary requiring a resumable host-driven event loop.
-            DIRECT_MSG_EMPTY_WAIT+=1;serial::line("H5K: DIRECT_MESSAGE_LOOP_NEEDS_HOST_INPUT");
-            Err(120)
+            if !NATIVE_EDITOR_ACTIVE||!direct_thread_safe_switch(){return Err(120);}
+            DIRECT_MSG_EMPTY_WAIT+=1;
+            serial::line("H5K: DIRECT_MESSAGE_LOOP_BLOCKED");
+            let i=DIRECT_THREAD_CURRENT;
+            DIRECT_MSG_WAIT[i]=Some(DirectMessageWait{out:x,hwnd:y,min:z as u32,max:w as u32});
+            DIRECT_THREADS[i].state=THREAD_WAIT;DIRECT_THREADS[i].wait=0;DIRECT_THREADS[i].deadline=u64::MAX;
+            direct_thread_schedule(f,true);
+            // Do not return a successful GetMessage until an actual queued
+            // event is delivered. The saved frame is resumed by the scheduler.
+            Ok(None)
         },
         338=>{let m=direct_message_read(x)?;if matches!(m.id,0x100|0x104){return Err(120);}Ok(Some(0))},
         339|340=>{let m=direct_message_read(x)?;if m.hwnd==0{return Ok(Some(0));}direct_message_callback(f,m,id)?;Ok(None)},
@@ -12555,11 +12638,29 @@ unsafe fn direct_message_fixture()->bool{
     let m=DirectMessage{hwnd:0,id:0xc000,wparam:12,lparam:34};
     let q=DirectMessage{hwnd:0,id:0x12,wparam:5,lparam:0};
     let owner=DIRECT_THREAD_CURRENT;
-    let ok=direct_register_message(a,false)==Ok(0xc000)&&direct_register_message(b,true)==Ok(0xc000)&&direct_register_message(c,true)==Ok(0xc001)
+    let mut ok=direct_register_message(a,false)==Ok(0xc000)&&direct_register_message(b,true)==Ok(0xc000)&&direct_register_message(c,true)==Ok(0xc001)
         &&direct_register_message(1,true)==Err(998)&&direct_message_post(owner,m)==Ok(1)
         &&direct_message_peek(out,0,0,0,false)==Ok(Some(m))&&direct_message_read(out)==Ok(m)
         &&direct_message_peek(out,0,0,0,true)==Ok(Some(m))&&direct_message_peek(out,0,0,0,true)==Ok(None)
         &&direct_message_post(owner,q)==Ok(1)&&direct_message_peek(out,0,0x100,0x101,true)==Ok(Some(q));
+    let saved=DIRECT_API_CALLS;
+    // A real PIT-driven timer, not an injected quit or fabricated wake.
+    let id=0x5a5au64;
+    let start=platform::ticks();
+    (&mut *ptr::addr_of_mut!(FULL3_TIMERS)).push(Full3Timer{h:0,id,owner,period:2,due:start.saturating_add(2)});
+    DIRECT_MSG_WAIT[owner]=Some(DirectMessageWait{out,hwnd:0,min:0x113,max:0x113});
+    ok&=direct_message_wait_poll(owner).is_none();
+    let mut wake=None;
+    for _ in 0..10{
+        direct_idle_tick();
+        wake=direct_message_wait_poll(owner);
+        if wake.is_some(){break;}
+    }
+    ok&=wake==Some(1)&&direct_message_read(out)==Ok(DirectMessage{hwnd:0,id:0x113,wparam:id,lparam:0})
+        &&DIRECT_MSG_WAIT[owner].is_none()&&DIRECT_MSG_WAKE==1;
+    (&mut *ptr::addr_of_mut!(FULL3_TIMERS)).retain(|v|v.id!=id||v.owner!=owner);
+    DIRECT_API_CALLS=saved;
+    if ok{serial::line("H5K: DIRECT_MESSAGE_WAIT_TIMER_FIXTURE_OK");}
     ptr::write_bytes(p,0,240);direct_messages_reset();ok
 }
 
@@ -13993,6 +14094,7 @@ unsafe fn direct_editor_capture(status:u64,blocker:Option<(&str,&str)>){
     screen.number("COPYFILE ATTEMPTS: ",DIRECT_COPY_ATTEMPTS);
     screen.number("CONFIG READ BYTES: ",DIRECT_CONFIG_READ_BYTES);
     screen.number("GUEST STOP STATUS: ",status);
+    if status==7&&DIRECT_MSG_IDLE_QUALIFIED{screen.note("LIVE MESSAGE QUEUE - BOUNDED IDLE CHECKPOINT");screen.number("REAL MESSAGE WAKES: ",DIRECT_MSG_WAKE);}
     if status==6{screen.note("SOFTWARE EXCEPTION - LANGUAGE DISPATCH PENDING");screen.note(&alloc::format!("EXCEPTION CODE: {:08X}",DIRECT_EXCEPTION_CODE));}
     if let Some((dll,name))=blocker{
         screen.note("NEXT UNSUPPORTED IMPORT:");
@@ -14316,6 +14418,7 @@ unsafe fn native_editor_probe()->bool{
             serial::metric("H5K: NOTEPADPP_REGISTER_MESSAGE_OK=",DIRECT_MSG_REGISTER_OK);
             serial::metric("H5K: NOTEPADPP_MESSAGES_DELIVERED=",DIRECT_MSG_DELIVERED);
             serial::metric("H5K: NOTEPADPP_MESSAGE_EMPTY_WAIT=",DIRECT_MSG_EMPTY_WAIT);
+            serial::metric("H5K: NOTEPADPP_MESSAGE_REAL_WAKES=",DIRECT_MSG_WAKE);
             let trap=rip>=DIRECT_TRAPS&&rip<DIRECT_TRAPS+symbols.len()as u64*16&&rip==fault&&(rip-DIRECT_TRAPS)%16==0;
             let native=rip>=DIRECT_BASE&&rip<DIRECT_BASE+plan.size as u64;
             if status==2&&trap{
@@ -14328,7 +14431,7 @@ unsafe fn native_editor_probe()->bool{
             direct_editor_capture(status,blocker);
             let pd=ptr::addr_of!(platform::USER_PD.0).cast::<u64>();
             if cpu::cr3()!=root||!(0..5).all(|i|pd.add(DIRECT_PD+i).read()==0){return Err("Editor mapping restoration");}
-            if !(status==1||status==2&&(trap||native)||status==5&&MSG_BOX.is_some()||status==6&&DIRECT_EXCEPTION_COUNT>0){return Err("Editor unexpected stop");}
+            if !(status==1||status==2&&(trap||native)||status==5&&MSG_BOX.is_some()||status==6&&DIRECT_EXCEPTION_COUNT>0||status==7&&DIRECT_MSG_IDLE_QUALIFIED&&DIRECT_MSG_WAIT[0].is_some()){return Err("Editor unexpected stop");}
             serial::line("H5K: NOTEPADPP_NATIVE_EXECUTION_CONTAINED");Ok(())
         })();
         DIRECT_ACTIVE=false;NATIVE_EDITOR_ACTIVE=false;DIRECT_ATTACH_ACTIVE=false;DIRECT_BACKING=(ptr::null_mut(),0);
