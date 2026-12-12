@@ -1,4 +1,4 @@
-name: Hi5OS Notepad++ 59 / NT56 - keyboard layout and virtual key family
+name: Hi5OS Notepad++ 60 / NT56R - keyboard table repair and qualification
 on:
   push:
     branches: ['lab/hi5compat-nt45-window-position']
@@ -40,7 +40,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5OS-NotepadPP-59-Evidence
+          name: Hi5OS-NotepadPP-60-Evidence
           path: |
             dist/notepadpp-compat.json
             dist/notepadpp-reloc-bind.json
@@ -61,7 +61,7 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
-          name: Hi5OS-NotepadPP-59-Evidence
+          name: Hi5OS-NotepadPP-60-Evidence
           path: dist
       - name: Install isolated inventory tools
         run: |
@@ -552,7 +552,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5OS-NotepadPP-59-Guest-Evidence
+          name: Hi5OS-NotepadPP-60-Guest-Evidence
           path: |
             dist/boot-512m.log
             dist/boot-512m.cpu-trace.txt
