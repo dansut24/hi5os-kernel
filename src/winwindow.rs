@@ -6,9 +6,10 @@ const WINDOW:Window=Window{handle:0,atom:0,parent:0,rect:[0;4],visible:false,men
 #[derive(Clone,Copy,PartialEq,Debug)]pub struct Message{pub hwnd:u64,pub id:u32,pub wparam:u64,pub lparam:u64}
 const MSG:Message=Message{hwnd:0,id:0,wparam:0,lparam:0};
 pub const CLASS_LIMIT:usize=64;
-pub struct Desktop{classes:[Class;CLASS_LIMIT],windows:[Window;32],q:[Message;128],head:usize,len:usize,next:u64,focus:u64,zorder:[u64;32],active:u64}
+pub const WINDOW_LIMIT:usize=64;
+pub struct Desktop{classes:[Class;CLASS_LIMIT],windows:[Window;WINDOW_LIMIT],q:[Message;128],head:usize,len:usize,next:u64,focus:u64,zorder:[u64;WINDOW_LIMIT],active:u64}
 impl Desktop{
-    pub const fn new()->Self{Self{classes:[CLASS;CLASS_LIMIT],windows:[WINDOW;32],q:[MSG;128],head:0,len:0,next:1,focus:0,zorder:[0;32],active:0}}
+    pub const fn new()->Self{Self{classes:[CLASS;CLASS_LIMIT],windows:[WINDOW;WINDOW_LIMIT],q:[MSG;128],head:0,len:0,next:1,focus:0,zorder:[0;WINDOW_LIMIT],active:0}}
     pub fn register(&mut self,name:&[u8],proc:u64)->Option<u16>{
         if name.is_empty()||name.len()>64||!name.iter().all(|c|(32..127).contains(c))||proc==0||self.classes.iter().any(|c|c.atom!=0&&c.name[..c.len].eq_ignore_ascii_case(name)){return None;}
         let i=self.classes.iter().position(|c|c.atom==0)?;let atom=(i+1)as u16;let c=&mut self.classes[i];c.atom=atom;c.proc=proc;c.len=name.len();c.name[..name.len()].copy_from_slice(name);Some(atom)
@@ -51,7 +52,7 @@ impl Desktop{
         let i=self.window(h)?;let old=self.windows[i].parent;
         if parent==old{return Some(old);}
         let mut cur=parent;
-        for _ in 0..32{
+        for _ in 0..WINDOW_LIMIT{
             if cur==0{break;}if cur==h{return None;}
             cur=self.windows[self.window(cur)?].parent;
         }
@@ -92,7 +93,7 @@ impl Desktop{
     }
     pub fn is_child(&self,parent:u64,child:u64)->bool{
         if self.window(parent).is_none()||parent==child{return false;}
-        let mut h=child;for _ in 0..32{
+        let mut h=child;for _ in 0..WINDOW_LIMIT{
             let Some(p)=self.child_parent(h)else{return false;};
             if p==0{return false;}if p==parent{return true;}h=p;
         }false
@@ -101,7 +102,7 @@ impl Desktop{
         self.window(h)?;
         if kind==1{return self.child_parent(h);}
         if !matches!(kind,2|3){return None;}
-        let mut cur=h;for _ in 0..32{
+        let mut cur=h;for _ in 0..WINDOW_LIMIT{
             let p=if kind==2{self.child_parent(cur)?}else{self.parent(cur)?};
             if p==0{return Some(cur);}cur=p;
         }None
@@ -114,7 +115,7 @@ impl Desktop{
     pub fn set_user(&mut self,h:u64,value:u64)->Option<u64>{let i=self.window(h)?;let old=self.windows[i].user;self.windows[i].user=value;Some(old)}
     pub fn screen_rect(&self,h:u64)->Option<[i32;4]>{
         let w=self.windows[self.window(h)?];let mut x=w.rect[0];let mut y=w.rect[1];let mut parent=w.parent;
-        for _ in 0..32{if parent==0{return Some([x,y,x.checked_add(w.rect[2])?,y.checked_add(w.rect[3])?]);}let p=self.windows[self.window(parent)?];x=x.checked_add(p.rect[0])?;y=y.checked_add(p.rect[1])?;parent=p.parent;}None
+        for _ in 0..WINDOW_LIMIT{if parent==0{return Some([x,y,x.checked_add(w.rect[2])?,y.checked_add(w.rect[3])?]);}let p=self.windows[self.window(parent)?];x=x.checked_add(p.rect[0])?;y=y.checked_add(p.rect[1])?;parent=p.parent;}None
     }
     // Roll back a rejected creation subtree without claiming WM_DESTROY delivery.
     pub fn discard_tree(&mut self,h:u64)->bool{
@@ -141,8 +142,8 @@ impl Desktop{
         let i=self.window(h).unwrap();let parent=self.windows[i].parent;
         if flags&4==0{
             let Some(old)=self.zorder.iter().position(|v|*v==h)else{return false;};
-            self.zorder.copy_within(old+1..32,old);self.zorder[31]=0;
-            let n=self.zorder.iter().position(|v|*v==0).unwrap_or(31);
+            self.zorder.copy_within(old+1..WINDOW_LIMIT,old);self.zorder[WINDOW_LIMIT-1]=0;
+            let n=self.zorder.iter().position(|v|*v==0).unwrap_or(WINDOW_LIMIT-1);
             let topmost=match after{u64::MAX|0xffffffff=>true,1|0xfffffffffffffffe|0xfffffffe=>false,0=>self.windows[i].topmost,_=>self.window(after).is_some_and(|j|self.windows[j].topmost)};
             let at=match after{
                 1=>0,
@@ -172,7 +173,7 @@ impl Desktop{
         let Some(i)=self.window(h)else{return false;};if self.windows.iter().any(|w|w.handle!=0&&w.parent==h){return false;}
         // Do not deliver stale messages for destroyed handles; no callback dispatched here.
         let count=self.len;for _ in 0..count{let m=self.peek(true).unwrap();if m.hwnd!=h{self.post(m);}}
-        if self.focus==h{self.focus=0;}if self.active==h{self.active=0;}if let Some(at)=self.zorder.iter().position(|v|*v==h){self.zorder.copy_within(at+1..32,at);self.zorder[31]=0;}self.windows[i]=WINDOW;true
+        if self.focus==h{self.focus=0;}if self.active==h{self.active=0;}if let Some(at)=self.zorder.iter().position(|v|*v==h){self.zorder.copy_within(at+1..WINDOW_LIMIT,at);self.zorder[WINDOW_LIMIT-1]=0;}self.windows[i]=WINDOW;true
     }
 }
 pub fn self_test()->bool{

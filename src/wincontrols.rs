@@ -33,7 +33,7 @@ pub fn dib_size(data:&[u8])->Option<(u32,u32)>{
     let d=|at:usize|Some(u32::from_le_bytes(data.get(at..at+4)?.try_into().ok()?));
     let header=d(0)? as usize;if header<40||header>data.len(){return None;}let w=d(4)? as i32;let h=d(8)? as i32;
     let planes=u16::from_le_bytes(data.get(12..14)?.try_into().ok()?);let bpp=u16::from_le_bytes(data.get(14..16)?.try_into().ok()?);
-    if w<=0||h==0||w>128||h.unsigned_abs()>128||planes!=1||!matches!(bpp,1|4|8|16|24|32)||d(16)?!=0{return None;}
+    if w<=0||h==0||w>4096||h.unsigned_abs()>4096||planes!=1||!matches!(bpp,1|4|8|16|24|32)||d(16)?!=0{return None;}
     let colors=if bpp<=8{let used=d(32)?;if used==0{1usize<<bpp}else{if used>1<<bpp{return None;}used as usize}}else{d(32)? as usize};
     let stride=(w as usize*bpp as usize).div_ceil(32)*4;let end=header.checked_add(colors.checked_mul(4)?)?.checked_add(stride.checked_mul(h.unsigned_abs()as usize)?)?;
     if end>data.len(){return None;}Some((w as u32,h.unsigned_abs()))
