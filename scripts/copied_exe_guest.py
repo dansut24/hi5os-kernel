@@ -107,6 +107,11 @@ def main():
                 for line in report.decode(errors="replace").splitlines():
                     if any(tag in line for tag in ("CHROME64_DLL_","CHROME64_DYNAMIC_REQUEST|","COPIED_EXE_MESSAGE_")):print("EXE04_STARTUP:",line)
                 assert b"COPIED_EXE_STACK_GUARD_NX_OK" in report
+                assert b"COPIED_EXE_WINSOCK_FIXTURE_OK" in report
+                assert b"COPIED_EXE_WINSOCK_STARTED" in report, "Genuine application never initialized Winsock"
+                assert b"Unable to load any WinSock library" not in report
+                for line in report.decode(errors="replace").splitlines():
+                    if "EXE05_WINSOCK_" in line:print(line)
                 trace = report.decode(errors="replace").splitlines()
                 for line in [line for line in trace if "CHROME64_API_COMPLETED|" in line][-30:]:
                     print("EXE03_TRACE:",line)
