@@ -1,4 +1,4 @@
-name: Hi5OS Notepad++ 103 / GUI03 - caption, tab images and viewport geometry
+name: Hi5OS Notepad++ 103a / GUI03 - signed viewport fix and screenshot evidence
 on:
   push:
     branches: ['lab/hi5compat-nt45-window-position']
@@ -640,6 +640,18 @@ jobs:
             dist/notepadpp-manual-101-pointer.png
           if-no-files-found: warn
           retention-days: 14
+      - name: Publish genuine Notepad++ screenshots separately
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Hi5OS-NotepadPP-103a-Screenshots
+          path: |
+            dist/notepadpp-attempt-512m.png
+            dist/notepadpp-manual-101-before.png
+            dist/notepadpp-manual-101-after.png
+            dist/notepadpp-manual-101-pointer.png
+          if-no-files-found: warn
+          retention-days: 30
       - name: Remove private diagnostic image and vendor files
         if: always()
         run: rm -rf "$RUNNER_TEMP/notepadpp" "$RUNNER_TEMP/npp.7z" dist/hi5os-v0.3.4.img target/hi5-fixture/native-editor-resources.pak

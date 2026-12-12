@@ -16967,9 +16967,9 @@ unsafe fn direct_editor_surface_capture(fb:crate::boot::Framebuffer)->bool{
         let exclusions=direct_tab_page_exclusions(d,h);
         let mut excluded=0u64;
         for y in clip[1]..clip[3]{
-            let dy=y as i64-root_rect[1]as i64+offset;
+            let dy=y as i64-root_rect[1]as i64+offset as i64;
             let sy=y as i64-r[1]as i64;
-            if dy<offset||dy>=fb.height as i64||sy<0||sy>=b.height as i64{continue;}
+            if dy<offset as i64||dy>=fb.height as i64||sy<0||sy>=b.height as i64{continue;}
             for x in clip[0]..clip[2]{
                 let dx=x as i64-root_rect[0]as i64+left as i64;let sx=x as i64-r[0]as i64;
                 if dx<0||dx>=fb.width as i64||sx<0||sx>=b.w as i64{continue;}
@@ -16988,7 +16988,7 @@ unsafe fn direct_editor_surface_capture(fb:crate::boot::Framebuffer)->bool{
         let caret_left=r[0].saturating_add(caret.x);let top=r[1].saturating_add(caret.y);
         if let Some(q)=direct_rect_intersect(r,[caret_left,top,caret_left.saturating_add(caret.w),top.saturating_add(caret.h)]){
             let x=(q[0]as i64-root_rect[0]as i64+left as i64).max(0)as usize;
-            let y=(q[1]as i64-root_rect[1]as i64+offset).max(0)as usize;
+            let y=(q[1]as i64-root_rect[1]as i64+offset as i64).max(0)as usize;
             let w=(q[2]-q[0])as usize;let h=(q[3]-q[1])as usize;
             if x<fb.width&&y<fb.height{c.rect(x,y,w.min(fb.width-x),h.min(fb.height-y),if caret.gray{[128,128,128]}else{[0,0,0]});serial::metric("H5K: DIRECT_EDITOR_CARET_RENDERED=",caret.hwnd);}
         }
