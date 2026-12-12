@@ -250,6 +250,18 @@ pub unsafe fn start(image: usize, table: *mut SystemTable) -> ! {
     if let Err(e)=load_direct_source(bs,hp,loaded,&g,2){fail(e,0);}
     if let Err(e)=load_direct_source(bs,hp,loaded,&g,3){fail(e,0);}
     if let Err(e)=load_direct_source(bs,hp,loaded,&g,4){fail(e,0);}
+    // Only a staged, hash-verified editor build can opt into manual preview.
+    if !include_bytes!("../target/hi5-fixture/native-editor.meta").is_empty()&&!loaded.is_null(){
+        let l=loaded.cast::<u8>();let device=l.add(24).cast::<usize>().read();let parent=l.add(8).cast::<usize>().read();
+        let parent_device=if parent!=0{let mut p=ptr::null_mut();if hp(parent,&g,&mut p)==0&&!p.is_null(){p.cast::<u8>().add(24).cast::<usize>().read()}else{0}}else{0};
+        let path:&[u16]=&[92,69,70,73,92,66,79,79,84,92,78,80,80,77,65,78,46,70,76,71,0];
+        if let Some(file)=diag_open_path(hp,device,path).or_else(||diag_open_path(hp,parent_device,path)){
+            let mut bytes=[0u8;19];let mut n=bytes.len();
+            let ok=((*file).read)(file,&mut n,bytes.as_mut_ptr().cast())==0&&n==18&&&bytes[..18]==b"HI5-NPP-MANUAL-101";
+            let _=((*file).close)(file);
+            if ok{crate::trial::set_native_editor_manual();serial::line("H5K: NOTEPADPP_MANUAL_REQUESTED");}
+        }
+    }
     serial::line(if crate::update::candidate_boot(){"H5K: UPDATE_CANDIDATE_BOOT"}else{"H5K: UPDATE_BASE_BOOT"});
     crate::power::capture((*table).config_table,(*table).config_count);
     let clock=read_clock(table);

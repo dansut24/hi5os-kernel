@@ -1,4 +1,4 @@
-name: Hi5OS Notepad++ 65 / FULL01 - full import workstream window, memory and font APIs
+name: Hi5OS Notepad++ 101 / GUI01 - full import baseline and manual keyboard preview
 on:
   push:
     branches: ['lab/hi5compat-nt45-window-position']
@@ -560,13 +560,28 @@ jobs:
           grep -F 'H5K: NOTEPADPP_STATUS=' dist/boot-512m.log
           grep -F 'H5K: NOTEPADPP_MAPPED_PAGES=' dist/boot-512m.log
           test -s dist/desktop-512m.ppm
+      - name: Enforce exact import-complete baseline
+        run: |
+          python3 - <<'PY'
+          import re
+          from pathlib import Path
+          log=Path('dist/boot-512m.log').read_text(errors='replace')
+          rows=re.findall(r'H5K: NOTEPADPP_IMPORT_(BOUND|OUTSTANDING)\|([^|\r\n]+)\|([^\r\n]+)',log)
+          assert len(rows)==633 and all(row[0]=='BOUND' for row in rows), ('Import regression',len(rows))
+          for marker in ('DIRECT_FULL100_FINAL_IMPORT_FIXTURE_OK','DIRECT_FULL92_MODAL_FIXTURE_OK','DIRECT_FULL93_POPUP_FIXTURE_OK','NOTEPADPP_EDIT_QUALIFICATION_OK','NOTEPADPP_ENTRY_STACK_CANARY_OK'):
+              assert 'H5K: '+marker in log, marker
+          assert 'H5K: NOTEPADPP_MANUAL_REQUESTED' not in log
+          print('BUILD_101_IMPORT_BASELINE_633_OF_633_OK')
+          PY
+      - name: Qualify independent live VM keyboard preview
+        run: python3 scripts/notepadpp_manual_preview.py
       - name: Convert actual launch attempt framebuffer to PNG
         if: always()
         run: |
           /usr/bin/python3 - <<'PY'
           from pathlib import Path
           from PIL import Image
-          for path in Path('dist').glob('notepadpp-attempt-*m.ppm'):
+          for path in list(Path('dist').glob('notepadpp-attempt-*m.ppm'))+list(Path('dist').glob('notepadpp-manual-101-*.ppm')):
               with Image.open(path) as im:
                   im.save(path.with_suffix('.png'))
           PY
@@ -600,6 +615,9 @@ jobs:
             dist/desktop-512m.ppm
             dist/notepadpp-attempt-512m.ppm
             dist/notepadpp-attempt-512m.png
+            dist/notepadpp-manual-101.log
+            dist/notepadpp-manual-101-before.png
+            dist/notepadpp-manual-101-after.png
           if-no-files-found: warn
           retention-days: 14
       - name: Remove private diagnostic image and vendor files

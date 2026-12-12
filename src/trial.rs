@@ -25,6 +25,9 @@ static mut NATIVE_EDITOR_SOURCE:(*const u8,usize)=(ptr::null(),0);
 static mut NATIVE_EDITOR_ACTIVE:bool=false;
 const NATIVE_EDITOR_PIN:[u8;32]=[0x55,0x18,0xad,0x65,0xf5,0x76,0xb9,0x93,0xc4,0x8d,0xa1,0x87,0x8b,0xda,0x83,0xa6,0x2f,0x7a,0x10,0x1d,0x24,0x6a,0xef,0xab,0x47,0x23,0x79,0xca,0x88,0x00,0x39,0x0c];
 pub unsafe fn set_native_editor(p:*const u8,n:usize){NATIVE_EDITOR_SOURCE=(p,n);}
+// Explicit boot-media opt-in; normal CI and installed boot remain unchanged.
+static mut NATIVE_EDITOR_MANUAL_REQUESTED:bool=false;
+pub fn set_native_editor_manual(){unsafe{NATIVE_EDITOR_MANUAL_REQUESTED=true;}}
 static mut NATIVE_EDITOR_RESOURCES:(*const u8,usize)=(ptr::null(),0);
 pub unsafe fn set_native_editor_resources(p:*const u8,n:usize){NATIVE_EDITOR_RESOURCES=(p,n);}
 static mut DIRECT_ELF_SOURCE:(*const u8,usize)=(ptr::null(),0);
@@ -6635,11 +6638,20 @@ unsafe fn direct_thread_schedule(f:&mut Frame,force:bool)->bool{
             H5_TRIAL_STATUS=1;return false;
         }
         if DIRECT_MSG_WAIT[0].is_some(){
+            if DIRECT_EDITOR_MANUAL_ACTIVE{
+                if direct_editor_manual_poll(){H5_TRIAL_STATUS=7;return false;}
+                direct_idle_tick();continue;
+            }
             let now=platform::ticks();
             let start=match DIRECT_MSG_IDLE_START{Some(v)=>v,None=>{DIRECT_MSG_IDLE_START=Some(now);now}};
             if now.saturating_sub(start)>=if DIRECT_EDITOR_INPUT_PHASE==0{300}else{40}{
                 if direct_editor_idle_checkpoint()&&direct_editor_input_step(){
-                    serial::line("H5K: DIRECT_EDITOR_IDLE_CHECKPOINT_OK");H5_TRIAL_STATUS=7;return false;
+                    serial::line("H5K: DIRECT_EDITOR_IDLE_CHECKPOINT_OK");
+                    if NATIVE_EDITOR_MANUAL_REQUESTED{
+                        if !direct_editor_manual_begin(){H5_TRIAL_STATUS=4;return false;}
+                        continue;
+                    }
+                    H5_TRIAL_STATUS=7;return false;
                 }else if DIRECT_EDITOR_INPUT_PHASE==255||!DIRECT_MSG_IDLE_QUALIFIED{
                     serial::line("H5K: DIRECT_EDITOR_IDLE_CHECKPOINT_UNQUALIFIED");H5_TRIAL_STATUS=4;return false;
                 }
@@ -14629,6 +14641,14 @@ static mut DIRECT_MSG_IDLE_QUALIFIED:bool=false;
 static mut DIRECT_EDITOR_INPUT_PHASE:u8=0;
 static mut DIRECT_EDITOR_INPUT_TARGET:u64=0;
 static mut DIRECT_EDITOR_INPUT_CHARS:u8=0;
+static mut DIRECT_EDITOR_MANUAL_ACTIVE:bool=false;
+static mut DIRECT_EDITOR_MANUAL_STARTED:bool=false;
+static mut DIRECT_EDITOR_MANUAL_START:u64=0;
+static mut DIRECT_EDITOR_MANUAL_EXT:bool=false;
+static mut DIRECT_EDITOR_MANUAL_DIRTY:bool=false;
+// At 100 Hz this bounds the manual laboratory session to five minutes.
+const DIRECT_EDITOR_MANUAL_TICKS:u64=30_000;
+
 
 // PIT is the only unmasked IRQ. Preserve the caller's interrupt state
 // across the bounded idle tick; ring-0 timer interrupts do not consume
@@ -14781,6 +14801,83 @@ unsafe fn direct_editor_input_step()->bool{
     if !direct_editor_input_key(h,next){return direct_editor_input_fail("editing key queue");}
     DIRECT_EDITOR_INPUT_PHASE=phase+1;false
 }
+// A keyboard-only manual preview runs the genuine guest's existing message
+// queue after the automated editing checkpoint, never edits its buffer.
+// No input is taken from the host except the VM's emulated PS/2 controller.
+unsafe fn direct_editor_manual_redraw()->bool{
+    let Some(fb)=DIRECT_CAPTURE_FB else{return false;};
+    let previous=DIRECT_THREAD_CURRENT;let last=LAST;
+    DIRECT_THREAD_CURRENT=0;
+    let rendered=direct_editor_surface_capture(fb);
+    let d=&*ptr::addr_of!(DIRECT_DESKTOP);
+    if let Some(root)=(0..crate::winwindow::WINDOW_LIMIT).filter_map(|i|d.handle_at(i))
+        .find(|&h|d.parent(h)==Some(0)&&d.visible(h)&&d.class_name(h).is_some_and(|n|n.eq_ignore_ascii_case(b"Notepad++"))){
+        if let Some(length)=direct_editor_input_length(root){
+            serial::metric("H5K: DIRECT_MANUAL_DOCUMENT_LENGTH=",length);
+        }
+    }
+    DIRECT_THREAD_CURRENT=previous;LAST=last;
+    rendered
+}
+unsafe fn direct_editor_manual_begin()->bool{
+    DIRECT_EDITOR_MANUAL_ACTIVE=true;DIRECT_EDITOR_MANUAL_STARTED=true;
+    DIRECT_EDITOR_MANUAL_START=platform::ticks();DIRECT_EDITOR_MANUAL_EXT=false;
+    DIRECT_EDITOR_MANUAL_DIRTY=false;
+    // Still retain a finite CPL3 execution watchdog, independent of idle time.
+    H5_TRIAL_BUDGET=6000;
+    if !direct_editor_manual_redraw(){
+        DIRECT_EDITOR_MANUAL_ACTIVE=false;
+        serial::line("H5K: DIRECT_MANUAL_FRAME_UNAVAILABLE");return false;
+    }
+    serial::line("H5K: DIRECT_MANUAL_PREVIEW_READY");true
+}
+unsafe fn direct_editor_manual_end(reason:&str)->bool{
+    DIRECT_EDITOR_MANUAL_ACTIVE=false;
+    serial::write("H5K: DIRECT_MANUAL_PREVIEW_END|");serial::line(reason);true
+}
+unsafe fn direct_editor_manual_poll()->bool{
+    if platform::ticks().saturating_sub(DIRECT_EDITOR_MANUAL_START)>=DIRECT_EDITOR_MANUAL_TICKS{
+        return direct_editor_manual_end("timeout");
+    }
+    if DIRECT_EDITOR_MANUAL_DIRTY{
+        DIRECT_EDITOR_MANUAL_DIRTY=false;
+        let _=direct_editor_manual_redraw();
+    }
+    // Consume one input byte per idle turn so key-down/up order is retained
+    // while the real guest translates and dispatches each queued message.
+    let status=platform::input(0x64);if status&1==0{return false;}
+    let byte=platform::input(0x60);
+    if status&0x20!=0{return false;} // pointer routing is a later milestone
+    if byte==0xe0{DIRECT_EDITOR_MANUAL_EXT=true;return false;}
+    let extended=DIRECT_EDITOR_MANUAL_EXT;DIRECT_EDITOR_MANUAL_EXT=false;
+    let released=byte&0x80!=0;
+    let scan=(byte&0x7f)as u16|if extended{0xe000}else{0};
+    if scan==0x58&&!released{return direct_editor_manual_end("F12");}
+    let vk=direct_key_map(scan as u32,1).unwrap_or(0);
+    let specific=direct_key_map(scan as u32,3).unwrap_or(0);
+    if vk==0||vk>255||specific>255{return false;}
+    let d=&*ptr::addr_of!(DIRECT_DESKTOP);
+    let h=d.focus();
+    let Some(owner)=direct_window_owner(h)else{return false;};
+    if owner!=0||!d.visible(h)||d.enabled(h)!=Some(true){return false;}
+    let state=&mut (*ptr::addr_of_mut!(DIRECT_KEY_STATE))[owner];
+    let previous=state[specific as usize]&0x80!=0;
+    let mut toggle=state[specific as usize]&1;
+    if !released&&!previous&&matches!(vk,0x14|0x90|0x91){toggle^=1;}
+    state[specific as usize]=toggle|if released{0}else{0x80};
+    if specific!=vk{
+        let held=match vk{0x10=>state[0xa0]|state[0xa1],0x11=>state[0xa2]|state[0xa3],0x12=>state[0xa4]|state[0xa5],_=>state[specific as usize]};
+        state[vk as usize]=(state[vk as usize]&1)|(held&0x80);
+    }
+    let alt=state[0x12]&0x80!=0||vk==0x12;
+    let id=match (alt,released){(true,true)=>0x105,(true,false)=>0x104,(false,true)=>0x101,(false,false)=>0x100};
+    let lp=1|(((scan&0xff)as u64)<<16)|if extended{1<<24}else{0}|if alt{1<<29}else{0}|if previous||released{1<<30}else{0}|if released{1<<31}else{0};
+    if direct_message_post(owner,DirectMessage{hwnd:h,id,wparam:vk,lparam:lp}).is_ok(){
+        DIRECT_EDITOR_MANUAL_DIRTY=true;
+        serial::metric("H5K: DIRECT_MANUAL_KEY_QUEUED=",vk);
+    }
+    false
+}
 const DIRECT_MSG_RETURN:u64=DIRECT_GATE+1*16;
 #[derive(Clone,Copy)]struct DirectMsgFrame{sp:u64,rip:u64,callback_sp:u64,id:usize,hwnd:u64,sub_seq:u64,layout_next:Option<DirectMessage>,layout_result:Option<u64>}
 const EMPTY_MSG_FRAME:DirectMsgFrame=DirectMsgFrame{sp:0,rip:0,callback_sp:0,id:0,hwnd:0,sub_seq:0,layout_next:None,layout_result:None};
@@ -14794,6 +14891,7 @@ unsafe fn direct_messages_reset(){
     DIRECT_MSG_REGISTER_OK=0;DIRECT_MSG_DELIVERED=0;DIRECT_MSG_EMPTY_WAIT=0;
     DIRECT_MSG_WAIT=[None;DIRECT_THREAD_LIMIT];DIRECT_MSG_WAKE=0;DIRECT_MSG_IDLE_START=None;DIRECT_MSG_IDLE_QUALIFIED=false;
     DIRECT_EDITOR_INPUT_PHASE=0;DIRECT_EDITOR_INPUT_TARGET=0;DIRECT_EDITOR_INPUT_CHARS=0;
+    DIRECT_EDITOR_MANUAL_ACTIVE=false;DIRECT_EDITOR_MANUAL_STARTED=false;DIRECT_EDITOR_MANUAL_EXT=false;DIRECT_EDITOR_MANUAL_DIRTY=false;
 }
 unsafe fn direct_prune_window_owners(){
     full94_flash_poll(platform::ticks());
@@ -16682,7 +16780,11 @@ unsafe fn direct_editor_surface_capture(fb:crate::boot::Framebuffer)->bool{
     layers.sort_unstable_by(|a,b|a.0.cmp(&b.0));
     let c=crate::ui::Canvas::new(fb);
     c.rect(0,0,fb.width,fb.height,[22,34,48]);
-    c.text_limit(8,8,"Hi5Compat: partial genuine window surfaces (not interactive)",[255,255,255],false,fb.width);
+    c.text_limit(8,8,if DIRECT_EDITOR_MANUAL_ACTIVE{"Hi5Compat manual keyboard preview - F12 exits"}else{"Hi5Compat: partial genuine window surfaces (not interactive)"},[255,255,255],false,fb.width);
+    // Do not crop the right edge when the real window exactly fills the framebuffer.
+    let root_width=(root_rect[2]-root_rect[0]).max(0)as usize;
+    let left=8usize.min(fb.width.saturating_sub(root_width)/2);
+    serial::metric("H5K: DIRECT_EDITOR_PRESENT_LEFT=",left as u64);
     // Nonclient menu presentation uses the actual attached menu resource.
     // Reserve a separate strip until full client/nonclient geometry exists.
     let menu=d.menu(root).unwrap_or(0);let menus=&*ptr::addr_of!(DIRECT_MENUS);
@@ -16690,8 +16792,8 @@ unsafe fn direct_editor_surface_capture(fb:crate::boot::Framebuffer)->bool{
     let offset=if count>0{48}else{28};
     if count>0{
         let width=(root_rect[2]-root_rect[0]).max(0)as usize;
-        c.rect(8,28,width.min(fb.width.saturating_sub(8)),20,[240,240,240]);
-        let mut x=12usize;
+        c.rect(left,28,width.min(fb.width.saturating_sub(left)),20,[240,240,240]);
+        let mut x=left+4;
         for i in 0..count{
             let Some(item)=menus.get(menu,i as u32,true)else{continue;};
             let label=alloc::string::String::from_utf16_lossy(&item.text[..item.len.min(128)]).replace("&","");
@@ -16715,7 +16817,7 @@ unsafe fn direct_editor_surface_capture(fb:crate::boot::Framebuffer)->bool{
             let sy=y as i64-r[1]as i64;
             if dy<offset||dy>=fb.height as i64||sy<0||sy>=b.height as i64{continue;}
             for x in clip[0]..clip[2]{
-                let dx=x as i64-root_rect[0]as i64+8;let sx=x as i64-r[0]as i64;
+                let dx=x as i64-root_rect[0]as i64+left as i64;let sx=x as i64-r[0]as i64;
                 if dx<0||dx>=fb.width as i64||sx<0||sx>=b.w as i64{continue;}
                 if exclusions.iter().any(|q|x>=q[0]&&x<q[2]&&y>=q[1]&&y<q[3]){excluded+=1;continue;}
                 let color=b.pixels[sy as usize*b.w+sx as usize];
@@ -16731,7 +16833,7 @@ unsafe fn direct_editor_surface_capture(fb:crate::boot::Framebuffer)->bool{
         let Some(r)=d.screen_rect(caret.hwnd)else{continue;};
         let left=r[0].saturating_add(caret.x);let top=r[1].saturating_add(caret.y);
         if let Some(q)=direct_rect_intersect(r,[left,top,left.saturating_add(caret.w),top.saturating_add(caret.h)]){
-            let x=(q[0]as i64-root_rect[0]as i64+8).max(0)as usize;
+            let x=(q[0]as i64-root_rect[0]as i64+left as i64).max(0)as usize;
             let y=(q[1]as i64-root_rect[1]as i64+offset).max(0)as usize;
             let w=(q[2]-q[0])as usize;let h=(q[3]-q[1])as usize;
             if x<fb.width&&y<fb.height{c.rect(x,y,w.min(fb.width-x),h.min(fb.height-y),if caret.gray{[128,128,128]}else{[0,0,0]});serial::metric("H5K: DIRECT_EDITOR_CARET_RENDERED=",caret.hwnd);}
@@ -16742,7 +16844,7 @@ unsafe fn direct_editor_surface_capture(fb:crate::boot::Framebuffer)->bool{
     full94_flash_poll(platform::ticks());
     if (&*ptr::addr_of!(FULL94_FLASHES)).iter().any(|v|v.hwnd==root&&full94_flash_phase(*v,platform::ticks(),FULL2_FOREGROUND==root||d.active()==root)==Some(true)){
         let w=(root_rect[2]-root_rect[0]).max(0)as usize;
-        c.rect(8,(offset as usize).saturating_sub(3),w.min(fb.width.saturating_sub(8)),3,[255,180,40]);
+        c.rect(left,(offset as usize).saturating_sub(3),w.min(fb.width.saturating_sub(left)),3,[255,180,40]);
         serial::metric("H5K: DIRECT_FLASH_CAPTION_PRESENTED=",root);
     }
     full100_tray_draw(&c,fb.width,fb.height);
@@ -17104,7 +17206,8 @@ unsafe fn native_editor_probe()->bool{
             if !(status==1||status==2&&(trap||native)||status==5&&MSG_BOX.is_some()||status==6&&DIRECT_EXCEPTION_COUNT>0||status==7&&DIRECT_MSG_IDLE_QUALIFIED&&DIRECT_MSG_WAIT[0].is_some()){return Err("Editor unexpected stop");}
             serial::line("H5K: NOTEPADPP_NATIVE_EXECUTION_CONTAINED");
             // Containment is necessary but is not a functional editing pass.
-            if status!=7||!DIRECT_MSG_IDLE_QUALIFIED||DIRECT_EDITOR_INPUT_PHASE!=9{
+            if DIRECT_EDITOR_MANUAL_STARTED&&status==1{let _=direct_editor_manual_end("guest exit");}
+            if !(status==7||DIRECT_EDITOR_MANUAL_STARTED&&status==1)||!DIRECT_MSG_IDLE_QUALIFIED||DIRECT_EDITOR_INPUT_PHASE!=9{
                 return Err("Editor interactive qualification incomplete");
             }
             serial::line("H5K: NOTEPADPP_EDIT_QUALIFICATION_OK");Ok(())
