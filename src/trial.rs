@@ -6786,6 +6786,8 @@ unsafe fn direct_user_reset(){
     for items in &mut *ptr::addr_of_mut!(DIRECT_TAB_ITEMS){items.clear();}
     for items in &mut *ptr::addr_of_mut!(EXE09_TREE_ITEMS){items.clear();}
     EXE09_TREE_SELECTION=[0;crate::winwindow::WINDOW_LIMIT];EXE09_TREE_NEXT=0x4a000000;
+    for items in &mut *ptr::addr_of_mut!(EXE10_LIST_ITEMS){items.clear();}
+    EXE10_LIST_SELECTED=[-1;crate::winwindow::WINDOW_LIMIT];
     for items in &mut *ptr::addr_of_mut!(DIRECT_TOOLBAR_BUTTONS){items.clear();}
     for items in &mut *ptr::addr_of_mut!(DIRECT_REBAR_BANDS){items.clear();}
     for items in &mut *ptr::addr_of_mut!(DIRECT_STATUS_PANES){items.clear();}
@@ -8623,8 +8625,8 @@ const DIRECT_COMMON_CLASSES:&[(u32,&[u8])]=&[
     (0x4000,b"ListBox"),(0x4000,b"ComboBox"),(0x4000,b"ScrollBar"),(0x8000,b"SysLink")
 ];
 #[derive(Clone,Copy)]
-struct DirectCommonWindow{hwnd:u64,paint_bitmap:u64,font:u64,unicode:bool,enabled:bool,len:usize,text:[u16;128],parts:[i32;16],nparts:usize,status_min_height:i32,status_simple:bool,status_background:u32,tab_ex:u32,tab_item_size:u32,tab_padding:u32,tab_min_width:i32,tab_tooltip:u64,tab_selected:i32,images:u64,toolbar_abi:bool,toolbar_tooltip:u64,toolbar_hot:u64,toolbar_disabled:u64,toolbar_size:u32,toolbar_bitmap:u32,toolbar_padding:u32,toolbar_ex:u32,button_image_margin:[i32;4],button_image_align:u32,button_text_margin:[i32;4],button_check:u32,button_pushed:bool,button_image:u64,button_image_kind:u32}
-const EMPTY_COMMON_WINDOW:DirectCommonWindow=DirectCommonWindow{hwnd:0,paint_bitmap:0,font:0,unicode:true,enabled:true,len:0,text:[0;128],parts:[0;16],nparts:0,status_min_height:0,status_simple:false,status_background:0xff000000,tab_ex:0,tab_item_size:0x00180060,tab_padding:0x00030006,tab_min_width:-1,tab_tooltip:0,tab_selected:-1,images:0,toolbar_abi:false,toolbar_tooltip:0,toolbar_hot:0,toolbar_disabled:0,toolbar_size:0x00160018,toolbar_bitmap:0x00100010,toolbar_padding:0x00060007,toolbar_ex:0,button_image_margin:[0;4],button_image_align:0,button_text_margin:[0;4],button_check:0,button_pushed:false,button_image:0,button_image_kind:0};
+struct DirectCommonWindow{hwnd:u64,paint_bitmap:u64,font:u64,unicode:bool,enabled:bool,redraw:bool,len:usize,text:[u16;128],parts:[i32;16],nparts:usize,status_min_height:i32,status_simple:bool,status_background:u32,tab_ex:u32,tab_item_size:u32,tab_padding:u32,tab_min_width:i32,tab_tooltip:u64,tab_selected:i32,images:u64,toolbar_abi:bool,toolbar_tooltip:u64,toolbar_hot:u64,toolbar_disabled:u64,toolbar_size:u32,toolbar_bitmap:u32,toolbar_padding:u32,toolbar_ex:u32,button_image_margin:[i32;4],button_image_align:u32,button_text_margin:[i32;4],button_check:u32,button_pushed:bool,button_image:u64,button_image_kind:u32}
+const EMPTY_COMMON_WINDOW:DirectCommonWindow=DirectCommonWindow{hwnd:0,paint_bitmap:0,font:0,unicode:true,enabled:true,redraw:true,len:0,text:[0;128],parts:[0;16],nparts:0,status_min_height:0,status_simple:false,status_background:0xff000000,tab_ex:0,tab_item_size:0x00180060,tab_padding:0x00030006,tab_min_width:-1,tab_tooltip:0,tab_selected:-1,images:0,toolbar_abi:false,toolbar_tooltip:0,toolbar_hot:0,toolbar_disabled:0,toolbar_size:0x00160018,toolbar_bitmap:0x00100010,toolbar_padding:0x00060007,toolbar_ex:0,button_image_margin:[0;4],button_image_align:0,button_text_margin:[0;4],button_check:0,button_pushed:false,button_image:0,button_image_kind:0};
 static mut DIRECT_COMMON_WINDOWS:[DirectCommonWindow;crate::winwindow::WINDOW_LIMIT]=[EMPTY_COMMON_WINDOW;crate::winwindow::WINDOW_LIMIT];
 #[derive(Clone,Copy)]
 struct DirectTabItem{state:u32,image:i32,param:u64,len:usize,text:[u16;128]}
@@ -9903,9 +9905,168 @@ unsafe fn exe09_tree_fixture()->bool{
     if result==Ok(true){serial::line("H5K: EXE09_TREE_FIXTURE_OK");true}else{false}
 }
 
+
+#[derive(Clone,Copy)]
+struct Exe10ListItem{text:[u16;128],len:usize,data:u64}
+static mut EXE10_LIST_ITEMS:[alloc::vec::Vec<Exe10ListItem>;crate::winwindow::WINDOW_LIMIT]=[const {alloc::vec::Vec::new()};crate::winwindow::WINDOW_LIMIT];
+static mut EXE10_LIST_SELECTED:[i32;crate::winwindow::WINDOW_LIMIT]=[-1;crate::winwindow::WINDOW_LIMIT];
+unsafe fn exe10_redraw(i:usize,on:bool)->Result<u64,u32>{
+    let c=&mut (*ptr::addr_of_mut!(DIRECT_COMMON_WINDOWS))[i];
+    c.redraw=on;let h=c.hwnd;
+    if on{let _=direct_paint_api(487,h,0,1);}
+    if DIRECT_COPIED_APP{serial::metric("H5K: EXE10_REDRAW_STATE=",on as u64);}
+    Ok(0)
+}
+unsafe fn exe10_list_message(i:usize,m:DirectMessage,wide:bool,combo:bool)->Result<u64,u32>{
+    let style=(&*ptr::addr_of!(DIRECT_DESKTOP)).long(m.hwnd,-16).ok_or(1400u32)? as u32;
+    // Only ordinary single-selection string controls; owner-drawn data-only
+    // and multi-select controls require distinct contracts.
+    if combo&&style&0x30!=0&&style&0x200==0||!combo&&(style&0x28!=0||style&0x30!=0&&style&0x40==0){return Err(120);}
+    let op=match (combo,m.id){
+        (true,0x143)|(false,0x180)=>1,
+        (true,0x14a)|(false,0x181)=>2,
+        (true,0x14b)|(false,0x184)=>3,
+        (true,0x14e)|(false,0x186)=>4,
+        (true,0x147)|(false,0x188)=>5,
+        (true,0x146)|(false,0x18b)=>6,
+        (true,0x151)|(false,0x19a)=>7,
+        (true,0x150)|(false,0x199)=>8,
+        (true,0x148)|(false,0x189)=>9,
+        (true,0x149)|(false,0x18a)=>10,
+        (true,0x144)|(false,0x182)=>11,
+        _=>return Err(120)
+    };
+    let items=&mut (*ptr::addr_of_mut!(EXE10_LIST_ITEMS))[i];
+    let sel=&mut (*ptr::addr_of_mut!(EXE10_LIST_SELECTED))[i];
+    let c=&mut (*ptr::addr_of_mut!(DIRECT_COMMON_WINDOWS))[i];
+    let index=m.wparam as i32;
+    let result=match op{
+        1|2=>{
+            if items.len()>=512{return Ok((-2i64)as u64);}
+            let (text,len)=direct_common_text(m.lparam,wide)?;
+            let sort=if combo{style&0x100!=0}else{style&2!=0};
+            let pos=if op==1&&sort{
+                items.iter().position(|v|v.text[..v.len].iter().map(|&ch|if ch<128{(ch as u8).to_ascii_lowercase()as u16}else{ch}).cmp(text[..len].iter().map(|&ch|if ch<128{(ch as u8).to_ascii_lowercase()as u16}else{ch}))==core::cmp::Ordering::Greater).unwrap_or(items.len())
+            }else if op==1||index==-1{items.len()}else if index>=0&&index as usize<=items.len(){index as usize}else{return Ok(u64::MAX);};
+            if items.try_reserve(1).is_err(){return Ok((-2i64)as u64);}
+            items.insert(pos,Exe10ListItem{text,len,data:0});
+            if *sel>=pos as i32{*sel+=1;}
+            if DIRECT_COPIED_APP{serial::write("H5K: EXE10_LIST_ITEM|");serial::line(&alloc::string::String::from_utf16_lossy(&text[..len]));}
+            pos as u64
+        },
+        3=>{items.clear();*sel=-1;if combo{c.text=[0;128];c.len=0;}0},
+        4=>{
+            if index==-1{*sel=-1;if combo{c.text=[0;128];c.len=0;}u64::MAX}
+            else if index>=0&&(index as usize)<items.len(){*sel=index;if combo{c.text=items[index as usize].text;c.len=items[index as usize].len;}index as u64}
+            else{u64::MAX}
+        },
+        5=>*sel as i64 as u64,
+        6=>items.len()as u64,
+        7=>{if index<0{return Ok(u64::MAX);}let Some(v)=items.get_mut(index as usize)else{return Ok(u64::MAX);};v.data=m.lparam;0},
+        8=>{if index<0{return Ok(u64::MAX);}items.get(index as usize).map_or(u64::MAX,|v|v.data)},
+        9|10=>{
+            if index<0{return Ok(u64::MAX);}let Some(v)=items.get(index as usize)else{return Ok(u64::MAX);};
+            if op==9{direct_caption_copy(&v.text,v.len,(v.len+1)as u64,m.lparam,wide)?;}v.len as u64
+        },
+        11=>{
+            if index<0||index as usize>=items.len(){return Ok(u64::MAX);}
+            items.remove(index as usize);
+            if *sel==index{*sel=-1;if combo{c.text=[0;128];c.len=0;}}else if *sel>index{*sel-=1;}
+            items.len()as u64
+        },
+        _=>return Err(120)
+    };
+    if c.redraw&&matches!(op,1|2|3|4|11){let _=direct_paint_api(487,m.hwnd,0,1);}
+    if DIRECT_COPIED_APP{serial::metric("H5K: EXE10_LIST_MESSAGE_OK=",m.id as u64);}
+    Ok(result)
+}
+unsafe fn exe10_list_paint(i:usize,combo:bool)->Result<(),u32>{
+    let c=DIRECT_COMMON_WINDOWS[i];if !c.redraw{return Ok(());}
+    let d=&*ptr::addr_of!(DIRECT_DESKTOP);
+    let r=d.rect(c.hwnd).ok_or(1400u32)?;let (w,h)=(r[2],r[3]);if w<=0||h<=0{return Ok(());}
+    let bitmap=direct_window_surface(c.hwnd)?;let dc=direct_user_call(303,0,0)?;
+    let result=(||->Result<(),u32>{
+        direct_user_call(305,dc,bitmap)?;
+        let white=crate::compat_dc::system_color(5).ok_or(50u32)?;
+        let edge=crate::compat_dc::system_color(16).ok_or(50u32)?;
+        let face=crate::compat_dc::system_color(15).ok_or(50u32)?;
+        let height=if combo{h.min(22)}else{h};
+        direct_tab_print_fill(dc,[0,0,w,height],edge)?;
+        direct_tab_print_fill(dc,[1,1,w-1,height-1],white)?;
+        direct_user_call(308,dc,1)?;
+        direct_user_call(306,dc,0)?;
+        if combo{
+            let left=(w-19).max(1);
+            direct_tab_print_fill(dc,[left,1,w-1,height-1],face)?;
+            direct_bar_text(dc,c.font,&c.text[..c.len],[1,1,left,height-1])?;
+            let mid=(left+w)/2;let y=height/2-2;
+            for n in 0..4{direct_tab_print_fill(dc,[mid-3+n,y+n,mid+4-n,y+n+1],0)?;}
+        }else{
+            let sel=(*ptr::addr_of!(EXE10_LIST_SELECTED))[i];
+            for (j,v) in (*ptr::addr_of!(EXE10_LIST_ITEMS))[i].iter().enumerate(){
+                let y=1+j as i32*16;if y+16>height-1{break;}
+                let chosen=j as i32==sel;
+                if chosen{direct_tab_print_fill(dc,[1,y,w-1,y+16],crate::compat_dc::system_color(13).unwrap_or(0x800000))?;}
+                direct_user_call(306,dc,if chosen{crate::compat_dc::system_color(14).unwrap_or(0xffffff)as u64}else{0})?;
+                direct_bar_text(dc,c.font,&v.text[..v.len],[1,y,w-1,y+16])?;
+            }
+        }
+        Ok(())
+    })();
+    let cleanup=direct_user_call(304,dc,0);result?;cleanup?;direct_paint_api(488,c.hwnd,0,0)?;Ok(())
+}
+unsafe fn exe10_list_fixture()->bool{
+    let (bottom,_)=direct_thread_bounds();let at=bottom+0x100;
+    let Some(p)=phys(at,512,true)else{return false;};ptr::write_bytes(p,0,512);
+    let saved=DIRECT_API_CALLS;
+    let result=(||->Result<bool,u32>{
+        direct_common_init(0x4000)?;
+        let ca=(&*ptr::addr_of!(DIRECT_DESKTOP)).atom(b"ComboBox").ok_or(1407u32)?;
+        let la=(&*ptr::addr_of!(DIRECT_DESKTOP)).atom(b"ListBox").ok_or(1407u32)?;
+        let h=direct_common_create(ca,[0,0,120,100],0,0x10000003,0,0,0)?;
+        let l=direct_common_create(la,[0,0,120,100],0,0x10000000,0,0,0)?;
+        let i=(&*ptr::addr_of!(DIRECT_COMMON_WINDOWS)).iter().position(|v|v.hwnd==h).ok_or(1400u32)?;
+        let msg=|id,wparam,lparam|DirectMessage{hwnd:h,id,wparam,lparam};
+        let lm=|id,wparam,lparam|DirectMessage{hwnd:l,id,wparam,lparam};
+        ptr::copy_nonoverlapping(b"Alpha\0".as_ptr(),p,6);
+        ptr::copy_nonoverlapping(b"Beta\0".as_ptr(),p.add(32),5);
+        let mut ok=direct_common_message(msg(0x0b,0,0),false)==Ok(0)
+            &&!DIRECT_COMMON_WINDOWS[i].redraw
+            &&direct_common_message(msg(0x143,0,at),false)==Ok(0)
+            &&direct_common_message(msg(0x143,0,at+32),false)==Ok(1)
+            &&direct_common_message(msg(0x151,1,0x123456789abcdef0),false)==Ok(0)
+            &&direct_common_message(msg(0x150,1,0),false)==Ok(0x123456789abcdef0)
+            &&direct_common_message(msg(0x14e,1,0),false)==Ok(1)
+            &&direct_common_message(msg(0x147,0,0),false)==Ok(1)
+            &&direct_common_message(msg(0x148,1,at+64),false)==Ok(4)
+            &&core::slice::from_raw_parts(p.add(64),5)==b"Beta\0"
+            &&direct_common_message(msg(0x0b,1,0),false)==Ok(0)
+            &&DIRECT_COMMON_WINDOWS[i].redraw
+            &&direct_common_message(msg(0x14b,0,0),false)==Ok(0)
+            &&direct_common_message(msg(0x146,0,0),false)==Ok(0)
+            &&direct_common_message(msg(0x147,0,0),false)==Ok(u64::MAX)
+            &&direct_common_message(lm(0x180,0,at),false)==Ok(0)
+            &&direct_common_message(lm(0x186,0,0),false)==Ok(0)
+            &&direct_common_message(lm(0x188,0,0),false)==Ok(0)
+            &&direct_common_message(lm(0x18b,0,0),false)==Ok(1);
+        ok&=(&mut *ptr::addr_of_mut!(DIRECT_DESKTOP)).discard_tree(h);
+        ok&=(&mut *ptr::addr_of_mut!(DIRECT_DESKTOP)).discard_tree(l);
+        direct_prune_window_owners();
+        ok&=(*ptr::addr_of!(EXE10_LIST_ITEMS))[i].is_empty()&&(*ptr::addr_of!(EXE10_LIST_SELECTED))[i]==-1;
+        Ok(ok)
+    })();
+    direct_user_reset();DIRECT_API_CALLS=saved;ptr::write_bytes(p,0,512);
+    if result==Ok(true){serial::line("H5K: EXE10_LIST_FIXTURE_OK");true}else{false}
+}
+
 unsafe fn direct_common_message(m:DirectMessage,wide:bool)->Result<u64,u32>{
     let i=(&*ptr::addr_of!(DIRECT_COMMON_WINDOWS)).iter().position(|v|v.hwnd==m.hwnd&&m.hwnd!=0).ok_or(1400u32)?;
     let name=(&*ptr::addr_of!(DIRECT_DESKTOP)).class_name(m.hwnd).ok_or(1400u32)?;
+    if m.id==0x0b{return exe10_redraw(i,m.wparam!=0);}
+    if m.id==0x0f&&!DIRECT_COMMON_WINDOWS[i].redraw{return Ok(0);}
+    let combo=name.eq_ignore_ascii_case(b"ComboBox");let list=name.eq_ignore_ascii_case(b"ListBox");
+    if (combo||list)&&m.id==0x0f{exe10_list_paint(i,combo)?;return Ok(0);}
+    if combo&&(0x140..=0x164).contains(&m.id)||list&&(0x180..=0x1b3).contains(&m.id){return exe10_list_message(i,m,wide,combo);}
     if DIRECT_COPIED_APP&&m.id==0x0f&&m.wparam==0&&(name.eq_ignore_ascii_case(b"Static")||name.eq_ignore_ascii_case(b"Edit")){
         if exe06_basic_paint(i).is_ok(){return Ok(0);}
         return direct_default_paint(m.hwnd);
@@ -14827,7 +14988,7 @@ unsafe fn direct_window_query(id:usize,x:u64,y:u64,z:u64)->Result<u64,u32>{
         321=>{
             if desk.rect(x).is_none(){return Err(1400);}
             // Only known default message contracts; no close or composition claims.
-            match y as u32{0x81=>Ok(1),0x84=>Ok(1),0x0e|0x0d|0x01|0x03|0x18|0x05|0x46|0x47|0x85|0x14=>Ok(0),
+            match y as u32{0x0b=>{if let Some(i)=(&*ptr::addr_of!(DIRECT_COMMON_WINDOWS)).iter().position(|c|c.hwnd==x){exe10_redraw(i,z!=0)}else{Err(50)}},0x81=>Ok(1),0x84=>Ok(1),0x0e|0x0d|0x01|0x03|0x18|0x05|0x46|0x47|0x85|0x14=>Ok(0),
                 // Ordinary key and character messages not handled by the
                 // application have no default editing action. TranslateMessage
                 // owns character generation; never insert characters here.
@@ -15325,7 +15486,7 @@ unsafe fn direct_prune_window_owners(){
     (&mut *ptr::addr_of_mut!(DIRECT_SCROLL)).retain(|v|direct_window_owner(v.hwnd).is_some());
     direct_paint_prune();direct_window_surfaces_prune(false);
     for (i,c) in (&mut *ptr::addr_of_mut!(DIRECT_COMMON_WINDOWS)).iter_mut().enumerate(){
-        if c.hwnd!=0&&direct_window_owner(c.hwnd).is_none(){if let Some(j)=direct_bitmap_index(c.paint_bitmap){(&mut *ptr::addr_of_mut!(DIRECT_BITMAPS)).swap_remove(j);}*c=EMPTY_COMMON_WINDOW;(*ptr::addr_of_mut!(EXE09_TREE_ITEMS))[i].clear();(*ptr::addr_of_mut!(EXE09_TREE_SELECTION))[i]=0;(*ptr::addr_of_mut!(DIRECT_TAB_ITEMS))[i].clear();(*ptr::addr_of_mut!(DIRECT_TOOLBAR_BUTTONS))[i].clear();(*ptr::addr_of_mut!(DIRECT_REBAR_BANDS))[i].clear();(*ptr::addr_of_mut!(DIRECT_STATUS_PANES))[i].clear();}
+        if c.hwnd!=0&&direct_window_owner(c.hwnd).is_none(){if let Some(j)=direct_bitmap_index(c.paint_bitmap){(&mut *ptr::addr_of_mut!(DIRECT_BITMAPS)).swap_remove(j);}*c=EMPTY_COMMON_WINDOW;(*ptr::addr_of_mut!(EXE10_LIST_ITEMS))[i].clear();(*ptr::addr_of_mut!(EXE10_LIST_SELECTED))[i]=-1;(*ptr::addr_of_mut!(EXE09_TREE_ITEMS))[i].clear();(*ptr::addr_of_mut!(EXE09_TREE_SELECTION))[i]=0;(*ptr::addr_of_mut!(DIRECT_TAB_ITEMS))[i].clear();(*ptr::addr_of_mut!(DIRECT_TOOLBAR_BUTTONS))[i].clear();(*ptr::addr_of_mut!(DIRECT_REBAR_BANDS))[i].clear();(*ptr::addr_of_mut!(DIRECT_STATUS_PANES))[i].clear();}
         else if c.tab_tooltip!=0&&direct_window_owner(c.tab_tooltip).is_none(){c.tab_tooltip=0;}
     }
     for t in &mut *ptr::addr_of_mut!(DIRECT_THEMES){if t.hwnd!=0&&direct_window_owner(t.hwnd).is_none(){*t=DIRECT_EMPTY_THEME;}}
@@ -17685,10 +17846,12 @@ unsafe fn direct_editor_surface_capture(fb:crate::boot::Framebuffer)->bool{
     }
     for i in 0..crate::winwindow::WINDOW_LIMIT{
         let h=DIRECT_COMMON_WINDOWS[i].hwnd;
-        if h==0||!d.visible(h)||!d.is_child(root,h){continue;}
+        if h==0||!d.visible(h)||!d.is_child(root,h)||!DIRECT_COMMON_WINDOWS[i].redraw{continue;}
         let name=d.class_name(h).unwrap_or(b"");
         if name.eq_ignore_ascii_case(b"ToolbarWindow32")||name.eq_ignore_ascii_case(b"msctls_statusbar32")||name.eq_ignore_ascii_case(b"ReBarWindow32"){
             let _=direct_bar_paint(i,DirectMessage{hwnd:h,id:0x0f,wparam:0,lparam:0});
+        }else if name.eq_ignore_ascii_case(b"ComboBox")||name.eq_ignore_ascii_case(b"ListBox"){
+            let _=exe10_list_paint(i,name.eq_ignore_ascii_case(b"ComboBox"));
         }else if name.eq_ignore_ascii_case(b"SysTreeView32"){
             let _=exe09_tree_paint(i);
         }else if name.eq_ignore_ascii_case(b"SysTabControl32"){
@@ -17716,6 +17879,7 @@ unsafe fn direct_editor_surface_capture(fb:crate::boot::Framebuffer)->bool{
         if !d.visible(h)||h!=root&&!d.is_child(root,h){continue;}
         let Some(rect)=d.screen_rect(h)else{continue;};
         let mut clip=rect;let mut parent=d.parent(h).unwrap_or(0);let mut valid=true;
+        if d.class_name(h).is_some_and(|n|n.eq_ignore_ascii_case(b"ComboBox"))&&d.long(h,-16).is_some_and(|s|s&3!=1){clip[3]=clip[3].min(clip[1].saturating_add(22));}
         for _ in 0..crate::winwindow::WINDOW_LIMIT{
             if parent==0{break;}
             if !d.visible(parent){valid=false;break;}
@@ -18468,6 +18632,7 @@ pub fn copied_exe_attempt(file:&[u8])->Result<alloc::string::String,&'static str
         serial::metric("H5K: COPIED_EXE_STACK_BYTES=",bytes);serial::metric("H5K: COPIED_EXE_STACK_BOTTOM=",bottom);serial::metric("H5K: COPIED_EXE_STACK_TOP=",top);serial::line("H5K: COPIED_EXE_STACK_GUARD_NX_OK");
         if !exe07_dialog_fixture(DIRECT_BASE+plan.entry as u64){return Err("Named dialog fixture failed");}
         if !exe09_tree_fixture(){return Err("TreeView fixture failed");}
+        if !exe10_list_fixture(){return Err("ComboBox/ListBox fixture failed");}
         if !exe05_winsock_fixture(){return Err("Offline Winsock fixture failed");}
         serial::line("H5K: COPIED_EXE_WINSOCK_FIXTURE_OK");
         let callbacks=direct_static_tls(&plan)?;

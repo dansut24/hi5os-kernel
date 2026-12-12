@@ -1,4 +1,4 @@
-name: Hi5OS copied EXE 09 - stateful TreeView controls and genuine configuration preview
+name: Hi5OS copied EXE 10 - shared ComboBox ListBox state and redraw
 on:
   push:
     branches: ['lab/hi5compat-copied-exe']
@@ -51,7 +51,7 @@ jobs:
       - name: Publish verified PuTTY transfer and expanded data drives
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5OS-Copied-EXE09-Transfer-Media
+          name: Hi5OS-Copied-EXE10-Transfer-Media
           path: ${{ runner.temp }}/hi5-manual/
           if-no-files-found: error
           retention-days: 14
@@ -63,7 +63,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5OS-Copied-EXE09-Evidence
+          name: Hi5OS-Copied-EXE10-Evidence
           path: |
             dist/copied-exe-01.log
             dist/copied-exe-01.png
@@ -74,7 +74,7 @@ jobs:
         if: success()
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5OS-Copied-EXE09-Lab
+          name: Hi5OS-Copied-EXE10-Lab
           path: |
             dist/hi5os-v0.3.4.img
             docs/hi5compat-copied-exe-01.md
@@ -86,6 +86,7 @@ jobs:
             docs/hi5compat-copied-exe-07.md
             docs/hi5compat-copied-exe-08.md
             docs/hi5compat-copied-exe-09.md
+            docs/hi5compat-copied-exe-10.md
           retention-days: 14
       - name: Remove downloaded executable
         if: always()
