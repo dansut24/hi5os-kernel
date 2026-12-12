@@ -70,6 +70,12 @@ def main():
                 report=command("runexe putty.exe",b"COPIED_EXE_EXPLORER_RETURN")
                 for marker in (b"COPIED_EXE_SHA256="+expected.encode(),b"COPIED_EXE_GENUINE_ENTRY_BEGIN",b"COPIED_EXE_CONTAINED"):
                     assert marker in report,marker
+                # Require every new shared binding, not just a numeric increase.
+                expected_bindings = [["GDI32.dll","CreateFontA"],["GDI32.dll","GetBkMode"],["GDI32.dll","GetCharWidth32A"],["GDI32.dll","GetCharWidth32W"],["GDI32.dll","GetCharWidthA"],["GDI32.dll","GetCharWidthW"],["GDI32.dll","GetObjectA"],["GDI32.dll","GetTextExtentPointA"],["GDI32.dll","SetMapMode"],["GDI32.dll","TextOutA"],["IMM32.dll","ImmSetCompositionFontA"],["USER32.dll","CheckDlgButton"],["USER32.dll","CheckRadioButton"],["USER32.dll","CreateDialogParamA"],["USER32.dll","CreateWindowExA"],["USER32.dll","DefWindowProcA"],["USER32.dll","DialogBoxParamA"],["USER32.dll","FindWindowA"],["USER32.dll","GetClipboardOwner"],["USER32.dll","GetForegroundWindow"],["USER32.dll","IsDlgButtonChecked"],["USER32.dll","RegisterClassA"],["USER32.dll","SendDlgItemMessageA"],["USER32.dll","SetActiveWindow"],["USER32.dll","SetWindowTextA"],["KERNEL32.dll","Beep"],["KERNEL32.dll","FindFirstFileA"],["KERNEL32.dll","FindNextFileA"],["KERNEL32.dll","IsDBCSLeadByteEx"],["SHELL32.dll","ShellExecuteA"],["COMDLG32.dll","ChooseColorA"],["ADVAPI32.dll","RegEnumKeyA"]]
+                for dll, name in expected_bindings:
+                    assert ("COPIED_EXE_IMPORT_BOUND|"+dll+"|"+name+"\n").encode() in report.replace(b"\r\n",b"\n"), (dll,name)
+                assert b"COPIED_EXE_BOUND_IMPORTS=0x0000000000000132" in report
+                assert b"COPIED_EXE_OUTSTANDING_IMPORTS=0x000000000000002a" in report
                 # The screenshot is a diagnostic report, not a working PuTTY window.
                 time.sleep(.5)
                 ppm=tmp/"report.ppm"
