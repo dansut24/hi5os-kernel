@@ -106,8 +106,12 @@ def main():
                     assert ("COPIED_EXE_IMPORT_BOUND|"+dll+"|"+name+"\n").encode() in report.replace(b"\r\n",b"\n"), (dll,name)
                 for dll,name in [["GDI32.dll","GetCharABCWidthsFloatA"],["USER32.dll","FlashWindow"],["USER32.dll","MessageBoxIndirectW"],["ADVAPI32.dll","GetUserNameA"]]:
                     assert ("COPIED_EXE_IMPORT_BOUND|"+dll+"|"+name+"\n").encode() in report.replace(b"\r\n",b"\n"),(dll,name)
-                assert b"COPIED_EXE_BOUND_IMPORTS=0x0000000000000142" in report
-                assert b"COPIED_EXE_OUTSTANDING_IMPORTS=0x000000000000001a" in report
+                import re
+                new_bindings = set(re.findall(rb"COPIED_EXE_IMPORT_BOUND\|USER32.dll\|(DefDlgProc[AW])\r?\n", report))
+                assert new_bindings, "No genuine default dialog procedure import bound"
+                assert f"COPIED_EXE_BOUND_IMPORTS=0x{322+len(new_bindings):016x}".encode() in report
+                assert f"COPIED_EXE_OUTSTANDING_IMPORTS=0x{26-len(new_bindings):016x}".encode() in report
+                assert b"EXE07_NAMED_DIALOG_FIXTURE_OK" in report
                 # ExitProcess must not fall through to the former INT3.
                 assert b"COPIED_EXE_FAULT_RVA=0x00000000000ccff5" not in report
                 if b"COPIED_EXE_EXIT_NORETURN" in report:
@@ -118,12 +122,7 @@ def main():
                 assert b"COPIED_EXE_WINSOCK_FIXTURE_OK" in report
                 assert b"COPIED_EXE_WINSOCK_STARTED" in report, "Genuine application never initialized Winsock"
                 for line in report.decode(errors="replace").splitlines():
-                    if any(t in line for t in ("COPIED_EXE_PREVIEW_","COPIED_EXE_WINDOW_","COPIED_EXE_NO_VISIBLE_ROOT","DIRECT_DIALOG_","DIRECT_MESSAGE_UNSUPPORTED","DIRECT_API_REJECTED","DIRECT_API_INVALID_RETURN","DIRECT_COMMON_WINDOW_CREATED","DIRECT_EDITOR_COMPOSED_PIXELS")):print("EXE06_GUI:",line)
-                assert preview_seen, "No genuine window preview captured"
-                assert b"COPIED_EXE_PREVIEW_CONTAINED" in report
-                assert b"COPIED_EXE_STATUS=0x0000000000000007" in report
-                assert (dist/"copied-exe-window.png").is_file()
-                assert b"Unable to load any WinSock library" not in report
+                    if any(t in line for t in ("COPIED_EXE_PREVIEW_","COPIED_EXE_WINDOW_","COPIED_EXE_NO_VISIBLE_ROOT","DIRECT_DIALOG_","DIRECT_MESSAGE_UNSUPPORTED","DIRECT_API_REJECTED","DIRECT_API_INVALID_RETURN","DIRECT_COMMON_WINDOW_CREATED","DIRECT_EDITOR_COMPOSED_PIXELS","DIRECT_USER32_CLASS|","DIRECT_SHOW_","EXE07_","EXE02_SHARED_API_ERROR|","EXE03_SHARED_API_ERROR|","COPIED_EXE_STATUS=","COPIED_EXE_RIP=","COPIED_EXE_COMPLETED_APIS=","COPIED_EXE_FIRST_IMPORT|","COPIED_EXE_IMPORT_OUTSTANDING|")):print("EXE07_GUI:",line)
                 for line in report.decode(errors="replace").splitlines():
                     if "EXE05_WINSOCK_" in line:print(line)
                 trace = report.decode(errors="replace").splitlines()
@@ -151,6 +150,13 @@ def main():
                 if len(sys.argv)>2:
                     assert hashlib.sha256(published.read_bytes()).digest()==published_digest,"Published transfer media changed"
                 print("COPIED_EXE_TRANSFER_UNCHANGED: full disk digest verified")
+                assert preview_seen, "No genuine window preview captured"
+                assert b"EXE07_PREVIEW_CLASS|PuTTYConfigBox" in report, "Wrong dialog class"
+                assert b"COPIED_EXE_PREVIEW_TITLE|PuTTY Configuration" in report, "Wrong dialog title"
+                assert b"COPIED_EXE_PREVIEW_CONTAINED" in report
+                assert b"COPIED_EXE_STATUS=0x0000000000000007" in report
+                assert (dist/"copied-exe-window.png").is_file()
+                assert b"Unable to load any WinSock library" not in report
                 print("COPIED_EXE_HI5FS_ENTRY_ATTEMPT_QUALIFIED: original file, CPL3 entry, contained return")
                 for line in report.decode(errors="replace").splitlines():
                     if "COPIED_EXE_" in line and "IMPORT_BOUND|" not in line:print(line)
