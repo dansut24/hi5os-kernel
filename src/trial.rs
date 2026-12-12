@@ -5524,10 +5524,45 @@ unsafe fn direct_bitmap_object(h:u64,cap:u64,out:u64)->Result<u64,u32>{
     // DDB bits are deliberately not exposed as a guest or kernel pointer.
     Ok(32)
 }
+// One real backing surface per HWND. Common controls share the same
+// bitmap used by WM_PAINT; application-owned windows retain their GDI
+// output as well. Screen DCs still have no unrestricted framebuffer access.
+static mut DIRECT_WINDOW_SURFACES:alloc::vec::Vec<(u64,u64)>=alloc::vec::Vec::new();
+unsafe fn direct_window_surface(h:u64)->Result<u64,u32>{
+    let r=(&*ptr::addr_of!(DIRECT_DESKTOP)).rect(h).ok_or(1400u32)?;
+    if direct_window_owner(h)!=Some(DIRECT_THREAD_CURRENT){return Err(1400);}
+    if r[2]<=0||r[3]<=0{return Err(87);}
+    let common=(&*ptr::addr_of!(DIRECT_COMMON_WINDOWS)).iter().position(|c|c.hwnd==h);
+    let old=if let Some(i)=common{DIRECT_COMMON_WINDOWS[i].paint_bitmap}
+        else{(&*ptr::addr_of!(DIRECT_WINDOW_SURFACES)).iter().find(|v|v.0==h).map_or(0,|v|v.1)};
+    if direct_bitmap_index(old).is_some_and(|i|{let b=&(*ptr::addr_of!(DIRECT_BITMAPS))[i];b.w==r[2]as usize&&b.height==r[3]as usize}){return Ok(old);}
+    // Drop the previous geometry before allocating; no stale DC stores
+    // a bitmap index, so future draws always resolve the current surface.
+    if let Some(i)=direct_bitmap_index(old){(&mut *ptr::addr_of_mut!(DIRECT_BITMAPS)).swap_remove(i);}
+    if let Some(i)=common{DIRECT_COMMON_WINDOWS[i].paint_bitmap=0;}
+    else{(&mut *ptr::addr_of_mut!(DIRECT_WINDOW_SURFACES)).retain(|v|v.0!=h);}
+    let bitmap=direct_bitmap_create(r[2],r[3],32,0)?;
+    if let Some(i)=common{DIRECT_COMMON_WINDOWS[i].paint_bitmap=bitmap;}
+    else{(&mut *ptr::addr_of_mut!(DIRECT_WINDOW_SURFACES)).push((h,bitmap));}
+    serial::metric("H5K: DIRECT_WINDOW_SURFACE_CREATED=",h);
+    Ok(bitmap)
+}
+unsafe fn direct_window_surfaces_prune(all:bool){
+    let surfaces=&mut *ptr::addr_of_mut!(DIRECT_WINDOW_SURFACES);
+    surfaces.retain(|v|{
+        if !all&&(&*ptr::addr_of!(DIRECT_DESKTOP)).rect(v.0).is_some(){return true;}
+        if let Some(i)=direct_bitmap_index(v.1){(&mut *ptr::addr_of_mut!(DIRECT_BITMAPS)).swap_remove(i);}
+        false
+    });
+}
 unsafe fn direct_bitmap_dc(h:u64)->Result<(usize,crate::compat_dc::Dc),u32>{
     let dc=(&*ptr::addr_of!(DIRECT_DC)).get(h,DIRECT_THREAD_CURRENT as u32+1).ok_or(6u32)?;
-    if dc.target!=crate::compat_dc::Target::Memory{return Err(50);}
-    let i=direct_bitmap_index(dc.state.bitmap).ok_or(50u32)?;
+    let bitmap=match dc.target{
+        crate::compat_dc::Target::Memory=>dc.state.bitmap,
+        crate::compat_dc::Target::Window(w)=>direct_window_surface(w)?,
+        crate::compat_dc::Target::Screen=>return Err(50),
+    };
+    let i=direct_bitmap_index(bitmap).ok_or(50u32)?;
     Ok((i,dc))
 }
 fn direct_bitmap_color(bpp:u16,v:u32)->u32{if bpp==1{if v&0xffffff==0{0}else{0xffffff}}else{v&0xffffff}}
@@ -5631,8 +5666,8 @@ unsafe fn direct_bitmap_api(id:usize,f:&Frame)->Result<u64,u32>{
         _=>Err(87)
     }
 }
-// Rectangle drawing is bounded to selected memory bitmaps. No display
-// presentation is implied; unsupported DCs and brush styles fail explicitly.
+// Rectangle drawing targets selected memory bitmaps or real HWND
+// backing surfaces. Unsupported DCs and brush styles fail explicitly.
 unsafe fn direct_rectangle_draw(id:usize,dc:u64,r:[i32;4],brush:u64)->Result<u64,u32>{
     let (i,_)=direct_bitmap_dc(dc)?;
     let color=if id==590{0}else if id==588&&(1..=31).contains(&brush){
@@ -6652,6 +6687,7 @@ unsafe fn direct_user_reset(){
     (&mut *ptr::addr_of_mut!(DIRECT_ACCEL)).clear();DIRECT_ACCEL_NEXT=1;
     DIRECT_PREFS=DIRECT_DEFAULT_PREFS;DIRECT_SPI_CALLS=0;
     DIRECT_THEMES=[DIRECT_EMPTY_THEME;crate::winwindow::WINDOW_LIMIT];DIRECT_THEME_CALLS=0;DIRECT_THEME_NOTIFICATIONS=0;
+    direct_window_surfaces_prune(true);
     (&mut *ptr::addr_of_mut!(DIRECT_PAINT)).clear();DIRECT_PAINT_CALLS=0;
     DIRECT_HIERARCHY_CALLS=0;
     DIRECT_POS_DEPTH=0;DIRECT_POS_FRAMES=[EMPTY_POS;8];DIRECT_POS_OK=0;DIRECT_POS_NOTIFY=0;
@@ -7267,6 +7303,10 @@ unsafe fn direct_paint_fixture(entry:u64)->bool{
     ok&=direct_paint_api(488,h,a,0)==Ok(1)&&direct_paint_api(489,h,b,0)==Ok(1)
         &&ptr::read_unaligned(p.add(32).cast::<i32>())==20;
     let dc=direct_paint_api(490,h,ps,0).unwrap_or(0);
+    // Verify actual window DC pixels persist through release/reacquisition.
+    ok&=direct_rectangle_draw(588,dc,[2,3,12,13],6)==Ok(1)
+        &&direct_bitmap_pixel(dc,2,3,None)==Ok(0xffffff)
+        &&direct_bitmap_pixel(dc,1,3,None)==Ok(0);
     ok&=dc!=0&&ptr::read_unaligned(p.add(64).cast::<u64>())==dc
         &&ptr::read_unaligned(p.add(72).cast::<u32>())==1
         &&ptr::read_unaligned(p.add(76).cast::<i32>())==20
@@ -7289,9 +7329,13 @@ unsafe fn direct_paint_fixture(entry:u64)->bool{
         &&direct_paint_api(490,h,ps,0).is_ok()
         &&direct_window_query(321,h,0x0f,0)==Ok(0)
         &&direct_paint_api(491,h,ps,0)==Ok(1);
-    if ok{serial::line("H5K: DIRECT_DEFAULT_PAINT_FIXTURE_OK");}
+    let bitmap=direct_window_surface(h).unwrap_or(0);
+    let second=direct_user_call(296,h,0).unwrap_or(0);
+    ok&=bitmap!=0&&second!=0&&direct_bitmap_pixel(second,2,3,None)==Ok(0xffffff)
+        &&direct_user_call(297,h,second)==Ok(1);
+    if ok{serial::line("H5K: DIRECT_WINDOW_DC_PIXELS_FIXTURE_OK");serial::line("H5K: DIRECT_DEFAULT_PAINT_FIXTURE_OK");}
     ok&=(&mut *ptr::addr_of_mut!(DIRECT_DESKTOP)).discard_tree(h);
-    direct_prune_window_owners();ok&=(&*ptr::addr_of!(DIRECT_PAINT)).is_empty();
+    direct_prune_window_owners();ok&=(&*ptr::addr_of!(DIRECT_PAINT)).is_empty()&&direct_bitmap_index(bitmap).is_none();
     direct_user_reset();ptr::write_bytes(p,0,144);ok
 }
 // Session-local input preferences. Report unavailable rendering features
@@ -9431,13 +9475,7 @@ unsafe fn direct_common_paint(i:usize,tab:bool,m:DirectMessage)->Result<u64,u32>
     if direct_window_owner(c.hwnd)!=Some(DIRECT_THREAD_CURRENT){return Err(1400);}
     let r=(&*ptr::addr_of!(DIRECT_DESKTOP)).rect(c.hwnd).ok_or(1400u32)?;
     if r[2]<=0||r[3]<=0{direct_paint_api(488,c.hwnd,0,0)?;return Ok(0);}
-    let mut bitmap=c.paint_bitmap;
-    if !direct_bitmap_index(bitmap).is_some_and(|j|{let b=&(*ptr::addr_of!(DIRECT_BITMAPS))[j];b.w==r[2]as usize&&b.height==r[3]as usize}){
-        if let Some(j)=direct_bitmap_index(bitmap){(&mut *ptr::addr_of_mut!(DIRECT_BITMAPS)).swap_remove(j);}
-        DIRECT_COMMON_WINDOWS[i].paint_bitmap=0;
-        bitmap=direct_bitmap_create(r[2],r[3],32,0)?;
-        DIRECT_COMMON_WINDOWS[i].paint_bitmap=bitmap;
-    }
+    let bitmap=direct_window_surface(c.hwnd)?;
     let dc=direct_user_call(303,0,0)?;
     let result=(||->Result<u64,u32>{
         direct_user_call(305,dc,bitmap)?;
@@ -12232,6 +12270,9 @@ unsafe fn direct_window_query(id:usize,x:u64,y:u64,z:u64)->Result<u64,u32>{
             match y as u32{0x81=>Ok(1),0x84=>Ok(1),0x0e|0x0d|0x01|0x18|0x05|0x46|0x47|0x85|0x14=>Ok(0),
                 // WM_THEMECHANGED has no default themed resources to release on the classic desktop.
                 0x031a=>Ok(0),
+                // A window timer with no TIMERPROC is application-owned.
+                // An unhandled WM_TIMER has no default action.
+                0x0113=>{serial::metric("H5K: DIRECT_DEFAULT_TIMER_OK=",x);Ok(0)},
                 // DefWindowProc does not implement application-private
                 // protocols. Once the application explicitly delegates an
                 // unhandled WM_USER/WM_APP/registered message here, the
@@ -12270,7 +12311,9 @@ unsafe fn direct_window_fixture(entry:u64)->bool{
     for msg in [0x400,0x7f4,0x7fff,0x8000,0xbfff,0xc000,0xffff]{
         ok&=direct_window_query(321,h,msg,u64::MAX)==Ok(0);
     }
-    ok&=direct_window_query(321,h,0x3ff,0)==Err(50)
+    ok&=direct_window_query(321,h,0x0113,77)==Ok(0)
+        &&direct_window_query(321,0,0x0113,77)==Err(1400)
+        &&direct_window_query(321,h,0x3ff,0)==Err(50)
         &&direct_window_query(321,h,0x10000,0)==Err(50)
         &&direct_window_query(321,0,0x7f4,0)==Err(1400)
         &&(&*ptr::addr_of!(DIRECT_DESKTOP)).rect(h)==Some([20,30,320,240])
@@ -12402,7 +12445,7 @@ unsafe fn direct_prune_window_owners(){
     full3_prune();
     if direct_window_owner(DIRECT_CAPTURE_WINDOW).is_none(){DIRECT_CAPTURE_WINDOW=0;}
     (&mut *ptr::addr_of_mut!(DIRECT_SCROLL)).retain(|v|direct_window_owner(v.hwnd).is_some());
-    direct_paint_prune();
+    direct_paint_prune();direct_window_surfaces_prune(false);
     for (i,c) in (&mut *ptr::addr_of_mut!(DIRECT_COMMON_WINDOWS)).iter_mut().enumerate(){
         if c.hwnd!=0&&direct_window_owner(c.hwnd).is_none(){if let Some(j)=direct_bitmap_index(c.paint_bitmap){(&mut *ptr::addr_of_mut!(DIRECT_BITMAPS)).swap_remove(j);}*c=EMPTY_COMMON_WINDOW;(*ptr::addr_of_mut!(DIRECT_TAB_ITEMS))[i].clear();(*ptr::addr_of_mut!(DIRECT_TOOLBAR_BUTTONS))[i].clear();(*ptr::addr_of_mut!(DIRECT_REBAR_BANDS))[i].clear();(*ptr::addr_of_mut!(DIRECT_STATUS_PANES))[i].clear();}
         else if c.tab_tooltip!=0&&direct_window_owner(c.tab_tooltip).is_none(){c.tab_tooltip=0;}
@@ -14079,6 +14122,55 @@ unsafe fn direct_shared_probe(
 // The screenshot is a real boot diagnostic, not a mock application window.
 // Hold it briefly after genuine guest execution and before image cleanup so
 // QMP can record the framebuffer even when no GUI is available.
+// Compose only retained pixels produced by actual guest GDI operations.
+ // No synthetic editor contents, menu labels or application chrome.
+unsafe fn direct_editor_surface_capture(fb:crate::boot::Framebuffer)->bool{
+    let d=&*ptr::addr_of!(DIRECT_DESKTOP);
+    let root=(0..crate::winwindow::WINDOW_LIMIT).filter_map(|i|d.handle_at(i))
+        .find(|&h|d.parent(h)==Some(0)&&d.visible(h)&&d.class_name(h).is_some_and(|n|n.eq_ignore_ascii_case(b"Notepad++")));
+    let Some(root)=root else{return false;};
+    let Some(root_rect)=d.screen_rect(root)else{return false;};
+    let mut layers:alloc::vec::Vec<(usize,u64,u64,PaintRect)>=alloc::vec::Vec::new();
+    for i in 0..crate::winwindow::WINDOW_LIMIT{
+        let Some(h)=d.handle_at(i)else{continue;};
+        if !d.visible(h)||h!=root&&!d.is_child(root,h){continue;}
+        let Some(rect)=d.screen_rect(h)else{continue;};
+        let mut clip=rect;let mut parent=d.parent(h).unwrap_or(0);let mut valid=true;
+        for _ in 0..crate::winwindow::WINDOW_LIMIT{
+            if parent==0{break;}
+            if !d.visible(parent){valid=false;break;}
+            let Some(p)=d.screen_rect(parent).and_then(|p|direct_rect_intersect(clip,p))else{valid=false;break;};
+            clip=p;parent=d.parent(parent).unwrap_or(0);
+        }
+        if !valid{continue;}
+        let bitmap=(&*ptr::addr_of!(DIRECT_COMMON_WINDOWS)).iter().find(|c|c.hwnd==h).map_or_else(
+            ||(&*ptr::addr_of!(DIRECT_WINDOW_SURFACES)).iter().find(|v|v.0==h).map_or(0,|v|v.1),|c|c.paint_bitmap);
+        if direct_bitmap_index(bitmap).is_some(){layers.push((d.z_index(h).unwrap_or(i),h,bitmap,clip));}
+    }
+    if layers.is_empty(){return false;}
+    layers.sort_unstable_by_key(|v|v.0);
+    let c=crate::ui::Canvas::new(fb);
+    c.rect(0,0,fb.width,fb.height,[22,34,48]);
+    c.text_limit(8,8,"Hi5Compat: partial genuine window surfaces (not interactive)",[255,255,255],false,fb.width);
+    let mut drawn=0u64;
+    for (_,h,bitmap,clip) in layers{
+        let Some(r)=d.screen_rect(h)else{continue;};
+        let Some(i)=direct_bitmap_index(bitmap)else{continue;};
+        let b=&(*ptr::addr_of!(DIRECT_BITMAPS))[i];
+        for y in clip[1]..clip[3]{
+            let dy=y as i64-root_rect[1]as i64+28;
+            let sy=y as i64-r[1]as i64;
+            if dy<28||dy>=fb.height as i64||sy<0||sy>=b.height as i64{continue;}
+            for x in clip[0]..clip[2]{
+                let dx=x as i64-root_rect[0]as i64+8;let sx=x as i64-r[0]as i64;
+                if dx<0||dx>=fb.width as i64||sx<0||sx>=b.w as i64{continue;}
+                let color=b.pixels[sy as usize*b.w+sx as usize];
+                c.pixel(dx as usize,dy as usize,[color as u8,(color>>8)as u8,(color>>16)as u8]);drawn+=1;
+            }
+        }
+    }
+    c.present();serial::metric("H5K: DIRECT_EDITOR_COMPOSED_PIXELS=",drawn);drawn>0
+}
 unsafe fn direct_editor_capture(status:u64,blocker:Option<(&str,&str)>){
     let Some(fb)=DIRECT_CAPTURE_FB else{return;};
     let mut screen=crate::display::Screen::new(fb);
@@ -14109,6 +14201,7 @@ unsafe fn direct_editor_capture(status:u64,blocker:Option<(&str,&str)>){
         canvas.text_limit(16,16,"Hi5OS - genuine Notepad++ application message (diagnostic capture)",[255,255,255],false,fb.width);
         modal_draw(&canvas,0,0,fb.width,fb.height);canvas.present();
     }
+    if status!=5{let _=direct_editor_surface_capture(fb);}
     serial::line("H5K: NOTEPADPP_ATTEMPT_FRAMEBUFFER_READY");
     let start=platform::ticks();
     // PIT is installed before the PE guest probes. Use a bounded hold.
