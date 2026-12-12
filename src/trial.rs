@@ -7388,7 +7388,15 @@ unsafe fn direct_paint_prune(){
 unsafe fn direct_pending_paint(hwnd:u64,min:u32,max:u32)->Option<DirectMessage>{
     if hwnd==u64::MAX||!(min==0&&max==0||min<=0x0f&&0x0f<=max){return None;}
     let desk=&*ptr::addr_of!(DIRECT_DESKTOP);
-    let q=(&*ptr::addr_of!(DIRECT_PAINT)).iter().find(|q|q.owner==DIRECT_THREAD_CURRENT&&q.dc==0&&!q.dirty.is_empty()&&desk.visible(q.hwnd)&&(hwnd==0||q.hwnd==hwnd||desk.is_child(hwnd,q.hwnd)))?;
+    let visible=|h:u64|{
+        let mut h=h;
+        for _ in 0..crate::winwindow::WINDOW_LIMIT{
+            if h==0{return true;}
+            if !desk.visible(h)||(&*ptr::addr_of!(DIRECT_COMMON_WINDOWS)).iter().any(|c|c.hwnd==h&&!c.redraw){return false;}
+            h=desk.parent(h).unwrap_or(0);
+        }false
+    };
+    let q=(&*ptr::addr_of!(DIRECT_PAINT)).iter().find(|q|q.owner==DIRECT_THREAD_CURRENT&&q.dc==0&&!q.dirty.is_empty()&&visible(q.hwnd)&&(hwnd==0||q.hwnd==hwnd||desk.is_child(hwnd,q.hwnd)))?;
     Some(DirectMessage{hwnd:q.hwnd,id:0x0f,wparam:0,lparam:0})
 }
 unsafe fn direct_paint_fixture(entry:u64)->bool{
@@ -10059,9 +10067,66 @@ unsafe fn exe10_list_fixture()->bool{
     if result==Ok(true){serial::line("H5K: EXE10_LIST_FIXTURE_OK");true}else{false}
 }
 
+
+ // The desktop owns focus; common-control notifications realize its visual
+ // state without stealing focus from a newer queued transition.
+unsafe fn exe11_common_focus(i:usize,m:DirectMessage,edit:bool)->Result<u64,u32>{
+    let c=DIRECT_COMMON_WINDOWS[i];
+    let d=&*ptr::addr_of!(DIRECT_DESKTOP);
+    if m.id==7&&d.focus()==m.hwnd&&edit{
+        let r=d.rect(m.hwnd).ok_or(1400u32)?;
+        let face=if c.font!=0{direct_text_face_font(c.font).ok()}else{None};
+        let height=face.as_ref().map_or(14,|v|(v.ascent+v.descent)as i32).min((r[3]-4).max(1)).max(1);
+        let advance=face.as_ref().map_or(c.len as i32*7,|v|c.text[..c.len].iter().map(|&ch|v.adv[if (32..=126).contains(&ch){ch as usize-32}else{31}]as i32).sum());
+        direct_caret_api(468,m.hwnd,0,1,height as u64)?;
+        direct_caret_api(472,(advance+4).clamp(0,(r[2]-2).max(0))as u64,((r[3]-height)/2).max(0)as u64,0,0)?;
+        direct_caret_api(470,m.hwnd,0,0,0)?;
+    }else if m.id==8&&DIRECT_CARETS[DIRECT_THREAD_CURRENT].hwnd==m.hwnd{
+        direct_caret_api(469,0,0,0,0)?;
+    }
+    if c.redraw{let _=direct_paint_api(487,m.hwnd,0,1);}
+    if DIRECT_COPIED_APP{
+        serial::metric("H5K: EXE11_CONTROL_FOCUS_MESSAGE=",m.id as u64);
+        serial::metric("H5K: EXE11_CONTROL_FOCUS_HWND=",m.hwnd);
+        if edit&&m.id==7&&d.focus()==m.hwnd{serial::line("H5K: EXE11_EDIT_FOCUS_OK");}
+    }
+    Ok(0)
+}
+unsafe fn exe11_focus_fixture()->bool{
+    let (bottom,top)=direct_thread_bounds();let at=bottom+0x100;
+    let Some(p)=phys(at,128,true)else{return false;};ptr::write_bytes(p,0,128);
+    let saved=DIRECT_API_CALLS;
+    let result=(||->Result<bool,u32>{
+        direct_common_init(0x4000)?;
+        let a=(&*ptr::addr_of!(DIRECT_DESKTOP)).atom(b"Edit").ok_or(1407u32)?;
+        let b=(&*ptr::addr_of!(DIRECT_DESKTOP)).atom(b"Button").ok_or(1407u32)?;
+        let h=direct_common_create(a,[0,0,100,24],0,0x10000000,0,0,0)?;
+        let other=direct_common_create(b,[0,30,80,24],0,0x10000000,0,0,0)?;
+        let mut f=Frame{rcx:h,rsp:top-40,cs:0x23,..EMPTY_THREAD_FRAME};
+        let mut ok=full2_user(689,&f)==Ok(0);
+        ok&=direct_message_peek(at,0,0,0,true)==Ok(Some(DirectMessage{hwnd:h,id:7,wparam:0,lparam:0}));
+        f.rcx=at;
+        ok&=direct_message_call(339,&mut f,at)==Ok(None)
+            &&DIRECT_CARETS[DIRECT_THREAD_CURRENT].hwnd==h
+            &&DIRECT_CARETS[DIRECT_THREAD_CURRENT].hidden==0;
+        f.rcx=other;ok&=full2_user(689,&f)==Ok(h);
+        ok&=direct_message_peek(at,0,0,0,true)==Ok(Some(DirectMessage{hwnd:h,id:8,wparam:other,lparam:0}));
+        f.rcx=at;ok&=direct_message_call(339,&mut f,at)==Ok(None)&&DIRECT_CARETS[DIRECT_THREAD_CURRENT].hwnd==0;
+        ok&=direct_message_peek(at,0,0,0,true)==Ok(Some(DirectMessage{hwnd:other,id:7,wparam:h,lparam:0}));
+        f.rcx=at;ok&=direct_message_call(339,&mut f,at)==Ok(None)&&(&*ptr::addr_of!(DIRECT_DESKTOP)).focus()==other;
+        ok&=(&mut *ptr::addr_of_mut!(DIRECT_DESKTOP)).discard_tree(h);
+        ok&=(&mut *ptr::addr_of_mut!(DIRECT_DESKTOP)).discard_tree(other);
+        direct_prune_window_owners();
+        Ok(ok)
+    })();
+    direct_user_reset();DIRECT_API_CALLS=saved;ptr::write_bytes(p,0,128);
+    if result==Ok(true){serial::line("H5K: EXE11_FOCUS_FIXTURE_OK");true}else{false}
+}
+
 unsafe fn direct_common_message(m:DirectMessage,wide:bool)->Result<u64,u32>{
     let i=(&*ptr::addr_of!(DIRECT_COMMON_WINDOWS)).iter().position(|v|v.hwnd==m.hwnd&&m.hwnd!=0).ok_or(1400u32)?;
     let name=(&*ptr::addr_of!(DIRECT_DESKTOP)).class_name(m.hwnd).ok_or(1400u32)?;
+    if matches!(m.id,7|8){return exe11_common_focus(i,m,name.eq_ignore_ascii_case(b"Edit"));}
     if m.id==0x0b{return exe10_redraw(i,m.wparam!=0);}
     if m.id==0x0f&&!DIRECT_COMMON_WINDOWS[i].redraw{return Ok(0);}
     let combo=name.eq_ignore_ascii_case(b"ComboBox");let list=name.eq_ignore_ascii_case(b"ListBox");
@@ -15464,8 +15529,8 @@ unsafe fn direct_editor_manual_poll()->bool{
     false
 }
 const DIRECT_MSG_RETURN:u64=DIRECT_GATE+1*16;
-#[derive(Clone,Copy)]struct DirectMsgFrame{sp:u64,rip:u64,callback_sp:u64,id:usize,hwnd:u64,sub_seq:u64,layout_next:Option<DirectMessage>,layout_result:Option<u64>}
-const EMPTY_MSG_FRAME:DirectMsgFrame=DirectMsgFrame{sp:0,rip:0,callback_sp:0,id:0,hwnd:0,sub_seq:0,layout_next:None,layout_result:None};
+#[derive(Clone,Copy)]struct DirectMsgFrame{sp:u64,rip:u64,callback_sp:u64,id:usize,msg:u32,hwnd:u64,sub_seq:u64,layout_next:Option<DirectMessage>,layout_result:Option<u64>}
+const EMPTY_MSG_FRAME:DirectMsgFrame=DirectMsgFrame{sp:0,rip:0,callback_sp:0,id:0,msg:0,hwnd:0,sub_seq:0,layout_next:None,layout_result:None};
 static mut DIRECT_MSG_FRAMES:[DirectMsgFrame;8]=[EMPTY_MSG_FRAME;8];
 static mut DIRECT_MSG_DEPTH:usize=0;
 unsafe fn direct_messages_reset(){
@@ -15667,7 +15732,7 @@ unsafe fn direct_message_callback_at(f:&mut Frame,m:DirectMessage,id:usize,befor
     let sp=f.rsp.checked_sub(64).ok_or(998u32)?;
     if sp%16!=8||sp<direct_thread_bounds().0||phys(sp,64,true).is_none()||!write64(sp,DIRECT_MSG_RETURN){return Err(998);}
     if let Some(s)=subclass{if !write64(sp+40,s.id)||!write64(sp+48,s.data){return Err(998);}}
-    DIRECT_MSG_FRAMES[DIRECT_MSG_DEPTH]=DirectMsgFrame{sp:f.rsp,rip:f.rip,callback_sp:sp,id,hwnd:m.hwnd,sub_seq:subclass.map_or(0,|s|s.seq),layout_next:None,layout_result:None};DIRECT_MSG_DEPTH+=1;
+    DIRECT_MSG_FRAMES[DIRECT_MSG_DEPTH]=DirectMsgFrame{sp:f.rsp,rip:f.rip,callback_sp:sp,id,msg:m.id,hwnd:m.hwnd,sub_seq:subclass.map_or(0,|s|s.seq),layout_next:None,layout_result:None};DIRECT_MSG_DEPTH+=1;
     if matches!(id,339|340)&&m.hwnd==DIRECT_EDITOR_INPUT_TARGET&&m.id==0x102&&(1..=4).contains(&DIRECT_EDITOR_INPUT_PHASE){
         let expected=[b'h',b'5',b'c'];let n=DIRECT_EDITOR_INPUT_CHARS as usize;
         if n<expected.len()&&m.wparam==expected[n]as u64{DIRECT_EDITOR_INPUT_CHARS+=1;serial::metric("H5K: DIRECT_EDITOR_INPUT_CHAR_DISPATCH=",m.wparam);}
@@ -15717,6 +15782,11 @@ unsafe fn direct_message_return(f:&mut Frame)->bool{
     let i=DIRECT_MSG_DEPTH-1;let p=DIRECT_MSG_FRAMES[i];
     if f.rsp!=p.callback_sp+8{return false;}
     DIRECT_MSG_DEPTH-=1;DIRECT_MSG_FRAMES[i]=EMPTY_MSG_FRAME;
+    // The dialog manager invokes DLGPROC directly; a false return delegates
+    // WM_PAINT to default handling rather than perpetually requeueing it.
+    if DIRECT_COPIED_APP&&p.msg==0x0f&&p.sub_seq==0&&f.rcx==0&&exe07_dialog_class(&*ptr::addr_of!(DIRECT_DESKTOP),p.hwnd){
+        let _=direct_default_paint(p.hwnd);serial::metric("H5K: EXE11_DIALOG_DEFAULT_PAINT=",p.hwnd);
+    }
     f.rsp=p.sp;f.rip=p.rip;f.rax=if p.id==498{0}else if matches!(p.id,602|627|628|890){1}else{f.rcx};
     if let Some(result)=p.layout_result{
         DIRECT_MSG_DELIVERED+=1;
@@ -17112,7 +17182,7 @@ unsafe fn direct_dispatch(f:&mut Frame){
             },
             Err(e)=>{direct_set_error(e);if id==321&&e==50{serial::metric("H5K: DIRECT_DEFAULT_WINDOW_MESSAGE_UNSUPPORTED=",f.rdx);H5_TRIAL_RIP=f.rip;H5_TRIAL_STATUS=4;return;}}
         }true},
-        328..=341=>{match direct_message_call(id,f,x){Ok(Some(v))=>f.rax=v,Ok(None)=>return,Err(e)=>{direct_set_error(e);if matches!(id,336|337){f.rax=u32::MAX as u64;}if e==120{serial::line("H5K: DIRECT_MESSAGE_UNSUPPORTED");serial::metric("H5K: EXE09_UNSUPPORTED_MSG_ID=",f.rdx);serial::metric("H5K: EXE09_UNSUPPORTED_MSG_HWND=",x);serial::metric("H5K: EXE09_UNSUPPORTED_MSG_WPARAM=",f.r8);serial::metric("H5K: EXE09_UNSUPPORTED_MSG_LPARAM=",f.r9);H5_TRIAL_STATUS=4;return;}}}true},
+        328..=341=>{match direct_message_call(id,f,x){Ok(Some(v))=>f.rax=v,Ok(None)=>return,Err(e)=>{direct_set_error(e);if matches!(id,336|337){f.rax=u32::MAX as u64;}if e==120{serial::line("H5K: DIRECT_MESSAGE_UNSUPPORTED");serial::metric("H5K: EXE11_UNSUPPORTED_API_ID=",id as u64);if let Some(m)=if matches!(id,339|340){direct_message_read(x).ok()}else if matches!(id,332|333){Some(DirectMessage{hwnd:x,id:f.rdx as u32,wparam:f.r8,lparam:f.r9})}else{None}{serial::metric("H5K: EXE09_UNSUPPORTED_MSG_ID=",m.id as u64);serial::metric("H5K: EXE09_UNSUPPORTED_MSG_HWND=",m.hwnd);serial::metric("H5K: EXE09_UNSUPPORTED_MSG_WPARAM=",m.wparam);serial::metric("H5K: EXE09_UNSUPPORTED_MSG_LPARAM=",m.lparam);}H5_TRIAL_STATUS=4;return;}}}true},
         342|343=>{match direct_mutex_create(x,f.rdx as u32!=0,f.r8,id==343,DIRECT_THREAD_CURRENT){
             Ok((h,e))=>{f.rax=h;direct_set_error(e);DIRECT_MUTEX_OK+=1;serial::line("H5K: DIRECT_MUTEX_GUEST_CREATED");},
             Err(e)=>{direct_set_error(e);serial::metric("H5K: DIRECT_MUTEX_CREATE_ERROR=",e as u64);}
@@ -18633,6 +18703,7 @@ pub fn copied_exe_attempt(file:&[u8])->Result<alloc::string::String,&'static str
         if !exe07_dialog_fixture(DIRECT_BASE+plan.entry as u64){return Err("Named dialog fixture failed");}
         if !exe09_tree_fixture(){return Err("TreeView fixture failed");}
         if !exe10_list_fixture(){return Err("ComboBox/ListBox fixture failed");}
+        if !exe11_focus_fixture(){return Err("Control focus fixture failed");}
         if !exe05_winsock_fixture(){return Err("Offline Winsock fixture failed");}
         serial::line("H5K: COPIED_EXE_WINSOCK_FIXTURE_OK");
         let callbacks=direct_static_tls(&plan)?;
