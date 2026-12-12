@@ -2224,7 +2224,23 @@ unsafe fn capture(v:u64,n:usize)->bool{
 }
 #[no_mangle]unsafe extern "efiapi" fn h5_trial_dispatch(f:*mut Frame){
     let f=&mut *f;
-    if DIRECT_ACTIVE{direct_dispatch(f);return;}
+    if DIRECT_ACTIVE{
+        let api=f.rax;let rip=f.rip;let rsp=f.rsp;let x=f.rcx;let msg=f.rdx;
+        direct_dispatch(f);
+        if H5_TRIAL_STATUS==4{
+            serial::metric("H5K: DIRECT_STOP_API_ID=",api);
+            serial::metric("H5K: DIRECT_STOP_API_RIP=",rip);
+            serial::metric("H5K: DIRECT_STOP_API_RSP=",rsp);
+            serial::metric("H5K: DIRECT_STOP_API_ARG0=",x);
+            serial::metric("H5K: DIRECT_STOP_API_ARG1=",msg);
+            serial::metric("H5K: DIRECT_STOP_MSG_DEPTH=",DIRECT_MSG_DEPTH as u64);
+            serial::metric("H5K: DIRECT_STOP_CREATE_DEPTH=",DIRECT_CREATE_DEPTH as u64);
+            serial::metric("H5K: DIRECT_STOP_POS_DEPTH=",DIRECT_POS_DEPTH as u64);
+            serial::metric("H5K: DIRECT_STOP_LAST_ERROR=",LAST as u64);
+            if H5_TRIAL_RIP==0{H5_TRIAL_RIP=rip;}
+        }
+        return;
+    }
     let raw=f.rax as usize;let id=if raw>=1232&&raw<1024+API_LIMIT{raw-1024}else{raw};if raw==256{EXIT=f.rcx as u32;H5_TRIAL_STATUS=1;return;}
     if raw==258{let value=f.rcx;creation_return(f,value);return;}
     if raw==259{let value=f.rcx;codec_return(f,value);return;}
@@ -6915,12 +6931,35 @@ struct DirectPrefs{lines:u32,chars:u32,double_click:u32,keyboard_delay:u32,keybo
 const DIRECT_DEFAULT_PREFS:DirectPrefs=DirectPrefs{lines:3,chars:3,double_click:500,keyboard_delay:1,keyboard_speed:31};
 static mut DIRECT_PREFS:DirectPrefs=DIRECT_DEFAULT_PREFS;
 static mut DIRECT_SPI_CALLS:u64=0;
+// Session-local NONCLIENTMETRICS in Windows A/W layouts. Support
+// the legacy structure without iPaddedBorderWidth as well as Vista+.
+unsafe fn direct_nonclient_metrics(wide:bool,ui:u32,at:u64)->Result<u64,u32>{
+    let lf=if wide{92usize}else{60usize};let full=44+5*lf;let old=full-4;
+    let header=phys(at,4,false).ok_or(998u32)?;
+    let cb=ptr::read_unaligned(header.cast::<u32>())as usize;
+    if (cb!=full&&cb!=old)||ui as usize!=cb{return Err(87);}
+    let p=phys(at,cb,true).ok_or(998u32)?;
+    ptr::write_bytes(p,0,cb);
+    let put=|off:usize,value:i32|ptr::write_unaligned(p.add(off).cast::<i32>(),value);
+    put(0,cb as i32);put(4,1);put(8,16);put(12,16);put(16,18);put(20,24);
+    let small=24+lf;put(small,16);put(small+4,18);
+    let menu=small+8+lf;put(menu,18);put(menu+4,22);
+    for (off,height,weight) in [(24usize,-16,400),(small+8,-14,400),(menu+8,-16,400),(menu+8+lf,-16,400),(menu+8+2*lf,-16,400)]{
+        put(off,height);put(off+16,weight);*p.add(off+23)=1;
+        for(i,&v)in b"DejaVu Sans".iter().enumerate(){
+            if wide{ptr::write_unaligned(p.add(off+28+i*2).cast::<u16>(),v as u16);}else{*p.add(off+28+i)=v;}
+        }
+    }
+    if cb==full{put(old,1);}
+    serial::line("H5K: DIRECT_NONCLIENT_METRICS_OK");Ok(1)
+}
 unsafe fn direct_spi_api(id:usize,x:u64,y:u64,z:u64,w:u64)->Result<u64,u32>{
     if id==494{return Ok(DIRECT_PREFS.double_click as u64);}
     if id==495{DIRECT_PREFS.double_click=if x as u32==0{500}else{(x as u32).min(5000)};return Ok(1);}
     let action=x as u32;let ui=y as u32;
     if w!=0{return Err(50);} // persistent settings/broadcasts are not implemented
     match action{
+        0x29=>return direct_nonclient_metrics(id==492,ui,z),
         0x69|0x6d|0x0b|0x17|0x20=>{
             if z!=0{return Err(87);}
             match action{
@@ -6965,6 +7004,22 @@ unsafe fn direct_spi_fixture()->bool{
         &&direct_api("KERNEL32.dll","SystemParametersInfoW").is_none();
     ok&=direct_spi_api(492,0x30,0,a,0)==Ok(1);
     if let Some(rect)=direct_monitor_rect(){for(i,v)in rect.iter().enumerate(){ok&=ptr::read_unaligned(p.add(i*4).cast::<i32>())==*v;}}else{ok=false;}
+    let m=STACK+0x3000;
+    if let Some(q)=phys(m,508,true){
+        ptr::write_bytes(q,0,508);
+        ok&=write32(m,504)&&write32(m+504,0x12345678)
+            &&direct_spi_api(492,0x29,504,m,0)==Ok(1)
+            &&ptr::read_unaligned(q.add(316).cast::<i32>())==-16
+            &&ptr::read_unaligned(q.add(344).cast::<u16>())==68
+            &&ptr::read_unaligned(q.add(504).cast::<u32>())==0x12345678
+            &&write32(m,500)&&direct_spi_api(492,0x29,500,m,0)==Ok(1)
+            &&write32(m,344)&&direct_spi_api(493,0x29,344,m,0)==Ok(1)
+            &&ptr::read_unaligned(q.add(220).cast::<i32>())==-16
+            &&*q.add(248)==68
+            &&direct_spi_api(493,0x29,343,m,0)==Err(87)
+            &&direct_spi_api(492,0x29,504,0,0)==Err(998);
+        ptr::write_bytes(q,0,508);
+    }else{ok=false;}
     DIRECT_PREFS=DIRECT_DEFAULT_PREFS;ptr::write_bytes(p,0,32);ok
 }
 unsafe fn direct_caret_api(id:usize,x:u64,y:u64,z:u64,w:u64)->Result<u64,u32>{
@@ -7307,8 +7362,8 @@ const DIRECT_COMMON_CLASSES:&[(u32,&[u8])]=&[
     (0x4000,b"ListBox"),(0x4000,b"ComboBox"),(0x4000,b"ScrollBar"),(0x8000,b"SysLink")
 ];
 #[derive(Clone,Copy)]
-struct DirectCommonWindow{hwnd:u64,font:u64,unicode:bool,enabled:bool,len:usize,text:[u16;128],parts:[i32;16],nparts:usize,tab_ex:u32,tab_item_size:u32,tab_padding:u32,tab_min_width:i32,tab_tooltip:u64,tab_selected:i32,images:u64}
-const EMPTY_COMMON_WINDOW:DirectCommonWindow=DirectCommonWindow{hwnd:0,font:0,unicode:true,enabled:true,len:0,text:[0;128],parts:[0;16],nparts:0,tab_ex:0,tab_item_size:0x00180060,tab_padding:0x00030006,tab_min_width:-1,tab_tooltip:0,tab_selected:-1,images:0};
+struct DirectCommonWindow{hwnd:u64,font:u64,unicode:bool,enabled:bool,len:usize,text:[u16;128],parts:[i32;16],nparts:usize,status_min_height:i32,tab_ex:u32,tab_item_size:u32,tab_padding:u32,tab_min_width:i32,tab_tooltip:u64,tab_selected:i32,images:u64}
+const EMPTY_COMMON_WINDOW:DirectCommonWindow=DirectCommonWindow{hwnd:0,font:0,unicode:true,enabled:true,len:0,text:[0;128],parts:[0;16],nparts:0,status_min_height:0,tab_ex:0,tab_item_size:0x00180060,tab_padding:0x00030006,tab_min_width:-1,tab_tooltip:0,tab_selected:-1,images:0};
 static mut DIRECT_COMMON_WINDOWS:[DirectCommonWindow;32]=[EMPTY_COMMON_WINDOW;32];
 #[derive(Clone,Copy)]
 struct DirectTabItem{state:u32,image:i32,param:u64,len:usize,text:[u16;128]}
@@ -7627,15 +7682,39 @@ unsafe fn direct_common_message(m:DirectMessage,wide:bool)->Result<u64,u32>{
         0x1303 if tab=>{if m.lparam!=0&&!(&*ptr::addr_of!(DIRECT_IMAGE_LISTS)).valid(m.lparam){return Err(6);}let old=c.images;c.images=m.lparam;Ok(old)},
         0x0430 if toolbar=>{if m.wparam!=0{return Err(50);}if m.lparam!=0&&!(&*ptr::addr_of!(DIRECT_IMAGE_LISTS)).valid(m.lparam){return Err(6);}let old=c.images;c.images=m.lparam;Ok(old)},
         0x0404 if status=>{
-            let n=m.wparam as u32 as usize;if n>16{return Err(87);}
+            let n=m.wparam as u32 as usize;if n==0||n>16{return Ok(0);}
             let mut parts=[0i32;16];
-            if n!=0{let p=phys(m.lparam,n*4,false).ok_or(998u32)?;for i in 0..n{parts[i]=ptr::read_unaligned(p.add(i*4).cast::<i32>());}}
-            if (0..n).any(|i|parts[i]<0&&!(i+1==n&&parts[i]==-1)||i>0&&parts[i]!=-1&&parts[i]<parts[i-1]){return Err(87);}
-            c.parts=parts;c.nparts=n;Ok(1)
+            let p=phys(m.lparam,n*4,false).ok_or(998u32)?;
+            for i in 0..n{parts[i]=ptr::read_unaligned(p.add(i*4).cast::<i32>());}
+            // Retain signed right edges during initial zero-width layout.
+            // Clamp only when computing the visible rectangle, not on storage.
+            c.parts=parts;c.nparts=n;
+            serial::line("H5K: DIRECT_STATUS_PARTS_SET");
+            serial::metric("H5K: DIRECT_STATUS_PART_COUNT=",n as u64);
+            Ok(1)
         },
         0x0406 if status=>{
             let n=(m.wparam as u32 as usize).min(c.nparts);
             if n>0{let p=phys(m.lparam,n*4,true).ok_or(998u32)?;for i in 0..n{ptr::write_unaligned(p.add(i*4).cast::<i32>(),c.parts[i]);}}Ok(c.nparts as u64)
+        },
+        0x0407 if status=>{
+            let p=phys(m.lparam,12,true).ok_or(998u32)?;
+            for (i,v) in [1i32,1,2].iter().enumerate(){ptr::write_unaligned(p.add(i*4).cast::<i32>(),*v);}
+            Ok(1)
+        },
+        0x0408 if status=>{
+            let h=m.wparam as i32;if !(0..=4096).contains(&h){return Ok(0);}
+            c.status_min_height=h;serial::line("H5K: DIRECT_STATUS_MIN_HEIGHT_SET");Ok(0)
+        },
+        0x040a if status=>{
+            let index=m.wparam as u32 as usize;if index>=c.nparts{return Ok(0);}
+            let r=(&*ptr::addr_of!(DIRECT_DESKTOP)).rect(m.hwnd).ok_or(1400u32)?;
+            let w=r[2].max(0);let h=r[3].max(0);
+            let edge=|i:usize|if c.parts[i]==-1{w}else{c.parts[i].clamp(0,w)};
+            let left=if index==0{0}else{edge(index-1)};
+            let right=edge(index).max(left);
+            let p=phys(m.lparam,16,true).ok_or(998u32)?;
+            direct_paint_write_rect(p,[left,0,right,h]);Ok(1)
         },
         0x0005|0x0018|0x0046|0x0047|0x031a=>Ok(0),
         _=>{serial::metric("H5K: DIRECT_COMMON_MESSAGE_UNSUPPORTED=",m.id as u64);Err(120)}
@@ -7663,6 +7742,18 @@ unsafe fn direct_common_fixture(entry:u64)->bool{
         &&direct_common_message(msg(0x404,2,at),true)==Ok(1)
         &&direct_common_message(msg(0x406,2,at+16),true)==Ok(2)
         &&ptr::read_unaligned(p.add(16).cast::<u32>())==80
+        &&write32(at,(-10i32)as u32)&&write32(at+4,0)
+        &&direct_common_message(msg(0x404,2,at),true)==Ok(1)
+        &&direct_common_message(msg(0x406,2,at+16),true)==Ok(2)
+        &&ptr::read_unaligned(p.add(16).cast::<i32>())==-10
+        &&direct_common_message(msg(0x404,0,0),true)==Ok(0)
+        &&direct_common_message(msg(0x407,0,at+32),true)==Ok(1)
+        &&ptr::read_unaligned(p.add(40).cast::<u32>())==2
+        &&direct_common_message(msg(0x408,24,0),true)==Ok(0)
+        &&(&*ptr::addr_of!(DIRECT_COMMON_WINDOWS)).iter().any(|v|v.hwnd==h&&v.status_min_height==24)
+        &&direct_common_message(msg(0x40a,0,at+48),true)==Ok(1)
+        &&ptr::read_unaligned(p.add(56).cast::<i32>())==0
+        &&direct_common_message(msg(0x40a,2,at+48),true)==Ok(0)
         &&direct_common_message(msg(0x2005,0,0),true)==Ok(1)
         &&direct_common_message(msg(0x2006,0,0),true)==Ok(0)
         &&direct_common_message(msg(0x7fff,0,0),true)==Err(120)
@@ -9418,7 +9509,7 @@ unsafe fn direct_dispatch(f:&mut Frame){
         424..=431=>{match direct_window_long(id,x,f.rdx as i32,f.r8){Ok(v)=>{f.rax=v;DIRECT_WINDOW_LONG_OK+=1;serial::write("H5K: DIRECT_WINDOW_LONG_GUEST_OK|");serial::line(DIRECT_NAMES[id]);},Err(e)=>direct_set_error(e)}true},
         432..=437=>{match direct_window_prop(id,x,f.rdx,f.r8){Ok(v)=>{f.rax=v;DIRECT_WINDOW_PROP_OK+=1;serial::write("H5K: DIRECT_WINDOW_PROP_GUEST_OK|");serial::line(DIRECT_NAMES[id]);},Err(e)=>{direct_set_error(e);serial::metric("H5K: DIRECT_WINDOW_PROP_ERROR=",e as u64);}}true},
         438..=440=>{match direct_subclass_api(id,x,f.rdx,f.r8,f.r9){Ok(v)=>{f.rax=v;DIRECT_SUBCLASS_CALLS+=1;serial::write("H5K: DIRECT_SUBCLASS_GUEST_CALL|");serial::line(DIRECT_NAMES[id]);serial::metric("H5K: DIRECT_SUBCLASS_RESULT=",v);},Err(e)=>{direct_set_error(e);serial::metric("H5K: DIRECT_SUBCLASS_ERROR=",e as u64);}}true},
-        441=>{let m=DirectMessage{hwnd:x,id:f.rdx as u32,wparam:f.r8,lparam:f.r9};match direct_subclass_continue(f,m){Ok(())=>{DIRECT_SUBCLASS_CALLS+=1;return;},Err(e)=>{direct_set_error(e);H5_TRIAL_STATUS=4;return;}}},
+        441=>{let m=DirectMessage{hwnd:x,id:f.rdx as u32,wparam:f.r8,lparam:f.r9};match direct_subclass_continue(f,m){Ok(())=>{DIRECT_SUBCLASS_CALLS+=1;return;},Err(e)=>{direct_set_error(e);serial::metric("H5K: DIRECT_SUBCLASS_CONTINUE_ERROR=",e as u64);serial::metric("H5K: DIRECT_SUBCLASS_CONTINUE_HWND=",m.hwnd);serial::metric("H5K: DIRECT_SUBCLASS_CONTINUE_MESSAGE=",m.id as u64);H5_TRIAL_STATUS=4;return;}}},
         442..=461=>{match direct_menu_api(id,f){Ok(v)=>{f.rax=v;DIRECT_MENU_CALLS+=1;serial::write("H5K: DIRECT_MENU_GUEST_OK|");serial::line(DIRECT_NAMES[id]);serial::metric("H5K: DIRECT_MENU_RESULT=",v);},Err(e)=>{if matches!(id,445..=447|458|459){f.rax=u32::MAX as u64;}direct_set_error(e);serial::metric("H5K: DIRECT_MENU_ERROR=",e as u64);}}true},
         462..=465=>{let r=if id<=463{direct_clip_register(x,id==462)}else{direct_clip_name(x as u32,f.rdx,f.r8 as i32,id==464)};match r{Ok(v)=>{f.rax=v;DIRECT_CLIP_FORMAT_OK+=1;serial::write("H5K: DIRECT_CLIP_FORMAT_GUEST_OK|");serial::line(DIRECT_NAMES[id]);serial::metric("H5K: DIRECT_CLIP_FORMAT_RESULT=",v);},Err(e)=>{direct_set_error(e);serial::metric("H5K: DIRECT_CLIP_FORMAT_ERROR=",e as u64);}}true},
         466..=473=>{match direct_caret_api(id,x,f.rdx,f.r8,f.r9){Ok(v)=>{f.rax=v;DIRECT_CARET_CALLS+=1;serial::write("H5K: DIRECT_CARET_GUEST_OK|");serial::line(DIRECT_NAMES[id]);serial::metric("H5K: DIRECT_CARET_RESULT=",v);},Err(e)=>{direct_set_error(e);serial::metric("H5K: DIRECT_CARET_ERROR=",e as u64);}}true},
