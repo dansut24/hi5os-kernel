@@ -74,8 +74,24 @@ def main():
                 expected_bindings = [["GDI32.dll","CreateFontA"],["GDI32.dll","GetBkMode"],["GDI32.dll","GetCharWidth32A"],["GDI32.dll","GetCharWidth32W"],["GDI32.dll","GetCharWidthA"],["GDI32.dll","GetCharWidthW"],["GDI32.dll","GetObjectA"],["GDI32.dll","GetTextExtentPointA"],["GDI32.dll","SetMapMode"],["GDI32.dll","TextOutA"],["IMM32.dll","ImmSetCompositionFontA"],["USER32.dll","CheckDlgButton"],["USER32.dll","CheckRadioButton"],["USER32.dll","CreateDialogParamA"],["USER32.dll","CreateWindowExA"],["USER32.dll","DefWindowProcA"],["USER32.dll","DialogBoxParamA"],["USER32.dll","FindWindowA"],["USER32.dll","GetClipboardOwner"],["USER32.dll","GetForegroundWindow"],["USER32.dll","IsDlgButtonChecked"],["USER32.dll","RegisterClassA"],["USER32.dll","SendDlgItemMessageA"],["USER32.dll","SetActiveWindow"],["USER32.dll","SetWindowTextA"],["KERNEL32.dll","Beep"],["KERNEL32.dll","FindFirstFileA"],["KERNEL32.dll","FindNextFileA"],["KERNEL32.dll","IsDBCSLeadByteEx"],["SHELL32.dll","ShellExecuteA"],["COMDLG32.dll","ChooseColorA"],["ADVAPI32.dll","RegEnumKeyA"]]
                 for dll, name in expected_bindings:
                     assert ("COPIED_EXE_IMPORT_BOUND|"+dll+"|"+name+"\n").encode() in report.replace(b"\r\n",b"\n"), (dll,name)
-                assert b"COPIED_EXE_BOUND_IMPORTS=0x0000000000000132" in report
-                assert b"COPIED_EXE_OUTSTANDING_IMPORTS=0x000000000000002a" in report
+                for dll, name in [["GDI32.dll","CreatePalette"],["GDI32.dll","RealizePalette"],["GDI32.dll","SelectPalette"],["GDI32.dll","SetPaletteEntries"],["GDI32.dll","TranslateCharsetInfo"],["GDI32.dll","UnrealizeObject"],["GDI32.dll","UpdateColors"],["USER32.dll","IsDialogMessageA"],["USER32.dll","MapDialogRect"],["USER32.dll","ToAsciiEx"],["KERNEL32.dll","SetHandleInformation"],["ADVAPI32.dll","SetSecurityDescriptorOwner"]]:
+                    assert ("COPIED_EXE_IMPORT_BOUND|"+dll+"|"+name+"\n").encode() in report.replace(b"\r\n",b"\n"), (dll,name)
+                assert b"COPIED_EXE_BOUND_IMPORTS=0x000000000000013e" in report
+                assert b"COPIED_EXE_OUTSTANDING_IMPORTS=0x000000000000001e" in report
+                assert b"COPIED_EXE_STACK_GUARD_NX_OK" in report
+                trace = report.decode(errors="replace").splitlines()
+                for line in [line for line in trace if "CHROME64_API_COMPLETED|" in line][-30:]:
+                    print("EXE03_TRACE:",line)
+                for line in trace:
+                    if "CHROME64_NATIVE_FAULT_" in line:
+                        print("EXE03_FAULT:",line)
+                import re
+                match = re.search(rb"COPIED_EXE_FAULT_RVA=0x([0-9a-fA-F]+)",report)
+                if match:
+                    import struct
+                    b=source.read_bytes(); pe=struct.unpack_from("<I",b,60)[0]
+                    image_base=struct.unpack_from("<Q",b,pe+24+24)[0]; rva=int(match.group(1),16)
+                    subprocess.run(["objdump","-d",f"--start-address={image_base+max(0,rva-24):#x}",f"--stop-address={image_base+rva+32:#x}",str(source)],check=False)
                 # The screenshot is a diagnostic report, not a working PuTTY window.
                 time.sleep(.5)
                 ppm=tmp/"report.ppm"
