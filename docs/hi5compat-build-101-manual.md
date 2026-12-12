@@ -43,3 +43,7 @@ The same local packaging command and opt-in marker now also route emulated PS/2 
 ## Build 103 extension
 
 The preview presents the real window caption, uses measured menu text widths, repaints actual tab controls, and draws their assigned image-list icons with transparency and text spacing. The preview and pointer share one geometry transform. CI checks the complete client fits the reference framebuffer, all top-level menu entries are presented, the genuine caption and tabs render, and 32 toolbar icons and six status panes are retained. These checks do not establish pixel-perfect Windows parity, interactive nonclient buttons, menu activation or resizing.
+
+## Build 104 extension
+
+The live preview opens the actual attached top-level menu on pointer release. The popup uses the application's resource labels, enabled state, check state and command IDs, and dispatches supported first-level text commands through the real guest WM_COMMAND queue. CI opens File, captures the popup, verifies Escape cancels, then clicks New and requires a fresh empty document and real caption. The preview does not yet implement cascading submenus, owner-draw items, menu notifications, keyboard navigation or modal file dialogs. Non-ASCII menu codepoints are logged to diagnose unsupported glyphs without substituting invented menu labels.

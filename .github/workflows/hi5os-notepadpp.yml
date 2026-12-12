@@ -1,4 +1,4 @@
-name: Hi5OS Notepad++ 103a / GUI03 - signed viewport fix and screenshot evidence
+name: Hi5OS Notepad++ 104 / GUI04 - live File menu and genuine New command
 on:
   push:
     branches: ['lab/hi5compat-nt45-window-position']
@@ -638,18 +638,22 @@ jobs:
             dist/notepadpp-manual-101-before.png
             dist/notepadpp-manual-101-after.png
             dist/notepadpp-manual-101-pointer.png
+            dist/notepadpp-manual-101-menu.png
+            dist/notepadpp-manual-101-new-document.png
           if-no-files-found: warn
           retention-days: 14
       - name: Publish genuine Notepad++ screenshots separately
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5OS-NotepadPP-103a-Screenshots
+          name: Hi5OS-NotepadPP-104-Screenshots
           path: |
             dist/notepadpp-attempt-512m.png
             dist/notepadpp-manual-101-before.png
             dist/notepadpp-manual-101-after.png
             dist/notepadpp-manual-101-pointer.png
+            dist/notepadpp-manual-101-menu.png
+            dist/notepadpp-manual-101-new-document.png
           if-no-files-found: warn
           retention-days: 30
       - name: Remove private diagnostic image and vendor files

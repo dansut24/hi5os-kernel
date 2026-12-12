@@ -132,6 +132,46 @@ def qualify(source):
                 wait_new(b"H5K: DIRECT_MANUAL_DOCUMENT_POSITION=0x0000000000000005", checkpoint)
                 capture(DIST / "notepadpp-manual-101-pointer.ppm")
                 print("MANUAL_VM_POINTER_PREVIEW_QUALIFIED: genuine caret position 1 -> 5")
+                # Open the actual File menu, capture it, then invoke its first
+                # leaf command. Require the guest to create a fresh document.
+                def pointer_position():
+                    data = log.read_bytes()
+                    return tuple(int(re.findall(rb"H5K: DIRECT_MANUAL_POINTER_" + axis + rb"=0x([0-9a-fA-F]+)", data)[-1], 16) for axis in (b"X", b"Y"))
+                def move_to(x, y):
+                    for _ in range(6):
+                        px, py = pointer_position()
+                        if abs(px-x) <= 1 and abs(py-y) <= 1:
+                            return
+                        start = log.stat().st_size
+                        call("human-monitor-command", {"command-line": f"mouse_move {x-px} {y-py}"})
+                        wait_new(b"H5K: DIRECT_MANUAL_POINTER_Y=", start)
+                        time.sleep(.25)
+                    raise RuntimeError(f"Pointer did not reach {(x,y)}: {pointer_position()}")
+                def click():
+                    call("human-monitor-command", {"command-line": "mouse_button 1"})
+                    time.sleep(.25)
+                    call("human-monitor-command", {"command-line": "mouse_button 0"})
+                move_to(26, 38)
+                checkpoint = log.stat().st_size
+                click()
+                wait_new(b"H5K: DIRECT_MANUAL_MENU_LABEL|File", checkpoint)
+                wait_new(b"H5K: DIRECT_MANUAL_POPUP_PAINTED_ROWS=", checkpoint)
+                capture(DIST / "notepadpp-manual-101-menu.ppm")
+                checkpoint = log.stat().st_size
+                call("human-monitor-command", {"command-line": "sendkey esc 100"})
+                wait_new(b"H5K: DIRECT_MANUAL_MENU_CANCELLED", checkpoint)
+                checkpoint = log.stat().st_size
+                click()
+                wait_new(b"H5K: DIRECT_MANUAL_MENU_LABEL|File", checkpoint)
+                wait_new(b"H5K: DIRECT_MANUAL_POPUP_PAINTED_ROWS=", checkpoint)
+                move_to(55, 60)
+                checkpoint = log.stat().st_size
+                click()
+                wait_new(b"H5K: DIRECT_MANUAL_MENU_COMMAND_LABEL|New", checkpoint)
+                wait_new(b"H5K: DIRECT_MANUAL_DOCUMENT_LENGTH=0x0000000000000000", checkpoint)
+                wait_new(b"new 2 - Notepad++", checkpoint)
+                capture(DIST / "notepadpp-manual-101-new-document.ppm")
+                print("MANUAL_VM_MENU_NEW_DOCUMENT_QUALIFIED")
                 call("human-monitor-command", {"command-line": "sendkey f12 100"})
                 wait_for(b"H5K: DIRECT_MANUAL_PREVIEW_END|F12", 30)
                 final = wait_for(b"H5K: NOTEPADPP_EDIT_QUALIFICATION_OK", 45)

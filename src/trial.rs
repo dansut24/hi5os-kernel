@@ -14670,6 +14670,9 @@ static mut DIRECT_EDITOR_MANUAL_EXT:bool=false;
 static mut DIRECT_EDITOR_MANUAL_DIRTY:bool=false;
 static mut DIRECT_MANUAL_POINTER:[usize;2]=[0;2];
 static mut DIRECT_MANUAL_BUTTONS:u64=0;
+static mut DIRECT_MANUAL_MENU:u64=0;
+static mut DIRECT_MANUAL_MENU_X:usize=0;
+static mut DIRECT_MANUAL_MENU_HOVER:Option<usize>=None;
 // At 100 Hz this bounds the manual laboratory session to five minutes.
 const DIRECT_EDITOR_MANUAL_TICKS:u64=30_000;
 
@@ -14839,6 +14842,10 @@ unsafe fn direct_editor_manual_redraw()->bool{
         if let Some(length)=direct_editor_input_length(root){
             serial::metric("H5K: DIRECT_MANUAL_DOCUMENT_LENGTH=",length);
             if let Some(pos)=direct_editor_input_status_number(root,"pos:"){serial::metric("H5K: DIRECT_MANUAL_DOCUMENT_POSITION=",pos);}
+            if let Some(v)=(&*ptr::addr_of!(DIRECT_CAPTIONS)).iter().find(|v|v.hwnd==root){
+                let title=alloc::string::String::from_utf16_lossy(&v.text[..v.len.min(v.text.len())]);
+                serial::write("H5K: DIRECT_MANUAL_CAPTION|");serial::line(&title);
+            }
 
         }
     }
@@ -14848,7 +14855,7 @@ unsafe fn direct_editor_manual_redraw()->bool{
 unsafe fn direct_editor_manual_begin()->bool{
     DIRECT_EDITOR_MANUAL_ACTIVE=true;DIRECT_EDITOR_MANUAL_STARTED=true;
     DIRECT_EDITOR_MANUAL_START=platform::ticks();DIRECT_EDITOR_MANUAL_EXT=false;
-    DIRECT_EDITOR_MANUAL_DIRTY=false;DIRECT_MANUAL_BUTTONS=0;
+    DIRECT_EDITOR_MANUAL_DIRTY=false;DIRECT_MANUAL_BUTTONS=0;DIRECT_MANUAL_MENU=0;DIRECT_MANUAL_MENU_HOVER=None;
     // Start the preview pointer on the first text row of the editor
     // that passed the actual typing fixture. This does not change focus.
     let d=&*ptr::addr_of!(DIRECT_DESKTOP);
@@ -14911,11 +14918,112 @@ unsafe fn direct_manual_hit(d:&crate::winwindow::Desktop,root:u64,p:[i32;2])->Op
     }
     best.map(|(_,h)|h)
 }
+// The preview's menu bar and pointer use the same measured item geometry.
+// Only text commands from the real attached menu are dispatched. No
+// application-specific IDs, simulated edits or synthetic document state.
+unsafe fn direct_preview_menu_bar(d:&crate::winwindow::Desktop,root:u64,c:&crate::ui::Canvas,left:usize,right:usize)->alloc::vec::Vec<(crate::winmenu::Item,usize,usize)>{
+    let menus=&*ptr::addr_of!(DIRECT_MENUS);
+    let menu=d.menu(root).unwrap_or(0);
+    let mut x=left+6;let mut out=alloc::vec::Vec::new();
+    for i in 0..menus.count(menu).unwrap_or(0){
+        let Some(item)=menus.get(menu,i as u32,true)else{continue;};
+        let label=direct_preview_menu_label(&item.text[..item.len.min(128)]);
+        let width=c.text_width(&label);
+        if x.saturating_add(width).saturating_add(2)>right{break;}
+        let end=x.saturating_add(width+12).min(right);
+        out.push((item,x,end));
+        x=x.saturating_add(width+12);
+    }
+    out
+}
+unsafe fn direct_manual_popup_geometry(c:&crate::ui::Canvas)->Option<(usize,usize,usize,usize,usize)>{
+    let menus=&*ptr::addr_of!(DIRECT_MENUS);
+    let n=menus.count(DIRECT_MANUAL_MENU)?;
+    let fb=DIRECT_CAPTURE_FB?;
+    // First-level menu only. Oversized menus remain bounded and never
+    // expose hit targets that were not drawn.
+    let count=n.min(fb.height.saturating_sub(52)/22);
+    if count==0||fb.width<64{return None;}
+    let mut width=120usize;
+    for i in 0..count{
+        let Some(item)=menus.get(DIRECT_MANUAL_MENU,i as u32,true)else{continue;};
+        let label=direct_preview_menu_label(&item.text[..item.len.min(128)]);
+        let (name,shortcut)=label.split_once('\t').unwrap_or((&label,""));
+        width=width.max(c.text_width(name)+c.text_width(shortcut)+56);
+    }
+    width=width.min(fb.width);
+    let left=DIRECT_MANUAL_MENU_X.min(fb.width-width);
+    Some((left,48,width,count*22+4,count))
+}
+unsafe fn direct_manual_popup_draw(c:&crate::ui::Canvas){
+    let Some((x,y,w,h,count))=direct_manual_popup_geometry(c)else{return;};
+    let menus=&*ptr::addr_of!(DIRECT_MENUS);
+    c.rect(x,y,w,h,[160,164,169]);c.rect(x+1,y+1,w-2,h-2,[248,249,250]);
+    for i in 0..count{
+        let Some(item)=menus.get(DIRECT_MANUAL_MENU,i as u32,true)else{continue;};
+        let top=y+2+i*22;
+        if item.typ&0x800!=0{c.rect(x+5,top+10,w-10,1,[205,208,213]);continue;}
+        if DIRECT_MANUAL_MENU_HOVER==Some(i)&&item.state&3==0{c.rect(x+2,top,w-4,22,[213,231,252]);}
+        let color=if item.state&3!=0{[145,145,145]}else{[22,32,43]};
+        let label=direct_preview_menu_label(&item.text[..item.len.min(128)]);
+        let (name,shortcut)=label.split_once('\t').unwrap_or((&label,""));
+        let shortcut_x=(x+w).saturating_sub(c.text_width(shortcut)+20).max(x+18);
+        c.text_limit(x+18,top+2,name,color,false,shortcut_x);
+        if !shortcut.is_empty(){c.text_limit(shortcut_x,top+2,shortcut,color,false,x+w-3);}
+        if item.sub!=0{c.text_limit(x+w-13,top+2,">",color,false,x+w-2);}
+        if item.state&8!=0{c.text_limit(x+4,top+2,"x",color,false,x+17);}
+    }
+    serial::metric("H5K: DIRECT_MANUAL_POPUP_PAINTED_ROWS=",count as u64);
+}
+unsafe fn direct_manual_menu_pointer(d:&crate::winwindow::Desktop,root:u64,x:usize,y:usize,old:u64,buttons:u64)->bool{
+    let Some(fb)=DIRECT_CAPTURE_FB else{return false;};
+    let Some((left,top))=direct_manual_origin(d,root)else{return false;};
+    let Some(rr)=d.screen_rect(root)else{return false;};
+    let right=(left+(rr[2]-rr[0]).max(0)as usize).min(fb.width);
+    let c=crate::ui::Canvas::new(fb);
+    let released=old&1!=0&&buttons&1==0;
+    if top==48&&y>=28&&y<48&&x>=left&&x<right{
+        if released{
+            let hit=direct_preview_menu_bar(d,root,&c,left,right).into_iter().find(|(_,a,b)|x>=a.saturating_sub(4)&&x<*b);
+            if let Some((item,a,_))=hit{
+                if item.sub!=0&&item.state&3==0&&DIRECT_MANUAL_MENU!=item.sub{
+                    DIRECT_MANUAL_MENU=item.sub;DIRECT_MANUAL_MENU_X=a.saturating_sub(4);DIRECT_MANUAL_MENU_HOVER=None;
+                    serial::metric("H5K: DIRECT_MANUAL_MENU_OPEN=",item.sub);
+                    let label=direct_preview_menu_label(&item.text[..item.len.min(128)]);
+                    serial::write("H5K: DIRECT_MANUAL_MENU_LABEL|");serial::line(&label);
+                }else{DIRECT_MANUAL_MENU=0;DIRECT_MANUAL_MENU_HOVER=None;}
+            }else{DIRECT_MANUAL_MENU=0;DIRECT_MANUAL_MENU_HOVER=None;}
+        }
+        return true;
+    }
+    if DIRECT_MANUAL_MENU==0{return false;}
+    let hit=direct_manual_popup_geometry(&c).and_then(|(l,t,w,h,count)|{
+        if x<l+2||x>=l+w-2||y<t+2||y>=t+h-2{return None;}
+        let i=(y-t-2)/22;(i<count).then_some(i)
+    });
+    DIRECT_MANUAL_MENU_HOVER=hit;
+    if released{
+        let item=hit.and_then(|i|(&*ptr::addr_of!(DIRECT_MENUS)).get(DIRECT_MANUAL_MENU,i as u32,true));
+        if let Some(item)=item{
+            if full93_menu_selectable(&item)&&item.typ&!0x800==0&&item.bitmap==0&&item.id<=0xffff{
+                if direct_message_post(0,DirectMessage{hwnd:root,id:0x111,wparam:item.id as u64,lparam:0}).is_ok(){
+                    let label=direct_preview_menu_label(&item.text[..item.len.min(128)]);
+                    serial::write("H5K: DIRECT_MANUAL_MENU_COMMAND_LABEL|");serial::line(&label);
+                    serial::metric("H5K: DIRECT_MANUAL_MENU_COMMAND=",item.id as u64);
+                    DIRECT_MANUAL_MENU=0;DIRECT_MANUAL_MENU_HOVER=None;
+                }
+            }
+        }else{DIRECT_MANUAL_MENU=0;DIRECT_MANUAL_MENU_HOVER=None;}
+    }
+    true
+}
 unsafe fn direct_manual_pointer_event(event:crate::pointer::Event){
     let Some(fb)=DIRECT_CAPTURE_FB else{return;};
     let old=DIRECT_MANUAL_POINTER;
     let (x,y)=event.position(old[0],old[1],fb.width,fb.height);
     DIRECT_MANUAL_POINTER=[x,y];DIRECT_EDITOR_MANUAL_DIRTY=true;
+    serial::metric("H5K: DIRECT_MANUAL_POINTER_X=",x as u64);
+    serial::metric("H5K: DIRECT_MANUAL_POINTER_Y=",y as u64);
     let d=&*ptr::addr_of!(DIRECT_DESKTOP);
     let Some(root)=direct_manual_root(d)else{return;};
     let Some((left,top))=direct_manual_origin(d,root)else{return;};
@@ -14928,6 +15036,7 @@ unsafe fn direct_manual_pointer_event(event:crate::pointer::Event){
     let buttons=(event.pressed as u64)|((event.right as u64)<<1);
     DIRECT_MANUAL_BUTTONS=buttons;FULL5_MOUSE_BUTTONS=buttons;
     let captured=DIRECT_CAPTURE_WINDOW;
+    if captured==0&&direct_manual_menu_pointer(d,root,x,y,old_buttons,buttons){return;}
     let target=if captured!=0&&direct_window_owner(captured)==Some(0){Some(captured)}
         else if x>=left&&y>=top{direct_manual_hit(d,root,point)}else{None};
     let Some(h)=target else{return;};
@@ -14972,6 +15081,10 @@ unsafe fn direct_editor_manual_poll()->bool{
     let released=byte&0x80!=0;
     let scan=(byte&0x7f)as u16|if extended{0xe000}else{0};
     if scan==0x58&&!released{return direct_editor_manual_end("F12");}
+    if DIRECT_MANUAL_MENU!=0{
+        if scan==1&&!released{DIRECT_MANUAL_MENU=0;DIRECT_MANUAL_MENU_HOVER=None;DIRECT_EDITOR_MANUAL_DIRTY=true;serial::line("H5K: DIRECT_MANUAL_MENU_CANCELLED");}
+        return false;
+    }
     let vk=direct_key_map(scan as u32,1).unwrap_or(0);
     let specific=direct_key_map(scan as u32,3).unwrap_or(0);
     if vk==0||vk>255||specific>255{return false;}
@@ -16942,14 +17055,19 @@ unsafe fn direct_editor_surface_capture(fb:crate::boot::Framebuffer)->bool{
     let count=menus.count(menu).unwrap_or(0);
     if count>0{
         c.rect(left,28,shown_width,20,[240,240,240]);
-        let mut x=left+6;let mut rendered=0usize;
-        for i in 0..count{
-            let Some(item)=menus.get(menu,i as u32,true)else{continue;};
+        let mut rendered=0usize;
+        for (item,x,end) in direct_preview_menu_bar(d,root,&c,left,right){
             let label=direct_preview_menu_label(&item.text[..item.len.min(128)]);
-            let width=c.text_width(&label);
-            if x.saturating_add(width).saturating_add(2)>right{break;}
+            if DIRECT_EDITOR_MANUAL_ACTIVE&&item.sub!=0&&item.sub==DIRECT_MANUAL_MENU{
+                c.rect(x.saturating_sub(4),28,end.saturating_sub(x)+4,20,[213,231,252]);
+            }
             c.text_limit(x,30,&label,if item.state&3!=0{[128,128,128]}else{[0,0,0]},false,right);
-            rendered+=1;x=x.saturating_add(width+12);
+            if !label.is_ascii(){
+                for ch in label.chars().filter(|ch|!ch.is_ascii()){
+                    serial::metric("H5K: DIRECT_EDITOR_MENU_UNICODE_CODEPOINT=",ch as u64);
+                }
+            }
+            rendered+=1;
         }
         serial::metric("H5K: DIRECT_EDITOR_MENU_RENDERED_ITEMS=",rendered as u64);
         serial::metric("H5K: DIRECT_EDITOR_MENU_TOTAL_ITEMS=",count as u64);
@@ -17003,6 +17121,7 @@ unsafe fn direct_editor_surface_capture(fb:crate::boot::Framebuffer)->bool{
     }
     full100_tray_draw(&c,fb.width,fb.height);
     if DIRECT_EDITOR_MANUAL_ACTIVE{
+        if DIRECT_MANUAL_MENU!=0{direct_manual_popup_draw(&c);}
         let [x,y]=DIRECT_MANUAL_POINTER;
         for dy in 0..14usize{for dx in 0..=dy/2{
             if x+dx<fb.width&&y+dy<fb.height{
