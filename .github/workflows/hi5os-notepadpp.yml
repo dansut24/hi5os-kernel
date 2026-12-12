@@ -1,4 +1,4 @@
-name: Hi5OS Notepad++ 64 / NT60 - bitmap resources, window capacity and bulk import inventory
+name: Hi5OS Notepad++ 65 / FULL01 - full import workstream window, memory and font APIs
 on:
   push:
     branches: ['lab/hi5compat-nt45-window-position']
@@ -40,7 +40,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5OS-NotepadPP-64-Evidence
+          name: Hi5OS-NotepadPP-65-Evidence
           path: |
             dist/notepadpp-compat.json
             dist/notepadpp-reloc-bind.json
@@ -61,7 +61,7 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
-          name: Hi5OS-NotepadPP-64-Evidence
+          name: Hi5OS-NotepadPP-65-Evidence
           path: dist
       - name: Install isolated inventory tools
         run: |
@@ -450,6 +450,7 @@ jobs:
           grep -F 'H5K: NOTEPADPP_TOOLBAR_FIXTURE_OK' dist/boot-512m.log
           grep -F 'H5K: NOTEPADPP_RESOURCE_FAMILY_FIXTURE_OK' dist/boot-512m.log
           grep -F 'H5K: NOTEPADPP_WINDOW_CAPACITY_FIXTURE_OK' dist/boot-512m.log
+          grep -F 'H5K: NOTEPADPP_FULL_IMPORT_1_FIXTURE_OK' dist/boot-512m.log
           grep -F 'H5K: NOTEPADPP_WINDOW_CAPACITY=0x0000000000000040' dist/boot-512m.log
           grep -F 'H5K: DIRECT_GUI_RESOURCE_GUEST_OK|LoadIconW' dist/boot-512m.log
           tr -d '\r' < dist/boot-512m.log | grep -E 'H5K: NOTEPADPP_GUI_RESOURCE_OK=0x[0-9a-fA-F]*[1-9a-fA-F][0-9a-fA-F]*$'
@@ -569,13 +570,32 @@ jobs:
               with Image.open(path) as im:
                   im.save(path.with_suffix('.png'))
           PY
+      - name: Generate exact import ledger
+        if: always()
+        run: |
+          python3 - <<'PY'
+          import json, re
+          from pathlib import Path
+          p=Path('dist/boot-512m.log')
+          if not p.exists():
+              print('No guest import telemetry: compile or boot failed')
+              raise SystemExit(0)
+          rows=[dict(status=status.lower(),dll=dll,symbol=name) for status,dll,name in re.findall(r'H5K: NOTEPADPP_IMPORT_(BOUND|OUTSTANDING)\|([^|\r\n]+)\|([^\r\n]+)',p.read_text(errors='replace'))]
+          if not rows:
+              print('Guest did not reach import binding')
+              raise SystemExit(0)
+          counts={k:sum(row['status']==k for row in rows) for k in ('bound','outstanding')}
+          Path('dist/notepadpp-import-ledger.json').write_text(json.dumps(dict(total=len(rows),counts=counts,imports=rows),indent=2))
+          print(counts)
+          PY
       - name: Publish diagnostics only
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5OS-NotepadPP-64-Guest-Evidence
+          name: Hi5OS-NotepadPP-65-Guest-Evidence
           path: |
             dist/boot-512m.log
+            dist/notepadpp-import-ledger.json
             dist/boot-512m.cpu-trace.txt
             dist/desktop-512m.ppm
             dist/notepadpp-attempt-512m.ppm
