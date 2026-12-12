@@ -2900,7 +2900,7 @@ pub fn large_pe64_guest_probe()->bool{unsafe{
 // Only these exact approved Kernel32 exports are bound. Unlike the legacy
 // 7-Zip path, the direct diagnostic rejects every other interrupt entry.
 fn direct_api(dll:&str,name:&str)->Option<usize>{
-    let full5_active=|id:usize|matches!(id,841|843|846|855|856|857|858|859|866|868|870|872|873|874|875|876|877|878|883|884|885|886|887|888|889|890|891|892|893|894|895|899|902|905|906|908|910|911|912);
+    let full5_active=|id:usize|matches!(id,841|843|846|855|856|857|858|859|866|868|870|872|873|874|875|876|877|878|879|881|883|884|885|886|887|888|889|890|891|892|893|894|895|899|902|905|906|908|910|911|912);
     if dll.eq_ignore_ascii_case("comctl32.dll"){if let Some(i)=DIRECT_NAMES[837..838].iter().position(|&n|n==name){let id=i+837;return if full5_active(id){Some(id)}else{None};}}
     if dll.eq_ignore_ascii_case("shlwapi.dll"){if let Some(i)=DIRECT_NAMES[838..839].iter().position(|&n|n==name){let id=i+838;return if full5_active(id){Some(id)}else{None};}}
     if dll.eq_ignore_ascii_case("shell32.dll"){if let Some(i)=DIRECT_NAMES[839..847].iter().position(|&n|n==name){let id=i+839;return if full5_active(id){Some(id)}else{None};}}
@@ -11969,6 +11969,83 @@ struct Full5Pattern{handle:u64,w:usize,h:usize,mono:bool,pixels:alloc::vec::Vec<
 static mut FULL5_PATTERNS:alloc::vec::Vec<Full5Pattern>=alloc::vec::Vec::new();
 static mut FULL5_MOUSE_BUTTONS:u64=0;
 unsafe fn full5_reset(){(&mut *ptr::addr_of_mut!(FULL5_BSTR)).clear();(&mut *ptr::addr_of_mut!(FULL5_WIN_EVENTS)).clear();(&mut *ptr::addr_of_mut!(FULL5_PATTERNS)).clear();FULL5_MOUSE_BUTTONS=0;}
+// Flat popup menus: use the real HMENU item state and queued guest input.
+// Submenus, owner-draw, menu animation and the live desktop overlay remain
+// separate contracts. Never pick an item on behalf of the application.
+fn full93_menu_selectable(i:&crate::winmenu::Item)->bool{
+    i.typ&0x800==0&&i.state&3==0&&i.sub==0&&i.id!=0
+}
+fn full93_menu_advance(items:&[crate::winmenu::Item],current:Option<usize>,reverse:bool)->Option<usize>{
+    let n=items.len();if n==0{return None;}
+    let start=current.unwrap_or(if reverse{0}else{n-1});
+    (1..=n).map(|k|if reverse{(start+n-k)%n}else{(start+k)%n}).find(|&i|full93_menu_selectable(&items[i]))
+}
+fn full93_menu_geometry(items:&[crate::winmenu::Item],flags:u32,x:i32,y:i32,screen:[i32;2])->Result<PaintRect,u32>{
+    if items.is_empty()||items.len()>256||screen[0]<=0||screen[1]<=0{return Err(87);}
+    let width=(items.iter().map(|i|i.len).max().unwrap_or(0)as i32*8+32).clamp(64,1024);
+    let height=items.len()as i32*20+4;
+    if width>screen[0]||height>screen[1]{return Err(50);}
+    let left=if flags&8!=0{x.saturating_sub(width)}else if flags&4!=0{x.saturating_sub(width/2)}else{x};
+    let top=if flags&32!=0{y.saturating_sub(height)}else if flags&16!=0{y.saturating_sub(height/2)}else{y};
+    let l=left.clamp(0,screen[0]-width);let t=top.clamp(0,screen[1]-height);Ok([l,t,l+width,t+height])
+}
+fn full93_menu_hit(items:&[crate::winmenu::Item],r:PaintRect,x:i32,y:i32)->Option<usize>{
+    if x<r[0]+2||x>=r[2]-2||y<r[1]+2||y>=r[3]-2{return None;}
+    let i=((y-r[1]-2)/20)as usize;items.get(i).filter(|v|full93_menu_selectable(v)).map(|_|i)
+}
+unsafe fn full93_menu_track(id:usize,f:&mut Frame)->Result<u64,u32>{
+    let menu=f.rcx;let flags=f.rdx as u32;let x=f.r8 as i32;let y=f.r9 as i32;
+    let owner=if id==879{
+        if arg(f,40)!=Some(0)||arg(f,56)!=Some(0){return Err(50);}arg(f,48).ok_or(998u32)?
+    }else{
+        if arg(f,48)!=Some(0){return Err(50);}arg(f,40).ok_or(998u32)?
+    };
+    if flags&!0x1be!=0||flags&12==12||flags&48==48{return Err(50);}
+    if direct_window_owner(owner)!=Some(DIRECT_THREAD_CURRENT){return Err(1400);}
+    let m=&*ptr::addr_of!(DIRECT_MENUS);
+    let n=m.count(menu).ok_or(1401u32)?;
+    let mut items=alloc::vec::Vec::new();items.try_reserve_exact(n).map_err(|_|8u32)?;
+    for i in 0..n{
+        let item=m.get(menu,i as u32,true).ok_or(1401u32)?;
+        if item.sub!=0||item.typ&!0x800!=0||item.bitmap!=0||item.checked_bitmap!=0||item.unchecked_bitmap!=0||item.id>0xffff{return Err(50);}
+        items.push(item);
+    }
+    let r=full93_menu_geometry(&items,flags,x,y,[DIRECT_DISPLAY.0 as i32,DIRECT_DISPLAY.1 as i32])?;
+    serial::metric("H5K: DIRECT_POPUP_MENU_ITEMS=",n as u64);
+    let mut selected=None;let mut command=None;let start=platform::ticks();let mut steps=0;
+    // A bounded pump processes only relevant owner input. Unrelated
+    // messages remain in the application queue. Escape/outside click
+    // cancel without delivering a fabricated WM_COMMAND.
+    loop{
+        if steps>=512||platform::ticks().saturating_sub(start)>=300{direct_set_error(1460);break;}
+        let q=&mut *ptr::addr_of_mut!(DIRECT_MSG_QUEUE);
+        if q.iter().any(|(o,m,_)|*o==DIRECT_THREAD_CURRENT&&m.id==0x12){break;}
+        let Some(j)=q.iter().position(|(o,m,_)|*o==DIRECT_THREAD_CURRENT&&m.hwnd==owner&&matches!(m.id,0x100|0x101|0x102|0x200|0x201|0x202|0x204|0x205))else{direct_idle_tick();continue;};
+        let (_,msg,_)=q.remove(j);steps+=1;
+        if msg.id==0x100{
+            match msg.wparam{
+                0x1b=>break,
+                0x26|0x28=>selected=full93_menu_advance(&items,selected,msg.wparam==0x26),
+                0x24=>selected=full93_menu_advance(&items,None,false),
+                0x23=>selected=full93_menu_advance(&items,None,true),
+                0x0d=>{if let Some(i)=selected{command=Some(items[i].id);break;}},
+                _=>{}
+            }
+        }else if matches!(msg.id,0x200|0x201|0x202|0x204|0x205){
+            let origin=(&*ptr::addr_of!(DIRECT_DESKTOP)).screen_rect(owner).ok_or(1400u32)?;
+            let sx=origin[0].saturating_add(msg.lparam as u16 as i16 as i32);let sy=origin[1].saturating_add((msg.lparam>>16)as u16 as i16 as i32);
+            let hit=full93_menu_hit(&items,r,sx,sy);
+            if msg.id==0x200{selected=hit;}
+            else if msg.id==0x201||msg.id==0x204&&flags&2!=0{if sx<r[0]||sx>=r[2]||sy<r[1]||sy>=r[3]{break;}selected=hit;}
+            else if msg.id==0x202||msg.id==0x205&&flags&2!=0{if let Some(i)=hit{command=Some(items[i].id);break;}}
+        }
+    }
+    let Some(command)=command else{serial::line("H5K: DIRECT_POPUP_MENU_CANCELLED");return Ok(0);};
+    serial::metric("H5K: DIRECT_POPUP_MENU_COMMAND=",command as u64);
+    if flags&0x100!=0{return Ok(command as u64);}
+    if flags&0x80==0{direct_message_post(DIRECT_THREAD_CURRENT,DirectMessage{hwnd:owner,id:0x111,wparam:command as u64,lparam:0})?;}
+    Ok(1)
+}
 unsafe fn full5_pattern_create(bitmap:u64)->Result<u64,u32>{
     let i=direct_bitmap_index(bitmap).ok_or(6u32)?;
     let b=&(*ptr::addr_of!(DIRECT_BITMAPS))[i];
@@ -12548,6 +12625,7 @@ unsafe fn direct_full5(id:usize,f:&mut Frame)->Result<Option<u64>,u32>{
         887=>full92_end_dialog(f.rcx,f.rdx)?,
         877=>full5_mouse_event(f.rcx as u32,f.rdx as i32,f.r8 as i32,f.r9 as u32)?,
         878=>full5_unregister_class(f.rcx,f.rdx)?,
+        879|881=>full93_menu_track(id,f)?,
         885=>full5_frame_control(f.rcx,f.rdx,f.r8 as u32,f.r9 as u32)?,
         891=>full5_combo_info(f.rcx,f.rdx)?,
         895=>full5_pattern_create(f.rcx)?,
@@ -12602,7 +12680,39 @@ unsafe fn direct_full5_fixture(entry:u64)->bool{
     ok&=direct_full5(857,&mut f)==Ok(Some(1))&&ptr::read_unaligned(p.add(148).cast::<u32>())==4&&ptr::read_unaligned(p.add(164).cast::<u16>())==8443&&ptr::read_unaligned(p.add(160).cast::<u32>())==11;
     f=Frame{rcx:at,..EMPTY_THREAD_FRAME};ok&=direct_full5(855,&mut f)==Ok(Some(0))&&ptr::read_unaligned(p.cast::<u32>())==0;
     ok&=direct_api("USER32.dll","IsDialogMessageW")==Some(890)&&direct_api("OLEAUT32.dll","#4")==Some(911)&&direct_api("OLEAUT32.dll","SysFreeString")==Some(912)&&direct_api("CRYPT32.dll","CryptQueryObject").is_none()&&direct_api("USER32.dll","DialogBoxParamW")==Some(889)&&direct_api("USER32.dll","DialogBoxIndirectParamW")==Some(876)&&direct_api("USER32.dll","EndDialog")==Some(887);
-    ok&=(837..913).filter(|i|full5_active(*i)).count()==39;
+    ok&=(837..913).filter(|i|full5_active(*i)).count()==41;
+    // Popup command routing, disabled/separator skipping, cancel, and
+    // both return-command and queued WM_COMMAND contracts.
+    let menus=&mut *ptr::addr_of_mut!(DIRECT_MENUS);
+    let Some(popup)=menus.create()else{return false;};
+    let first=crate::winmenu::Item{id:11,..crate::winmenu::EMPTY};
+    let disabled=crate::winmenu::Item{id:22,state:3,..crate::winmenu::EMPTY};
+    let sep=crate::winmenu::Item{typ:0x800,..crate::winmenu::EMPTY};
+    let last=crate::winmenu::Item{id:33,..crate::winmenu::EMPTY};
+    for item in [first,disabled,sep,last]{ok&=menus.insert(popup,u32::MAX,true,item);}
+    let items=[first,disabled,sep,last];
+    ok&=full93_menu_advance(&items,None,false)==Some(0)&&full93_menu_advance(&items,Some(0),false)==Some(3)
+        &&full93_menu_advance(&items,Some(0),true)==Some(3);
+    let rect=full93_menu_geometry(&items,0,10,10,[640,480]).unwrap_or([0;4]);
+    ok&=full93_menu_hit(&items,rect,15,15)==Some(0)&&full93_menu_hit(&items,rect,15,35).is_none()
+        &&full93_menu_hit(&items,rect,15,75)==Some(3);
+    let qlen=(&*ptr::addr_of!(DIRECT_MSG_QUEUE)).len();
+    let sp=at+256;
+    let mut track=Frame{rcx:popup,rdx:0x100,r8:10,r9:10,rsp:sp,..EMPTY_THREAD_FRAME};
+    write64(sp+40,0);write64(sp+48,root);write64(sp+56,0);
+    for key in [0x28,0x28,0x0d]{ok&=direct_message_post(DIRECT_THREAD_CURRENT,DirectMessage{hwnd:root,id:0x100,wparam:key,lparam:0}).is_ok();}
+    ok&=direct_full5(879,&mut track)==Ok(Some(33));
+    track.rdx=0;write64(sp+40,root);write64(sp+48,0);
+    for key in [0x24,0x0d]{ok&=direct_message_post(DIRECT_THREAD_CURRENT,DirectMessage{hwnd:root,id:0x100,wparam:key,lparam:0}).is_ok();}
+    ok&=direct_full5(881,&mut track)==Ok(Some(1));
+    let q=&mut *ptr::addr_of_mut!(DIRECT_MSG_QUEUE);
+    ok&=q.len()==qlen+1&&q.last().is_some_and(|v|v.1.hwnd==root&&v.1.id==0x111&&v.1.wparam==11);
+    q.truncate(qlen);
+    track.rdx=0x100;
+    ok&=direct_message_post(DIRECT_THREAD_CURRENT,DirectMessage{hwnd:root,id:0x100,wparam:0x1b,lparam:0}).is_ok()
+        &&direct_full5(881,&mut track)==Ok(Some(0))&&(&*ptr::addr_of!(DIRECT_MSG_QUEUE)).len()==qlen;
+    ok&=menus.destroy(popup)&&direct_api("USER32.dll","TrackPopupMenu")==Some(879)&&direct_api("USER32.dll","TrackPopupMenuEx")==Some(881);
+    if ok{serial::line("H5K: DIRECT_FULL93_POPUP_FIXTURE_OK");}
     // Additional import fixtures, with real state and raster checks.
     let Some(temp_atom)=d.register(b"Hi5ClassRemove",entry)else{return false;};
     let Some(temp)=d.create_sync(temp_atom,0,[0,0,1,1])else{return false;};
