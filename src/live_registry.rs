@@ -123,6 +123,68 @@ pub fn call(s:&mut Session,m:&impl Memory,op:usize,wide:bool,ptrsize:usize,a:&[u
         }
     })();r.err().unwrap_or(0)
 }
+// RegGetValue uses the same private hive and access checks as RegQueryValueEx.
+// Expand only the caller-supplied private environment, never host variables.
+fn expand_private(data:&[u8],env:&[(&[u8],&[u8])])->R<Vec<u8>>{
+    let units:Vec<u16>=data.chunks_exact(2).map(|v|u16::from_le_bytes([v[0],v[1]])).collect();
+    let mut out=Vec::new();let mut i=0usize;
+    while i<units.len(){
+        if units[i]==37{
+            if let Some(end)=units[i+1..].iter().position(|&v|v==37).map(|n|i+1+n){
+                let name=&units[i+1..end];
+                if let Some((_,value))=env.iter().find(|(k,_)|k.len()==name.len()&&k.iter().zip(name).all(|(&a,&b)|b<128&&a.eq_ignore_ascii_case(&(b as u8)))){
+                    for &c in *value{out.extend_from_slice(&(c as u16).to_le_bytes());}
+                    i=end+1;
+                    if out.len()>MAX_DATA{return Err(FULL);}continue;
+                }
+            }
+        }
+        out.extend_from_slice(&units[i].to_le_bytes());i+=1;
+        if out.len()>MAX_DATA{return Err(FULL);}
+    }Ok(out)
+}
+pub fn get_value(s:&Session,m:&impl Memory,wide:bool,a:&[u64;9],env:&[(&[u8],&[u8])])->u32{
+    let flags=a[3]as u32;
+    let cap=if a[5]!=0{
+        if a[6]==0{return BAD;}
+        match u32get(m,a[6]){Ok(n)=>n as usize,Err(e)=>return e}
+    }else{0};
+    // Bound zero-on-failure work and verify the whole destination before
+    // writes. Ordinary size queries need no destination buffer.
+    if a[5]!=0&&cap>65536{return BAD;}
+    if a[5]!=0&&cap!=0&&flags&0x20000000!=0&&check(m,a[5],cap,true).is_err(){return BAD;}
+    let r=(||->R<()>{
+        let mask=flags&0xffff;
+        if flags&!0x3003ffff!=0||flags&0x30000==0x30000||mask!=0xffff&&mask&!0x7f!=0{return Err(BAD);}
+        if a[6]!=0{check(m,a[6],4,true)?;}
+        if a[4]!=0{check(m,a[4],4,true)?;}
+        let sub=string(m,a[1],wide,192)?;
+        let name=string(m,a[2],wide,64)?;
+        let key=s.path(a[0],&sub,if sub.is_empty(){1}else{0})?;
+        if !s.hive.keys.contains(&key){return Err(MISSING);}
+        let v=s.hive.get(&key,&name)?;
+        let expand=v.ty==2&&flags&0x10000000==0;
+        let ty=if expand{1}else{v.ty};
+        let bit=match ty{0=>1,1=>2,2=>4,3=>8,4=>16,7=>32,11=>64,_=>0};
+        if mask!=0&&mask!=0xffff&&mask&bit==0{return Err(1630);}
+        if ty==3&&((mask==0x18&&v.data.len()!=4)||(mask==0x48&&v.data.len()!=8)){return Err(1630);}
+        let data=if expand{
+            let value=Value{key:String::new(),name:String::new(),ty:1,data:expand_private(&v.data,env)?};
+            output_data(&value,wide)?
+        }else{output_data(v,wide)?};
+        if a[5]!=0&&cap>=data.len()&&!data.is_empty(){check(m,a[5],data.len(),true)?;}
+        if a[4]!=0{u32put(m,a[4],ty)?;}
+        if a[6]!=0{u32put(m,a[6],data.len()as u32)?;}
+        if a[5]==0{return Ok(());}
+        if cap<data.len(){return Err(234);}
+        store(m,a[5],&data)
+    })();
+    let code=r.err().unwrap_or(0);
+    if code!=0&&flags&0x20000000!=0&&a[5]!=0&&cap!=0{
+        if let Ok(p)=check(m,a[5],cap,true){unsafe{core::ptr::write_bytes(p,0,cap);}}
+    }
+    code
+}
 // Native NT registry front end for the very same private hive used by Win32.
 // The SID is a namespace identifier for the diagnostic account, NOT a host
 // SID or a real OS security token. Do not expose host Registry or HKU.
