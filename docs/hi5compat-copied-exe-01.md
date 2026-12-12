@@ -6,10 +6,14 @@ First admitted application: PuTTY 0.85 standalone x86-64, official SHA-256
 Download from https://www.chiark.greenend.org.uk/~sgtatham/putty/releases/0.85.html
 and select the standalone 64-bit x86 putty.exe, not the MSI or ARM binary.
 
+## EXE01a media
+
+Download `Hi5OS-Copied-EXE01a-Transfer-Media` from the EXE01a Actions run. It contains the verified 64 MiB FAT32 PuTTY drive (raw, QCOW2 and VMDK), separate blank 4 GiB expanded Hi5FS drives (QCOW2 and VMDK), publisher licence and media hashes. Use only one format of each drive. For UTM use QCOW2, for VMware use VMDK; attach as SATA. Download the boot image separately from the qualified `Hi5OS-Copied-EXE01a-Lab` artifact. Media is published independently of guest qualification; media availability alone does not qualify execution.
+
 ## Manual lab sequence
 
 Use a disposable x86-64 UEFI VM (network disabled) and a separate empty expanded
-Hi5FS data disk. The legacy 256 KiB file limit cannot hold PuTTY. Create the
+Hi5FS data disk. The legacy 256 KiB file limit cannot hold PuTTY. The supplied expanded drive is preferred. Alternatively create the
 sparse expanded disk on a build host with:
 
 ```sh

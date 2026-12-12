@@ -17585,7 +17585,7 @@ pub fn copied_exe_attempt(file:&[u8])->Result<alloc::string::String,&'static str
     };
     let normal=imports::inspect_slots(file,&mut add)?.functions;
     let delay=imports::delay_slots(file,&mut add)?;
-    if normal+delay!=symbols.len()||symbols.len()>4096{return Err("Copied EXE import count");}
+    if symbols.len()>4096||(normal as usize)+(delay as usize)!=symbols.len(){return Err("Copied EXE import count");}
     let mut slots=alloc::vec::Vec::new();let mut bound=0usize;
     for (i,(dll,name,rva)) in symbols.iter().enumerate(){
         if rva%8!=0||!plan.sections.iter().any(|s|s.flags&0x40000000!=0&&s.flags&0x20000000==0&&*rva>=s.rva&&rva.checked_add(8).is_some_and(|e|e<=s.rva+s.raw)){return Err("Copied EXE unsafe IAT slot");}

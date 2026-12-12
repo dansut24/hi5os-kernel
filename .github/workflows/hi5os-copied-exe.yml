@@ -1,4 +1,4 @@
-name: Hi5OS copied EXE 01 - PuTTY from Hi5FS
+name: Hi5OS copied EXE 01a - PuTTY transfer media and compiler fix
 on:
   push:
     branches: ['lab/hi5compat-copied-exe']
@@ -20,31 +20,61 @@ jobs:
           sudo apt-get "${apt_sources[@]}" -o APT::Update::Error-Mode=any update
           sudo apt-get "${apt_sources[@]}" install -y --no-install-recommends qemu-system-x86 qemu-utils ovmf mtools dosfstools python3-pil fonts-dejavu-core clang lld p7zip-full python3-pefile python3-olefile python3-cryptography ca-certificates curl msitools
       - run: rustup target add x86_64-unknown-uefi
-      - name: Build Hi5OS without a PuTTY boot payload
-        run: bash scripts/build.sh
       - name: Download official standalone x64 executable
         run: |
           curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --max-filesize 4194304 'https://the.earth.li/~sgtatham/putty/0.85/w64/putty.exe' -o "$RUNNER_TEMP/PUTTY.EXE"
           echo "d01fdb5aae8f112526040a39b0bfb9e27d813003178645e65f8d1cfdb2a26c87  $RUNNER_TEMP/PUTTY.EXE" | sha256sum -c -
+      - name: Create verified transfer disk and blank expanded Hi5FS media
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/hi5-manual"
+          media="$RUNNER_TEMP/hi5-manual"
+          curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --max-filesize 16777216 'https://the.earth.li/~sgtatham/putty/0.85/putty-0.85.tar.gz' -o "$RUNNER_TEMP/putty-src.tar.gz"
+          echo "13fd4db2936d03b73812a7bcc2a658e4dd29cc776a56c3670a7fc6f1a0ee8af8  $RUNNER_TEMP/putty-src.tar.gz" | sha256sum -c -
+          tar -xOf "$RUNNER_TEMP/putty-src.tar.gz" putty-0.85/LICENCE > "$media/PUTTY-LICENCE.txt"
+          test -s "$media/PUTTY-LICENCE.txt"
+          truncate -s 64M "$media/hi5-putty-transfer.img"
+          mkfs.fat -F 32 -s 1 -n HI5TRANSFER "$media/hi5-putty-transfer.img"
+          mcopy -i "$media/hi5-putty-transfer.img" "$RUNNER_TEMP/PUTTY.EXE" ::PUTTY.EXE
+          mcopy -i "$media/hi5-putty-transfer.img" "$media/PUTTY-LICENCE.txt" ::LICENCE.TXT
+          mcopy -i "$media/hi5-putty-transfer.img" ::PUTTY.EXE "$RUNNER_TEMP/verify-putty.exe"
+          cmp "$RUNNER_TEMP/PUTTY.EXE" "$RUNNER_TEMP/verify-putty.exe"
+          python3 scripts/data_image.py "$RUNNER_TEMP/hi5os-data-expanded.img" --large
+          for format in qcow2 vmdk; do
+            qemu-img convert -f raw -O "$format" "$media/hi5-putty-transfer.img" "$media/hi5-putty-transfer.$format"
+            qemu-img convert -f raw -O "$format" "$RUNNER_TEMP/hi5os-data-expanded.img" "$media/hi5os-data-expanded.$format"
+            qemu-img compare -f raw -F "$format" "$media/hi5-putty-transfer.img" "$media/hi5-putty-transfer.$format"
+            qemu-img compare -f raw -F "$format" "$RUNNER_TEMP/hi5os-data-expanded.img" "$media/hi5os-data-expanded.$format"
+          done
+          cp docs/hi5compat-copied-exe-01.md "$media/README.md"
+          (cd "$media" && sha256sum *.img *.qcow2 *.vmdk > SHA256SUMS.txt)
+      - name: Publish verified PuTTY transfer and expanded data drives
+        uses: actions/upload-artifact@v4
+        with:
+          name: Hi5OS-Copied-EXE01a-Transfer-Media
+          path: ${{ runner.temp }}/hi5-manual/
+          if-no-files-found: error
+          retention-days: 14
+      - name: Build Hi5OS without a PuTTY boot payload
+        run: bash scripts/build.sh
       - name: Copy executable from separate media and run inside Hi5OS
-        run: python3 scripts/copied_exe_guest.py "$RUNNER_TEMP/PUTTY.EXE"
+        run: python3 scripts/copied_exe_guest.py "$RUNNER_TEMP/PUTTY.EXE" "$RUNNER_TEMP/hi5-manual/hi5-putty-transfer.img"
       - name: Publish copied EXE diagnostics
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5OS-Copied-EXE01-Evidence
+          name: Hi5OS-Copied-EXE01a-Evidence
           path: |
             dist/copied-exe-01.log
             dist/copied-exe-01.png
           if-no-files-found: warn
-      - name: Publish boot and empty data image for manual tests
+      - name: Publish qualified boot image for manual tests
         if: success()
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5OS-Copied-EXE01-Lab
+          name: Hi5OS-Copied-EXE01a-Lab
           path: |
             dist/hi5os-v0.3.4.img
-            dist/hi5os-data-v1.img
             docs/hi5compat-copied-exe-01.md
           retention-days: 14
       - name: Remove downloaded executable

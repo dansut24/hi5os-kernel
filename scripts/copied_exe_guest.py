@@ -14,9 +14,15 @@ def main():
         tmp=pathlib.Path(td);data=tmp/"data.img";transfer=tmp/"transfer.img";variables=tmp/"vars.fd"
         # Sparse expanded volume, separate from both boot and transfer media.
         subprocess.run([sys.executable,str(ROOT/"scripts/data_image.py"),str(data),"--large"],check=True)
-        with transfer.open("wb") as f:f.truncate(64*1024*1024)
-        subprocess.run(["mkfs.fat","-F","32","-s","1","-n","HI5TRANSFER",str(transfer)],check=True)
-        subprocess.run(["mcopy","-i",str(transfer),str(source),"::PUTTY.EXE"],check=True)
+        if len(sys.argv)>2:
+            transfer=pathlib.Path(sys.argv[2]).resolve()
+            extracted=tmp/"verify.exe"
+            subprocess.run(["mcopy","-i",str(transfer),"::PUTTY.EXE",str(extracted)],check=True)
+            assert hashlib.sha256(extracted.read_bytes()).hexdigest()==expected
+        else:
+            with transfer.open("wb") as f:f.truncate(64*1024*1024)
+            subprocess.run(["mkfs.fat","-F","32","-s","1","-n","HI5TRANSFER",str(transfer)],check=True)
+            subprocess.run(["mcopy","-i",str(transfer),str(source),"::PUTTY.EXE"],check=True)
         original=hashlib.sha256(transfer.read_bytes()).digest()
         shutil.copyfile(var,variables);qmp=tmp/"qmp.sock"
         proc=subprocess.Popen(["qemu-system-x86_64","-machine","q35,accel=tcg","-cpu","qemu64,+rdrand","-m","512","-smp","1",
