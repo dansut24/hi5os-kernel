@@ -5801,7 +5801,10 @@ unsafe fn direct_font_fixture()->bool{
 struct DirectTextFace{adv:[u32;95],ascent:u32,descent:u32,mono:bool}
 unsafe fn direct_text_face(h:u64)->Result<DirectTextFace,u32>{
     let dc=(&*ptr::addr_of!(DIRECT_DC)).get(h,DIRECT_THREAD_CURRENT as u32+1).ok_or(6u32)?;
-    let Some(crate::compat_gdi::Object::Font{logfont})=(&*ptr::addr_of!(DIRECT_GDI)).get(dc.state.font)else{return Err(6);};
+    direct_text_face_font(dc.state.font)
+}
+unsafe fn direct_text_face_font(font:u64)->Result<DirectTextFace,u32>{
+    let Some(crate::compat_gdi::Object::Font{logfont})=(&*ptr::addr_of!(DIRECT_GDI)).get(font)else{return Err(6);};
     let height=i32::from_le_bytes(logfont[..4].try_into().unwrap());
     let width=i32::from_le_bytes(logfont[4..8].try_into().unwrap());
     if height.unsigned_abs()>512||!(0..=512).contains(&width){return Err(87);}
@@ -8402,8 +8405,8 @@ const DIRECT_COMMON_CLASSES:&[(u32,&[u8])]=&[
     (0x4000,b"ListBox"),(0x4000,b"ComboBox"),(0x4000,b"ScrollBar"),(0x8000,b"SysLink")
 ];
 #[derive(Clone,Copy)]
-struct DirectCommonWindow{hwnd:u64,font:u64,unicode:bool,enabled:bool,len:usize,text:[u16;128],parts:[i32;16],nparts:usize,status_min_height:i32,tab_ex:u32,tab_item_size:u32,tab_padding:u32,tab_min_width:i32,tab_tooltip:u64,tab_selected:i32,images:u64,toolbar_abi:bool,toolbar_tooltip:u64,toolbar_hot:u64,toolbar_disabled:u64,toolbar_size:u32,toolbar_bitmap:u32,toolbar_padding:u32,toolbar_ex:u32}
-const EMPTY_COMMON_WINDOW:DirectCommonWindow=DirectCommonWindow{hwnd:0,font:0,unicode:true,enabled:true,len:0,text:[0;128],parts:[0;16],nparts:0,status_min_height:0,tab_ex:0,tab_item_size:0x00180060,tab_padding:0x00030006,tab_min_width:-1,tab_tooltip:0,tab_selected:-1,images:0,toolbar_abi:false,toolbar_tooltip:0,toolbar_hot:0,toolbar_disabled:0,toolbar_size:0x00160018,toolbar_bitmap:0x00100010,toolbar_padding:0x00060007,toolbar_ex:0};
+struct DirectCommonWindow{hwnd:u64,font:u64,unicode:bool,enabled:bool,len:usize,text:[u16;128],parts:[i32;16],nparts:usize,status_min_height:i32,tab_ex:u32,tab_item_size:u32,tab_padding:u32,tab_min_width:i32,tab_tooltip:u64,tab_selected:i32,images:u64,toolbar_abi:bool,toolbar_tooltip:u64,toolbar_hot:u64,toolbar_disabled:u64,toolbar_size:u32,toolbar_bitmap:u32,toolbar_padding:u32,toolbar_ex:u32,button_image_margin:[i32;4],button_image_align:u32,button_text_margin:[i32;4],button_check:u32,button_pushed:bool,button_image:u64,button_image_kind:u32}
+const EMPTY_COMMON_WINDOW:DirectCommonWindow=DirectCommonWindow{hwnd:0,font:0,unicode:true,enabled:true,len:0,text:[0;128],parts:[0;16],nparts:0,status_min_height:0,tab_ex:0,tab_item_size:0x00180060,tab_padding:0x00030006,tab_min_width:-1,tab_tooltip:0,tab_selected:-1,images:0,toolbar_abi:false,toolbar_tooltip:0,toolbar_hot:0,toolbar_disabled:0,toolbar_size:0x00160018,toolbar_bitmap:0x00100010,toolbar_padding:0x00060007,toolbar_ex:0,button_image_margin:[0;4],button_image_align:0,button_text_margin:[0;4],button_check:0,button_pushed:false,button_image:0,button_image_kind:0};
 static mut DIRECT_COMMON_WINDOWS:[DirectCommonWindow;crate::winwindow::WINDOW_LIMIT]=[EMPTY_COMMON_WINDOW;crate::winwindow::WINDOW_LIMIT];
 #[derive(Clone,Copy)]
 struct DirectTabItem{state:u32,image:i32,param:u64,len:usize,text:[u16;128]}
@@ -9014,6 +9017,132 @@ unsafe fn direct_rebar_band_fixture(entry:u64)->bool{
     direct_prune_window_owners();ok&=(&*ptr::addr_of!(DIRECT_REBAR_BANDS)).iter().all(|v|v.is_empty());
     direct_user_reset();ptr::write_bytes(p,0,256);direct_set_error(0);ok
 }
+
+/* Classic button control state and preferred size. Uses the same
+   font atlas as GetTextExtentPoint32W. Non-push buttons return their
+   actual window dimensions, as specified by BCM_GETIDEALSIZE. */
+unsafe fn direct_button_size(c:&DirectCommonWindow,width:i32)->Result<[i32;2],u32>{
+    if width<0||width>16384{return Err(87);}
+    let d=&*ptr::addr_of!(DIRECT_DESKTOP);
+    let r=d.rect(c.hwnd).ok_or(1400u32)?;
+    let style=d.long(c.hwnd,-16).ok_or(1400u32)? as u32;
+    if !matches!(style&15,0|1){return Ok([r[2],r[3]]);}
+    let font=if c.font!=0{c.font}else{crate::compat_gdi::Store::stock_handle(17).ok_or(6u32)?};
+    let face=direct_text_face_font(font)?;
+    let fh=(face.ascent+face.descent).max(1)as i32;
+    let mut line=0i32;let mut maxw=0i32;let mut lines=1i32;let mut prefix=false;
+    let text=&c.text[..c.len];let mut k=0;
+    let margin=c.button_text_margin;
+    let padw=12+margin[0]+margin[2];let padh=8+margin[1]+margin[3];
+    let mut iw=0;let mut ih=0;
+    if c.images!=0{
+        let (w,h)=(&*ptr::addr_of!(DIRECT_IMAGE_LISTS)).size(c.images).ok_or(6u32)?;
+        iw=w as i32+c.button_image_margin[0]+c.button_image_margin[2];
+        ih=h as i32+c.button_image_margin[1]+c.button_image_margin[3];
+    }else if c.button_image!=0{
+        if c.button_image_kind==0{if let Some(i)=direct_bitmap_index(c.button_image){let b=&(&*ptr::addr_of!(DIRECT_BITMAPS))[i];iw=b.w as i32;ih=b.height as i32;}}
+        else if let Some(v)=(&*ptr::addr_of!(DIRECT_GUI_RESOURCES)).iter().find(|v|v.handle==c.button_image&&v.kind==14){iw=v.w as i32;ih=v.h as i32;}
+    }
+    let vertical=matches!(c.button_image_align,2|3)&&c.images!=0;
+    let gap=if iw>0&&c.len>0{4}else{0};
+    let reserve=if vertical{0}else{iw+gap};
+    let limit=if width>0{(width-padw-reserve).max(1)}else{16384};
+    while k<text.len(){
+        let ch=text[k];k+=1;
+        if ch==38&&!prefix{if k<text.len()&&text[k]==38{k+=1;}else{prefix=true;continue;}}
+        prefix=false;
+        if ch==13{continue;}
+        if ch==10{maxw=maxw.max(line);line=0;lines+=1;continue;}
+        let g=if (32..=126).contains(&ch){ch as usize-32}else{b'?' as usize-32};
+        let a=face.adv[g]as i32;
+        if width>0&&style&0x2000!=0&&line>0&&line+a>limit{maxw=maxw.max(line);line=0;lines+=1;}
+        line+=a;
+    }
+    maxw=maxw.max(line);
+    let th=if c.len>0{lines*fh}else{0};
+    let (natural_w,natural_h)=if vertical{(maxw.max(iw)+padw,th+ih+gap+padh)}else{(maxw+iw+gap+padw,th.max(ih)+padh)};
+    Ok([if width>0{width}else{natural_w.max(1)},natural_h.max(1)])
+}
+unsafe fn direct_button_message(i:usize,m:DirectMessage)->Option<Result<u64,u32>>{
+    if !matches!(m.id,0x1601..=0x1605|0x00f0..=0x00f4|0x00f6|0x00f7){return None;}
+    let c=&mut (*ptr::addr_of_mut!(DIRECT_COMMON_WINDOWS))[i];
+    let result=(||->Result<u64,u32>{
+        let d=&mut *ptr::addr_of_mut!(DIRECT_DESKTOP);
+        match m.id{
+            0x1601=>{
+                if m.wparam!=0{return Err(87);}
+                let p=phys(m.lparam,8,true).ok_or(998u32)?;
+                let width=ptr::read_unaligned(p.cast::<i32>());
+                let [w,h]=direct_button_size(c,width)?;
+                ptr::write_unaligned(p.cast::<i32>(),w);ptr::write_unaligned(p.add(4).cast::<i32>(),h);
+                serial::metric("H5K: DIRECT_BUTTON_IDEAL_WIDTH=",w as u64);serial::metric("H5K: DIRECT_BUTTON_IDEAL_HEIGHT=",h as u64);Ok(1)
+            },
+            0x1602|0x1603=>{
+                if m.wparam!=0{return Err(87);}
+                let p=phys(m.lparam,32,m.id==0x1603).ok_or(998u32)?;
+                if m.id==0x1602{
+                    let h=ptr::read_unaligned(p.cast::<u64>());let align=ptr::read_unaligned(p.add(24).cast::<u32>());
+                    if h!=0&&!(&*ptr::addr_of!(DIRECT_IMAGE_LISTS)).valid(h){return Err(6);}
+                    let mut margins=[0;4];for(k,v)in margins.iter_mut().enumerate(){*v=ptr::read_unaligned(p.add(8+k*4).cast::<i32>());}
+                    if align>4||margins.iter().any(|v|!(0..=4096).contains(v)){return Err(87);}
+                    c.images=h;c.button_image_margin=margins;c.button_image_align=align;
+                }else{
+                    ptr::write_unaligned(p.cast::<u64>(),c.images);direct_paint_write_rect(p.add(8),c.button_image_margin);
+                    ptr::write_unaligned(p.add(24).cast::<u32>(),c.button_image_align);
+                }Ok(1)
+            },
+            0x1604|0x1605=>{
+                if m.wparam!=0{return Err(87);}
+                if m.id==0x1604{let r=direct_rect_read(m.lparam)?;if r.iter().any(|v|!(0..=4096).contains(v)){return Err(87);}c.button_text_margin=r;}
+                else{let p=phys(m.lparam,16,true).ok_or(998u32)?;direct_paint_write_rect(p,c.button_text_margin);}Ok(1)
+            },
+            0x00f0=>Ok(c.button_check as u64),
+            0x00f1=>{
+                let style=d.long(m.hwnd,-16).ok_or(1400u32)? as u32&15;
+                c.button_check=match style{2|3|4|9=>(m.wparam!=0)as u32,5|6=>(m.wparam as u32).min(2),_=>0};Ok(0)
+            },
+            0x00f2=>Ok(c.button_check as u64|if c.button_pushed{8}else{0}|if d.focus()==m.hwnd{16}else{0}),
+            0x00f3=>{c.button_pushed=m.wparam!=0;Ok(0)},
+            0x00f4=>{let old=d.long(m.hwnd,-16).ok_or(1400u32)?;d.set_long(m.hwnd,-16,(old&!15)|(m.wparam&15)).ok_or(1400u32)?;Ok(0)},
+            0x00f6=>{if m.wparam>1{return Err(87);}Ok(if c.button_image_kind==m.wparam as u32{c.button_image}else{0})},
+            0x00f7=>{
+                if m.wparam>1{return Err(87);}
+                if m.lparam!=0{let valid=if m.wparam==0{direct_bitmap_index(m.lparam).is_some()}else{(&*ptr::addr_of!(DIRECT_GUI_RESOURCES)).iter().any(|v|v.handle==m.lparam&&v.kind==14)};if !valid{return Err(6);}}
+                let old=c.button_image;c.button_image=m.lparam;c.button_image_kind=m.wparam as u32;Ok(old)
+            },
+            _=>Err(120)
+        }
+    })();
+    Some(match result{Ok(v)=>{serial::metric("H5K: DIRECT_BUTTON_MESSAGE_OK=",m.id as u64);Ok(v)},Err(e)=>{direct_set_error(e);serial::metric("H5K: DIRECT_BUTTON_MESSAGE_ERROR=",e as u64);Ok(0)}})
+}
+unsafe fn direct_button_fixture(entry:u64)->bool{
+    let at=STACK+0x2e00;let Some(p)=phys(at,256,true)else{return false;};ptr::write_bytes(p,0,256);
+    if direct_common_init(0x4000)!=Ok(1){return false;}
+    let Some(a)=(&mut *ptr::addr_of_mut!(DIRECT_DESKTOP)).register(b"Hi5ButtonFixture",entry)else{return false;};
+    let Some(parent)=(&mut *ptr::addr_of_mut!(DIRECT_DESKTOP)).create_sync(a,0,[0,0,320,200])else{return false;};
+    DIRECT_WINDOW_OWNERS[0]=(parent,DIRECT_THREAD_CURRENT);
+    let Some(atom)=(&*ptr::addr_of!(DIRECT_DESKTOP)).atom(b"Button")else{return false;};
+    if full2_write_w(at,&[79,75]).is_err(){return false;}
+    let Ok(h)=direct_common_create(atom,[0,0,60,24],at,0x50000000,0,parent,1)else{return false;};
+    let Ok(h2)=direct_common_create(atom,[0,30,80,20],at,0x50000003,0,parent,2)else{return false;};
+    let send=|hwnd,id,wp,lp|direct_common_message(DirectMessage{hwnd,id,wparam:wp,lparam:lp},true);
+    let size=|off:usize|[ptr::read_unaligned(p.add(off).cast::<i32>()),ptr::read_unaligned(p.add(off+4).cast::<i32>())];
+    let mut ok=send(h,0x1601,0,at+16)==Ok(1);
+    let initial=size(16);ok&=initial[0]>12&&initial[1]>8;
+    ok&=write32(at+16,100)&&send(h,0x1601,0,at+16)==Ok(1)&&size(16)[0]==100;
+    ok&=send(h2,0x1601,0,at+16)==Ok(1)&&size(16)==[80,20];
+    direct_paint_write_rect(p.add(32),[3,2,5,4]);
+    ok&=send(h,0x1604,0,at+32)==Ok(1)&&send(h,0x1605,0,at+48)==Ok(1)&&direct_rect_read(at+48)==Ok([3,2,5,4]);
+    ok&=write32(at+16,0)&&write32(at+20,0)&&send(h,0x1601,0,at+16)==Ok(1)&&size(16)==[initial[0]+8,initial[1]+6];
+    let Ok(list)=direct_image_list(526,16,16,0x21,0,2)else{return false;};
+    ok&=write64(at+80,list)&&write32(at+104,0)&&send(h,0x1602,0,at+80)==Ok(1)&&send(h,0x1603,0,at+112)==Ok(1)&&ptr::read_unaligned(p.add(112).cast::<u64>())==list;
+    ok&=write32(at+16,0)&&send(h,0x1601,0,at+16)==Ok(1)&&size(16)[0]==initial[0]+28;
+    ok&=direct_image_list(527,list,0,0,0,0)==Ok(1)&&send(h,0x1603,0,at+112)==Ok(1)&&ptr::read_unaligned(p.add(112).cast::<u64>())==0;
+    ok&=send(h2,0xf1,1,0)==Ok(0)&&send(h2,0xf0,0,0)==Ok(1)&&send(h,0xf0,0,0)==Ok(0);
+    ok&=send(h2,0xf3,1,0)==Ok(0)&&send(h2,0xf2,0,0)==Ok(9)&&send(h,0x1601,0,0)==Ok(0);
+    ok&=(&mut *ptr::addr_of_mut!(DIRECT_DESKTOP)).discard_tree(parent);direct_prune_window_owners();direct_user_reset();ptr::write_bytes(p,0,256);direct_set_error(0);ok
+}
+
 unsafe fn direct_common_message(m:DirectMessage,wide:bool)->Result<u64,u32>{
     let i=(&*ptr::addr_of!(DIRECT_COMMON_WINDOWS)).iter().position(|v|v.hwnd==m.hwnd&&m.hwnd!=0).ok_or(1400u32)?;
     let name=(&*ptr::addr_of!(DIRECT_DESKTOP)).class_name(m.hwnd).ok_or(1400u32)?;
@@ -9021,6 +9150,8 @@ unsafe fn direct_common_message(m:DirectMessage,wide:bool)->Result<u64,u32>{
     let tab=name.eq_ignore_ascii_case(b"SysTabControl32");
     let toolbar=name.eq_ignore_ascii_case(b"ToolbarWindow32");
     let rebar=name.eq_ignore_ascii_case(b"ReBarWindow32");
+    let button=name.eq_ignore_ascii_case(b"Button");
+    if button{if let Some(result)=direct_button_message(i,m){return result;}}
     if rebar{if let Some(result)=direct_rebar_message(i,m){return result;}}
     if toolbar{if let Some(result)=direct_toolbar_message(i,m){if result.is_ok(){serial::metric("H5K: DIRECT_TOOLBAR_MESSAGE_OK=",m.id as u64);}return result;}}
     let c=&mut DIRECT_COMMON_WINDOWS[i];
@@ -13309,6 +13440,8 @@ unsafe fn native_editor_probe()->bool{
                 serial::line("H5K: NOTEPADPP_FULL_IMPORT_3_FIXTURE_OK");
                 if !direct_full4_fixture(DIRECT_BASE+plan.entry as u64){return Err("Editor full import batch 4 fixture");}
                 serial::line("H5K: NOTEPADPP_FULL_IMPORT_4_FIXTURE_OK");
+                if !direct_button_fixture(DIRECT_BASE+plan.entry as u64){return Err("Editor button preferred size fixture");}
+                serial::line("H5K: NOTEPADPP_BUTTON_FIXTURE_OK");
                 if !direct_threads_start(){return Err("Editor thread initialization");}
                 // Full startup parses substantial XML and runs real C++.
                 // Keep a finite guest watchdog, separate from fixture budgets.
