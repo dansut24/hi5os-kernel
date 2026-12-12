@@ -63,7 +63,7 @@ pub fn self_test(c:&mut Controls)->bool{
 use alloc::vec::Vec;
 #[derive(Debug)]
 pub struct OwnedImage{pub w:u32,pub h:u32,pub bytes:Vec<u8>}
-struct OwnedList{handle:u64,w:u32,h:u32,flags:u32,grow:usize,bg:u32,images:Vec<OwnedImage>}
+struct OwnedList{handle:u64,w:u32,h:u32,flags:u32,grow:usize,bg:u32,overlays:[Option<usize>;15],images:Vec<OwnedImage>}
 pub struct ImageLists{lists:Vec<OwnedList>,next:u64,bytes:usize}
 impl ImageLists{
     pub const fn new()->Self{Self{lists:Vec::new(),next:0x55000000,bytes:0}}
@@ -77,7 +77,7 @@ impl ImageLists{
         let mut images=Vec::new();images.try_reserve_exact(initial as usize).map_err(|_|8u32)?;
         self.lists.try_reserve(1).map_err(|_|8u32)?;
         let handle=self.next;self.next=self.next.checked_add(1).filter(|v|*v<0x56000000).ok_or(8u32)?;
-        self.lists.push(OwnedList{handle,w:w as u32,h:h as u32,flags,grow:grow.max(1)as usize,bg:0xffffffff,images});Ok(handle)
+        self.lists.push(OwnedList{handle,w:w as u32,h:h as u32,flags,grow:grow.max(1)as usize,bg:0xffffffff,overlays:[None;15],images});Ok(handle)
     }
     pub fn valid(&self,h:u64)->bool{self.index(h).is_some()}
     pub fn count(&self,h:u64)->Option<usize>{Some(self.lists[self.index(h)?].images.len())}
@@ -101,10 +101,64 @@ impl ImageLists{
         if n==l.images.len(){if n==l.images.capacity(){l.images.try_reserve_exact(l.grow.min(1024-n)).map_err(|_|8u32)?;}l.images.push(item);}else{l.images[n]=item;}
         self.bytes=total;Ok(n)
     }
+    pub fn set_size(&mut self,h:u64,w:i32,height:i32)->Result<(),u32>{
+        if !(1..=256).contains(&w)||!(1..=256).contains(&height){return Err(87);}
+        let i=self.index(h).ok_or(6u32)?;
+        let l=&mut self.lists[i];
+        self.bytes-=l.images.iter().map(|v|v.bytes.len()).sum::<usize>();
+        l.images.clear();l.overlays=[None;15];l.w=w as u32;l.h=height as u32;Ok(())
+    }
+    pub fn set_count(&mut self,h:u64,count:usize)->Result<(),u32>{
+        if count>1024{return Err(8);}
+        let i=self.index(h).ok_or(6u32)?;
+        let l=&mut self.lists[i];let old=l.images.len();
+        if count>old{
+            l.images.try_reserve_exact(count-old).map_err(|_|8u32)?;
+            let(w,h)=(l.w,l.h);l.images.resize_with(count,||OwnedImage{w,h,bytes:Vec::new()});
+        }else{
+            self.bytes-=l.images[count..].iter().map(|v|v.bytes.len()).sum::<usize>();
+            l.images.truncate(count);
+            for v in &mut l.overlays{if v.is_some_and(|n|n>=count){*v=None;}}
+        }Ok(())
+    }
+    pub fn set_overlay(&mut self,h:u64,image:i32,slot:i32)->Result<(),u32>{
+        let i=self.index(h).ok_or(6u32)?;
+        let l=&mut self.lists[i];
+        if !(1..=15).contains(&slot)||image<0||image as usize>=l.images.len(){return Err(87);}
+        l.overlays[(slot-1)as usize]=Some(image as usize);Ok(())
+    }
+    pub fn overlay(&self,h:u64,slot:usize)->Option<usize>{
+        if !(1..=15).contains(&slot){return None;}
+        self.lists[self.index(h)?].overlays[slot-1]
+    }
+    pub fn duplicate(&mut self,h:u64)->Result<u64,u32>{
+        let i=self.index(h).ok_or(6u32)?;
+        let l=&self.lists[i];
+        let additional=l.images.iter().map(|v|v.bytes.len()).sum::<usize>();
+        if self.bytes.checked_add(additional).is_none_or(|v|v>8*1024*1024){return Err(8);}
+        let mut images=Vec::new();images.try_reserve_exact(l.images.len()).map_err(|_|8u32)?;
+        for v in &l.images{
+            let mut bytes=Vec::new();bytes.try_reserve_exact(v.bytes.len()).map_err(|_|8u32)?;bytes.extend_from_slice(&v.bytes);
+            images.push(OwnedImage{w:v.w,h:v.h,bytes});
+        }
+        let(w,height,flags,grow,bg,overlays)=(l.w,l.h,l.flags,l.grow,l.bg,l.overlays);
+        let handle=self.create(w as i32,height as i32,flags,0,grow as i32)?;
+        let l=self.lists.last_mut().ok_or(6u32)?;l.bg=bg;l.overlays=overlays;l.images=images;self.bytes+=additional;Ok(handle)
+    }
+    pub fn append_owned(&mut self,h:u64,images:Vec<OwnedImage>)->Result<usize,u32>{
+        let i=self.index(h).ok_or(6u32)?;
+        let l=&mut self.lists[i];let start=l.images.len();
+        if images.is_empty()||start.checked_add(images.len()).is_none_or(|v|v>1024){return Err(87);}
+        if images.iter().any(|v|v.w!=l.w||v.h!=l.h||v.bytes.is_empty()||v.bytes.len()>300000){return Err(87);}
+        let added=images.iter().map(|v|v.bytes.len()).sum::<usize>();
+        let total=self.bytes.checked_add(added).filter(|v|*v<=8*1024*1024).ok_or(8u32)?;
+        l.images.try_reserve_exact(images.len()).map_err(|_|8u32)?;
+        l.images.extend(images);self.bytes=total;Ok(start)
+    }
     pub fn remove(&mut self,h:u64,index:i32)->Result<(),u32>{
         let i=self.index(h).ok_or(6u32)?;let l=&mut self.lists[i];
-        if index==-1{self.bytes-=l.images.iter().map(|v|v.bytes.len()).sum::<usize>();l.images.clear();}
-        else if index>=0&&(index as usize)<l.images.len(){self.bytes-=l.images.remove(index as usize).bytes.len();}
+        if index==-1{self.bytes-=l.images.iter().map(|v|v.bytes.len()).sum::<usize>();l.images.clear();l.overlays=[None;15];}
+        else if index>=0&&(index as usize)<l.images.len(){let index=index as usize;self.bytes-=l.images.remove(index).bytes.len();for v in &mut l.overlays{if let Some(n)=*v{*v=if n==index{None}else if n>index{Some(n-1)}else{Some(n)};}}}
         else{return Err(87);}Ok(())
     }
     pub fn destroy(&mut self,h:u64)->bool{
