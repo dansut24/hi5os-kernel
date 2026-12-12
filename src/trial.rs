@@ -882,7 +882,7 @@ unsafe fn allocate_aligned(n:usize,align:u64)->u64{
     NEXT=at+n as u64;blocks[i]=Block{at,len:n,used:true};at
 }
 unsafe fn release(v:u64)->bool{
-    if v==0{return true;}let blocks=&mut *ptr::addr_of_mut!(BLOCKS);
+    if v==0{return true;}if DIRECT_ACTIVE&&full95_dib_owned(v){return false;}let blocks=&mut *ptr::addr_of_mut!(BLOCKS);
     let Some(i)=blocks.iter().position(|b|b.at==v&&b.used)else{return false;};blocks[i].used=false;
     if let Some(slot)=(&mut *ptr::addr_of_mut!(DIRECT_SID_ALLOCS)).iter_mut().find(|p|**p==v){*slot=0;}
     loop{
@@ -2236,7 +2236,9 @@ unsafe fn capture(v:u64,n:usize)->bool{
     let f=&mut *f;
     if DIRECT_ACTIVE{
         let api=f.rax;let rip=f.rip;let rsp=f.rsp;let x=f.rcx;let msg=f.rdx;
+        if !full95_dib_sync(false){H5_TRIAL_STATUS=4;return;}
         direct_dispatch(f);
+        if !full95_dib_sync(true){H5_TRIAL_STATUS=4;return;}
         if H5_TRIAL_STATUS==4{
             serial::metric("H5K: DIRECT_STOP_API_ID=",api);
             serial::metric("H5K: DIRECT_STOP_API_RIP=",rip);
@@ -2900,7 +2902,7 @@ pub fn large_pe64_guest_probe()->bool{unsafe{
 // Only these exact approved Kernel32 exports are bound. Unlike the legacy
 // 7-Zip path, the direct diagnostic rejects every other interrupt entry.
 fn direct_api(dll:&str,name:&str)->Option<usize>{
-    let full5_active=|id:usize|matches!(id,841|843|846|855|856|857|858|859|866|868|870|872|873|874|875|876|877|878|879|880|881|882|883|884|885|886|887|888|889|890|891|892|893|894|895|899|902|905|906|908|910|911|912);
+    let full5_active=|id:usize|matches!(id,841|843|846|855|856|857|858|859|866|868|870|872|873|874|875|876|877|878|879|880|881|882|883|884|885|886|887|888|889|890|891|892|893|894|895|896|899|902|905|906|908|910|911|912);
     if dll.eq_ignore_ascii_case("comctl32.dll"){if let Some(i)=DIRECT_NAMES[837..838].iter().position(|&n|n==name){let id=i+837;return if full5_active(id){Some(id)}else{None};}}
     if dll.eq_ignore_ascii_case("shlwapi.dll"){if let Some(i)=DIRECT_NAMES[838..839].iter().position(|&n|n==name){let id=i+838;return if full5_active(id){Some(id)}else{None};}}
     if dll.eq_ignore_ascii_case("shell32.dll"){if let Some(i)=DIRECT_NAMES[839..847].iter().position(|&n|n==name){let id=i+839;return if full5_active(id){Some(id)}else{None};}}
@@ -3394,6 +3396,7 @@ unsafe fn direct_heap_growth_fixture()->bool{
     ok
 }
 unsafe fn direct_heap_realloc(v:u64,n:u64,flags:u32)->u64{
+    if full95_dib_owned(v){return 0;}
     let Some(old)=direct_heap_size(v)else{return 0;};
     if n<=old as u64{return v;}
     if flags&0x10!=0{return 0;}
@@ -5514,14 +5517,18 @@ unsafe fn direct_bitmap_object(h:u64,cap:u64,out:u64)->Result<u64,u32>{
     let (w,height,bpp)=if h==BITMAP_BASE{(1,1,1)}else{
         let b=(&*ptr::addr_of!(DIRECT_BITMAPS)).get(direct_bitmap_index(h).ok_or(6u32)?).ok_or(6u32)?;(b.w,b.height,b.bpp)
     };
-    if out==0{return Ok(32);}
+    if out==0{return Ok(if (&*ptr::addr_of!(FULL95_DIBS)).iter().any(|d|d.h==h){104}else{32});}
     if cap<32{return Err(122);}
     let p=phys(out,32,true).ok_or(998u32)?;ptr::write_bytes(p,0,32);
     for (i,v) in [(4,w as u32),(8,height as u32),(12,if bpp==1{((w+15)/16*2)as u32}else{(w*4)as u32})]{
         ptr::write_unaligned(p.add(i).cast::<u32>(),v);
     }
     ptr::write_unaligned(p.add(16).cast::<u16>(),1);ptr::write_unaligned(p.add(18).cast::<u16>(),bpp);
-    // DDB bits are deliberately not exposed as a guest or kernel pointer.
+    // DDB bits stay private; DIB sections expose only guest memory.
+    if let Some(d)=(&*ptr::addr_of!(FULL95_DIBS)).iter().find(|d|d.h==h){
+        ptr::write_unaligned(p.add(24).cast::<u64>(),d.bits);
+        if cap>=104{let q=phys(out,104,true).ok_or(998u32)?;ptr::write_bytes(q.add(32),0,72);ptr::copy_nonoverlapping(d.header.as_ptr(),q.add(32),40);return Ok(104);}
+    }
     Ok(32)
 }
 // One real backing surface per HWND. Common controls share the same
@@ -5773,7 +5780,7 @@ unsafe fn direct_gdi_call(id:usize,x:u64,y:u64,z:u64)->Result<u64,u32>{
             };
             t.create(o).ok_or(8u32)
         },
-        271=>if (&*ptr::addr_of!(FULL2_BRUSHES)).iter().any(|v|v.1==x){Ok(1)}else if let Some(i)=(&*ptr::addr_of!(FULL2_REGIONS)).iter().position(|v|v.0==x){(&mut *ptr::addr_of_mut!(FULL2_REGIONS)).swap_remove(i);Ok(1)}else if (&*ptr::addr_of!(DIRECT_DC)).selected(x){Err(170)}else if x==BITMAP_BASE{Ok(1)}else if let Some(i)=direct_bitmap_index(x){(&mut *ptr::addr_of_mut!(DIRECT_BITMAPS)).swap_remove(i);Ok(1)}else if t.delete(x){(&mut *ptr::addr_of_mut!(FULL5_PATTERNS)).retain(|v|v.handle!=x);Ok(1)}else{Err(6)},
+        271=>if (&*ptr::addr_of!(FULL2_BRUSHES)).iter().any(|v|v.1==x){Ok(1)}else if let Some(i)=(&*ptr::addr_of!(FULL2_REGIONS)).iter().position(|v|v.0==x){(&mut *ptr::addr_of_mut!(FULL2_REGIONS)).swap_remove(i);Ok(1)}else if (&*ptr::addr_of!(DIRECT_DC)).selected(x){Err(170)}else if x==BITMAP_BASE{Ok(1)}else if let Some(i)=direct_bitmap_index(x){full95_dib_delete(x);(&mut *ptr::addr_of_mut!(DIRECT_BITMAPS)).swap_remove(i);Ok(1)}else if t.delete(x){(&mut *ptr::addr_of_mut!(FULL5_PATTERNS)).retain(|v|v.handle!=x);Ok(1)}else{Err(6)},
         272=>Store::stock_handle(x as u32).ok_or(50u32),
         273=>{
             if x==BITMAP_BASE||direct_bitmap_index(x).is_some(){return direct_bitmap_object(x,y,z);}
@@ -12027,7 +12034,95 @@ unsafe fn full94_message_beep(kind:u32)->Result<u64,u32>{
     serial::metric("H5K: DIRECT_MESSAGE_BEEP_TICKS=",ticks);
     Ok(1)
 }
-unsafe fn full5_reset(){(&mut *ptr::addr_of_mut!(FULL5_BSTR)).clear();(&mut *ptr::addr_of_mut!(FULL5_WIN_EVENTS)).clear();(&mut *ptr::addr_of_mut!(FULL5_PATTERNS)).clear();(&mut *ptr::addr_of_mut!(FULL94_FLASHES)).clear();FULL5_MOUSE_BUTTONS=0;}
+
+/* Build 95: private 32bpp BI_RGB DIB sections, writable guest BGRA
+   memory and COLORREF raster synchronization at the API boundary.
+   File-mapped sections, other formats and GDI batching are not supported. */
+struct Full95Dib{h:u64,bits:u64,w:usize,height:usize,top_down:bool,header:[u8;40]}
+static mut FULL95_DIBS:alloc::vec::Vec<Full95Dib>=alloc::vec::Vec::new();
+unsafe fn full95_dib_owned(bits:u64)->bool{
+    (&*ptr::addr_of!(FULL95_DIBS)).iter().any(|d|d.bits==bits)
+}
+unsafe fn full95_dib_delete(h:u64){
+    let t=&mut *ptr::addr_of_mut!(FULL95_DIBS);
+    if let Some(i)=t.iter().position(|d|d.h==h){let d=t.swap_remove(i);let _=release(d.bits);}
+}
+unsafe fn full95_dib_reset(){
+    while let Some(d)=(&mut *ptr::addr_of_mut!(FULL95_DIBS)).pop(){let _=release(d.bits);}
+}
+unsafe fn full95_dib_create(f:&Frame)->Result<u64,u32>{
+    let out=phys(f.r9,8,true).ok_or(998u32)?;
+    ptr::write_unaligned(out.cast::<u64>(),0);
+    if f.r8!=0||arg(f,40)!=Some(0)||arg(f,48)!=Some(0){return Err(50);}
+    if f.rcx!=0&&(&*ptr::addr_of!(DIRECT_DC)).get(f.rcx,DIRECT_THREAD_CURRENT as u32+1).is_none(){return Err(6);}
+    let p=phys(f.rdx,40,false).ok_or(998u32)?;
+    let mut header=[0u8;40];ptr::copy_nonoverlapping(p,header.as_mut_ptr(),40);
+    let u32at=|off:usize|u32::from_le_bytes(header[off..off+4].try_into().unwrap());
+    let w=u32at(4)as i32;let h=u32at(8)as i32;
+    if u32at(0)!=40||u32at(12)!=0x00200001||u32at(16)!=0{return Err(50);}
+    if w<=0||h==0||w>2048||h.unsigned_abs()>2048{return Err(87);}
+    let height=h.unsigned_abs()as usize;let count=w as usize*height;
+    let table=&mut *ptr::addr_of_mut!(FULL95_DIBS);
+    if table.len()>=32||table.iter().map(|d|d.w*d.height).sum::<usize>()+count>1024*1024{return Err(8);}
+    table.try_reserve(1).map_err(|_|8u32)?;
+    let bits=direct_heap_alloc((count*4)as u64);if bits==0{return Err(8);}
+    let handle=match direct_bitmap_create(w,height as i32,32,0){Ok(h)=>h,Err(e)=>{let _=release(bits);return Err(e);}};
+    header[20..24].copy_from_slice(&((count*4)as u32).to_le_bytes());
+    table.push(Full95Dib{h:handle,bits,w:w as usize,height,top_down:h<0,header});
+    ptr::write_unaligned(out.cast::<u64>(),bits);Ok(handle)
+}
+unsafe fn full95_dib_sync(to_guest:bool)->bool{
+    for d in &*ptr::addr_of!(FULL95_DIBS){
+        let Some(i)=direct_bitmap_index(d.h)else{return false;};
+        let Some(raw)=phys(d.bits,d.w*d.height*4,to_guest)else{return false;};
+        let b=&mut (*ptr::addr_of_mut!(DIRECT_BITMAPS))[i];
+        for y in 0..d.height{
+            let row=if d.top_down{y}else{d.height-1-y};
+            for x in 0..d.w{
+                let p=raw.add((row*d.w+x)*4);
+                let c=*p.add(2)as u32|((*p.add(1)as u32)<<8)|((*p as u32)<<16);
+                let pixel=&mut b.pixels[y*d.w+x];
+                if to_guest{if c!=*pixel{*p=(*pixel>>16)as u8;*p.add(1)=(*pixel>>8)as u8;*p.add(2)=*pixel as u8;*p.add(3)=0;}}
+                else{*pixel=c;}
+            }
+        }
+    }
+    true
+}
+unsafe fn full95_dib_fixture(at:u64)->bool{
+    let Some(p)=phys(at,256,true)else{return false;};
+    let Ok(dc)=direct_user_call(303,0,0)else{return false;};
+    let mut ok=true;
+    for h in [-2i32,2i32]{
+        ptr::write_bytes(p,0,256);
+        write32(at,40);write32(at+4,2);write32(at+8,h as u32);write32(at+12,0x00200001);
+        let f=Frame{rcx:dc,rdx:at,r9:at+48,rsp:at+128,..EMPTY_THREAD_FRAME};
+        write64(f.rsp+40,0);write64(f.rsp+48,0);
+        let Ok(bm)=full95_dib_create(&f)else{return false;};
+        let bits=ptr::read_unaligned(p.add(48).cast::<u64>());
+        let Some(raw)=phys(bits,16,true)else{return false;};
+        let row=if h<0{0}else{8};
+        ptr::write_unaligned(raw.add(row).cast::<u32>(),0x7f112233);
+        ok&=full95_dib_sync(false)&&direct_user_call(305,dc,bm).is_ok()
+            &&direct_bitmap_pixel(dc,0,0,None)==Ok(0x332211)
+            &&direct_bitmap_pixel(dc,1,0,Some(0xabcdef)).is_ok()&&full95_dib_sync(true);
+        ok&=ptr::read_unaligned(raw.add(row).cast::<u32>())==0x7f112233
+            &&ptr::read_unaligned(raw.add(row+4).cast::<u32>())==0x00efcdab;
+        ok&=direct_bitmap_object(bm,104,at+64)==Ok(104)
+            &&ptr::read_unaligned(p.add(88).cast::<u64>())==bits
+            &&ptr::read_unaligned(p.add(104).cast::<i32>())==h
+            &&!release(bits)&&direct_gdi_call(271,bm,0,0)==Err(170);
+        ok&=direct_user_call(305,dc,BITMAP_BASE).is_ok()&&direct_gdi_call(271,bm,0,0)==Ok(1)
+            &&!full95_dib_owned(bits)&&direct_heap_size(bits).is_none();
+    }
+    ptr::write_bytes(p,0,256);write32(at,40);write32(at+4,2);write32(at+8,2);write32(at+12,0x00180001);
+    let f=Frame{rcx:dc,rdx:at,r9:at+48,rsp:at+128,..EMPTY_THREAD_FRAME};
+    ok&=full95_dib_create(&f)==Err(50)&&ptr::read_unaligned(p.add(48).cast::<u64>())==0
+        &&direct_user_call(304,dc,0).is_ok()&&direct_api("GDI32.dll","CreateDIBSection")==Some(896);
+    ptr::write_bytes(p,0,256);ok
+}
+
+unsafe fn full5_reset(){full95_dib_reset();(&mut *ptr::addr_of_mut!(FULL5_BSTR)).clear();(&mut *ptr::addr_of_mut!(FULL5_WIN_EVENTS)).clear();(&mut *ptr::addr_of_mut!(FULL5_PATTERNS)).clear();(&mut *ptr::addr_of_mut!(FULL94_FLASHES)).clear();FULL5_MOUSE_BUTTONS=0;}
 // Flat popup menus: use the real HMENU item state and queued guest input.
 // Submenus, owner-draw, menu animation and the live desktop overlay remain
 // separate contracts. Never pick an item on behalf of the application.
@@ -12690,6 +12785,7 @@ unsafe fn direct_full5(id:usize,f:&mut Frame)->Result<Option<u64>,u32>{
         885=>full5_frame_control(f.rcx,f.rdx,f.r8 as u32,f.r9 as u32)?,
         891=>full5_combo_info(f.rcx,f.rdx)?,
         895=>full5_pattern_create(f.rcx)?,
+        896=>full95_dib_create(f)?,
         883|892=>full5_draw_text(id,f)?,
         884=>full5_edge(f)?,
         886=>{
@@ -12741,7 +12837,7 @@ unsafe fn direct_full5_fixture(entry:u64)->bool{
     ok&=direct_full5(857,&mut f)==Ok(Some(1))&&ptr::read_unaligned(p.add(148).cast::<u32>())==4&&ptr::read_unaligned(p.add(164).cast::<u16>())==8443&&ptr::read_unaligned(p.add(160).cast::<u32>())==11;
     f=Frame{rcx:at,..EMPTY_THREAD_FRAME};ok&=direct_full5(855,&mut f)==Ok(Some(0))&&ptr::read_unaligned(p.cast::<u32>())==0;
     ok&=direct_api("USER32.dll","IsDialogMessageW")==Some(890)&&direct_api("OLEAUT32.dll","#4")==Some(911)&&direct_api("OLEAUT32.dll","SysFreeString")==Some(912)&&direct_api("CRYPT32.dll","CryptQueryObject").is_none()&&direct_api("USER32.dll","DialogBoxParamW")==Some(889)&&direct_api("USER32.dll","DialogBoxIndirectParamW")==Some(876)&&direct_api("USER32.dll","EndDialog")==Some(887);
-    ok&=(837..913).filter(|i|full5_active(*i)).count()==43;
+    ok&=(837..913).filter(|i|full5_active(*i)).count()==44;
     // Popup command routing, disabled/separator skipping, cancel, and
     // both return-command and queued WM_COMMAND contracts.
     let menus=&mut *ptr::addr_of_mut!(DIRECT_MENUS);
@@ -12794,6 +12890,8 @@ unsafe fn direct_full5_fixture(entry:u64)->bool{
     else{serial::line("H5K: DIRECT_MESSAGE_BEEP_CHANNEL_BUSY");}
     ok&=direct_api("USER32.dll","FlashWindowEx")==Some(880)&&direct_api("USER32.dll","MessageBeep")==Some(882);
     if ok{serial::line("H5K: DIRECT_FULL94_ATTENTION_FIXTURE_OK");}
+    ok&=full95_dib_fixture(at);
+    if ok{serial::line("H5K: DIRECT_FULL95_DIB_FIXTURE_OK");}
     // Additional import fixtures, with real state and raster checks.
     let Some(temp_atom)=d.register(b"Hi5ClassRemove",entry)else{return false;};
     let Some(temp)=d.create_sync(temp_atom,0,[0,0,1,1])else{return false;};
