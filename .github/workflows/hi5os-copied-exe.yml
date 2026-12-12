@@ -1,4 +1,4 @@
-name: Hi5OS copied EXE 03 - guarded PE stack and remaining shared APIs
+name: Hi5OS copied EXE 04 - process termination and startup dialog evidence
 on:
   push:
     branches: ['lab/hi5compat-copied-exe']
@@ -51,7 +51,7 @@ jobs:
       - name: Publish verified PuTTY transfer and expanded data drives
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5OS-Copied-EXE03-Transfer-Media
+          name: Hi5OS-Copied-EXE04-Transfer-Media
           path: ${{ runner.temp }}/hi5-manual/
           if-no-files-found: error
           retention-days: 14
@@ -63,21 +63,23 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5OS-Copied-EXE03-Evidence
+          name: Hi5OS-Copied-EXE04-Evidence
           path: |
             dist/copied-exe-01.log
             dist/copied-exe-01.png
+            dist/copied-exe-message-*.png
           if-no-files-found: warn
       - name: Publish qualified boot image for manual tests
         if: success()
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5OS-Copied-EXE03-Lab
+          name: Hi5OS-Copied-EXE04-Lab
           path: |
             dist/hi5os-v0.3.4.img
             docs/hi5compat-copied-exe-01.md
             docs/hi5compat-copied-exe-02.md
             docs/hi5compat-copied-exe-03.md
+            docs/hi5compat-copied-exe-04.md
           retention-days: 14
       - name: Remove downloaded executable
         if: always()

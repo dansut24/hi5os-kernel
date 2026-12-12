@@ -1,0 +1,5 @@
+# EXE04 — startup error visibility and non-returning exit
+
+EXE03: verified 318/348, 206 completed calls, 1 MiB guarded NX stack. Fault SP 0x101500ce0 was within the new stack; final RIP was INT3 immediately after ExitProcess. The copied process path previously rejected ExitProcess (only native editor admitted) and MessageBox. EXE04 enables contained ExitProcess/TerminateProcess for copied apps, logs actual application title/body, displays bounded modal UI using genuine application-supplied strings, captures the dialog before explicit QMP Enter, and prints all dynamic loader requests. No DLL load is fabricated. Guest network remains disabled. The former INT3 is a regression failure.
+
+Adds four bounded import bindings: GetCharABCWidthsFloatA (bitmap cell metrics, not outline bearings), FlashWindow (private caption state), MessageBoxIndirectW (basic supported flags, no callback/user icon/help), and GetUserNameA (private Local identity). Projected 322/348; 26 remain. No complete PuTTY GUI or individual API qualification claimed.

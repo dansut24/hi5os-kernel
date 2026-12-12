@@ -957,6 +957,8 @@ impl Ui{
             serial::metric("H5K: COPIED_EXE_HI5FS_BYTES=",data.len()as u64);
             let hash=crate::update_sha::digest(&data);
             serial::line(&alloc::format!("H5K: COPIED_EXE_SHA256={}",hash.iter().map(|b|alloc::format!("{:02x}",b)).collect::<alloc::vec::Vec<_>>().join("")));
+            crate::trial::set_direct_display(self.c.physical.width as u32,self.c.physical.height as u32);
+            crate::trial::set_direct_capture(self.c.physical);
             crate::trial::copied_exe_attempt(&data)
         })();
         match result{

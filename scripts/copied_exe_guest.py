@@ -67,7 +67,27 @@ def main():
                 command("cd documents",b"HI5FS_DIRECTORY_OPEN")
                 command("transfer",b"TRANSFER_LIST_OK")
                 command("getmedia putty.exe; putty.exe",b"TRANSFER_IMPORTED")
-                report=command("runexe putty.exe",b"COPIED_EXE_EXPLORER_RETURN")
+                prior=log.stat().st_size
+                for ch in "runexe putty.exe":key({" ":"spc",".":"dot"}.get(ch,ch))
+                key("ret")
+                deadline=time.monotonic()+120
+                seen=0
+                while True:
+                    report=log.read_bytes()
+                    tail=report[prior:]
+                    if b"COPIED_EXE_EXPLORER_RETURN" in tail:break
+                    if proc.poll() is not None or b"COPIED_EXE_ERROR|" in tail or b"H5K: PANIC" in tail:raise RuntimeError(tail[-6000:].decode(errors="replace"))
+                    pending=tail.count(b"COPIED_EXE_MESSAGE_PENDING")
+                    if pending>seen:
+                        seen=pending
+                        time.sleep(.5)
+                        # Save the real application-supplied startup dialog before explicit test input.
+                        ppm=tmp/"message.ppm"
+                        call("screendump",{"filename":str(ppm)})
+                        subprocess.run(["/usr/bin/python3","-c","from PIL import Image; import sys; Image.open(sys.argv[1]).save(sys.argv[2])",str(ppm),str(dist/f"copied-exe-message-{seen}.png")],check=True)
+                        key("ret")
+                    if time.monotonic()>deadline:raise RuntimeError(tail[-6000:].decode(errors="replace"))
+                    time.sleep(.1)
                 for marker in (b"COPIED_EXE_SHA256="+expected.encode(),b"COPIED_EXE_GENUINE_ENTRY_BEGIN",b"COPIED_EXE_CONTAINED"):
                     assert marker in report,marker
                 # Require every new shared binding, not just a numeric increase.
@@ -76,8 +96,16 @@ def main():
                     assert ("COPIED_EXE_IMPORT_BOUND|"+dll+"|"+name+"\n").encode() in report.replace(b"\r\n",b"\n"), (dll,name)
                 for dll, name in [["GDI32.dll","CreatePalette"],["GDI32.dll","RealizePalette"],["GDI32.dll","SelectPalette"],["GDI32.dll","SetPaletteEntries"],["GDI32.dll","TranslateCharsetInfo"],["GDI32.dll","UnrealizeObject"],["GDI32.dll","UpdateColors"],["USER32.dll","IsDialogMessageA"],["USER32.dll","MapDialogRect"],["USER32.dll","ToAsciiEx"],["KERNEL32.dll","SetHandleInformation"],["ADVAPI32.dll","SetSecurityDescriptorOwner"]]:
                     assert ("COPIED_EXE_IMPORT_BOUND|"+dll+"|"+name+"\n").encode() in report.replace(b"\r\n",b"\n"), (dll,name)
-                assert b"COPIED_EXE_BOUND_IMPORTS=0x000000000000013e" in report
-                assert b"COPIED_EXE_OUTSTANDING_IMPORTS=0x000000000000001e" in report
+                for dll,name in [["GDI32.dll","GetCharABCWidthsFloatA"],["USER32.dll","FlashWindow"],["USER32.dll","MessageBoxIndirectW"],["ADVAPI32.dll","GetUserNameA"]]:
+                    assert ("COPIED_EXE_IMPORT_BOUND|"+dll+"|"+name+"\n").encode() in report.replace(b"\r\n",b"\n"),(dll,name)
+                assert b"COPIED_EXE_BOUND_IMPORTS=0x0000000000000142" in report
+                assert b"COPIED_EXE_OUTSTANDING_IMPORTS=0x000000000000001a" in report
+                # ExitProcess must not fall through to the former INT3.
+                assert b"COPIED_EXE_FAULT_RVA=0x00000000000ccff5" not in report
+                if b"COPIED_EXE_EXIT_NORETURN" in report:
+                    assert b"COPIED_EXE_STATUS=0x0000000000000001" in report
+                for line in report.decode(errors="replace").splitlines():
+                    if any(tag in line for tag in ("CHROME64_DLL_","CHROME64_DYNAMIC_REQUEST|","COPIED_EXE_MESSAGE_")):print("EXE04_STARTUP:",line)
                 assert b"COPIED_EXE_STACK_GUARD_NX_OK" in report
                 trace = report.decode(errors="replace").splitlines()
                 for line in [line for line in trace if "CHROME64_API_COMPLETED|" in line][-30:]:
