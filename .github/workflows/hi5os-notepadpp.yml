@@ -1,4 +1,4 @@
-name: Hi5OS Notepad++ 102 / GUI02 - real VM pointer and caret geometry
+name: Hi5OS Notepad++ 103 / GUI03 - caption, tab images and viewport geometry
 on:
   push:
     branches: ['lab/hi5compat-nt45-window-position']
@@ -572,6 +572,25 @@ jobs:
               assert 'H5K: '+marker in log, marker
           assert 'H5K: NOTEPADPP_MANUAL_REQUESTED' not in log
           print('BUILD_101_IMPORT_BASELINE_633_OF_633_OK')
+          PY
+      - name: Qualify genuine editor presentation geometry
+        run: |
+          python3 - <<'PY'
+          import re
+          from pathlib import Path
+          log=Path('dist/boot-512m.log').read_text(errors='replace').split('H5K: NOTEPADPP_GENUINE_ENTRY_BEGIN',1)[1]
+          def vals(name):
+              return [int(v,16) for v in re.findall(r'H5K: '+name+r'=0x([0-9a-fA-F]+)',log)]
+          assert max(vals('DIRECT_TOOLBAR_PAINTED_ICONS'),default=0)>=32, 'Toolbar icon regression'
+          assert max(vals('DIRECT_STATUS_PAINTED_PARTS'),default=0)>=6, 'Status pane regression'
+          assert max(vals('DIRECT_TAB_PAINTED_ITEMS'),default=0)>0, 'Real tab not painted'
+          assert max(vals('DIRECT_EDITOR_CAPTION_RENDERED_CHARS'),default=0)>0, 'Real caption not painted'
+          assert vals('DIRECT_EDITOR_MENU_RENDERED_ITEMS')[-1]==vals('DIRECT_EDITOR_MENU_TOTAL_ITEMS')[-1]>0, 'Menu clipped'
+          assert vals('DIRECT_EDITOR_PRESENT_CLIENT_CLIPPED')[-1]==0, 'Editor client clipped'
+          assert 'H5K: DIRECT_EDITOR_CLIENT_FULLY_PRESENTED' in log
+          assert max(vals('DIRECT_EDITOR_COMPOSED_PIXELS'),default=0)>0
+          print('BUILD_103_GENUINE_PRESENTATION_GEOMETRY_OK')
+          print('Tab icons rendered:',max(vals('DIRECT_TAB_PAINTED_ICONS'),default=0))
           PY
       - name: Qualify independent live VM keyboard and pointer preview
         run: python3 scripts/notepadpp_manual_preview.py

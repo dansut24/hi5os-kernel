@@ -9481,6 +9481,7 @@ unsafe fn direct_tab_print(c:&DirectCommonWindow,items:&[DirectTabItem],m:Direct
     let selected=crate::compat_dc::system_color(5).ok_or(50u32)?;
     let shadow=crate::compat_dc::system_color(16).ok_or(50u32)?;
     direct_tab_print_fill(m.wparam,client,face_color)?;
+    let mut painted_tabs=0u64;let mut painted_icons=0u64;
     if flags&4!=0{
         for (index,item) in items.iter().enumerate(){
             let (_,bounds)=direct_tab_layout(c,items,Some(index))?;
@@ -9489,9 +9490,28 @@ unsafe fn direct_tab_print(c:&DirectCommonWindow,items:&[DirectTabItem],m:Direct
             let inside=[bounds[0]+1,bounds[1]+1,bounds[2]-1,bounds[3]-1];
             if !direct_rect_nonempty(inside){continue;}
             direct_tab_print_fill(m.wparam,inside,if c.tab_selected==index as i32{selected}else{face_color})?;
+            painted_tabs+=1;
+            let mut text_left=inside[0]+2;
+            // Use the application's actual assigned image-list entry. Preserve
+            // transparent pixels, clip to the tab, and leave room for its text.
+            if item.image>=0&&c.images!=0{
+                if let Ok(im)=full4_image(c.images,item.image as usize){
+                    let top=inside[1]+((inside[3]-inside[1]-im.h as i32)/2).max(0);
+                    let mut painted=false;
+                    for iy in 0..im.h as usize{for ix in 0..im.w as usize{
+                        let px=text_left+ix as i32;let py=top+iy as i32;
+                        if px>=inside[2]||py>=inside[3]{continue;}
+                        if let Some((color,false))=full4_image_pixel(&im,ix,iy){
+                            full2_pixel(m.wparam,[px,py],color)?;painted=true;
+                        }
+                    }}
+                    if painted{painted_icons+=1;}
+                    text_left=text_left.saturating_add(im.w as i32+4);
+                }
+            }
             if item.len!=0{
                 let face=if c.font!=0{direct_text_face_font(c.font)?}else{direct_text_face(m.wparam)?};
-                let mut x=inside[0]+2;
+                let mut x=text_left;
                 let y=inside[1]+((inside[3]-inside[1]-(face.ascent+face.descent)as i32)/2).max(0);
                 for &ch in &item.text[..item.len.min(item.text.len())]{
                     if x>=inside[2]{break;}
@@ -9503,6 +9523,8 @@ unsafe fn direct_tab_print(c:&DirectCommonWindow,items:&[DirectTabItem],m:Direct
             }
         }
     }
+    serial::metric("H5K: DIRECT_TAB_PAINTED_ITEMS=",painted_tabs);
+    serial::metric("H5K: DIRECT_TAB_PAINTED_ICONS=",painted_icons);
     serial::line("H5K: DIRECT_TAB_PRINT_MEMORY_OK");
     Ok(0)
 }
@@ -16827,6 +16849,17 @@ unsafe fn direct_tab_page_exclusions(d:&crate::winwindow::Desktop,h:u64)->alloc:
         }
     }out
 }
+// Interpret the Win32 menu mnemonic convention without discarding escaped
+// literal ampersands. Keep the resource's actual label, never a replacement.
+fn direct_preview_menu_label(text:&[u16])->alloc::string::String{
+    let decoded=alloc::string::String::from_utf16_lossy(text);
+    let mut out=alloc::string::String::new();let mut chars=decoded.chars().peekable();
+    while let Some(ch)=chars.next(){
+        if ch=='&'{if chars.peek()==Some(&'&'){chars.next();out.push('&');}}
+        else{out.push(ch);}
+    }
+    out
+}
 unsafe fn direct_editor_surface_capture(fb:crate::boot::Framebuffer)->bool{
     let d=&*ptr::addr_of!(DIRECT_DESKTOP);
     let root=(0..crate::winwindow::WINDOW_LIMIT).filter_map(|i|d.handle_at(i))
@@ -16841,6 +16874,8 @@ unsafe fn direct_editor_surface_capture(fb:crate::boot::Framebuffer)->bool{
         let name=d.class_name(h).unwrap_or(b"");
         if name.eq_ignore_ascii_case(b"ToolbarWindow32")||name.eq_ignore_ascii_case(b"msctls_statusbar32")||name.eq_ignore_ascii_case(b"ReBarWindow32"){
             let _=direct_bar_paint(i,DirectMessage{hwnd:h,id:0x0f,wparam:0,lparam:0});
+        }else if name.eq_ignore_ascii_case(b"SysTabControl32"){
+            let _=direct_common_paint(i,true,DirectMessage{hwnd:h,id:0x0f,wparam:0,lparam:0});
         }
     }
     let mut layers:alloc::vec::Vec<(alloc::vec::Vec<usize>,u64,u64,PaintRect)>=alloc::vec::Vec::new();
@@ -16877,28 +16912,50 @@ unsafe fn direct_editor_surface_capture(fb:crate::boot::Framebuffer)->bool{
     layers.sort_unstable_by(|a,b|a.0.cmp(&b.0));
     let c=crate::ui::Canvas::new(fb);
     c.rect(0,0,fb.width,fb.height,[22,34,48]);
-    c.text_limit(8,8,if DIRECT_EDITOR_MANUAL_ACTIVE{"Hi5Compat manual keyboard and pointer preview - F12 exits"}else{"Hi5Compat: partial genuine window surfaces (not interactive)"},[255,255,255],false,fb.width);
-    // Do not crop the right edge when the real window exactly fills the framebuffer.
+    // Share the preview transform with the live pointer, including the
+    // existing menu strip. This is presentation, not a Win32 NC resize.
+    let Some((left,offset))=direct_manual_origin(d,root)else{return false;};
     let root_width=(root_rect[2]-root_rect[0]).max(0)as usize;
-    let left=8usize.min(fb.width.saturating_sub(root_width)/2);
+    let root_height=(root_rect[3]-root_rect[1]).max(0)as usize;
+    let right=left.saturating_add(root_width).min(fb.width);
+    let shown_width=right.saturating_sub(left);
+    let shown_height=root_height.min(fb.height.saturating_sub(offset));
     serial::metric("H5K: DIRECT_EDITOR_PRESENT_LEFT=",left as u64);
-    // Nonclient menu presentation uses the actual attached menu resource.
-    // Reserve a separate strip until full client/nonclient geometry exists.
+    serial::metric("H5K: DIRECT_EDITOR_PRESENT_CLIENT_TOP=",offset as u64);
+    serial::metric("H5K: DIRECT_EDITOR_PRESENT_CLIENT_WIDTH=",shown_width as u64);
+    serial::metric("H5K: DIRECT_EDITOR_PRESENT_CLIENT_HEIGHT=",shown_height as u64);
+    serial::metric("H5K: DIRECT_EDITOR_PRESENT_CLIENT_CLIPPED=",(shown_width!=root_width||shown_height!=root_height)as u64);
+    // Display the real HWND caption instead of the generic diagnostic header.
+    c.rect(left,0,shown_width,28,[248,249,251]);
+    c.rect(left,27,shown_width,1,[198,201,206]);
+    let caption=(&*ptr::addr_of!(DIRECT_CAPTIONS)).iter().find(|v|v.hwnd==root);
+    if let Some(v)=caption{
+        let title=alloc::string::String::from_utf16_lossy(&v.text[..v.len.min(v.text.len())]);
+        if !title.is_empty(){
+            c.text_limit(left+8,5,&title,[22,32,43],false,right);
+            serial::metric("H5K: DIRECT_EDITOR_CAPTION_RENDERED_CHARS=",v.len as u64);
+        }
+    }
+    // The actual menu resource determines labels and order. Measured glyph
+    // advances avoid cumulative fixed-width spacing errors and right overflow.
     let menu=d.menu(root).unwrap_or(0);let menus=&*ptr::addr_of!(DIRECT_MENUS);
     let count=menus.count(menu).unwrap_or(0);
-    let offset=if count>0{48}else{28};
     if count>0{
-        let width=(root_rect[2]-root_rect[0]).max(0)as usize;
-        c.rect(left,28,width.min(fb.width.saturating_sub(left)),20,[240,240,240]);
-        let mut x=left+4;
+        c.rect(left,28,shown_width,20,[240,240,240]);
+        let mut x=left+6;let mut rendered=0usize;
         for i in 0..count{
             let Some(item)=menus.get(menu,i as u32,true)else{continue;};
-            let label=alloc::string::String::from_utf16_lossy(&item.text[..item.len.min(128)]).replace("&","");
-            if x>=fb.width{break;}
-            c.text_limit(x,30,&label,if item.state&3!=0{[128,128,128]}else{[0,0,0]},false,fb.width);
-            x=x.saturating_add(label.chars().count()*8+12);
+            let label=direct_preview_menu_label(&item.text[..item.len.min(128)]);
+            let width=c.text_width(&label);
+            if x.saturating_add(width).saturating_add(2)>right{break;}
+            c.text_limit(x,30,&label,if item.state&3!=0{[128,128,128]}else{[0,0,0]},false,right);
+            rendered+=1;x=x.saturating_add(width+12);
         }
-        serial::metric("H5K: DIRECT_EDITOR_MENU_RENDERED_ITEMS=",count as u64);
+        serial::metric("H5K: DIRECT_EDITOR_MENU_RENDERED_ITEMS=",rendered as u64);
+        serial::metric("H5K: DIRECT_EDITOR_MENU_TOTAL_ITEMS=",count as u64);
+    }
+    if shown_width==root_width&&shown_height==root_height{
+        serial::line("H5K: DIRECT_EDITOR_CLIENT_FULLY_PRESENTED");
     }
     let mut drawn=0u64;
     for (_,h,bitmap,clip) in layers{
@@ -16952,6 +17009,11 @@ unsafe fn direct_editor_surface_capture(fb:crate::boot::Framebuffer)->bool{
                 c.pixel(x+dx,y+dy,if dx==0||dx==dy/2||dy==13{[22,32,43]}else{[255,255,255]});
             }
         }}
+    }
+    // Keep diagnostic state outside the client area; never overlay editor text.
+    if offset.saturating_add(root_height).saturating_add(20)<=fb.height{
+        let note=if DIRECT_EDITOR_MANUAL_ACTIVE{"Hi5Compat lab preview - F12 exits"}else{"Hi5Compat lab capture - input preview inactive"};
+        c.text_limit(left,offset+root_height+2,note,[230,235,240],false,fb.width);
     }
     c.present();serial::metric("H5K: DIRECT_EDITOR_COMPOSED_PIXELS=",drawn);drawn>0
 }

@@ -39,3 +39,7 @@ UTM/VMware manual testing remain unqualified.
 ## Build 102 extension
 
 The same local packaging command and opt-in marker now also route emulated PS/2 and supported VMware absolute pointer motion, left and right button events to the actual visible guest window, respecting ancestor clipping, sibling z-order, tab page exclusions and capture. A pointer is drawn at the actual preview position. The independent QEMU test first uses Home, moves and clicks the pointer in the real Scintilla text area, and requires the application-reported caret position to move from 1 to 5. Mouse menus, drag selection, resize and dialog behavior still need dedicated qualification. The existing package filenames are retained for compatibility.
+
+## Build 103 extension
+
+The preview presents the real window caption, uses measured menu text widths, repaints actual tab controls, and draws their assigned image-list icons with transparency and text spacing. The preview and pointer share one geometry transform. CI checks the complete client fits the reference framebuffer, all top-level menu entries are presented, the genuine caption and tabs render, and 32 toolbar icons and six status panes are retained. These checks do not establish pixel-perfect Windows parity, interactive nonclient buttons, menu activation or resizing.
