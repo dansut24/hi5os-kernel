@@ -12683,13 +12683,14 @@ unsafe fn direct_editor_idle_checkpoint()->bool{
     true
 }
 // Read only the status text that the actual application supplied via SB_SETTEXT.
-unsafe fn direct_editor_input_length(root:u64)->Option<u64>{
+unsafe fn direct_editor_input_status_number(root:u64,label:&str)->Option<u64>{
     let d=&*ptr::addr_of!(DIRECT_DESKTOP);
     for (i,c) in (&*ptr::addr_of!(DIRECT_COMMON_WINDOWS)).iter().enumerate(){
         if c.hwnd==0||!d.is_child(root,c.hwnd)||!d.visible(c.hwnd)||!d.class_name(c.hwnd).is_some_and(|n|n.eq_ignore_ascii_case(b"msctls_statusbar32")){continue;}
         for pane in &(*ptr::addr_of!(DIRECT_STATUS_PANES))[i]{
             let text=alloc::string::String::from_utf16_lossy(&pane.text);
-            if let Some(rest)=text.strip_prefix("length:"){
+            let lower=text.to_ascii_lowercase();
+            if let Some((_,rest))=lower.split_once(label){
                 let mut value=0u64;let mut digits=0;
                 for ch in rest.trim_start().bytes(){
                     if ch.is_ascii_digit(){value=value.checked_mul(10)?.checked_add((ch-b'0')as u64)?;digits+=1;}
@@ -12700,6 +12701,14 @@ unsafe fn direct_editor_input_length(root:u64)->Option<u64>{
         }
     }
     None
+}
+unsafe fn direct_editor_input_length(root:u64)->Option<u64>{direct_editor_input_status_number(root,"length:")}
+unsafe fn direct_editor_input_key(h:u64,vk:u64)->bool{
+    let scan=direct_key_map(vk as u32,4).unwrap_or(0);
+    if scan==0{return false;}
+    let lp=1|((scan&0xff)<<16)|if scan&0xff00==0xe000{1<<24}else{0};
+    direct_message_post(0,DirectMessage{hwnd:h,id:0x100,wparam:vk,lparam:lp}).is_ok()
+        &&direct_message_post(0,DirectMessage{hwnd:h,id:0x101,wparam:vk,lparam:lp|0xc0000000}).is_ok()
 }
 unsafe fn direct_editor_input_fail(reason:&str)->bool{
     serial::write("H5K: DIRECT_EDITOR_INPUT_UNQUALIFIED|");serial::line(reason);
@@ -12731,20 +12740,46 @@ unsafe fn direct_editor_input_step()->bool{
     serial::metric("H5K: DIRECT_EDITOR_INPUT_FOCUS=",h);
     if (1..=3).contains(&phase){
         let vk=[0x48u64,0x35,0x43][phase as usize-1];
-        let scan=direct_key_map(vk as u32,0).unwrap_or(0);
-        let lp=1|((scan&0xff)<<16);
-        if direct_message_post(0,DirectMessage{hwnd:h,id:0x100,wparam:vk,lparam:lp}).is_err()
-            ||direct_message_post(0,DirectMessage{hwnd:h,id:0x101,wparam:vk,lparam:lp|0xc0000000}).is_err(){
+        if !direct_editor_input_key(h,vk){
             return direct_editor_input_fail("keyboard queue");
         }
         DIRECT_EDITOR_INPUT_PHASE=phase+1;return false;
     }
-    if phase!=4{return direct_editor_input_fail("phase");}
     let length=direct_editor_input_length(root);
+    let pos=direct_editor_input_status_number(root,"pos:");
     serial::metric("H5K: DIRECT_EDITOR_INPUT_DOCUMENT_LENGTH=",length.unwrap_or(u64::MAX));
-    serial::metric("H5K: DIRECT_EDITOR_INPUT_CHAR_DISPATCHES=",DIRECT_EDITOR_INPUT_CHARS as u64);
-    if length!=Some(3)||DIRECT_EDITOR_INPUT_CHARS!=3{return direct_editor_input_fail("application did not report three typed characters");}
-    serial::line("H5K: DIRECT_EDITOR_INPUT_SMOKE_OK");true
+    serial::metric("H5K: DIRECT_EDITOR_INPUT_POSITION=",pos.unwrap_or(u64::MAX));
+    serial::metric("H5K: DIRECT_EDITOR_EDIT_PHASE=",phase as u64);
+    let next=match phase{
+        4=>{
+            serial::metric("H5K: DIRECT_EDITOR_INPUT_CHAR_DISPATCHES=",DIRECT_EDITOR_INPUT_CHARS as u64);
+            if length!=Some(3)||pos!=Some(4)||DIRECT_EDITOR_INPUT_CHARS!=3{return direct_editor_input_fail("initial typing");}
+            serial::line("H5K: DIRECT_EDITOR_INPUT_SMOKE_OK");0x25 // Left
+        },
+        5=>{
+            if length!=Some(3)||pos!=Some(3){return direct_editor_input_fail("left navigation");}
+            serial::line("H5K: DIRECT_EDITOR_CURSOR_LEFT_OK");0x2e // Delete
+        },
+        6=>{
+            if length!=Some(2)||pos!=Some(3){return direct_editor_input_fail("forward delete");}
+            serial::line("H5K: DIRECT_EDITOR_DELETE_OK");0x43 // restore c
+        },
+        7=>{
+            if length!=Some(3)||pos!=Some(4){return direct_editor_input_fail("restore after delete");}
+            0x08 // Backspace
+        },
+        8=>{
+            if length!=Some(2)||pos!=Some(3){return direct_editor_input_fail("backspace");}
+            serial::line("H5K: DIRECT_EDITOR_BACKSPACE_OK");0x43 // restore c
+        },
+        9=>{
+            if length!=Some(3)||pos!=Some(4){return direct_editor_input_fail("final document state");}
+            serial::line("H5K: DIRECT_EDITOR_EDIT_SMOKE_OK");return true;
+        },
+        _=>return direct_editor_input_fail("phase")
+    };
+    if !direct_editor_input_key(h,next){return direct_editor_input_fail("editing key queue");}
+    DIRECT_EDITOR_INPUT_PHASE=phase+1;false
 }
 const DIRECT_MSG_RETURN:u64=DIRECT_GATE+1*16;
 #[derive(Clone,Copy)]struct DirectMsgFrame{sp:u64,rip:u64,callback_sp:u64,id:usize,hwnd:u64,sub_seq:u64,layout_next:Option<DirectMessage>,layout_result:Option<u64>}
