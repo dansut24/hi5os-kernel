@@ -14,6 +14,12 @@ impl Desktop{
         if name.is_empty()||name.len()>64||!name.iter().all(|c|(32..127).contains(c))||proc==0||self.classes.iter().any(|c|c.atom!=0&&c.name[..c.len].eq_ignore_ascii_case(name)){return None;}
         let i=self.classes.iter().position(|c|c.atom==0)?;let atom=(i+1)as u16;let c=&mut self.classes[i];c.atom=atom;c.proc=proc;c.len=name.len();c.name[..name.len()].copy_from_slice(name);Some(atom)
     }
+    /// Remove a registered class only when no live windows reference it.
+    pub fn unregister(&mut self,atom:u16)->Result<(),u32>{
+        let i=self.classes.iter().position(|c|atom!=0&&c.atom==atom).ok_or(1411u32)?;
+        if self.windows.iter().any(|w|w.handle!=0&&w.atom==atom){return Err(1412);}
+        self.classes[i]=CLASS;Ok(())
+    }
     pub fn class_slots_free(&self)->usize{self.classes.iter().filter(|c|c.atom==0).count()}
     pub fn atom(&self,name:&[u8])->Option<u16>{self.classes.iter().find(|c|c.atom!=0&&c.name[..c.len].eq_ignore_ascii_case(name)).map(|c|c.atom)}
     pub fn visible(&self,h:u64)->bool{self.window(h).is_some_and(|i|self.windows[i].visible)}
