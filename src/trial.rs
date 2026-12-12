@@ -7044,6 +7044,11 @@ unsafe fn direct_pos_validate(h:u64,after:u64,r:[i32;4],flags:u32)->Result<(),u3
 unsafe fn direct_pos_commit(h:u64,after:u64,r:[i32;4],flags:u32)->Result<(),u32>{
     direct_pos_validate(h,after,r,flags)?;
     if !(&mut *ptr::addr_of_mut!(DIRECT_DESKTOP)).position(h,after,r,flags){return Err(87);}
+    if let Some(i)=(&*ptr::addr_of!(DIRECT_COMMON_WINDOWS)).iter().position(|c|c.hwnd==h){
+        let name=(&*ptr::addr_of!(DIRECT_DESKTOP)).class_name(h).unwrap_or(b"");
+        if name.eq_ignore_ascii_case(b"msctls_statusbar32"){let _=direct_status_autosize(i);}
+        else if name.eq_ignore_ascii_case(b"ReBarWindow32"){direct_rebar_layout(h,&(*ptr::addr_of!(DIRECT_REBAR_BANDS))[i]);}
+    }
     if flags&8==0{let _=direct_paint_api(487,h,0,0);}
     let actual=(&*ptr::addr_of!(DIRECT_DESKTOP)).rect(h).ok_or(1400u32)?;
     serial::metric("H5K: DIRECT_WINDOW_POSITION_HWND=",h);
@@ -8598,7 +8603,9 @@ unsafe fn direct_common_create(atom:u16,rect:[i32;4],title:u64,style:u32,ex:u32,
     DIRECT_WINDOW_EXTRA[owner]=DirectWindowExtra{hwnd:h,..EMPTY_WINDOW_EXTRA};
     DIRECT_COMMON_WINDOWS[i]=DirectCommonWindow{hwnd:h,font:0,unicode:true,enabled:style&0x08000000==0,len,text,..EMPTY_COMMON_WINDOW};
     DIRECT_COMMON_CREATED+=1;DIRECT_WINDOW_OK+=1;
+    let status=desk.class_name(h).is_some_and(|n|n.eq_ignore_ascii_case(b"msctls_statusbar32"));
     serial::write("H5K: DIRECT_COMMON_WINDOW_CREATED|");serial::line(core::str::from_utf8(desk.class_name(h).unwrap_or(b"?")).unwrap_or("?"));
+    if status&&parent!=0&&(rect[2]==0||rect[3]==0){direct_status_autosize(i)?;}
     Ok(h)
 }
 static mut DIRECT_IMAGE_LISTS:crate::wincontrols::ImageLists=crate::wincontrols::ImageLists::new();
@@ -9047,15 +9054,51 @@ fn direct_rebar_rect(bands:&[DirectRebarBand],index:usize)->Option<[i32;4]>{
         x+=w;row=row.max(h);
     }None
 }
+// Keep WS_VISIBLE and local visibility coherent without overriding the
+// application's choice of which editor is visible.
+unsafe fn direct_show_state(d:&mut crate::winwindow::Desktop,h:u64,show:bool)->bool{
+    let Some(style)=d.long(h,-16)else{return false;};
+    d.set_long(h,-16,if show{style|0x10000000}else{style&!0x10000000}).is_some()
+}
 unsafe fn direct_rebar_layout(hwnd:u64,bands:&[DirectRebarBand]){
     let desk=&mut *ptr::addr_of_mut!(DIRECT_DESKTOP);
+    let mut height=0;
     for (k,b) in bands.iter().enumerate(){
-        if b.child==0||desk.parent(b.child)!=Some(hwnd){continue;}
         if let Some(r)=direct_rebar_rect(bands,k){
-            desk.show(b.child,b.style&8==0);
-            if b.style&8==0{desk.move_window(b.child,r[0],r[1],r[2]-r[0],r[3]-r[1]);}
+            if b.style&8==0{height=height.max(r[3]);}
+            if b.child==0||desk.parent(b.child)!=Some(hwnd){continue;}
+            direct_show_state(desk,b.child,b.style&8==0);
+            if b.style&8==0{
+                desk.move_window(b.child,r[0],r[1],r[2]-r[0],r[3]-r[1]);
+                let _=direct_paint_api(487,b.child,0,0);
+            }
         }
     }
+    if let Some(r)=desk.rect(hwnd){
+        let style=desk.long(hwnd,-16).unwrap_or(0);
+        if style&4==0{
+            let width=desk.parent(hwnd).and_then(|p|desk.rect(p)).map_or(r[2],|p|p[2]);
+            let y=if style&3==3{desk.parent(hwnd).and_then(|p|desk.rect(p)).map_or(r[1],|p|(p[3]-height).max(0))}else{r[1]};
+            if desk.move_window(hwnd,r[0],y,width,height){
+                serial::metric("H5K: DIRECT_REBAR_AUTOSIZE_HEIGHT=",height as u64);
+                let _=direct_paint_api(487,hwnd,0,0);
+            }
+        }
+    }
+}
+unsafe fn direct_status_autosize(i:usize)->Result<(),u32>{
+    let c=DIRECT_COMMON_WINDOWS[i];
+    let d=&mut *ptr::addr_of_mut!(DIRECT_DESKTOP);
+    let r=d.rect(c.hwnd).ok_or(1400u32)?;
+    let p=d.parent(c.hwnd).and_then(|h|d.rect(h)).ok_or(1400u32)?;
+    let style=d.long(c.hwnd,-16).ok_or(1400u32)?;
+    if style&4!=0{return Ok(());}
+    let height=c.status_min_height.max(18).saturating_add(2).min(p[3].max(0));
+    let y=if style&3==1{0}else if style&8!=0{r[1]}else{(p[3]-height).max(0)};
+    if !d.move_window(c.hwnd,if style&8!=0{r[0]}else{0},y,p[2],height){return Err(87);}
+    let _=direct_paint_api(487,c.hwnd,0,0);
+    serial::metric("H5K: DIRECT_STATUS_AUTOSIZE_HEIGHT=",height as u64);
+    Ok(())
 }
 unsafe fn direct_rebar_message(i:usize,m:DirectMessage)->Option<Result<u64,u32>>{
     if !matches!(m.id,0x401|0x402|0x406|0x409|0x40a|0x40b|0x40c|0x40d|0x40e|0x410|0x41b|0x41c|0x41d|0x423|0x427|0x42c){return None;}
@@ -9142,6 +9185,9 @@ unsafe fn direct_rebar_band_fixture(entry:u64)->bool{
     ok&=send(0x42c,0,120)==Ok(1)&&send(0x41b,0,0)==Ok(24)&&send(0x423,0,0)==Ok(1)&&send(0x40d,0,0)==Ok(0)&&send(0x423,0,1)==Ok(1);
     ok&=write32(at+4,0x160)&&write32(at+56,50)&&write32(at+72,43)&&send(0x40a,u64::MAX,at)==Ok(1)&&send(0x427,1,0)==Ok(1)&&send(0x410,43,0)==Ok(0);
     ok&=send(0x402,0,0)==Ok(1)&&send(0x40c,0,0)==Ok(1)&&send(0x402,9,0)==Ok(0);
+    ok&=(&*ptr::addr_of!(DIRECT_DESKTOP)).rect(h).is_some_and(|r|r[3]==24)
+        &&send(0x0f,0,0)==Ok(0)&&direct_window_surface(h).is_ok();
+    if ok{serial::line("H5K: DIRECT_REBAR_AUTOSIZE_PAINT_FIXTURE_OK");}
     ok&=(&mut *ptr::addr_of_mut!(DIRECT_DESKTOP)).discard_tree(parent);
     direct_prune_window_owners();ok&=(&*ptr::addr_of!(DIRECT_REBAR_BANDS)).iter().all(|v|v.is_empty());
     direct_user_reset();ptr::write_bytes(p,0,256);direct_set_error(0);ok
@@ -9358,6 +9404,9 @@ unsafe fn direct_status_text_fixture(entry:u64)->bool{
     ok&=send(h,0x2001,0,0xabcdef)==Ok(0xff000000)&&send(h,0x2001,0,0xff000000)==Ok(0xabcdef);
     ok&=send(h,0x40b,3,at+16)==Ok(0)&&send(h,0x40b,0,0)==Ok(1)&&send(h,0x40c,0,0)==Ok(0);
     ok&=write32(at,320)&&send(h,0x404,1,at)==Ok(1)&&send(h,0x40c,1,0)==Ok(0);
+    ok&=send(h,5,0,0)==Ok(0)&&d.rect(h)==Some([0,180,320,20])
+        &&send(h,0x40b,0,at+16)==Ok(1)&&send(h,0x0f,0,0)==Ok(0);
+    if ok{serial::line("H5K: DIRECT_STATUS_AUTOSIZE_PAINT_FIXTURE_OK");}
     ok&=d.discard_tree(root);direct_prune_window_owners();ok&=(&*ptr::addr_of!(DIRECT_STATUS_PANES)).iter().all(|v|v.is_empty());
     direct_user_reset();ptr::write_bytes(p,0,512);direct_set_error(0);ok
 }
@@ -9485,6 +9534,100 @@ unsafe fn direct_button_print(c:&DirectCommonWindow,m:DirectMessage)->Result<u64
     serial::metric("H5K: DIRECT_BUTTON_PRINT_STYLE=",kind as u64);
     Ok(0)
 }
+// Classic Win32 control painting from the live control state, including
+// actual vendor image-list pixels. Owner-draw/theme callbacks are separate.
+unsafe fn direct_bar_text(dc:u64,font:u64,text:&[u16],bounds:PaintRect)->Result<(),u32>{
+    if !direct_rect_nonempty(bounds){return Ok(());}
+    let face=if font!=0{direct_text_face_font(font)?}else{direct_text_face(dc)?};
+    let mut x=bounds[0]+3;let y=bounds[1]+((bounds[3]-bounds[1]-(face.ascent+face.descent)as i32)/2).max(0);
+    for &ch in text{
+        if x>=bounds[2]{break;}
+        let g=if (32..=126).contains(&ch){ch as usize-32}else{31};
+        let advance=face.adv[g]as i32;
+        full5_raster(dc,[x,y],ch,&face,advance,Some(bounds))?;x=x.saturating_add(advance);
+    }Ok(())
+}
+unsafe fn direct_bar_print(i:usize,dc:u64,flags:u32)->Result<u64,u32>{
+    let c=DIRECT_COMMON_WINDOWS[i];let d=&*ptr::addr_of!(DIRECT_DESKTOP);
+    if flags&!0x0d!=0{return Err(50);}
+    if flags&1!=0&&!d.visible(c.hwnd){return Ok(0);}
+    if flags&0x0c==0{return Ok(0);}
+    let r=d.rect(c.hwnd).ok_or(1400u32)?;let w=r[2];let h=r[3];let client=[0,0,w,h];
+    let name=d.class_name(c.hwnd).ok_or(1400u32)?;
+    let face=crate::compat_dc::system_color(15).ok_or(50u32)?;
+    let shadow=crate::compat_dc::system_color(16).ok_or(50u32)?;
+    let light=crate::compat_dc::system_color(5).ok_or(50u32)?;
+    let bg=if name.eq_ignore_ascii_case(b"msctls_statusbar32")&&c.status_background!=0xff000000{c.status_background&0xffffff}else{face};
+    direct_tab_print_fill(dc,client,bg)?;
+    if flags&4==0{return Ok(0);}
+    if name.eq_ignore_ascii_case(b"ToolbarWindow32"){
+        let mut x=0i32;let width=(c.toolbar_size&0xffff).max(1)as i32;
+        let mut icons=0u64;
+        for b in &(*ptr::addr_of!(DIRECT_TOOLBAR_BUTTONS))[i]{
+            if b.state&8!=0{continue;}
+            let bw=if b.style&1!=0{b.image.max(1)}else{width};
+            if x>=w{break;}
+            let bounds=[x,0,(x+bw).min(w),h];
+            if b.style&1!=0{direct_tab_print_fill(dc,[x+bw/2,2,x+bw/2+1,h-2],shadow)?;}
+            else{
+                if b.state&3!=0{direct_tab_print_fill(dc,bounds,shadow)?;direct_tab_print_fill(dc,[x+1,1,(x+bw-1).min(w),h-1],light)?;}
+                let list=if b.state&4==0&&c.toolbar_disabled!=0{c.toolbar_disabled}else{c.images};
+                if b.image>=0&&list!=0{
+                    if let Ok(im)=full4_image(list,b.image as usize){
+                        let left=x+(bw-im.w as i32)/2;let top=(h-im.h as i32)/2;
+                        let mut painted=false;
+                        for iy in 0..im.h as usize{for ix in 0..im.w as usize{
+                            let px=left+ix as i32;let py=top+iy as i32;
+                            if px<x||px>=bounds[2]||py<0||py>=h{continue;}
+                            if let Some((color,false))=full4_image_pixel(&im,ix,iy){full2_pixel(dc,[px,py],color)?;painted=true;}
+                        }}if painted{icons+=1;}
+                    }
+                }else if b.len!=0{direct_bar_text(dc,c.font,&b.text[..b.len.min(128)],bounds)?;}
+            }
+            x=x.saturating_add(bw);
+        }
+        serial::metric("H5K: DIRECT_TOOLBAR_PAINTED_ICONS=",icons);
+    }else if name.eq_ignore_ascii_case(b"msctls_statusbar32"){
+        let panes=&(*ptr::addr_of!(DIRECT_STATUS_PANES))[i];
+        let count=if c.status_simple{1}else{c.nparts.max(1)};
+        let mut left=0;
+        for k in 0..count{
+            let right=if c.status_simple||c.nparts==0||c.parts[k]==-1{w}else{c.parts[k].clamp(left,w)};
+            if right>left{
+                direct_tab_print_fill(dc,[left,0,right,1],shadow)?;
+                direct_tab_print_fill(dc,[left,1,left+1,h],shadow)?;
+                if let Some(p)=panes.iter().find(|p|p.index==if c.status_simple{255}else{k as u8}){
+                    if p.flags&0x1000==0{direct_bar_text(dc,c.font,&p.text,[left+1,1,right,h])?;}
+                }
+                left=right;
+            }
+        }
+        serial::metric("H5K: DIRECT_STATUS_PAINTED_PARTS=",count as u64);
+    }else if name.eq_ignore_ascii_case(b"ReBarWindow32"){
+        let bands=&(*ptr::addr_of!(DIRECT_REBAR_BANDS))[i];
+        for (k,b) in bands.iter().enumerate(){
+            if b.style&8!=0{continue;}
+            if let Some(q)=direct_rebar_rect(bands,k).and_then(|q|direct_rect_intersect(q,client)){
+                direct_tab_print_fill(dc,[q[0],q[3]-1,q[2],q[3]],shadow)?;
+                if b.len!=0{direct_bar_text(dc,c.font,&b.text[..b.len.min(128)],q)?;}
+            }
+        }
+    }else{return Err(50);}
+    Ok(0)
+}
+unsafe fn direct_bar_paint(i:usize,m:DirectMessage)->Result<u64,u32>{
+    let c=DIRECT_COMMON_WINDOWS[i];
+    if m.id!=0x0f||m.wparam!=0{return direct_bar_print(i,m.wparam,if m.id==0x0f||m.id==0x318&&m.lparam==0{0x0c}else{m.lparam as u32});}
+    let r=(&*ptr::addr_of!(DIRECT_DESKTOP)).rect(c.hwnd).ok_or(1400u32)?;
+    if r[2]<=0||r[3]<=0{direct_paint_api(488,c.hwnd,0,0)?;return Ok(0);}
+    let bitmap=direct_window_surface(c.hwnd)?;
+    let dc=direct_user_call(303,0,0)?;
+    let result=direct_user_call(305,dc,bitmap).and_then(|_|direct_bar_print(i,dc,0x0c));
+    let cleanup=direct_user_call(304,dc,0);let v=result?;cleanup?;
+    direct_paint_api(488,c.hwnd,0,0)?;
+    serial::write("H5K: DIRECT_BAR_PAINT_SURFACE_OK|");serial::line(core::str::from_utf8((&*ptr::addr_of!(DIRECT_DESKTOP)).class_name(c.hwnd).unwrap_or(b"?")).unwrap_or("?"));
+    Ok(v)
+}
 unsafe fn direct_common_paint(i:usize,tab:bool,m:DirectMessage)->Result<u64,u32>{
     let c=DIRECT_COMMON_WINDOWS[i];
     let items=&(*ptr::addr_of!(DIRECT_TAB_ITEMS))[i];
@@ -9517,6 +9660,9 @@ unsafe fn direct_common_message(m:DirectMessage,wide:bool)->Result<u64,u32>{
     let rebar=name.eq_ignore_ascii_case(b"ReBarWindow32");
     let button=name.eq_ignore_ascii_case(b"Button");
     if (button||tab)&&matches!(m.id,0x000f|0x0317|0x0318){return direct_common_paint(i,tab,m);}
+    if (status||toolbar||rebar)&&matches!(m.id,0x000f|0x0317|0x0318){return direct_bar_paint(i,m);}
+    if m.id==5&&status{direct_status_autosize(i)?;return Ok(0);}
+    if m.id==5&&rebar{direct_rebar_layout(m.hwnd,&(*ptr::addr_of!(DIRECT_REBAR_BANDS))[i]);return Ok(0);}
     if button{if let Some(result)=direct_button_message(i,m){return result;}}
     if status{if let Some(result)=direct_status_message(i,m){return result;}}
     if rebar{if let Some(result)=direct_rebar_message(i,m){return result;}}
@@ -10273,7 +10419,7 @@ unsafe fn direct_window_return(f:&mut Frame,value:u64)->bool{
         DIRECT_CREATES[i]=DIRECT_EMPTY_CREATE;DIRECT_CREATE_DEPTH-=1;f.rsp=c.sp;f.rip=c.rip;
         let desk=&mut *ptr::addr_of_mut!(DIRECT_DESKTOP);
         if desk.rect(c.handle).is_none(){f.rax=0;return true;}
-        if c.visible&&!desk.show(c.handle,true){desk.discard_tree(c.handle);direct_prune_window_owners();f.rax=0;direct_set_error(8);return true;}
+        if c.visible&&!direct_show_state(desk,c.handle,true){desk.discard_tree(c.handle);direct_prune_window_owners();f.rax=0;direct_set_error(8);return true;}
         // FALSE from WM_INITDIALOG is valid, not a creation failure.
         f.rax=c.handle;DIRECT_WINDOW_OK+=1;DIRECT_API_CALLS+=1;
         serial::line("H5K: DIRECT_DIALOG_INIT_RETURNED");
@@ -10289,7 +10435,7 @@ unsafe fn direct_window_return(f:&mut Frame,value:u64)->bool{
     DIRECT_CREATES[i]=DIRECT_EMPTY_CREATE;DIRECT_CREATE_DEPTH-=1;f.rsp=c.sp;f.rip=c.rip;
     let desk=&mut *ptr::addr_of_mut!(DIRECT_DESKTOP);
     if accepted{
-        if c.visible&&!desk.show(c.handle,true){desk.discard_tree(c.handle);if c.owned_menu!=0{(&mut *ptr::addr_of_mut!(DIRECT_MENUS)).destroy(c.owned_menu);}direct_prune_window_owners();f.rax=0;direct_set_error(8);return true;}
+        if c.visible&&!direct_show_state(desk,c.handle,true){desk.discard_tree(c.handle);if c.owned_menu!=0{(&mut *ptr::addr_of_mut!(DIRECT_MENUS)).destroy(c.owned_menu);}direct_prune_window_owners();f.rax=0;direct_set_error(8);return true;}
         f.rax=c.handle;DIRECT_WINDOW_OK+=1;
         if !DIRECT_WINDOW_FIXTURE{serial::line("H5K: DIRECT_WINDOW_CREATE_RETURNED");}
         if !DIRECT_WINDOW_FIXTURE{serial::line("H5K: CHROME64_API_COMPLETED|USER32.dll|CreateWindowExW");DIRECT_API_CALLS+=1;}
@@ -12302,7 +12448,11 @@ unsafe fn direct_window_query(id:usize,x:u64,y:u64,z:u64)->Result<u64,u32>{
                 0x0400..=0xffff=>Ok(0),
                 _=>{let _=z;Err(50)}}
         },
-        322=>{if desk.rect(x).is_none(){return Err(1400);}if y>11{return Err(87);}let old=desk.visible(x);if !desk.show(x,y!=0){return Err(8);}Ok(old as u64)},
+        322=>{if desk.rect(x).is_none(){return Err(1400);}if y>11{return Err(87);}let old=desk.visible(x);
+            if !direct_show_state(desk,x,y!=0){return Err(1400);}
+            serial::metric("H5K: DIRECT_SHOW_HWND=",x);serial::metric("H5K: DIRECT_SHOW_COMMAND=",y);
+            if y!=0&&!old{let _=direct_paint_api(487,x,0,1);}
+            Ok(old as u64)},
         323=>Ok(desk.rect(x).is_some()as u64),
         324=>Ok(desk.visible(x)as u64),
         325|326=>{
@@ -14256,6 +14406,16 @@ unsafe fn direct_editor_surface_capture(fb:crate::boot::Framebuffer)->bool{
         .find(|&h|d.parent(h)==Some(0)&&d.visible(h)&&d.class_name(h).is_some_and(|n|n.eq_ignore_ascii_case(b"Notepad++")));
     let Some(root)=root else{return false;};
     let Some(root_rect)=d.screen_rect(root)else{return false;};
+    // Refresh only native common-control surfaces from their actual state.
+    // Do not draw or manufacture a hidden Scintilla application's contents.
+    for i in 0..crate::winwindow::WINDOW_LIMIT{
+        let h=DIRECT_COMMON_WINDOWS[i].hwnd;
+        if h==0||!d.visible(h)||!d.is_child(root,h){continue;}
+        let name=d.class_name(h).unwrap_or(b"");
+        if name.eq_ignore_ascii_case(b"ToolbarWindow32")||name.eq_ignore_ascii_case(b"msctls_statusbar32")||name.eq_ignore_ascii_case(b"ReBarWindow32"){
+            let _=direct_bar_paint(i,DirectMessage{hwnd:h,id:0x0f,wparam:0,lparam:0});
+        }
+    }
     let mut layers:alloc::vec::Vec<(usize,u64,u64,PaintRect)>=alloc::vec::Vec::new();
     for i in 0..crate::winwindow::WINDOW_LIMIT{
         let Some(h)=d.handle_at(i)else{continue;};
@@ -14287,15 +14447,33 @@ unsafe fn direct_editor_surface_capture(fb:crate::boot::Framebuffer)->bool{
     let c=crate::ui::Canvas::new(fb);
     c.rect(0,0,fb.width,fb.height,[22,34,48]);
     c.text_limit(8,8,"Hi5Compat: partial genuine window surfaces (not interactive)",[255,255,255],false,fb.width);
+    // Nonclient menu presentation uses the actual attached menu resource.
+    // Reserve a separate strip until full client/nonclient geometry exists.
+    let menu=d.menu(root).unwrap_or(0);let menus=&*ptr::addr_of!(DIRECT_MENUS);
+    let count=menus.count(menu).unwrap_or(0);
+    let offset=if count>0{48}else{28};
+    if count>0{
+        let width=(root_rect[2]-root_rect[0]).max(0)as usize;
+        c.rect(8,28,width.min(fb.width.saturating_sub(8)),20,[240,240,240]);
+        let mut x=12usize;
+        for i in 0..count{
+            let Some(item)=menus.get(menu,i as u32,true)else{continue;};
+            let label=alloc::string::String::from_utf16_lossy(&item.text[..item.len.min(128)]).replace("&","");
+            if x>=fb.width{break;}
+            c.text_limit(x,30,&label,if item.state&3!=0{[128,128,128]}else{[0,0,0]},false,fb.width);
+            x=x.saturating_add(label.chars().count()*8+12);
+        }
+        serial::metric("H5K: DIRECT_EDITOR_MENU_RENDERED_ITEMS=",count as u64);
+    }
     let mut drawn=0u64;
     for (_,h,bitmap,clip) in layers{
         let Some(r)=d.screen_rect(h)else{continue;};
         let Some(i)=direct_bitmap_index(bitmap)else{continue;};
         let b=&(*ptr::addr_of!(DIRECT_BITMAPS))[i];
         for y in clip[1]..clip[3]{
-            let dy=y as i64-root_rect[1]as i64+28;
+            let dy=y as i64-root_rect[1]as i64+offset;
             let sy=y as i64-r[1]as i64;
-            if dy<28||dy>=fb.height as i64||sy<0||sy>=b.height as i64{continue;}
+            if dy<offset||dy>=fb.height as i64||sy<0||sy>=b.height as i64{continue;}
             for x in clip[0]..clip[2]{
                 let dx=x as i64-root_rect[0]as i64+8;let sx=x as i64-r[0]as i64;
                 if dx<0||dx>=fb.width as i64||sx<0||sx>=b.w as i64{continue;}
