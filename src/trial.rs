@@ -7008,8 +7008,8 @@ const DIRECT_COMMON_CLASSES:&[(u32,&[u8])]=&[
     (0x4000,b"ListBox"),(0x4000,b"ComboBox"),(0x4000,b"ScrollBar"),(0x8000,b"SysLink")
 ];
 #[derive(Clone,Copy)]
-struct DirectCommonWindow{hwnd:u64,font:u64,unicode:bool,enabled:bool,len:usize,text:[u16;128],parts:[i32;16],nparts:usize}
-const EMPTY_COMMON_WINDOW:DirectCommonWindow=DirectCommonWindow{hwnd:0,font:0,unicode:true,enabled:true,len:0,text:[0;128],parts:[0;16],nparts:0};
+struct DirectCommonWindow{hwnd:u64,font:u64,unicode:bool,enabled:bool,len:usize,text:[u16;128],parts:[i32;16],nparts:usize,tab_ex:u32}
+const EMPTY_COMMON_WINDOW:DirectCommonWindow=DirectCommonWindow{hwnd:0,font:0,unicode:true,enabled:true,len:0,text:[0;128],parts:[0;16],nparts:0,tab_ex:0};
 static mut DIRECT_COMMON_WINDOWS:[DirectCommonWindow;32]=[EMPTY_COMMON_WINDOW;32];
 static mut DIRECT_COMMON_MASK:u32=0;
 static mut DIRECT_COMMON_INIT_OK:u64=0;
@@ -7066,7 +7066,9 @@ unsafe fn direct_common_create(atom:u16,rect:[i32;4],title:u64,style:u32,ex:u32,
 }
 unsafe fn direct_common_message(m:DirectMessage,wide:bool)->Result<u64,u32>{
     let i=(&*ptr::addr_of!(DIRECT_COMMON_WINDOWS)).iter().position(|v|v.hwnd==m.hwnd&&m.hwnd!=0).ok_or(1400u32)?;
-    let status=(&*ptr::addr_of!(DIRECT_DESKTOP)).class_name(m.hwnd).is_some_and(|n|n.eq_ignore_ascii_case(b"msctls_statusbar32"));
+    let name=(&*ptr::addr_of!(DIRECT_DESKTOP)).class_name(m.hwnd).ok_or(1400u32)?;
+    let status=name.eq_ignore_ascii_case(b"msctls_statusbar32");
+    let tab=name.eq_ignore_ascii_case(b"SysTabControl32");
     let c=&mut DIRECT_COMMON_WINDOWS[i];
     match m.id{
         0x000c=>{let (text,len)=direct_common_text(m.lparam,wide)?;c.text=text;c.len=len;Ok(1)},
@@ -7078,6 +7080,14 @@ unsafe fn direct_common_message(m:DirectMessage,wide:bool)->Result<u64,u32>{
         0x0031=>Ok(c.font),
         0x2005=>{let old=c.unicode;c.unicode=m.wparam!=0;Ok(old as u64)},
         0x2006=>Ok(c.unicode as u64),
+        // TCM_SETEXTENDEDSTYLE returns the previous value; zero mask
+        // replaces the full style word. Store flags per tab HWND. The
+        // appearance and input effects of these flags are separate work.
+        0x132e if tab=>{let old=c.tab_ex;let mask=m.wparam as u32;let style=m.lparam as u32;
+            c.tab_ex=if mask==0{style}else{(old&!mask)|(style&mask)};
+            serial::line("H5K: DIRECT_TAB_EXTENDED_STYLE_SET");
+            serial::metric("H5K: DIRECT_TAB_EXTENDED_STYLE=",c.tab_ex as u64);Ok(old as u64)},
+        0x132f if tab=>Ok(c.tab_ex as u64),
         0x0404 if status=>{
             let n=m.wparam as u32 as usize;if n>16{return Err(87);}
             let mut parts=[0i32;16];
@@ -7120,8 +7130,22 @@ unsafe fn direct_common_fixture(entry:u64)->bool{
         &&direct_common_message(msg(0x7fff,0,0),true)==Err(120)
         &&direct_api("COMCTL32.dll","InitCommonControlsEx")==Some(522)
         &&direct_api("USER32.dll","InitCommonControlsEx").is_none();
+    let Some(tab)=(&*ptr::addr_of!(DIRECT_DESKTOP)).atom(b"SysTabControl32")else{return false;};
+    let Ok(t)=direct_common_create(tab,[0,0,320,30],0,0x50000000,0,parent,8)else{return false;};
+    let Ok(t2)=direct_common_create(tab,[0,30,320,30],0,0x50000000,0,parent,9)else{return false;};
+    let tm=|id,wparam,lparam|DirectMessage{hwnd:t,id,wparam,lparam};
+    ok&=direct_common_message(tm(0x132f,0,0),true)==Ok(0)
+        &&direct_common_message(tm(0x132e,0,3),true)==Ok(0)
+        &&direct_common_message(tm(0x132f,0,0),true)==Ok(3)
+        &&direct_common_message(tm(0x132e,1,0),true)==Ok(3)
+        &&direct_common_message(tm(0x132f,0,0),true)==Ok(2)
+        &&direct_common_message(tm(0x132e,0,1),true)==Ok(2)
+        &&direct_common_message(tm(0x132f,0,0),true)==Ok(1)
+        &&direct_common_message(DirectMessage{hwnd:t2,id:0x132f,wparam:0,lparam:0},true)==Ok(0)
+        &&direct_common_message(msg(0x132e,0,1),true)==Err(120)
+        &&direct_common_message(tm(0x7fff,0,0),true)==Err(120);
     ok&=(&mut *ptr::addr_of_mut!(DIRECT_DESKTOP)).discard_tree(parent);
-    direct_prune_window_owners();ok&=DIRECT_COMMON_WINDOWS[0].hwnd==0;
+    direct_prune_window_owners();ok&=DIRECT_COMMON_WINDOWS.iter().all(|v|v.hwnd==0);
     direct_user_reset();DIRECT_API_CALLS=saved;ptr::write_bytes(p,0,128);ok
 }
 unsafe fn direct_register_class(at:u64,ex:bool)->Result<u64,u32>{
