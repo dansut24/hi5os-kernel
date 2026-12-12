@@ -41,7 +41,7 @@ def main():
                 b=log.read_bytes() if log.exists() else b""
                 if marker in b[prior:]:return b
                 if proc.poll() is not None or b"H5K: FAIL " in b or b"H5K: PANIC" in b:raise RuntimeError("Guest failed: "+b[-3000:].decode(errors="replace"))
-                if any(err in b[prior:] for err in (b"H5K: COPIED_EXE_ERROR|",b"H5K: TRANSFER_ERROR|",b"H5K: AHCI_DATA_DMA_BLOCKED",b"H5K: TRANSFER_DMA_BLOCKED")):raise RuntimeError("Copied EXE or transfer error: "+b[-5000:].decode(errors="replace"))
+                if any(err in b[prior:] for err in (b"H5K: EXE14_INPUT_ERROR|",b"H5K: COPIED_EXE_ERROR|",b"H5K: TRANSFER_ERROR|",b"H5K: AHCI_DATA_DMA_BLOCKED",b"H5K: TRANSFER_DMA_BLOCKED")):raise RuntimeError("Copied EXE or transfer error: "+b[-5000:].decode(errors="replace"))
                 time.sleep(.1)
             raise RuntimeError(f"Missing {marker!r}: {b[-3000:]!r}")
         try:
@@ -118,6 +118,7 @@ def main():
                     matches=re.findall(rb"H5K: "+name+rb"=0x([0-9a-fA-F]+)", log.read_bytes() if data is None else data)
                     assert matches,name
                     return int(matches[-1],16)
+                assert b"EXE14_GROUP_FRAME_HIT_TRANSPARENT" in log.read_bytes()
                 point=metric(b"EXE14_TEST_EDIT_POINT");x,y=point>>32,point&0xffffffff
                 target=metric(b"EXE14_TEST_EDIT_HWND")
                 for _ in range(40):
@@ -142,9 +143,13 @@ def main():
                     assert metric(b"EXE14_EDIT_HWND",turn)==target
                     assert metric(b"EXE14_EDIT_LENGTH_AFTER",turn)-metric(b"EXE14_EDIT_LENGTH_BEFORE",turn)==delta
                     assert metric(b"EXE14_EDIT_NOTIFY_DISPATCH",turn)==target
+                    assert b"EXE14_PARENT_COMMAND_RETURNED=" in turn
                 ppm=tmp/"live.ppm"
                 call("screendump",{"filename":str(ppm)})
-                subprocess.run(["/usr/bin/python3","-c","from PIL import Image; import sys; a=Image.open(sys.argv[1]); b=Image.open(sys.argv[2]); assert a.tobytes()!=b.tobytes(), 'No visual change'; b.save(sys.argv[3])",str(tmp/"pre-edit.ppm"),str(ppm),str(dist/"copied-exe-live.png")],check=True)
+                # Compare the left side of the actual edit, excluding the
+                # physical pointer at its centre and all unrelated shell pixels.
+                size=metric(b"EXE14_TEST_EDIT_SIZE");ew,eh=size>>32,size&0xffffffff
+                subprocess.run(["/usr/bin/python3","-c","from PIL import Image; import sys; a=Image.open(sys.argv[1]); b=Image.open(sys.argv[2]); x,y,w,h=map(int,sys.argv[4:]); r=(x-w//2+2,y-h//2+2,x-8,y+h//2-2); aa=a.crop(r); bb=b.crop(r); assert any(min(p)>235 for p in aa.getdata()), 'Edit background not visible'; assert aa.tobytes()!=bb.tobytes(), 'No edit pixel change'; b.save(sys.argv[3])",str(tmp/"pre-edit.ppm"),str(ppm),str(dist/"copied-exe-live.png"),str(x),str(y),str(ew),str(eh)],check=True)
                 p0=log.stat().st_size
                 key("esc");wait(b"EXE12_NATIVE_WINDOW_CLOSED",30,p0)
                 assert b"EXE13_GUEST_RELEASED" in log.read_bytes()[p0:]
@@ -227,6 +232,12 @@ def main():
                 print("COPIED_EXE_HI5FS_ENTRY_ATTEMPT_QUALIFIED: original file, CPL3 entry, contained return")
                 for line in report.decode(errors="replace").splitlines():
                     if "COPIED_EXE_" in line and "IMPORT_BOUND|" not in line:print(line)
+        except Exception:
+            if log.exists():
+                for line in log.read_text(errors="replace").splitlines():
+                    if any(k in line for k in ("EXE14_", "EXE13_", "DIRECT_API_REJECTED", "DIRECT_COMMON_MESSAGE_UNSUPPORTED", "EXE12_NATIVE_WINDOW_")):
+                        print("EXE14_DIAGNOSTIC:",line,flush=True)
+            raise
         finally:
             if proc.poll() is None:
                 proc.terminate()

@@ -6848,11 +6848,20 @@ pub fn copied_edit_target()->Option<(usize,usize)>{unsafe{
     if !copied_session_active(){return None;}
     let d=&*ptr::addr_of!(DIRECT_DESKTOP);let root=direct_manual_root(d)?;let r=d.screen_rect(root)?;
     // Report the centre of a visible, enabled edit for physical-input CI.
-    for h in (0..crate::winwindow::WINDOW_LIMIT).filter_map(|i|d.handle_at(i)).filter(|&h|d.is_child(root,h)&&copied_edit_supported(h)){
+    for h in (0..crate::winwindow::WINDOW_LIMIT).filter_map(|i|d.handle_at(i)).filter(|&h|d.is_child(root,h)&&d.class_name(h).is_some_and(|n|n.eq_ignore_ascii_case(b"Edit"))){
         let Some(q)=d.screen_rect(h)else{continue;};let x=q[0]+(q[2]-q[0])/2-r[0];let y=q[1]+(q[3]-q[1])/2-r[1];
-        if x<0||y<0||direct_manual_hit(d,root,[x+r[0],y+r[1]])!=Some(h){continue;}
-        serial::metric("H5K: EXE14_TEST_EDIT_HWND=",h);return Some((x as usize,y as usize));
-    }None
+        let hit=direct_manual_hit(d,root,[x+r[0],y+r[1]]);
+        let supported=copied_edit_supported(h);
+        serial::metric("H5K: EXE14_EDIT_CANDIDATE=",h);
+        serial::metric("H5K: EXE14_EDIT_CANDIDATE_STYLE=",d.long(h,-16).unwrap_or(0));
+        serial::metric("H5K: EXE14_EDIT_CANDIDATE_SUPPORTED=",supported as u64);
+        serial::metric("H5K: EXE14_EDIT_CANDIDATE_HIT=",hit.unwrap_or(0));
+        if !supported||x<0||y<0||hit!=Some(h){continue;}
+        serial::metric("H5K: EXE14_TEST_EDIT_HWND=",h);
+        serial::metric("H5K: EXE14_TEST_EDIT_SIZE=",(((q[2]-q[0])as u64)<<32)|(q[3]-q[1])as u64);
+        serial::line("H5K: EXE14_GROUP_FRAME_HIT_TRANSPARENT");return Some((x as usize,y as usize));
+    }
+    serial::line("H5K: EXE14_NO_EDIT_TARGET");None
 }}
 pub fn copied_edit_pointer(x:usize,y:usize)->Result<bool,&'static str>{unsafe{
     if !copied_session_active(){return Ok(false);}
@@ -15569,6 +15578,12 @@ unsafe fn direct_manual_origin(d:&crate::winwindow::Desktop,root:u64)->Option<(u
     let top=if (&*ptr::addr_of!(DIRECT_MENUS)).count(menu).unwrap_or(0)>0{48}else{28};
     Some((left,top))
 }
+// A standard BS_GROUPBOX is a decorative dialog frame, not an opaque
+// interactive sibling. PuTTY creates the frame after its enclosed controls.
+fn copied_group_frame(d:&crate::winwindow::Desktop,h:u64)->bool{
+    d.class_name(h).is_some_and(|n|n.eq_ignore_ascii_case(b"Button"))
+        &&d.procedure(h)==Some(DIRECT_COMMON_PROC)&&d.long(h,-16).is_some_and(|s|s&15==7)
+}
 fn direct_manual_contains(r:PaintRect,p:[i32;2])->bool{
     p[0]>=r[0]&&p[0]<r[2]&&p[1]>=r[1]&&p[1]<r[3]
 }
@@ -15576,7 +15591,14 @@ unsafe fn direct_manual_hit(d:&crate::winwindow::Desktop,root:u64,p:[i32;2])->Op
     let mut best:Option<(alloc::vec::Vec<usize>,u64)>=None;
     for h in (0..crate::winwindow::WINDOW_LIMIT).filter_map(|i|d.handle_at(i)){
         if h!=root&&!d.is_child(root,h)||!d.visible(h)||d.enabled(h)!=Some(true){continue;}
-        let Some(rect)=d.screen_rect(h)else{continue;};
+        let Some(mut rect)=d.screen_rect(h)else{continue;};
+        if DIRECT_COPIED_APP&&h!=root{
+            // Decorative frames do not consume clicks intended for siblings.
+            if copied_group_frame(d,h){continue;}
+            // Match the compositor's collapsed ComboBox extent; the hidden
+            // dropdown list must not intercept a neighbouring control.
+            if d.class_name(h).is_some_and(|n|n.eq_ignore_ascii_case(b"ComboBox"))&&d.long(h,-16).is_some_and(|s|s&3!=1){rect[3]=rect[3].min(rect[1].saturating_add(22));}
+        }
         if !direct_manual_contains(rect,p){continue;}
         let mut parent=d.parent(h).unwrap_or(0);let mut valid=true;
         for _ in 0..crate::winwindow::WINDOW_LIMIT{
@@ -15933,6 +15955,9 @@ unsafe fn direct_message_return(f:&mut Frame)->bool{
     let i=DIRECT_MSG_DEPTH-1;let p=DIRECT_MSG_FRAMES[i];
     if f.rsp!=p.callback_sp+8{return false;}
     DIRECT_MSG_DEPTH-=1;DIRECT_MSG_FRAMES[i]=EMPTY_MSG_FRAME;
+    if DIRECT_COPIED_APP&&copied_session_active()&&matches!(p.id,339|340)&&p.msg==0x111{
+        serial::metric("H5K: EXE14_PARENT_COMMAND_RETURNED=",p.hwnd);
+    }
     // The dialog manager invokes DLGPROC directly; a false return delegates
     // WM_PAINT to default handling rather than perpetually requeueing it.
     if DIRECT_COPIED_APP&&p.msg==0x0f&&p.sub_seq==0&&f.rcx==0&&exe07_dialog_class(&*ptr::addr_of!(DIRECT_DESKTOP),p.hwnd){
@@ -17988,7 +18013,11 @@ fn direct_composition_path(d:&crate::winwindow::Desktop,root:u64,h:u64)->Option<
     let mut p=alloc::vec::Vec::new();let mut cur=h;
     for _ in 0..crate::winwindow::WINDOW_LIMIT{
         if cur==root{p.reverse();return Some(p);}
-        p.push(d.z_index(cur)?);cur=d.parent(cur)?;
+        let z=d.z_index(cur)?;
+        // In copied classic dialogs group frames are background decorations.
+        // Preserve sibling order within both groups, and all ancestor ordering.
+        p.push(if unsafe{DIRECT_COPIED_APP}&&!copied_group_frame(d,cur){z+crate::winwindow::WINDOW_LIMIT}else{z});
+        cur=d.parent(cur)?;
         if cur==0{return None;}
     }None
 }
