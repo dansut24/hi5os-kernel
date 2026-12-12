@@ -6573,6 +6573,7 @@ unsafe fn direct_user_reset(){
     (&mut *ptr::addr_of_mut!(DIRECT_IMAGE_LISTS)).reset();DIRECT_IMAGE_LIST_CALLS=0;DIRECT_IMAGE_LIST_CREATED=0;DIRECT_IMAGE_LIST_ICON_OK=0;
     for items in &mut *ptr::addr_of_mut!(DIRECT_TAB_ITEMS){items.clear();}
     for items in &mut *ptr::addr_of_mut!(DIRECT_TOOLBAR_BUTTONS){items.clear();}
+    for items in &mut *ptr::addr_of_mut!(DIRECT_REBAR_BANDS){items.clear();}
     DIRECT_COMMON_WINDOWS=[EMPTY_COMMON_WINDOW;crate::winwindow::WINDOW_LIMIT];DIRECT_COMMON_MASK=0;DIRECT_COMMON_INIT_OK=0;DIRECT_COMMON_CREATED=0;DIRECT_COMMON_MESSAGES=0;
     DIRECT_DESKTOP=crate::winwindow::Desktop::new();
     DIRECT_CLASS_INFO=[[0;80];crate::winwindow::CLASS_LIMIT];for v in &mut *ptr::addr_of_mut!(DIRECT_WINDOW_EXTRA){*v=EMPTY_WINDOW_EXTRA;}
@@ -8369,6 +8370,10 @@ static mut DIRECT_TAB_ITEMS:[alloc::vec::Vec<DirectTabItem>;crate::winwindow::WI
 #[derive(Clone,Copy)]
 struct DirectToolbarButton{image:i32,command:i32,state:u8,style:u8,data:u64,string:u64,text:[u16;128],len:usize}
 static mut DIRECT_TOOLBAR_BUTTONS:[alloc::vec::Vec<DirectToolbarButton>;crate::winwindow::WINDOW_LIMIT]=[const {alloc::vec::Vec::new()};crate::winwindow::WINDOW_LIMIT];
+#[derive(Clone,Copy)]
+struct DirectRebarBand{style:u32,fore:u32,back:u32,text:[u16;128],len:usize,image:i32,child:u64,minw:u32,minh:u32,width:u32,bitmap:u64,id:u32,height:u32,maxh:u32,integral:u32,ideal:u32,param:u64,header:u32}
+const EMPTY_REBAR_BAND:DirectRebarBand=DirectRebarBand{style:0,fore:0,back:0,text:[0;128],len:0,image:-1,child:0,minw:0,minh:0,width:0,bitmap:0,id:0,height:0,maxh:0,integral:0,ideal:0,param:0,header:0};
+static mut DIRECT_REBAR_BANDS:[alloc::vec::Vec<DirectRebarBand>;crate::winwindow::WINDOW_LIMIT]=[const {alloc::vec::Vec::new()};crate::winwindow::WINDOW_LIMIT];
 static mut DIRECT_COMMON_MASK:u32=0;
 static mut DIRECT_COMMON_INIT_OK:u64=0;
 static mut DIRECT_COMMON_CREATED:u64=0;
@@ -8822,6 +8827,102 @@ unsafe fn direct_toolbar_fixture(entry:u64)->bool{
     direct_prune_window_owners();ok&=(&*ptr::addr_of!(DIRECT_TOOLBAR_BUTTONS)).iter().all(|v|v.is_empty());
     direct_user_reset();ptr::write_bytes(p,0,128);ok
 }
+// Bounded x64 REBARBANDINFO state. Validate only fields selected by fMask.
+unsafe fn direct_rebar_info(at:u64,wide:bool,get:bool,b:&mut DirectRebarBand)->Result<(),u32>{
+    let p=phys(at,8,false).ok_or(998u32)?;
+    let size=ptr::read_unaligned(p.cast::<u32>()) as usize;
+    let mask=ptr::read_unaligned(p.add(4).cast::<u32>());
+    if !matches!(size,76|80|108|112|128)||mask&!0xfff!=0{return Err(87);}
+    let p=phys(at,size,get).ok_or(998u32)?;
+    macro_rules! field {($bit:expr,$off:expr,$ty:ty,$member:ident)=>{
+        if mask&$bit!=0{
+            if size<$off+core::mem::size_of::<$ty>(){return Err(87);}
+            if get{ptr::write_unaligned(p.add($off).cast::<$ty>(),b.$member);}
+            else{b.$member=ptr::read_unaligned(p.add($off).cast::<$ty>());}
+        }
+    }}
+    field!(1,8,u32,style);field!(2,12,u32,fore);field!(2,16,u32,back);
+    field!(8,36,i32,image);field!(16,40,u64,child);
+    field!(32,48,u32,minw);field!(32,52,u32,minh);
+    field!(64,56,u32,width);field!(128,64,u64,bitmap);field!(256,72,u32,id);
+    if size>=88{field!(32,76,u32,height);field!(32,80,u32,maxh);field!(32,84,u32,integral);}
+    field!(512,88,u32,ideal);field!(1024,96,u64,param);field!(2048,104,u32,header);
+    if mask&4!=0{
+        let text=ptr::read_unaligned(p.add(24).cast::<u64>());
+        if get{
+            let cap=ptr::read_unaligned(p.add(32).cast::<u32>())as usize;
+            if cap!=0{let n=b.len.min(cap-1);let step=if wide{2}else{1};
+                let out=phys(text,(n+1)*step,true).ok_or(998u32)?;
+                for k in 0..n{if wide{ptr::write_unaligned(out.add(k*2).cast::<u16>(),b.text[k]);}else{*out.add(k)=direct_format_convert(b.text[k],true,false)as u8;}}
+                ptr::write_bytes(out.add(n*step),0,step);
+            }
+        }else{let (t,n)=direct_common_text(text,wide)?;b.text=t;b.len=n;}
+    }
+    if !get&&(b.minw>16384||b.minh>16384||b.width>16384||b.height>16384){return Err(87);}
+    Ok(())
+}
+fn direct_rebar_rect(bands:&[DirectRebarBand],index:usize)->Option<[i32;4]>{
+    let mut x=0i32;let mut y=0i32;let mut row=0i32;
+    for (k,b) in bands.iter().enumerate(){
+        if b.style&8!=0{if k==index{return Some([0,0,0,0]);}continue;}
+        if b.style&1!=0&&x!=0{y+=row;x=0;row=0;}
+        let w=b.width.max(b.minw) as i32;let h=b.height.max(b.minh) as i32;
+        if k==index{return Some([x,y,x+w,y+h]);}
+        x+=w;row=row.max(h);
+    }None
+}
+unsafe fn direct_rebar_layout(hwnd:u64,bands:&[DirectRebarBand]){
+    let desk=&mut *ptr::addr_of_mut!(DIRECT_DESKTOP);
+    for (k,b) in bands.iter().enumerate(){
+        if b.child==0||desk.parent(b.child)!=Some(hwnd){continue;}
+        if let Some(r)=direct_rebar_rect(bands,k){
+            desk.show(b.child,b.style&8==0);
+            if b.style&8==0{desk.move_window(b.child,r[0],r[1],r[2]-r[0],r[3]-r[1]);}
+        }
+    }
+}
+unsafe fn direct_rebar_message(i:usize,m:DirectMessage)->Option<Result<u64,u32>>{
+    if !matches!(m.id,0x401|0x402|0x406|0x409|0x40a|0x40b|0x40c|0x40d|0x40e|0x410|0x41b|0x41c|0x41d|0x423|0x427|0x42c){return None;}
+    let bands=&mut (*ptr::addr_of_mut!(DIRECT_REBAR_BANDS))[i];
+    let k=m.wparam as u32 as usize;
+    let result=(||->Result<u64,u32>{
+        let mut changed=false;
+        let v=match m.id{
+            0x401|0x40a|0x406|0x40b=>{
+                let insert=matches!(m.id,0x401|0x40a);
+                let idx=if insert&&k==u32::MAX as usize{bands.len()}else{k};
+                if insert&&(idx>bands.len()||bands.len()>=64)||!insert&&idx>=bands.len(){return Err(87);}
+                let mut b=if insert{EMPTY_REBAR_BAND}else{bands[idx]};
+                direct_rebar_info(m.lparam,matches!(m.id,0x40a|0x40b),false,&mut b)?;
+                if b.child!=0{
+                    let d=&mut *ptr::addr_of_mut!(DIRECT_DESKTOP);
+                    if b.child==m.hwnd||d.rect(b.child).is_none()||d.is_child(b.child,m.hwnd)||bands.iter().enumerate().any(|(j,v)|v.child==b.child&&(insert||j!=idx)){return Err(1400);}
+                    if d.parent(b.child)!=Some(m.hwnd){d.reparent(b.child,m.hwnd).ok_or(1400u32)?;}
+                }
+                if insert{bands.insert(idx,b);}else{bands[idx]=b;}
+                changed=true;
+                serial::line(if insert{"H5K: DIRECT_REBAR_BAND_INSERTED"}else{"H5K: DIRECT_REBAR_BAND_UPDATED"});1
+            },
+            0x41c|0x41d=>{let mut b=*bands.get(k).ok_or(87u32)?;direct_rebar_info(m.lparam,m.id==0x41c,true,&mut b)?;1},
+            0x402=>{if k>=bands.len(){return Err(87);}bands.remove(k);changed=true;1},
+            0x40c=>bands.len()as u64,
+            0x410=>bands.iter().position(|b|b.id==m.wparam as u32).map(|v|v as u64).unwrap_or(u64::MAX),
+            0x409=>{let r=direct_rebar_rect(bands,k).ok_or(87u32)?;let p=phys(m.lparam,16,true).ok_or(998u32)?;direct_paint_write_rect(p,r);1},
+            0x40d|0x40e|0x41b=>{
+                let mut rows=0u64;let mut y=-1i32;let mut height=0i32;let mut rowh=0i32;
+                for (j,b) in bands.iter().enumerate(){if b.style&8!=0{continue;}let r=direct_rebar_rect(bands,j).unwrap_or([0;4]);
+                    if r[1]!=y{rows+=1;y=r[1];}height=height.max(r[3]);if rows==k as u64+1{rowh=rowh.max(r[3]-r[1]);}}
+                if m.id==0x40d{rows}else if m.id==0x40e{rowh as u64}else{height as u64}
+            },
+            0x423=>{let b=bands.get_mut(k).ok_or(87u32)?;if m.lparam!=0{b.style&=!8;}else{b.style|=8;}changed=true;1},
+            0x427=>{let to=m.lparam as u32 as usize;if k>=bands.len()||to>=bands.len(){return Err(87);}let b=bands.remove(k);bands.insert(to,b);changed=true;1},
+            0x42c=>{let w=m.lparam as u32;if w>16384{return Err(87);}bands.get_mut(k).ok_or(87u32)?.width=w;changed=true;1},
+            _=>return Err(120)
+        };
+        if changed{direct_rebar_layout(m.hwnd,bands);}Ok(v)
+    })();
+    Some(match result{Ok(v)=>Ok(v),Err(e)=>{direct_set_error(e);serial::metric("H5K: DIRECT_REBAR_BAND_ERROR=",e as u64);Ok(0)}})
+}
 unsafe fn direct_rebar_fixture(entry:u64)->bool{
     let at=STACK+0x2e00;let Some(p)=phys(at,32,true)else{return false;};ptr::write_bytes(p,0,32);
     if direct_common_init(0x400)!=Ok(1){return false;}
@@ -8846,6 +8947,29 @@ unsafe fn direct_rebar_fixture(entry:u64)->bool{
     ok&=(&mut *ptr::addr_of_mut!(DIRECT_DESKTOP)).discard_tree(parent);
     direct_prune_window_owners();direct_user_reset();ptr::write_bytes(p,0,32);direct_set_error(0);ok
 }
+unsafe fn direct_rebar_band_fixture(entry:u64)->bool{
+    let at=STACK+0x2e00;let Some(p)=phys(at,256,true)else{return false;};ptr::write_bytes(p,0,256);
+    if direct_common_init(0x404)!=Ok(1){return false;}
+    let Some(a)=(&mut *ptr::addr_of_mut!(DIRECT_DESKTOP)).register(b"Hi5BandFixture",entry)else{return false;};
+    let Some(parent)=(&mut *ptr::addr_of_mut!(DIRECT_DESKTOP)).create_sync(a,0,[0,0,320,200])else{return false;};
+    DIRECT_WINDOW_OWNERS[0]=(parent,DIRECT_THREAD_CURRENT);
+    let Some(atom)=(&*ptr::addr_of!(DIRECT_DESKTOP)).atom(b"ReBarWindow32")else{return false;};
+    let Ok(h)=direct_common_create(atom,[0,0,320,30],0,0x50000000,0,parent,1)else{return false;};
+    let Some(t)=(&*ptr::addr_of!(DIRECT_DESKTOP)).atom(b"ToolbarWindow32")else{return false;};
+    let Ok(child)=direct_common_create(t,[0,0,100,24],0,0x50000000,0,parent,2)else{return false;};
+    let send=|id,wp,lp|direct_common_message(DirectMessage{hwnd:h,id,wparam:wp,lparam:lp},true);
+    let mut ok=write32(at,128)&&write32(at+4,0x170)&&write64(at+40,child)&&write32(at+48,80)&&write32(at+52,24)&&write32(at+56,100)&&write32(at+72,42);
+    ok&=send(0x40a,u64::MAX,at)==Ok(1)&&send(0x40c,0,0)==Ok(1)&&send(0x410,42,0)==Ok(0)
+        &&(&*ptr::addr_of!(DIRECT_DESKTOP)).parent(child)==Some(h);
+    ok&=write32(at+56,0)&&send(0x41c,0,at)==Ok(1)&&ptr::read_unaligned(p.add(56).cast::<u32>())==100;
+    ok&=send(0x409,0,at+128)==Ok(1)&&ptr::read_unaligned(p.add(136).cast::<i32>())==100;
+    ok&=send(0x42c,0,120)==Ok(1)&&send(0x41b,0,0)==Ok(24)&&send(0x423,0,0)==Ok(1)&&send(0x40d,0,0)==Ok(0)&&send(0x423,0,1)==Ok(1);
+    ok&=write32(at+4,0x160)&&write32(at+56,50)&&write32(at+72,43)&&send(0x40a,u64::MAX,at)==Ok(1)&&send(0x427,1,0)==Ok(1)&&send(0x410,43,0)==Ok(0);
+    ok&=send(0x402,0,0)==Ok(1)&&send(0x40c,0,0)==Ok(1)&&send(0x402,9,0)==Ok(0);
+    ok&=(&mut *ptr::addr_of_mut!(DIRECT_DESKTOP)).discard_tree(parent);
+    direct_prune_window_owners();ok&=(&*ptr::addr_of!(DIRECT_REBAR_BANDS)).iter().all(|v|v.is_empty());
+    direct_user_reset();ptr::write_bytes(p,0,256);direct_set_error(0);ok
+}
 unsafe fn direct_common_message(m:DirectMessage,wide:bool)->Result<u64,u32>{
     let i=(&*ptr::addr_of!(DIRECT_COMMON_WINDOWS)).iter().position(|v|v.hwnd==m.hwnd&&m.hwnd!=0).ok_or(1400u32)?;
     let name=(&*ptr::addr_of!(DIRECT_DESKTOP)).class_name(m.hwnd).ok_or(1400u32)?;
@@ -8853,6 +8977,7 @@ unsafe fn direct_common_message(m:DirectMessage,wide:bool)->Result<u64,u32>{
     let tab=name.eq_ignore_ascii_case(b"SysTabControl32");
     let toolbar=name.eq_ignore_ascii_case(b"ToolbarWindow32");
     let rebar=name.eq_ignore_ascii_case(b"ReBarWindow32");
+    if rebar{if let Some(result)=direct_rebar_message(i,m){return result;}}
     if toolbar{if let Some(result)=direct_toolbar_message(i,m){if result.is_ok(){serial::metric("H5K: DIRECT_TOOLBAR_MESSAGE_OK=",m.id as u64);}return result;}}
     let c=&mut DIRECT_COMMON_WINDOWS[i];
     let items=&mut (*ptr::addr_of_mut!(DIRECT_TAB_ITEMS))[i];
@@ -10456,7 +10581,7 @@ unsafe fn direct_prune_window_owners(){
     (&mut *ptr::addr_of_mut!(DIRECT_SCROLL)).retain(|v|direct_window_owner(v.hwnd).is_some());
     direct_paint_prune();
     for (i,c) in (&mut *ptr::addr_of_mut!(DIRECT_COMMON_WINDOWS)).iter_mut().enumerate(){
-        if c.hwnd!=0&&direct_window_owner(c.hwnd).is_none(){*c=EMPTY_COMMON_WINDOW;(*ptr::addr_of_mut!(DIRECT_TAB_ITEMS))[i].clear();(*ptr::addr_of_mut!(DIRECT_TOOLBAR_BUTTONS))[i].clear();}
+        if c.hwnd!=0&&direct_window_owner(c.hwnd).is_none(){*c=EMPTY_COMMON_WINDOW;(*ptr::addr_of_mut!(DIRECT_TAB_ITEMS))[i].clear();(*ptr::addr_of_mut!(DIRECT_TOOLBAR_BUTTONS))[i].clear();(*ptr::addr_of_mut!(DIRECT_REBAR_BANDS))[i].clear();}
         else if c.tab_tooltip!=0&&direct_window_owner(c.tab_tooltip).is_none(){c.tab_tooltip=0;}
     }
     for t in &mut *ptr::addr_of_mut!(DIRECT_THEMES){if t.hwnd!=0&&direct_window_owner(t.hwnd).is_none(){*t=DIRECT_EMPTY_THEME;}}
@@ -12326,6 +12451,8 @@ unsafe fn native_editor_probe()->bool{
                 serial::line("H5K: NOTEPADPP_FULL_IMPORT_1_FIXTURE_OK");
                 if !direct_rebar_fixture(DIRECT_BASE+plan.entry as u64){return Err("Editor rebar image list fixture");}
                 serial::line("H5K: NOTEPADPP_REBAR_FIXTURE_OK");
+                if !direct_rebar_band_fixture(DIRECT_BASE+plan.entry as u64){return Err("Editor rebar band fixture");}
+                serial::line("H5K: NOTEPADPP_REBAR_BAND_FIXTURE_OK");
                 if !direct_threads_start(){return Err("Editor thread initialization");}
                 // Full startup parses substantial XML and runs real C++.
                 // Keep a finite guest watchdog, separate from fixture budgets.
