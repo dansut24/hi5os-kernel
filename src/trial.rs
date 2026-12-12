@@ -82,7 +82,7 @@ const DIRECT_POS_RETURN:u64=DIRECT_GATE+6*16;
 const DIRECT_FONT_ENUM_RETURN:u64=DIRECT_GATE+5*16;
 static mut DIRECT_LAST_REJECTED_ID:u64=u64::MAX;
 const _:()=assert!(DIRECT_STUB_OFFSET%4096==0&&DIRECT_GATE_OFFSET+4096<=LIMIT&&DIRECT_NAMES.len()<=DIRECT_API_CAPACITY);
-const DIRECT_NAMES:[&str;913]=["GetSystemTimeAsFileTime","GetSystemTimePreciseAsFileTime","GetCurrentProcessId","GetCurrentThreadId","QueryPerformanceCounter","QueryPerformanceFrequency","GetTickCount","GetTickCount64","GetCurrentProcess","GetCurrentThread","InitializeCriticalSectionEx","InitializeCriticalSection","InitializeCriticalSectionAndSpinCount","EnterCriticalSection","TryEnterCriticalSection","LeaveCriticalSection","DeleteCriticalSection","GetLastError","SetLastError","IsProcessorFeaturePresent","FlsAlloc","FlsFree","FlsGetValue","FlsSetValue","TlsAlloc","TlsFree","TlsGetValue","TlsSetValue","VirtualProtect","VirtualAlloc","VirtualFree","VirtualQuery","FlushInstructionCache","GetProcessHeap","HeapAlloc","HeapFree","HeapReAlloc","HeapSize","GetCommandLineA","GetCommandLineW","GetModuleHandleA","GetModuleHandleW","GetStartupInfoA","GetStartupInfoW","GetCurrentProcessorNumber","LoadLibraryExW","LoadLibraryExA","LoadLibraryW","LoadLibraryA","GetProcAddress","FreeLibrary","GetModuleHandleExW","GetModuleHandleExA","ProcessPrng","InitializeSRWLock","AcquireSRWLockExclusive","ReleaseSRWLockExclusive","TryAcquireSRWLockExclusive","AcquireSRWLockShared","ReleaseSRWLockShared","TryAcquireSRWLockShared","InitializeConditionVariable","WakeConditionVariable","WakeAllConditionVariable","SleepConditionVariableSRW","WaitOnAddress","WakeByAddressSingle","WakeByAddressAll","GetStdHandle","SetStdHandle","GetFileType","GetConsoleMode","SetConsoleMode","GetConsoleCP","GetConsoleOutputCP","WriteFile","ReadFile","CloseHandle","CreateFileW","CreateFileA","GetFileSize","GetFileSizeEx","SetFilePointerEx","SetEndOfFile","FlushFileBuffers","GetFileInformationByHandle","GetFileAttributesW","GetFileAttributesA","CreateDirectoryW","RemoveDirectoryW","DeleteFileW","FindFirstFileW","FindNextFileW","FindClose","GetCurrentDirectoryW","GetCurrentDirectoryA","GetTempPathW","GetTempPathA","GetModuleFileNameW","GetModuleFileNameA","GetSystemInfo","GetNativeSystemInfo","GetActiveProcessorCount","GetProcessAffinityMask","GetVersion","GetVersionExW","GetVersionExA","GetEnvironmentVariableW","GetEnvironmentVariableA","GetEnvironmentStringsW","GetEnvironmentStringsA","FreeEnvironmentStringsW","FreeEnvironmentStringsA","GetACP","GetOEMCP","IsValidCodePage","MultiByteToWideChar","WideCharToMultiByte","FlsGetValue2","OutputDebugStringW","OutputDebugStringA","GetLargePageMinimum","GetProcessId","GetThreadId","GetCPInfo","GetCPInfoExW","GetCPInfoExA","GetUserDefaultLCID","GetSystemDefaultLCID","GetThreadLocale","GetUserDefaultLangID","GetSystemDefaultLangID","GetUserDefaultLocaleName","GetSystemDefaultLocaleName","GetLocaleInfoW","GetLocaleInfoA","GetLocaleInfoEx","IsValidLocale","IsValidLocaleName","LCMapStringW","LCMapStringEx","CompareStringW","CompareStringEx","CompareStringOrdinal","GetStringTypeW","lstrcmpiA","lstrcmpiW","GetFullPathNameW","GetFullPathNameA","GetWindowsDirectoryW","GetSystemDirectoryW","ExpandEnvironmentStringsW","ExpandEnvironmentStringsA","GetCurrentThreadStackLimits","IsWow64Process","GetDriveTypeW","LocalFree","InitializeSListHead","InterlockedPushEntrySList","InterlockedPopEntrySList","InterlockedFlushSList","QueryDepthSList","InterlockedPushListSListEx","CreateEventW","CreateEventA","SetEvent","ResetEvent","WaitForSingleObject","WaitForSingleObjectEx","GetHandleInformation","GetErrorMode","SetErrorMode","RegOpenKeyExA","RegOpenKeyExW","RegCreateKeyExA","RegCreateKeyExW","RegSetValueExA","RegSetValueExW","RegQueryValueExA","RegQueryValueExW","RegDeleteValueA","RegDeleteValueW","RegDeleteKeyA","RegDeleteKeyW","RegEnumKeyExA","RegEnumKeyExW","RegEnumValueA","RegEnumValueW","RegCloseKey","RegFlushKey","RegDeleteKeyExA","RegDeleteKeyExW","RegOpenCurrentUser","RegDisablePredefinedCache","NtOpenKeyEx","NtCreateKey","NtQueryValueKey","NtSetValueKey","NtDeleteKey","NtClose","RtlFormatCurrentUserKeyPath","RtlFreeUnicodeString","RtlInitUnicodeString","RtlNtStatusToDosError","RtlGetLastNtStatus","SetUnhandledExceptionFilter","IsDebuggerPresent","timeGetTime","timeGetDevCaps","timeBeginPeriod","timeEndPeriod","SetCurrentDirectoryW","SetCurrentDirectoryA","GetFileAttributesExW","GetFileAttributesExA","SetFileAttributesW","SetFileAttributesA","MoveFileW","MoveFileA","CreateDirectoryA","RemoveDirectoryA","DeleteFileA","AreFileApisANSI","GetLogicalDrives","GetLogicalDriveStringsW","GetLogicalDriveStringsA","GetFileVersionInfoSizeW","GetFileVersionInfoSizeA","GetFileVersionInfoW","GetFileVersionInfoA","VerQueryValueW","GetFileVersionInfoSizeExW","GetFileVersionInfoSizeExA","GetFileVersionInfoExW","GetFileVersionInfoExA","GetProductInfo","VerSetConditionMask","VerifyVersionInfoW","VerifyVersionInfoA","GetMaximumProcessorCount","GetMaximumProcessorGroupCount","GetActiveProcessorGroupCount","GetThreadGroupAffinity","GetWindowsDirectoryA","GetSystemDirectoryA","GetSystemTime","FileTimeToSystemTime","SystemTimeToFileTime","InitializeAcl","IsValidAcl","AddAccessAllowedAce","AddAccessDeniedAce","GetAce","InitializeSecurityDescriptor","SetSecurityDescriptorDacl","GetSecurityDescriptorDacl","InitializeSid","EqualSid","IsValidSid","GetLengthSid","CreateFileMappingW","CreateFileMappingA","MapViewOfFile","UnmapViewOfFile","FlushViewOfFile","DuplicateHandle","RtlPcToFileHeader","RtlLookupFunctionEntry","CreateSolidBrush","CreateHatchBrush","CreatePen","DeleteObject","GetStockObject","GetObjectW","InitOnceInitialize","InitOnceBeginInitialize","InitOnceComplete","InitOnceExecuteOnce","PathRemoveFileSpecW","PathFindFileNameW","PathFindExtensionW","PathRemoveExtensionW","PathStripPathW","PathGetDriveNumberW","PathIsRelativeW","PathIsNetworkPathW","PathCanonicalizeW","PathCombineW","PathAppendW","RtlCaptureStackBackTrace","CreateThread","ExitThread","GetExitCodeThread","ResumeThread","SwitchToThread","Sleep","GetDC","ReleaseDC","GetSysColor","GetSystemMetrics","RegisterClassW","RegisterClassExW","GetDeviceCaps","CreateCompatibleDC","DeleteDC","SelectObject","SetTextColor","SetBkColor","SetBkMode","SetTextAlign","SetROP2","GetROP2","lstrcpynA","lstrcpynW","lstrcpyA","lstrcpyW","lstrlenA","lstrlenW","lstrcmpA","lstrcmpW","CreateWindowExW","DefWindowProcW","ShowWindow","IsWindow","IsWindowVisible","GetClientRect","GetWindowRect","GetParent","RegisterWindowMessageA","RegisterWindowMessageW","PostMessageA","PostMessageW","SendMessageA","SendMessageW","PeekMessageA","PeekMessageW","GetMessageA","GetMessageW","TranslateMessage","DispatchMessageA","DispatchMessageW","PostQuitMessage","CreateMutexA","CreateMutexW","OpenMutexA","OpenMutexW","ReleaseMutex","SHGetFolderPathA","SHGetFolderPathW","SHGetSpecialFolderPathA","SHGetSpecialFolderPathW","SHGetKnownFolderPath","SHGetFolderLocation","SHGetSpecialFolderLocation","SHGetPathFromIDListA","SHGetPathFromIDListW","CoTaskMemAlloc","CoTaskMemFree","ILFree","CopyFileA","CopyFileW","CopyFileExA","CopyFileExW","MoveFileExA","MoveFileExW","GetFileTime","SetFileTime","CompareFileTime","GetDiskFreeSpaceExA","GetDiskFreeSpaceExW","MessageBoxA","MessageBoxW","SystemTimeToTzSpecificLocalTime","TzSpecificLocalTimeToSystemTime","GetTimeZoneInformation","GetDynamicTimeZoneInformation","GetLocalTime","FileTimeToLocalFileTime","LocalFileTimeToFileTime","RaiseException","AddVectoredExceptionHandler","RemoveVectoredExceptionHandler","BCryptOpenAlgorithmProvider","BCryptGetProperty","BCryptCloseAlgorithmProvider","BCryptDestroyHash","BCryptCreateHash","BCryptHashData","BCryptFinishHash","BCryptGenRandom","DwmGetColorizationColor","DwmSetWindowAttribute","DwmGetWindowAttribute","DwmIsCompositionEnabled","ColorRGBToHLS","ColorHLSToRGB","ColorAdjustLuma","MulDiv","MonitorFromPoint","MonitorFromRect","MonitorFromWindow","GetMonitorInfoW","GetMonitorInfoA","GetDpiForWindow","GetDpiForSystem","AllocateAndInitializeSid","FreeSid","GetSidSubAuthority","GetSidSubAuthorityCount","GetSidIdentifierAuthority","CopySid","CheckTokenMembership","OpenProcessToken","GetTokenInformation","WinVerifyTrust","WinVerifyTrustEx","LoadIconW","LoadIconA","LoadCursorW","LoadCursorA","LoadImageW","LoadImageA","DestroyIcon","DestroyCursor","GetWindowLongPtrW","GetWindowLongPtrA","SetWindowLongPtrW","SetWindowLongPtrA","GetWindowLongW","GetWindowLongA","SetWindowLongW","SetWindowLongA","SetPropW","SetPropA","GetPropW","GetPropA","RemovePropW","RemovePropA","SetWindowSubclass","GetWindowSubclass","RemoveWindowSubclass","DefSubclassProc","GetMenu","SetMenu","GetSubMenu","GetMenuItemCount","GetMenuItemID","GetMenuState","CreateMenu","CreatePopupMenu","DestroyMenu","LoadMenuW","LoadMenuA","IsMenu","AppendMenuW","AppendMenuA","RemoveMenu","DeleteMenu","CheckMenuItem","EnableMenuItem","GetMenuStringW","GetMenuStringA","RegisterClipboardFormatW","RegisterClipboardFormatA","GetClipboardFormatNameW","GetClipboardFormatNameA","GetCaretBlinkTime","SetCaretBlinkTime","CreateCaret","DestroyCaret","ShowCaret","HideCaret","SetCaretPos","GetCaretPos","OleInitialize","OleUninitialize","CoInitialize","CoInitializeEx","CoUninitialize","CoGetApartmentType","GetDlgCtrlID","GetDlgItem","IsChild","GetAncestor","GetClassNameW","GetClassNameA","GetWindowThreadProcessId","InvalidateRect","ValidateRect","GetUpdateRect","BeginPaint","EndPaint","SystemParametersInfoW","SystemParametersInfoA","GetDoubleClickTime","SetDoubleClickTime","RegisterDragDrop","RevokeDragDrop","SetWindowTheme","IsThemeActive","IsAppThemed","GetWindowTheme","OpenThemeData","CloseThemeData","CreateFontIndirectW","CreateFontIndirectA","GetObjectType","GetCurrentObject","GetTextMetricsW","GetTextMetricsA","GetTextExtentPoint32W","GetTextExtentPoint32A","wsprintfW","wsprintfA","wvsprintfW","wvsprintfA","GetDateFormatW","GetDateFormatA","GetTimeFormatW","GetTimeFormatA","EnumFontFamiliesExW","EnumFontFamiliesExA","InitCommonControlsEx","InitCommonControls","RegGetValueW","RegGetValueA","ImageList_Create","ImageList_Destroy","ImageList_ReplaceIcon","ImageList_GetImageCount","ImageList_GetIconSize","ImageList_Remove","ImageList_SetBkColor","ImageList_GetBkColor","LoadIconWithScaleDown","LoadIconMetric","SetWindowPos","MoveWindow","GetTextExtentExPointW","GetTextExtentExPointA","FindResourceW","FindResourceA","LoadResource","LockResource","SizeofResource","FreeResource","FindResourceExW","CreateDialogIndirectParamW","CreateDialogParamW","SetParent","GetWindow","GetActiveWindow","GetFocus","IsWindowEnabled","ClientToScreen","ScreenToClient","MapWindowPoints","GetWindowTextLengthW","GetWindowTextW","GetWindowTextA","EqualRect","IntersectRect","OffsetRect","InflateRect","PtInRect","SetRectEmpty","SetWindowTextW","SetWindowsHookExW","SetWindowsHookExA","CallNextHookEx","UnhookWindowsHookEx","SetRect","CopyRect","UnionRect","IsRectEmpty","GetTopWindow","GetWindowTextLengthA","CreateCompatibleBitmap","CreateBitmap","GetPixel","SetPixel","SetPixelV","BitBlt","PatBlt","StretchBlt","SetStretchBltMode","GetBitmapDimensionEx","SetBitmapDimensionEx","FillRect","FrameRect","InvertRect","SetMenuItemBitmaps","GetMenuItemInfoW","GetMenuItemInfoA","SetMenuItemInfoW","SetMenuItemInfoA","InsertMenuW","InsertMenuA","ModifyMenuW","ModifyMenuA","InsertMenuItemW","InsertMenuItemA","DrawMenuBar","GetMenuDefaultItem","SetMenuDefaultItem","GetKeyboardLayout","GetKeyboardLayoutList","GetKeyboardLayoutNameW","GetKeyboardLayoutNameA","MapVirtualKeyW","MapVirtualKeyA","MapVirtualKeyExW","MapVirtualKeyExA","VkKeyScanW","VkKeyScanA","VkKeyScanExW","VkKeyScanExA","GetKeyState","GetKeyboardState","SetKeyboardState","CreateAcceleratorTableW","CreateAcceleratorTableA","CopyAcceleratorTableW","CopyAcceleratorTableA","DestroyAcceleratorTable","LoadAcceleratorsW","LoadAcceleratorsA","TranslateAcceleratorW","TranslateAcceleratorA","ImageList_SetIconSize","ImageList_SetImageCount","ImageList_SetOverlayImage","ImageList_Duplicate","ImageList_Add","ImageList_AddMasked","ImageList_Replace","LoadBitmapW","LoadBitmapA","LoadStringW","LoadStringA","CharLowerW","CharLowerA","CharUpperW","CharUpperA","IsCharAlphaNumericW","IsCharAlphaNumericA","IsCharAlphaW","IsCharAlphaA","IsCharLowerW","IsCharLowerA","IsCharUpperW","IsCharUpperA","FindWindowW","FindWindowExW","GetDlgItemTextW","GetDlgItemTextA","SetDlgItemTextW","SetDlgItemTextA","GetDlgItemInt","SetDlgItemInt","GetCapture","SetCapture","ReleaseCapture","GetMessageTime","GetWindowDC","IsIconic","IsZoomed","GetScrollInfo","GetScrollPos","GetScrollRange","SetScrollInfo","SetScrollPos","SetScrollRange","ShowScrollBar","WindowFromPoint","ChildWindowFromPointEx","GetDateFormatEx","GetTimeFormatEx","GetStringTypeExW","GlobalAlloc","GlobalFree","GlobalLock","GlobalSize","GlobalUnlock","LocalAlloc","CreateFontW","GetTextExtentPointW","EnableThemeDialogTexture","EnableWindow","SetFocus","SetForegroundWindow","BringWindowToTop","GetLastActivePopup","GetWindowPlacement","SetWindowPlacement","GetDCEx","GetSysColorBrush","OpenClipboard","CloseClipboard","EmptyClipboard","SetClipboardData","GetClipboardData","IsClipboardFormatAvailable","AddClipboardFormatListener","RemoveClipboardFormatListener","GetUpdateRgn","RedrawWindow","SetWindowOrgEx","OffsetWindowOrgEx","SetBrushOrgEx","SetDCBrushColor","DPtoLP","MoveToEx","LineTo","Rectangle","Ellipse","Polygon","Polyline","CreateRectRgnIndirect","CreateRectRgn","SelectClipRgn","ExcludeClipRect","IntersectClipRect","CombineRgn","GetClipRgn","RectVisible","SaveDC","RestoreDC","EncodePointer","DecodePointer","GetExitCodeProcess","RegisterApplicationRestart","UnregisterApplicationRestart","GetApplicationRestartSettings","PathMatchSpecW","PathCompactPathExW","PathCreateFromUrlW","EnumChildWindows","EnumThreadWindows","EnumDisplayMonitors","CallWindowProcW","SendDlgItemMessageW","SendMessageTimeoutW","UpdateWindow","BeginDeferWindowPos","DeferWindowPos","EndDeferWindowPos","AdjustWindowRectEx","SetLayeredWindowAttributes","SetCursor","ShowCursor","GetCursorPos","SetTimer","KillTimer","SetClipboardViewer","ChangeClipboardChain","LockWindowUpdate","GetScrollBarInfo","GetMenuBarInfo","TrackMouseEvent","CheckMenuRadioItem","FormatMessageW","FormatMessageA","GetFinalPathNameByHandleW","GetLongPathNameW","GetFileInformationByHandleEx","FindFirstFileExW","FindFirstStreamW","OpenProcess","QueryFullProcessImageNameW","CreateToolhelp32Snapshot","Process32FirstW","Process32NextW","SetEnvironmentVariableW","LCMapStringA","GetStringTypeExA","CancelIo","SetDIBits","GetDIBits","StretchDIBits","ExtCreatePen","GdiAlphaBlend","RoundRect","CoCreateGuid","StringFromGUID2","IsTextUnicode","_TrackMouseEvent","GetThemeColor","GetThemeFont","GetThemeBackgroundContentRect","EndBufferedAnimation","GetThemeTransitionDuration","DrawThemeParentBackground","GetThemePartSize","DrawThemeBackground","BufferedPaintRenderAnimation","BeginBufferedAnimation","DrawThemeTextEx","BufferedPaintStopAllAnimations","ImmGetContext","ImmGetCompositionStringW","ImmNotifyIME","ImmSetCandidateWindow","ImmSetCompositionStringW","ImmEscapeW","ImmSetCompositionWindow","ImmSetCompositionFontW","ImmReleaseContext","CryptAcquireContextW","CryptCreateHash","CryptHashData","CryptGetHashParam","CryptDestroyHash","CryptReleaseContext","ImageList_BeginDrag","ImageList_EndDrag","ImageList_DragEnter","ImageList_DragMove","ImageList_DragShowNolock","ImageList_GetIcon","ImageList_Draw","ImageList_GetImageInfo","DragQueryPoint","DragQueryFileW","DragFinish","AlphaBlend","ImageNtHeader","WaitForMultipleObjects","SleepEx","ReplaceFileW","ExitProcess","FreeLibraryAndExitThread","TerminateProcess","EnumSystemLocalesW","DrawFocusRect","ToAscii","ChangeWindowMessageFilterEx","#345","AssocQueryStringW","SHCreateItemFromParsingName","ShellExecuteExW","SHParseDisplayName","SHOpenFolderAndSelectItems","SHFileOperationW","ShellExecuteW","Shell_NotifyIconW","#165","CertCloseStore","CertGetCertificateContextProperty","CertGetNameStringW","CertFindCertificateInStore","CryptMsgGetParam","CryptQueryObject","CryptMsgClose","CertNameToStrW","IsNetworkAlive","IsDestinationReachableW","InternetCrackUrlW","TerminateThread","OpenFileMappingW","QueueUserAPC","ReadDirectoryChangesW","CloseThreadpoolWork","SubmitThreadpoolWork","CreateThreadpoolWork","FreeLibraryWhenCallbackReturns","RtlCaptureContext","RtlVirtualUnwind","UnhandledExceptionFilter","RtlUnwindEx","ReadConsoleW","RtlUnwind","WriteConsoleW","ScrollWindow","MsgWaitForMultipleObjects","NotifyWinEvent","DialogBoxIndirectParamW","mouse_event","UnregisterClassW","TrackPopupMenu","FlashWindowEx","TrackPopupMenuEx","MessageBeep","DrawTextExW","DrawEdge","DrawFrameControl","DestroyWindow","EndDialog","DrawIconEx","DialogBoxParamW","IsDialogMessageW","GetComboBoxInfo","DrawTextW","CreateIconIndirect","GetIconInfo","CreatePatternBrush","CreateDIBSection","EndPage","StartDocW","ExtTextOutW","EndDoc","StartPage","ExtTextOutA","PrintDlgW","ChooseColorW","RegQueryInfoKeyW","ConvertStringSecurityDescriptorToSecurityDescriptorW","DoDragDrop","CLSIDFromProgID","CoCreateInstance","ReleaseStgMedium","#4","#6"];
+const DIRECT_NAMES:[&str;914]=["GetSystemTimeAsFileTime","GetSystemTimePreciseAsFileTime","GetCurrentProcessId","GetCurrentThreadId","QueryPerformanceCounter","QueryPerformanceFrequency","GetTickCount","GetTickCount64","GetCurrentProcess","GetCurrentThread","InitializeCriticalSectionEx","InitializeCriticalSection","InitializeCriticalSectionAndSpinCount","EnterCriticalSection","TryEnterCriticalSection","LeaveCriticalSection","DeleteCriticalSection","GetLastError","SetLastError","IsProcessorFeaturePresent","FlsAlloc","FlsFree","FlsGetValue","FlsSetValue","TlsAlloc","TlsFree","TlsGetValue","TlsSetValue","VirtualProtect","VirtualAlloc","VirtualFree","VirtualQuery","FlushInstructionCache","GetProcessHeap","HeapAlloc","HeapFree","HeapReAlloc","HeapSize","GetCommandLineA","GetCommandLineW","GetModuleHandleA","GetModuleHandleW","GetStartupInfoA","GetStartupInfoW","GetCurrentProcessorNumber","LoadLibraryExW","LoadLibraryExA","LoadLibraryW","LoadLibraryA","GetProcAddress","FreeLibrary","GetModuleHandleExW","GetModuleHandleExA","ProcessPrng","InitializeSRWLock","AcquireSRWLockExclusive","ReleaseSRWLockExclusive","TryAcquireSRWLockExclusive","AcquireSRWLockShared","ReleaseSRWLockShared","TryAcquireSRWLockShared","InitializeConditionVariable","WakeConditionVariable","WakeAllConditionVariable","SleepConditionVariableSRW","WaitOnAddress","WakeByAddressSingle","WakeByAddressAll","GetStdHandle","SetStdHandle","GetFileType","GetConsoleMode","SetConsoleMode","GetConsoleCP","GetConsoleOutputCP","WriteFile","ReadFile","CloseHandle","CreateFileW","CreateFileA","GetFileSize","GetFileSizeEx","SetFilePointerEx","SetEndOfFile","FlushFileBuffers","GetFileInformationByHandle","GetFileAttributesW","GetFileAttributesA","CreateDirectoryW","RemoveDirectoryW","DeleteFileW","FindFirstFileW","FindNextFileW","FindClose","GetCurrentDirectoryW","GetCurrentDirectoryA","GetTempPathW","GetTempPathA","GetModuleFileNameW","GetModuleFileNameA","GetSystemInfo","GetNativeSystemInfo","GetActiveProcessorCount","GetProcessAffinityMask","GetVersion","GetVersionExW","GetVersionExA","GetEnvironmentVariableW","GetEnvironmentVariableA","GetEnvironmentStringsW","GetEnvironmentStringsA","FreeEnvironmentStringsW","FreeEnvironmentStringsA","GetACP","GetOEMCP","IsValidCodePage","MultiByteToWideChar","WideCharToMultiByte","FlsGetValue2","OutputDebugStringW","OutputDebugStringA","GetLargePageMinimum","GetProcessId","GetThreadId","GetCPInfo","GetCPInfoExW","GetCPInfoExA","GetUserDefaultLCID","GetSystemDefaultLCID","GetThreadLocale","GetUserDefaultLangID","GetSystemDefaultLangID","GetUserDefaultLocaleName","GetSystemDefaultLocaleName","GetLocaleInfoW","GetLocaleInfoA","GetLocaleInfoEx","IsValidLocale","IsValidLocaleName","LCMapStringW","LCMapStringEx","CompareStringW","CompareStringEx","CompareStringOrdinal","GetStringTypeW","lstrcmpiA","lstrcmpiW","GetFullPathNameW","GetFullPathNameA","GetWindowsDirectoryW","GetSystemDirectoryW","ExpandEnvironmentStringsW","ExpandEnvironmentStringsA","GetCurrentThreadStackLimits","IsWow64Process","GetDriveTypeW","LocalFree","InitializeSListHead","InterlockedPushEntrySList","InterlockedPopEntrySList","InterlockedFlushSList","QueryDepthSList","InterlockedPushListSListEx","CreateEventW","CreateEventA","SetEvent","ResetEvent","WaitForSingleObject","WaitForSingleObjectEx","GetHandleInformation","GetErrorMode","SetErrorMode","RegOpenKeyExA","RegOpenKeyExW","RegCreateKeyExA","RegCreateKeyExW","RegSetValueExA","RegSetValueExW","RegQueryValueExA","RegQueryValueExW","RegDeleteValueA","RegDeleteValueW","RegDeleteKeyA","RegDeleteKeyW","RegEnumKeyExA","RegEnumKeyExW","RegEnumValueA","RegEnumValueW","RegCloseKey","RegFlushKey","RegDeleteKeyExA","RegDeleteKeyExW","RegOpenCurrentUser","RegDisablePredefinedCache","NtOpenKeyEx","NtCreateKey","NtQueryValueKey","NtSetValueKey","NtDeleteKey","NtClose","RtlFormatCurrentUserKeyPath","RtlFreeUnicodeString","RtlInitUnicodeString","RtlNtStatusToDosError","RtlGetLastNtStatus","SetUnhandledExceptionFilter","IsDebuggerPresent","timeGetTime","timeGetDevCaps","timeBeginPeriod","timeEndPeriod","SetCurrentDirectoryW","SetCurrentDirectoryA","GetFileAttributesExW","GetFileAttributesExA","SetFileAttributesW","SetFileAttributesA","MoveFileW","MoveFileA","CreateDirectoryA","RemoveDirectoryA","DeleteFileA","AreFileApisANSI","GetLogicalDrives","GetLogicalDriveStringsW","GetLogicalDriveStringsA","GetFileVersionInfoSizeW","GetFileVersionInfoSizeA","GetFileVersionInfoW","GetFileVersionInfoA","VerQueryValueW","GetFileVersionInfoSizeExW","GetFileVersionInfoSizeExA","GetFileVersionInfoExW","GetFileVersionInfoExA","GetProductInfo","VerSetConditionMask","VerifyVersionInfoW","VerifyVersionInfoA","GetMaximumProcessorCount","GetMaximumProcessorGroupCount","GetActiveProcessorGroupCount","GetThreadGroupAffinity","GetWindowsDirectoryA","GetSystemDirectoryA","GetSystemTime","FileTimeToSystemTime","SystemTimeToFileTime","InitializeAcl","IsValidAcl","AddAccessAllowedAce","AddAccessDeniedAce","GetAce","InitializeSecurityDescriptor","SetSecurityDescriptorDacl","GetSecurityDescriptorDacl","InitializeSid","EqualSid","IsValidSid","GetLengthSid","CreateFileMappingW","CreateFileMappingA","MapViewOfFile","UnmapViewOfFile","FlushViewOfFile","DuplicateHandle","RtlPcToFileHeader","RtlLookupFunctionEntry","CreateSolidBrush","CreateHatchBrush","CreatePen","DeleteObject","GetStockObject","GetObjectW","InitOnceInitialize","InitOnceBeginInitialize","InitOnceComplete","InitOnceExecuteOnce","PathRemoveFileSpecW","PathFindFileNameW","PathFindExtensionW","PathRemoveExtensionW","PathStripPathW","PathGetDriveNumberW","PathIsRelativeW","PathIsNetworkPathW","PathCanonicalizeW","PathCombineW","PathAppendW","RtlCaptureStackBackTrace","CreateThread","ExitThread","GetExitCodeThread","ResumeThread","SwitchToThread","Sleep","GetDC","ReleaseDC","GetSysColor","GetSystemMetrics","RegisterClassW","RegisterClassExW","GetDeviceCaps","CreateCompatibleDC","DeleteDC","SelectObject","SetTextColor","SetBkColor","SetBkMode","SetTextAlign","SetROP2","GetROP2","lstrcpynA","lstrcpynW","lstrcpyA","lstrcpyW","lstrlenA","lstrlenW","lstrcmpA","lstrcmpW","CreateWindowExW","DefWindowProcW","ShowWindow","IsWindow","IsWindowVisible","GetClientRect","GetWindowRect","GetParent","RegisterWindowMessageA","RegisterWindowMessageW","PostMessageA","PostMessageW","SendMessageA","SendMessageW","PeekMessageA","PeekMessageW","GetMessageA","GetMessageW","TranslateMessage","DispatchMessageA","DispatchMessageW","PostQuitMessage","CreateMutexA","CreateMutexW","OpenMutexA","OpenMutexW","ReleaseMutex","SHGetFolderPathA","SHGetFolderPathW","SHGetSpecialFolderPathA","SHGetSpecialFolderPathW","SHGetKnownFolderPath","SHGetFolderLocation","SHGetSpecialFolderLocation","SHGetPathFromIDListA","SHGetPathFromIDListW","CoTaskMemAlloc","CoTaskMemFree","ILFree","CopyFileA","CopyFileW","CopyFileExA","CopyFileExW","MoveFileExA","MoveFileExW","GetFileTime","SetFileTime","CompareFileTime","GetDiskFreeSpaceExA","GetDiskFreeSpaceExW","MessageBoxA","MessageBoxW","SystemTimeToTzSpecificLocalTime","TzSpecificLocalTimeToSystemTime","GetTimeZoneInformation","GetDynamicTimeZoneInformation","GetLocalTime","FileTimeToLocalFileTime","LocalFileTimeToFileTime","RaiseException","AddVectoredExceptionHandler","RemoveVectoredExceptionHandler","BCryptOpenAlgorithmProvider","BCryptGetProperty","BCryptCloseAlgorithmProvider","BCryptDestroyHash","BCryptCreateHash","BCryptHashData","BCryptFinishHash","BCryptGenRandom","DwmGetColorizationColor","DwmSetWindowAttribute","DwmGetWindowAttribute","DwmIsCompositionEnabled","ColorRGBToHLS","ColorHLSToRGB","ColorAdjustLuma","MulDiv","MonitorFromPoint","MonitorFromRect","MonitorFromWindow","GetMonitorInfoW","GetMonitorInfoA","GetDpiForWindow","GetDpiForSystem","AllocateAndInitializeSid","FreeSid","GetSidSubAuthority","GetSidSubAuthorityCount","GetSidIdentifierAuthority","CopySid","CheckTokenMembership","OpenProcessToken","GetTokenInformation","WinVerifyTrust","WinVerifyTrustEx","LoadIconW","LoadIconA","LoadCursorW","LoadCursorA","LoadImageW","LoadImageA","DestroyIcon","DestroyCursor","GetWindowLongPtrW","GetWindowLongPtrA","SetWindowLongPtrW","SetWindowLongPtrA","GetWindowLongW","GetWindowLongA","SetWindowLongW","SetWindowLongA","SetPropW","SetPropA","GetPropW","GetPropA","RemovePropW","RemovePropA","SetWindowSubclass","GetWindowSubclass","RemoveWindowSubclass","DefSubclassProc","GetMenu","SetMenu","GetSubMenu","GetMenuItemCount","GetMenuItemID","GetMenuState","CreateMenu","CreatePopupMenu","DestroyMenu","LoadMenuW","LoadMenuA","IsMenu","AppendMenuW","AppendMenuA","RemoveMenu","DeleteMenu","CheckMenuItem","EnableMenuItem","GetMenuStringW","GetMenuStringA","RegisterClipboardFormatW","RegisterClipboardFormatA","GetClipboardFormatNameW","GetClipboardFormatNameA","GetCaretBlinkTime","SetCaretBlinkTime","CreateCaret","DestroyCaret","ShowCaret","HideCaret","SetCaretPos","GetCaretPos","OleInitialize","OleUninitialize","CoInitialize","CoInitializeEx","CoUninitialize","CoGetApartmentType","GetDlgCtrlID","GetDlgItem","IsChild","GetAncestor","GetClassNameW","GetClassNameA","GetWindowThreadProcessId","InvalidateRect","ValidateRect","GetUpdateRect","BeginPaint","EndPaint","SystemParametersInfoW","SystemParametersInfoA","GetDoubleClickTime","SetDoubleClickTime","RegisterDragDrop","RevokeDragDrop","SetWindowTheme","IsThemeActive","IsAppThemed","GetWindowTheme","OpenThemeData","CloseThemeData","CreateFontIndirectW","CreateFontIndirectA","GetObjectType","GetCurrentObject","GetTextMetricsW","GetTextMetricsA","GetTextExtentPoint32W","GetTextExtentPoint32A","wsprintfW","wsprintfA","wvsprintfW","wvsprintfA","GetDateFormatW","GetDateFormatA","GetTimeFormatW","GetTimeFormatA","EnumFontFamiliesExW","EnumFontFamiliesExA","InitCommonControlsEx","InitCommonControls","RegGetValueW","RegGetValueA","ImageList_Create","ImageList_Destroy","ImageList_ReplaceIcon","ImageList_GetImageCount","ImageList_GetIconSize","ImageList_Remove","ImageList_SetBkColor","ImageList_GetBkColor","LoadIconWithScaleDown","LoadIconMetric","SetWindowPos","MoveWindow","GetTextExtentExPointW","GetTextExtentExPointA","FindResourceW","FindResourceA","LoadResource","LockResource","SizeofResource","FreeResource","FindResourceExW","CreateDialogIndirectParamW","CreateDialogParamW","SetParent","GetWindow","GetActiveWindow","GetFocus","IsWindowEnabled","ClientToScreen","ScreenToClient","MapWindowPoints","GetWindowTextLengthW","GetWindowTextW","GetWindowTextA","EqualRect","IntersectRect","OffsetRect","InflateRect","PtInRect","SetRectEmpty","SetWindowTextW","SetWindowsHookExW","SetWindowsHookExA","CallNextHookEx","UnhookWindowsHookEx","SetRect","CopyRect","UnionRect","IsRectEmpty","GetTopWindow","GetWindowTextLengthA","CreateCompatibleBitmap","CreateBitmap","GetPixel","SetPixel","SetPixelV","BitBlt","PatBlt","StretchBlt","SetStretchBltMode","GetBitmapDimensionEx","SetBitmapDimensionEx","FillRect","FrameRect","InvertRect","SetMenuItemBitmaps","GetMenuItemInfoW","GetMenuItemInfoA","SetMenuItemInfoW","SetMenuItemInfoA","InsertMenuW","InsertMenuA","ModifyMenuW","ModifyMenuA","InsertMenuItemW","InsertMenuItemA","DrawMenuBar","GetMenuDefaultItem","SetMenuDefaultItem","GetKeyboardLayout","GetKeyboardLayoutList","GetKeyboardLayoutNameW","GetKeyboardLayoutNameA","MapVirtualKeyW","MapVirtualKeyA","MapVirtualKeyExW","MapVirtualKeyExA","VkKeyScanW","VkKeyScanA","VkKeyScanExW","VkKeyScanExA","GetKeyState","GetKeyboardState","SetKeyboardState","CreateAcceleratorTableW","CreateAcceleratorTableA","CopyAcceleratorTableW","CopyAcceleratorTableA","DestroyAcceleratorTable","LoadAcceleratorsW","LoadAcceleratorsA","TranslateAcceleratorW","TranslateAcceleratorA","ImageList_SetIconSize","ImageList_SetImageCount","ImageList_SetOverlayImage","ImageList_Duplicate","ImageList_Add","ImageList_AddMasked","ImageList_Replace","LoadBitmapW","LoadBitmapA","LoadStringW","LoadStringA","CharLowerW","CharLowerA","CharUpperW","CharUpperA","IsCharAlphaNumericW","IsCharAlphaNumericA","IsCharAlphaW","IsCharAlphaA","IsCharLowerW","IsCharLowerA","IsCharUpperW","IsCharUpperA","FindWindowW","FindWindowExW","GetDlgItemTextW","GetDlgItemTextA","SetDlgItemTextW","SetDlgItemTextA","GetDlgItemInt","SetDlgItemInt","GetCapture","SetCapture","ReleaseCapture","GetMessageTime","GetWindowDC","IsIconic","IsZoomed","GetScrollInfo","GetScrollPos","GetScrollRange","SetScrollInfo","SetScrollPos","SetScrollRange","ShowScrollBar","WindowFromPoint","ChildWindowFromPointEx","GetDateFormatEx","GetTimeFormatEx","GetStringTypeExW","GlobalAlloc","GlobalFree","GlobalLock","GlobalSize","GlobalUnlock","LocalAlloc","CreateFontW","GetTextExtentPointW","EnableThemeDialogTexture","EnableWindow","SetFocus","SetForegroundWindow","BringWindowToTop","GetLastActivePopup","GetWindowPlacement","SetWindowPlacement","GetDCEx","GetSysColorBrush","OpenClipboard","CloseClipboard","EmptyClipboard","SetClipboardData","GetClipboardData","IsClipboardFormatAvailable","AddClipboardFormatListener","RemoveClipboardFormatListener","GetUpdateRgn","RedrawWindow","SetWindowOrgEx","OffsetWindowOrgEx","SetBrushOrgEx","SetDCBrushColor","DPtoLP","MoveToEx","LineTo","Rectangle","Ellipse","Polygon","Polyline","CreateRectRgnIndirect","CreateRectRgn","SelectClipRgn","ExcludeClipRect","IntersectClipRect","CombineRgn","GetClipRgn","RectVisible","SaveDC","RestoreDC","EncodePointer","DecodePointer","GetExitCodeProcess","RegisterApplicationRestart","UnregisterApplicationRestart","GetApplicationRestartSettings","PathMatchSpecW","PathCompactPathExW","PathCreateFromUrlW","EnumChildWindows","EnumThreadWindows","EnumDisplayMonitors","CallWindowProcW","SendDlgItemMessageW","SendMessageTimeoutW","UpdateWindow","BeginDeferWindowPos","DeferWindowPos","EndDeferWindowPos","AdjustWindowRectEx","SetLayeredWindowAttributes","SetCursor","ShowCursor","GetCursorPos","SetTimer","KillTimer","SetClipboardViewer","ChangeClipboardChain","LockWindowUpdate","GetScrollBarInfo","GetMenuBarInfo","TrackMouseEvent","CheckMenuRadioItem","FormatMessageW","FormatMessageA","GetFinalPathNameByHandleW","GetLongPathNameW","GetFileInformationByHandleEx","FindFirstFileExW","FindFirstStreamW","OpenProcess","QueryFullProcessImageNameW","CreateToolhelp32Snapshot","Process32FirstW","Process32NextW","SetEnvironmentVariableW","LCMapStringA","GetStringTypeExA","CancelIo","SetDIBits","GetDIBits","StretchDIBits","ExtCreatePen","GdiAlphaBlend","RoundRect","CoCreateGuid","StringFromGUID2","IsTextUnicode","_TrackMouseEvent","GetThemeColor","GetThemeFont","GetThemeBackgroundContentRect","EndBufferedAnimation","GetThemeTransitionDuration","DrawThemeParentBackground","GetThemePartSize","DrawThemeBackground","BufferedPaintRenderAnimation","BeginBufferedAnimation","DrawThemeTextEx","BufferedPaintStopAllAnimations","ImmGetContext","ImmGetCompositionStringW","ImmNotifyIME","ImmSetCandidateWindow","ImmSetCompositionStringW","ImmEscapeW","ImmSetCompositionWindow","ImmSetCompositionFontW","ImmReleaseContext","CryptAcquireContextW","CryptCreateHash","CryptHashData","CryptGetHashParam","CryptDestroyHash","CryptReleaseContext","ImageList_BeginDrag","ImageList_EndDrag","ImageList_DragEnter","ImageList_DragMove","ImageList_DragShowNolock","ImageList_GetIcon","ImageList_Draw","ImageList_GetImageInfo","DragQueryPoint","DragQueryFileW","DragFinish","AlphaBlend","ImageNtHeader","WaitForMultipleObjects","SleepEx","ReplaceFileW","ExitProcess","FreeLibraryAndExitThread","TerminateProcess","EnumSystemLocalesW","DrawFocusRect","ToAscii","ChangeWindowMessageFilterEx","#345","AssocQueryStringW","SHCreateItemFromParsingName","ShellExecuteExW","SHParseDisplayName","SHOpenFolderAndSelectItems","SHFileOperationW","ShellExecuteW","Shell_NotifyIconW","#165","CertCloseStore","CertGetCertificateContextProperty","CertGetNameStringW","CertFindCertificateInStore","CryptMsgGetParam","CryptQueryObject","CryptMsgClose","CertNameToStrW","IsNetworkAlive","IsDestinationReachableW","InternetCrackUrlW","TerminateThread","OpenFileMappingW","QueueUserAPC","ReadDirectoryChangesW","CloseThreadpoolWork","SubmitThreadpoolWork","CreateThreadpoolWork","FreeLibraryWhenCallbackReturns","RtlCaptureContext","RtlVirtualUnwind","UnhandledExceptionFilter","RtlUnwindEx","ReadConsoleW","RtlUnwind","WriteConsoleW","ScrollWindow","MsgWaitForMultipleObjects","NotifyWinEvent","DialogBoxIndirectParamW","mouse_event","UnregisterClassW","TrackPopupMenu","FlashWindowEx","TrackPopupMenuEx","MessageBeep","DrawTextExW","DrawEdge","DrawFrameControl","DestroyWindow","EndDialog","DrawIconEx","DialogBoxParamW","IsDialogMessageW","GetComboBoxInfo","DrawTextW","CreateIconIndirect","GetIconInfo","CreatePatternBrush","CreateDIBSection","EndPage","StartDocW","ExtTextOutW","EndDoc","StartPage","ExtTextOutA","PrintDlgW","ChooseColorW","RegQueryInfoKeyW","ConvertStringSecurityDescriptorToSecurityDescriptorW","DoDragDrop","CLSIDFromProgID","CoCreateInstance","ReleaseStgMedium","#4","#6","CertFreeCertificateContext"];
 static mut DIRECT_LOCK_INITS:u64=0;
 static mut DIRECT_LOCK_PEAK:usize=0;
 const DIRECT_FLS_LIMIT:usize=128;
@@ -144,8 +144,9 @@ const FULL4_DBGHELP_HANDLE:u64=0x48690000;
 const FULL5_SENS_HANDLE:u64=0x486a0000;
 const FULL5_WININET_HANDLE:u64=0x486b0000;
 const FULL5_OLEAUT_HANDLE:u64=0x486c0000;
-static mut DIRECT_OTHER_REFS:[u32;22]=[1;22];
-static mut DIRECT_OTHER_PINS:[bool;22]=[false;22];
+const FULL98_CRYPT_HANDLE:u64=0x486d0000;
+static mut DIRECT_OTHER_REFS:[u32;23]=[1;23];
+static mut DIRECT_OTHER_PINS:[bool;23]=[false;23];
 static mut DIRECT_VERSION_CALLS:u64=0;
 static mut DIRECT_VERSION_SUCCESSES:u64=0;
 static mut DIRECT_PRODUCT_CALLS:u64=0;
@@ -882,7 +883,7 @@ unsafe fn allocate_aligned(n:usize,align:u64)->u64{
     NEXT=at+n as u64;blocks[i]=Block{at,len:n,used:true};at
 }
 unsafe fn release(v:u64)->bool{
-    if v==0{return true;}if DIRECT_ACTIVE&&full95_dib_owned(v){return false;}let blocks=&mut *ptr::addr_of_mut!(BLOCKS);
+    if v==0{return true;}if DIRECT_ACTIVE&&(full95_dib_owned(v)||full98_owned(v)){return false;}let blocks=&mut *ptr::addr_of_mut!(BLOCKS);
     let Some(i)=blocks.iter().position(|b|b.at==v&&b.used)else{return false;};blocks[i].used=false;
     if let Some(slot)=(&mut *ptr::addr_of_mut!(DIRECT_SID_ALLOCS)).iter_mut().find(|p|**p==v){*slot=0;}
     loop{
@@ -2902,10 +2903,11 @@ pub fn large_pe64_guest_probe()->bool{unsafe{
 // Only these exact approved Kernel32 exports are bound. Unlike the legacy
 // 7-Zip path, the direct diagnostic rejects every other interrupt entry.
 fn direct_api(dll:&str,name:&str)->Option<usize>{
-    let full5_active=|id:usize|matches!(id,838|841|843|846|855|856|857|858|859|860|862|863|864|865|866|868|870|872|873|874|875|876|877|878|879|880|881|882|883|884|885|886|887|888|889|890|891|892|893|894|895|896|897|898|899|900|901|902|903|905|906|908|910|911|912);
+    let full5_active=|id:usize|matches!(id,838|841|843|846|847..=855|856|857|858|859|860|862|863|864|865|866|868|870|872|873|874|875|876|877|878|879|880|881|882|883|884|885|886|887|888|889|890|891|892|893|894|895|896|897|898|899|900|901|902|903|905|906|908|910|911|912);
     if dll.eq_ignore_ascii_case("comctl32.dll"){if let Some(i)=DIRECT_NAMES[837..838].iter().position(|&n|n==name){let id=i+837;return if full5_active(id){Some(id)}else{None};}}
     if dll.eq_ignore_ascii_case("shlwapi.dll"){if let Some(i)=DIRECT_NAMES[838..839].iter().position(|&n|n==name){let id=i+838;return if full5_active(id){Some(id)}else{None};}}
     if dll.eq_ignore_ascii_case("shell32.dll"){if let Some(i)=DIRECT_NAMES[839..847].iter().position(|&n|n==name){let id=i+839;return if full5_active(id){Some(id)}else{None};}}
+    if dll.eq_ignore_ascii_case("crypt32.dll")&&name=="CertFreeCertificateContext"{return Some(913);}
     if dll.eq_ignore_ascii_case("crypt32.dll"){if let Some(i)=DIRECT_NAMES[847..855].iter().position(|&n|n==name){let id=i+847;return if full5_active(id){Some(id)}else{None};}}
     if dll.eq_ignore_ascii_case("sensapi.dll"){if let Some(i)=DIRECT_NAMES[855..857].iter().position(|&n|n==name){let id=i+855;return if full5_active(id){Some(id)}else{None};}}
     if dll.eq_ignore_ascii_case("wininet.dll"){if let Some(i)=DIRECT_NAMES[857..858].iter().position(|&n|n==name){let id=i+857;return if full5_active(id){Some(id)}else{None};}}
@@ -3396,7 +3398,7 @@ unsafe fn direct_heap_growth_fixture()->bool{
     ok
 }
 unsafe fn direct_heap_realloc(v:u64,n:u64,flags:u32)->u64{
-    if full95_dib_owned(v){return 0;}
+    if full95_dib_owned(v)||full98_owned(v){return 0;}
     let Some(old)=direct_heap_size(v)else{return 0;};
     if n<=old as u64{return v;}
     if flags&0x10!=0{return 0;}
@@ -3436,6 +3438,7 @@ fn direct_module_name(s:&[u8])->u64{
     else if s.eq_ignore_ascii_case(b"sensapi.dll")||s.eq_ignore_ascii_case(b"sensapi"){FULL5_SENS_HANDLE}
     else if s.eq_ignore_ascii_case(b"wininet.dll")||s.eq_ignore_ascii_case(b"wininet"){FULL5_WININET_HANDLE}
     else if s.eq_ignore_ascii_case(b"oleaut32.dll")||s.eq_ignore_ascii_case(b"oleaut32"){FULL5_OLEAUT_HANDLE}
+    else if s.eq_ignore_ascii_case(b"crypt32.dll")||s.eq_ignore_ascii_case(b"crypt32"){FULL98_CRYPT_HANDLE}
     else{0}
 }
 unsafe fn direct_module(v:u64,wide:bool)->u64{
@@ -3446,7 +3449,7 @@ unsafe fn direct_module(v:u64,wide:bool)->u64{
     direct_set_error(126);0
 }
 fn direct_facade(h:u64)->Option<&'static str>{match h{
-    DIRECT_KERNEL32_HANDLE=>Some("KERNEL32.dll"),DIRECT_KERNELBASE_HANDLE=>Some("KERNELBASE.dll"),DIRECT_BCRYPT_HANDLE=>Some("bcryptprimitives.dll"),DIRECT_ADVAPI_HANDLE=>Some("ADVAPI32.dll"),DIRECT_NTDLL_HANDLE=>Some("ntdll.dll"),DIRECT_WINMM_HANDLE=>Some("WINMM.dll"),DIRECT_VERSION_HANDLE=>Some("VERSION.dll"),DIRECT_GDI_HANDLE=>Some("GDI32.dll"),DIRECT_SHLWAPI_HANDLE=>Some("SHLWAPI.dll"),DIRECT_USER32_HANDLE=>Some("USER32.dll"),DIRECT_SHELL32_HANDLE=>Some("SHELL32.dll"),DIRECT_OLE32_HANDLE=>Some("OLE32.dll"),DIRECT_CNG_HANDLE=>Some("bcrypt.dll"),DIRECT_DWM_HANDLE=>Some("dwmapi.dll"),DIRECT_WINTRUST_HANDLE=>Some("WINTRUST.dll"),DIRECT_COMCTL_HANDLE=>Some("COMCTL32.dll"),DIRECT_UXTHEME_HANDLE=>Some("UxTheme.dll"),FULL4_IMM_HANDLE=>Some("IMM32.dll"),FULL4_MSIMG_HANDLE=>Some("MSIMG32.dll"),FULL4_DBGHELP_HANDLE=>Some("dbghelp.dll"),FULL5_SENS_HANDLE=>Some("SensApi.dll"),FULL5_WININET_HANDLE=>Some("WININET.dll"),FULL5_OLEAUT_HANDLE=>Some("OLEAUT32.dll"),_=>None
+    DIRECT_KERNEL32_HANDLE=>Some("KERNEL32.dll"),DIRECT_KERNELBASE_HANDLE=>Some("KERNELBASE.dll"),DIRECT_BCRYPT_HANDLE=>Some("bcryptprimitives.dll"),DIRECT_ADVAPI_HANDLE=>Some("ADVAPI32.dll"),DIRECT_NTDLL_HANDLE=>Some("ntdll.dll"),DIRECT_WINMM_HANDLE=>Some("WINMM.dll"),DIRECT_VERSION_HANDLE=>Some("VERSION.dll"),DIRECT_GDI_HANDLE=>Some("GDI32.dll"),DIRECT_SHLWAPI_HANDLE=>Some("SHLWAPI.dll"),DIRECT_USER32_HANDLE=>Some("USER32.dll"),DIRECT_SHELL32_HANDLE=>Some("SHELL32.dll"),DIRECT_OLE32_HANDLE=>Some("OLE32.dll"),DIRECT_CNG_HANDLE=>Some("bcrypt.dll"),DIRECT_DWM_HANDLE=>Some("dwmapi.dll"),DIRECT_WINTRUST_HANDLE=>Some("WINTRUST.dll"),DIRECT_COMCTL_HANDLE=>Some("COMCTL32.dll"),DIRECT_UXTHEME_HANDLE=>Some("UxTheme.dll"),FULL4_IMM_HANDLE=>Some("IMM32.dll"),FULL4_MSIMG_HANDLE=>Some("MSIMG32.dll"),FULL4_DBGHELP_HANDLE=>Some("dbghelp.dll"),FULL5_SENS_HANDLE=>Some("SensApi.dll"),FULL5_WININET_HANDLE=>Some("WININET.dll"),FULL5_OLEAUT_HANDLE=>Some("OLEAUT32.dll"),FULL98_CRYPT_HANDLE=>Some("CRYPT32.dll"),_=>None
 }}
 unsafe fn direct_ref(h:u64,pin:bool)->bool{
     let (r,p)=match h{
@@ -3473,6 +3476,7 @@ unsafe fn direct_ref(h:u64,pin:bool)->bool{
         FULL5_SENS_HANDLE=>(ptr::addr_of_mut!(DIRECT_OTHER_REFS).cast::<u32>().add(19),ptr::addr_of_mut!(DIRECT_OTHER_PINS).cast::<bool>().add(19)),
         FULL5_WININET_HANDLE=>(ptr::addr_of_mut!(DIRECT_OTHER_REFS).cast::<u32>().add(20),ptr::addr_of_mut!(DIRECT_OTHER_PINS).cast::<bool>().add(20)),
         FULL5_OLEAUT_HANDLE=>(ptr::addr_of_mut!(DIRECT_OTHER_REFS).cast::<u32>().add(21),ptr::addr_of_mut!(DIRECT_OTHER_PINS).cast::<bool>().add(21)),
+        FULL98_CRYPT_HANDLE=>(ptr::addr_of_mut!(DIRECT_OTHER_REFS).cast::<u32>().add(22),ptr::addr_of_mut!(DIRECT_OTHER_PINS).cast::<bool>().add(22)),
         _=>return false
     };
     let Some(next)=(*r).checked_add(1)else{return false;};*r=next;if pin{*p=true;}true
@@ -3528,6 +3532,7 @@ unsafe fn direct_free_library(h:u64)->bool{
         FULL5_SENS_HANDLE=>(ptr::addr_of_mut!(DIRECT_OTHER_REFS).cast::<u32>().add(19),DIRECT_OTHER_PINS[19]),
         FULL5_WININET_HANDLE=>(ptr::addr_of_mut!(DIRECT_OTHER_REFS).cast::<u32>().add(20),DIRECT_OTHER_PINS[20]),
         FULL5_OLEAUT_HANDLE=>(ptr::addr_of_mut!(DIRECT_OTHER_REFS).cast::<u32>().add(21),DIRECT_OTHER_PINS[21]),
+        FULL98_CRYPT_HANDLE=>(ptr::addr_of_mut!(DIRECT_OTHER_REFS).cast::<u32>().add(22),DIRECT_OTHER_PINS[22]),
         _=>{direct_set_error(6);return false;}
     };
     if *r>1{*r-=1;true}else if p{true}else{direct_set_error(6);false}
@@ -3599,7 +3604,7 @@ unsafe fn direct_loader_reset(){
     (&mut *ptr::addr_of_mut!(DIRECT_BITMAPS)).clear();DIRECT_BITMAP_NEXT=BITMAP_BASE+1;
     (&mut *ptr::addr_of_mut!(DIRECT_GDI)).clear();DIRECT_GDI_OK=0;DIRECT_FONT_CALLS=0;DIRECT_FONT_CREATED=0;DIRECT_TEXT_METRICS_OK=0;DIRECT_TEXT_EXTENTS_OK=0;DIRECT_FORMAT_OK=0;DIRECT_FONT_ENUM_DEPTH=0;DIRECT_FONT_ENUM_FRAMES=[EMPTY_FONT_ENUM;4];DIRECT_FONT_ENUM_OK=0;DIRECT_FONT_ENUM_CALLBACKS=0;DIRECT_INIT_ONCE_OK=0;DIRECT_ONCE_PENDING=[None;8];
     DIRECT_KERNEL32_REFS=1;DIRECT_KERNEL32_PINNED=false;
-    DIRECT_OTHER_REFS=[1;22];DIRECT_OTHER_PINS=[false;22];DIRECT_TRUST_CALLS=0;DIRECT_TRUST_REFUSALS=0;DIRECT_DWM_OK=0;DIRECT_COLOR_OK=0;DIRECT_MULDIV_OK=0;DIRECT_MONITOR_OK=0;direct_cng_reset();DIRECT_SHELL_OK=0;DIRECT_SHELL_TASK=[(0,None);64];DIRECT_COPY_ATTEMPTS=0;DIRECT_COPY_OK=0;DIRECT_FILE_INHERIT=[false;32];DIRECT_CONFIG_READ_BYTES=0;DIRECT_TZ_OK=0;DIRECT_DATE_FORMAT_OK=0;DIRECT_TIME_FORMAT_OK=0;direct_exception_reset();
+    DIRECT_OTHER_REFS=[1;23];DIRECT_OTHER_PINS=[false;23];DIRECT_TRUST_CALLS=0;DIRECT_TRUST_REFUSALS=0;DIRECT_DWM_OK=0;DIRECT_COLOR_OK=0;DIRECT_MULDIV_OK=0;DIRECT_MONITOR_OK=0;direct_cng_reset();DIRECT_SHELL_OK=0;DIRECT_SHELL_TASK=[(0,None);64];DIRECT_COPY_ATTEMPTS=0;DIRECT_COPY_OK=0;DIRECT_FILE_INHERIT=[false;32];DIRECT_CONFIG_READ_BYTES=0;DIRECT_TZ_OK=0;DIRECT_DATE_FORMAT_OK=0;DIRECT_TIME_FORMAT_OK=0;direct_exception_reset();
     DIRECT_VERSION_CALLS=0;DIRECT_VERSION_SUCCESSES=0;
     DIRECT_PRODUCT_CALLS=0;DIRECT_PRODUCT_OK=0;DIRECT_ACL_OK=0;DIRECT_MAPPING_OK=0;DIRECT_SID_ALLOCS=[0;64];DIRECT_TOKEN_OK=0;TOKENS=[EMPTY_TOKEN;16];
     DIRECT_TIMER_CALLS=0;DIRECT_TIMER_PERIODS=[0;991];
@@ -11973,7 +11978,7 @@ unsafe fn direct_full4(id:usize,f:&mut Frame)->Result<Option<u64>,u32>{
    bounded real semantics are exposed by direct_api. The remaining entries
    deliberately retain the genuine unresolved import trap. */
 fn full5_active(id:usize)->bool{
-    let dll=match id{837=>"comctl32.dll",838=>"shlwapi.dll",839..=846=>"shell32.dll",847..=854=>"crypt32.dll",855..=856=>"sensapi.dll",857=>"wininet.dll",858..=872=>"kernel32.dll",873..=894=>"user32.dll",895..=902=>"gdi32.dll",903..=904=>"comdlg32.dll",905..=906=>"advapi32.dll",907..=910=>"ole32.dll",911..=912=>"oleaut32.dll",_=>return false};
+    let dll=match id{837=>"comctl32.dll",838=>"shlwapi.dll",839..=846=>"shell32.dll",847..=854|913=>"crypt32.dll",855..=856=>"sensapi.dll",857=>"wininet.dll",858..=872=>"kernel32.dll",873..=894=>"user32.dll",895..=902=>"gdi32.dll",903..=904=>"comdlg32.dll",905..=906=>"advapi32.dll",907..=910=>"ole32.dll",911..=912=>"oleaut32.dll",_=>return false};
     direct_api(dll,DIRECT_NAMES[id])==Some(id)
 }
 static mut FULL5_BSTR:alloc::vec::Vec<(u64,u64)>=alloc::vec::Vec::new();
@@ -12558,7 +12563,277 @@ unsafe fn full97_fixture(entry:u64,at:u64)->bool{
     full97_reset();ptr::write_bytes(p,0,512);ok
 }
 
-unsafe fn full5_reset(){full97_reset();full96_print_reset();full95_dib_reset();(&mut *ptr::addr_of_mut!(FULL5_BSTR)).clear();(&mut *ptr::addr_of_mut!(FULL5_WIN_EVENTS)).clear();(&mut *ptr::addr_of_mut!(FULL5_PATTERNS)).clear();(&mut *ptr::addr_of_mut!(FULL94_FLASHES)).clear();FULL5_MOUSE_BUTTONS=0;}
+
+/* Build 98: DER and PKCS#7 inspection only. No signature or trust validation. */
+const F98_BAD:u32=0x80093103;
+const F98_MISSING:u32=0x80092004;
+#[derive(Clone,Copy)]struct F98Der<'a>{tag:u8,body:&'a[u8],raw:&'a[u8]}
+fn f98_der<'a>(input:&mut &'a[u8])->Result<F98Der<'a>,u32>{
+    let b=*input;let tag=*b.first().ok_or(F98_BAD)?;let l=*b.get(1).ok_or(F98_BAD)?;
+    if tag&31==31{return Err(F98_BAD);}
+    let (head,len):(usize,usize)=if l<128{(2,l as usize)}else{
+        let n=(l&127)as usize;if n==0||n>4||b.len()<2+n||b[2]==0{return Err(F98_BAD);}
+        let mut len=0usize;for &v in &b[2..2+n]{len=len.checked_mul(256).and_then(|q|q.checked_add(v as usize)).ok_or(F98_BAD)?;}
+        if len<128{return Err(F98_BAD);}(2+n,len)};
+    let raw=b.get(..head.checked_add(len).ok_or(F98_BAD)?).ok_or(F98_BAD)?;*input=&b[raw.len()..];
+    Ok(F98Der{tag,body:&raw[head..],raw})
+}
+fn f98_tag<'a>(b:&mut &'a[u8],tag:u8)->Result<F98Der<'a>,u32>{let d=f98_der(b)?;if d.tag!=tag{return Err(F98_BAD);}Ok(d)}
+fn f98_one(b:&[u8],tag:u8)->Result<F98Der<'_>,u32>{let mut b=b;let d=f98_tag(&mut b,tag)?;if !b.is_empty(){return Err(F98_BAD);}Ok(d)}
+fn f98_oid(b:&[u8])->Result<alloc::string::String,u32>{
+    let mut nums=alloc::vec::Vec::new();let mut v=0u64;let mut open=false;
+    for &c in b{if !open&&c==0x80{return Err(F98_BAD);}v=v.checked_mul(128).and_then(|x|x.checked_add((c&127)as u64)).ok_or(F98_BAD)?;
+        open=c&128!=0;if !open{nums.push(v);v=0;if nums.len()>32{return Err(F98_BAD);}}}
+    if open||nums.is_empty(){return Err(F98_BAD);}
+    let first=(nums[0]/40).min(2);let mut s=alloc::format!("{}.{}",first,nums[0]-40*first);
+    for n in &nums[1..]{s.push_str(&alloc::format!(".{}",n));}Ok(s)
+}
+fn f98_int(b:&[u8])->Result<alloc::vec::Vec<u8>,u32>{
+    if b.is_empty()||b.len()>64||b[0]&128!=0||b.len()>1&&b[0]==0&&b[1]&128==0{return Err(F98_BAD);}
+    let mut v=b.to_vec();if v.len()>1&&v[0]==0{v.remove(0);}v.reverse();Ok(v)
+}
+fn f98_num(b:&[u8])->Result<u32,u32>{let a=f98_int(b)?;if a.len()>4{return Err(F98_BAD);}let mut n=[0;4];n[..a.len()].copy_from_slice(&a);Ok(u32::from_le_bytes(n))}
+fn f98_time(d:F98Der<'_>)->Result<u64,u32>{
+    let b=d.body;let digits=|a:usize,n:usize|->Result<u16,u32>{let mut v=0u16;for &c in b.get(a..a+n).ok_or(F98_BAD)?{if !c.is_ascii_digit(){return Err(F98_BAD);}v=v*10+(c-b'0')as u16;}Ok(v)};
+    let (year,i)=match(d.tag,b.len()){(0x17,13)=>{let v=digits(0,2)?;(if v>=50{1900+v}else{2000+v},2)},(0x18,15)=>(digits(0,4)?,4),_=>return Err(F98_BAD)};
+    if b.last()!=Some(&b'Z'){return Err(F98_BAD);}
+    fields_time([year,digits(i,2)?,0,digits(i+2,2)?,digits(i+4,2)?,digits(i+6,2)?,digits(i+8,2)?,0]).ok_or(F98_BAD)
+}
+fn f98_text(d:F98Der<'_>)->Result<alloc::string::String,u32>{
+    match d.tag{
+        0x0c=>Ok(alloc::string::String::from(core::str::from_utf8(d.body).map_err(|_|F98_BAD)?)),
+        0x13|0x16|0x12|0x1a=>{if d.body.iter().any(|c|*c>=128){return Err(F98_BAD);}Ok(alloc::string::String::from(core::str::from_utf8(d.body).map_err(|_|F98_BAD)?))},
+        0x1e=>{if d.body.len()%2!=0{return Err(F98_BAD);}let v=d.body.chunks_exact(2).map(|q|u16::from_be_bytes([q[0],q[1]])).collect::<alloc::vec::Vec<_>>();alloc::string::String::from_utf16(&v).map_err(|_|F98_BAD)},
+        _=>Err(50)
+    }
+}
+type F98Name=alloc::vec::Vec<alloc::vec::Vec<(alloc::string::String,alloc::string::String)>>;
+fn f98_name(raw:&[u8])->Result<F98Name,u32>{
+    let mut b=f98_one(raw,0x30)?.body;let mut out=alloc::vec::Vec::new();
+    while !b.is_empty(){if out.len()>=64{return Err(F98_BAD);}let mut set=f98_tag(&mut b,0x31)?.body;let mut group=alloc::vec::Vec::new();
+        while !set.is_empty(){if group.len()>=16{return Err(F98_BAD);}let mut a=f98_tag(&mut set,0x30)?.body;let oid=f98_oid(f98_tag(&mut a,6)?.body)?;let v=f98_text(f98_der(&mut a)?)?;
+            if !a.is_empty()||v.contains('\0')||v.len()>4096{return Err(F98_BAD);}group.push((oid,v));}
+        if group.is_empty(){return Err(F98_BAD);}out.push(group);}
+    Ok(out)
+}
+fn f98_name_string(raw:&[u8],style:u32)->Result<alloc::string::String,u32>{
+    if !matches!(style&255,1|2|3)||style&!0x7a0000ff!=0{return Err(50);}
+    let mut groups=f98_name(raw)?;if style&0x02000000!=0{groups.reverse();}
+    let sep=if style&0x08000000!=0{"\r\n"}else if style&0x40000000!=0{"; "}else{", "};let mut out=alloc::string::String::new();
+    for(i,g)in groups.iter().enumerate(){if i!=0{out.push_str(sep);}
+        for(j,(oid,v))in g.iter().enumerate(){if j!=0{out.push_str(if style&0x20000000!=0{" "}else{" + "});}
+            if style&255!=1{let k=if style&255==2{oid.as_str()}else{match oid.as_str(){"2.5.4.3"=>"CN","2.5.4.6"=>"C","2.5.4.7"=>"L","2.5.4.8"=>"S","2.5.4.10"=>"O","2.5.4.11"=>"OU","2.5.4.5"=>"SERIALNUMBER","1.2.840.113549.1.9.1"=>"E",_=>oid.as_str()}};out.push_str(k);out.push('=');}
+            let quote=style&0x10000000==0&&(v.starts_with(' ')||v.ends_with(' ')||v.chars().any(|c|matches!(c,','|'+'|'='|';'|'"'|'\r'|'\n'|'<'|'>')));
+            if quote{out.push('"');}for c in v.chars(){if quote&&c=='"'{out.push('"');}out.push(c);}if quote{out.push('"');}
+        }}Ok(out)
+}
+struct F98Build{b:alloc::vec::Vec<u8>,rel:alloc::vec::Vec<(usize,usize)>}
+impl F98Build{
+    fn new(n:usize)->Self{Self{b:alloc::vec![0;n],rel:alloc::vec::Vec::new()}}
+    fn u32(&mut self,o:usize,v:u32){self.b[o..o+4].copy_from_slice(&v.to_le_bytes());}
+    fn u64(&mut self,o:usize,v:u64){self.b[o..o+8].copy_from_slice(&v.to_le_bytes());}
+    fn add(&mut self,data:&[u8])->usize{let at=(self.b.len()+7)&!7;self.b.resize(at,0);self.b.extend_from_slice(data);at}
+    fn space(&mut self,n:usize)->usize{let at=(self.b.len()+7)&!7;self.b.resize(at+n,0);at}
+    fn point(&mut self,o:usize,at:usize){self.rel.push((o,at));}
+    fn blob(&mut self,o:usize,data:&[u8]){self.u32(o,data.len()as u32);if !data.is_empty(){let at=self.add(data);self.point(o+8,at);}}
+    fn oid(&mut self,o:usize,oid:&str){let mut b=oid.as_bytes().to_vec();b.push(0);let at=self.add(&b);self.point(o,at);}
+    fn alg(&mut self,o:usize,raw:&[u8])->Result<(),u32>{let mut a=f98_one(raw,0x30)?.body;let oid=f98_oid(f98_tag(&mut a,6)?.body)?;self.oid(o,&oid);if !a.is_empty(){let p=f98_der(&mut a)?;self.blob(o+8,p.raw);}if !a.is_empty(){return Err(F98_BAD);}Ok(())}
+    fn bits(&mut self,o:usize,b:&[u8])->Result<(),u32>{let n=*b.first().ok_or(F98_BAD)?;if n>7||b.len()<2&&n!=0{return Err(F98_BAD);}self.blob(o,&b[1..]);self.u32(o+16,n as u32);Ok(())}
+    unsafe fn write(&self,at:u64)->Result<(),u32>{let p=phys(at,self.b.len(),true).ok_or(998u32)?;ptr::copy_nonoverlapping(self.b.as_ptr(),p,self.b.len());for &(o,v) in &self.rel{ptr::write_unaligned(p.add(o).cast::<u64>(),at+v as u64);}Ok(())}
+}
+struct F98Cert{raw:alloc::vec::Vec<u8>,issuer:alloc::vec::Vec<u8>,subject:alloc::vec::Vec<u8>,serial:alloc::vec::Vec<u8>}
+fn f98_cert_parse(raw:&[u8])->Result<(F98Cert,F98Build),u32>{
+    let mut a=f98_one(raw,0x30)?.body;let mut t=f98_tag(&mut a,0x30)?.body;let outer=f98_tag(&mut a,0x30)?;let sig=f98_tag(&mut a,3)?;
+    if !a.is_empty()||sig.body.len()<2||sig.body[0]>7{return Err(F98_BAD);}
+    let ver=if t.first()==Some(&0xa0){f98_num(f98_one(f98_tag(&mut t,0xa0)?.body,2)?.body)?}else{0};if ver>2{return Err(F98_BAD);}
+    let serial=f98_int(f98_tag(&mut t,2)?.body)?;let alg=f98_tag(&mut t,0x30)?;if alg.raw!=outer.raw{return Err(F98_BAD);}
+    let issuer=f98_tag(&mut t,0x30)?.raw;f98_name(issuer)?;
+    let mut dates=f98_tag(&mut t,0x30)?.body;let before=f98_time(f98_der(&mut dates)?)?;let after=f98_time(f98_der(&mut dates)?)?;if !dates.is_empty()||before>after{return Err(F98_BAD);}
+    let subject=f98_tag(&mut t,0x30)?.raw;f98_name(subject)?;
+    let mut pk=f98_tag(&mut t,0x30)?.body;let pkalg=f98_tag(&mut pk,0x30)?;let key=f98_tag(&mut pk,3)?;if !pk.is_empty(){return Err(F98_BAD);}
+    let mut b=F98Build::new(248);let info=40;b.u32(0,1);let at=b.add(raw);b.point(8,at);b.u32(16,raw.len()as u32);b.point(24,info);
+    b.u32(info,ver);b.blob(info+8,&serial);b.alg(info+24,alg.raw)?;b.blob(info+48,issuer);b.u64(info+64,before);b.u64(info+72,after);b.blob(info+80,subject);b.alg(info+96,pkalg.raw)?;b.bits(info+120,key.body)?;
+    if t.first()==Some(&0x81){b.bits(info+144,f98_tag(&mut t,0x81)?.body)?;}
+    if t.first()==Some(&0x82){b.bits(info+168,f98_tag(&mut t,0x82)?.body)?;}
+    if t.first()==Some(&0xa3){let mut ex=f98_one(f98_tag(&mut t,0xa3)?.body,0x30)?.body;let mut ext=alloc::vec::Vec::new();
+        while !ex.is_empty(){if ext.len()>=64{return Err(F98_BAD);}let mut e=f98_tag(&mut ex,0x30)?.body;let oid=f98_oid(f98_tag(&mut e,6)?.body)?;
+            let c=if e.first()==Some(&1){let c=f98_tag(&mut e,1)?.body;if c!=[0]&&c!=[255]{return Err(F98_BAD);}c[0]!=0}else{false};
+            let data=f98_tag(&mut e,4)?.body;if !e.is_empty(){return Err(F98_BAD);}ext.push((oid,c,data));}
+        if !ext.is_empty(){let p=b.space(32*ext.len());b.u32(info+192,ext.len()as u32);b.point(info+200,p);for(i,(oid,c,data))in ext.iter().enumerate(){let o=p+i*32;b.oid(o,oid);b.u32(o+8,*c as u32);b.blob(o+16,data);}}}
+    if !t.is_empty(){return Err(F98_BAD);}Ok((F98Cert{raw:raw.to_vec(),issuer:issuer.to_vec(),subject:subject.to_vec(),serial},b))
+}
+fn f98_attrs(b:&mut F98Build,o:usize,mut raw:&[u8])->Result<(),u32>{
+    let mut attrs=alloc::vec::Vec::new();while !raw.is_empty(){if attrs.len()>=64{return Err(F98_BAD);}let mut a=f98_tag(&mut raw,0x30)?.body;let oid=f98_oid(f98_tag(&mut a,6)?.body)?;
+        let mut v=f98_tag(&mut a,0x31)?.body;if !a.is_empty(){return Err(F98_BAD);}let mut data=alloc::vec::Vec::new();while !v.is_empty(){if data.len()>=64{return Err(F98_BAD);}data.push(f98_der(&mut v)?.raw);}attrs.push((oid,data));}
+    if !attrs.is_empty(){let p=b.space(24*attrs.len());b.u32(o,attrs.len()as u32);b.point(o+8,p);
+        for(i,(oid,values))in attrs.iter().enumerate(){let a=p+i*24;b.oid(a,oid);b.u32(a+8,values.len()as u32);
+            if !values.is_empty(){let q=b.space(16*values.len());b.point(a+16,q);for(j,v)in values.iter().enumerate(){b.blob(q+16*j,v);}}}}Ok(())
+}
+fn f98_signer(raw:&[u8],param:u32)->Result<F98Build,u32>{
+    let mut a=f98_one(raw,0x30)?.body;let ver=f98_num(f98_tag(&mut a,2)?.body)?;let mut id=f98_tag(&mut a,0x30)?.body;
+    let issuer=f98_tag(&mut id,0x30)?.raw;f98_name(issuer)?;let serial=f98_int(f98_tag(&mut id,2)?.body)?;if !id.is_empty(){return Err(F98_BAD);}
+    let hash=f98_tag(&mut a,0x30)?.raw;let auth=if a.first()==Some(&0xa0){f98_tag(&mut a,0xa0)?.body}else{&[]};let enc=f98_tag(&mut a,0x30)?.raw;let sig=f98_tag(&mut a,4)?.body;
+    let unauth=if a.first()==Some(&0xa1){f98_tag(&mut a,0xa1)?.body}else{&[]};if !a.is_empty(){return Err(F98_BAD);}
+    match param{
+        6=>{let mut b=F98Build::new(136);b.u32(0,ver);b.blob(8,issuer);b.blob(24,&serial);b.alg(40,hash)?;b.alg(64,enc)?;b.blob(88,sig);f98_attrs(&mut b,104,auth)?;f98_attrs(&mut b,120,unauth)?;Ok(b)},
+        7=>{let mut b=F98Build::new(208);b.blob(8,&serial);b.blob(48,issuer);b.alg(96,enc)?;Ok(b)},
+        8=>{let mut b=F98Build::new(24);b.alg(0,hash)?;Ok(b)},
+        9|10=>{let mut b=F98Build::new(16);f98_attrs(&mut b,0,if param==9{auth}else{unauth})?;Ok(b)},_=>Err(50)}
+}
+struct F98Message{h:u64,raw:alloc::vec::Vec<u8>,certs:alloc::vec::Vec<alloc::vec::Vec<u8>>,signers:alloc::vec::Vec<alloc::vec::Vec<u8>>,version:u32}
+fn f98_signed(raw:&[u8])->Result<F98Message,u32>{
+    let mut a=f98_one(raw,0x30)?.body;if f98_tag(&mut a,6)?.body!=[0x2a,0x86,0x48,0x86,0xf7,0x0d,1,7,2]{return Err(F98_BAD);}
+    let mut s=f98_one(f98_tag(&mut a,0xa0)?.body,0x30)?.body;if !a.is_empty(){return Err(F98_BAD);}
+    let version=f98_num(f98_tag(&mut s,2)?.body)?;f98_tag(&mut s,0x31)?;f98_tag(&mut s,0x30)?;
+    let mut certs=alloc::vec::Vec::new();if s.first()==Some(&0xa0){let mut c=f98_tag(&mut s,0xa0)?.body;while !c.is_empty(){if certs.len()>=32{return Err(F98_BAD);}let d=f98_tag(&mut c,0x30)?;f98_cert_parse(d.raw)?;certs.push(d.raw.to_vec());}}
+    if s.first()==Some(&0xa1){f98_tag(&mut s,0xa1)?;}
+    let mut set=f98_tag(&mut s,0x31)?.body;if !s.is_empty(){return Err(F98_BAD);}
+    let mut signers=alloc::vec::Vec::new();while !set.is_empty(){if signers.len()>=32{return Err(F98_BAD);}let d=f98_tag(&mut set,0x30)?;f98_signer(d.raw,6)?;signers.push(d.raw.to_vec());}
+    Ok(F98Message{h:0,raw:raw.to_vec(),certs,signers,version})
+}
+struct F98Store{h:u64,open:bool,certs:alloc::vec::Vec<F98Cert>}
+struct F98Context{h:u64,store:u64,index:usize}
+static mut F98_STORES:alloc::vec::Vec<F98Store>=alloc::vec::Vec::new();
+static mut F98_CONTEXTS:alloc::vec::Vec<F98Context>=alloc::vec::Vec::new();
+static mut F98_MESSAGES:alloc::vec::Vec<F98Message>=alloc::vec::Vec::new();
+static mut F98_NEXT:u64=1;
+unsafe fn full98_owned(h:u64)->bool{(&*ptr::addr_of!(F98_CONTEXTS)).iter().any(|c|c.h==h)}
+unsafe fn f98_collect(){let c=&*ptr::addr_of!(F98_CONTEXTS);(&mut *ptr::addr_of_mut!(F98_STORES)).retain(|s|s.open||c.iter().any(|c|c.store==s.h));}
+unsafe fn f98_free(h:u64)->Result<u64,u32>{if h==0{return Ok(1);}let t=&mut *ptr::addr_of_mut!(F98_CONTEXTS);let i=t.iter().position(|c|c.h==h).ok_or(6u32)?;t.swap_remove(i);let ok=release(h);f98_collect();if !ok{return Err(6);}Ok(1)}
+unsafe fn full98_reset(){while let Some(c)=(&mut *ptr::addr_of_mut!(F98_CONTEXTS)).pop(){let _=release(c.h);}(&mut *ptr::addr_of_mut!(F98_STORES)).clear();(&mut *ptr::addr_of_mut!(F98_MESSAGES)).clear();F98_NEXT=1;}
+unsafe fn f98_context(store:u64,index:usize)->Result<u64,u32>{
+    let t=&mut *ptr::addr_of_mut!(F98_CONTEXTS);if t.len()>=128{return Err(8);}t.try_reserve(1).map_err(|_|8u32)?;
+    let s=(&*ptr::addr_of!(F98_STORES)).iter().find(|s|s.h==store&&s.open).ok_or(6u32)?;
+    let c=s.certs.get(index).ok_or(F98_MISSING)?;let (_,mut b)=f98_cert_parse(&c.raw)?;b.u64(32,store);let h=direct_heap_alloc(b.b.len()as u64);if h==0{return Err(8);}
+    if let Err(e)=b.write(h){release(h);return Err(e);}t.push(F98Context{h,store,index});Ok(h)
+}
+unsafe fn f98_cert(h:u64)->Result<&'static F98Cert,u32>{let c=(&*ptr::addr_of!(F98_CONTEXTS)).iter().find(|c|c.h==h).ok_or(6u32)?;
+    (&*ptr::addr_of!(F98_STORES)).iter().find(|s|s.h==c.store).and_then(|s|s.certs.get(c.index)).ok_or(6)}
+unsafe fn f98_blob(at:u64,limit:usize)->Result<alloc::vec::Vec<u8>,u32>{
+    let p=phys(at,16,false).ok_or(998u32)?;let n=ptr::read_unaligned(p.cast::<u32>())as usize;let v=ptr::read_unaligned(p.add(8).cast::<u64>());
+    if n>limit{return Err(8);}if n==0{return Ok(alloc::vec::Vec::new());}Ok(core::slice::from_raw_parts(phys(v,n,false).ok_or(998u32)?,n).to_vec())
+}
+unsafe fn f98_file(at:u64)->Result<(alloc::vec::Vec<u8>,bool),u32>{
+    let path=direct_path(at,true).ok_or(123u32)?;let (h,_)=fs().open(path,0x80000000,1,3)?;
+    let result=(||->Result<(alloc::vec::Vec<u8>,bool),u32>{
+        let size=fs().size(h)? as usize;let mut head=alloc::vec![0u8;size.min(4096)];if fs().read(h,&mut head)?!=head.len(){return Err(23);}
+        let d16=|p:usize|head.get(p..p.checked_add(2)?).map(|v|u16::from_le_bytes(v.try_into().unwrap()));
+        let d32=|p:usize|head.get(p..p.checked_add(4)?).map(|v|u32::from_le_bytes(v.try_into().unwrap())as usize);
+        if head.starts_with(b"MZ"){let nt=d32(60).ok_or(F98_BAD)?;if nt>4096||head.get(nt..nt+4)!=Some(&b"PE\0\0"[..]){return Err(F98_BAD);}
+            let opt=nt+24;let os=d16(nt+20).ok_or(F98_BAD)? as usize;let dd=match d16(opt){Some(0x10b)=>96,Some(0x20b)=>112,_=>return Err(F98_BAD)};
+            if os<dd+40||d32(opt+dd-4).unwrap_or(0)<5{return Err(F98_MISSING);}
+            let off=d32(opt+dd+32).ok_or(F98_BAD)?;let n=d32(opt+dd+36).ok_or(F98_BAD)?;
+            if off==0||n<8{return Err(F98_MISSING);}if n>1024*1024||off%8!=0||off.checked_add(n).is_none_or(|v|v>size){return Err(F98_BAD);}
+            fs().seek(h,off as i64,0)?;let mut b=alloc::vec![0u8;n];if fs().read(h,&mut b)?!=n{return Err(23);}
+            let len=u32::from_le_bytes(b[..4].try_into().unwrap())as usize;if len<8||len>n||b[4..8]!=[0,2,2,0]{return Err(F98_BAD);}
+            let mut raw=&b[8..len];let der=f98_tag(&mut raw,0x30)?;if raw.iter().any(|v|*v!=0){return Err(F98_BAD);}return Ok((der.raw.to_vec(),true));}
+        if size>1024*1024{return Err(8);}fs().seek(h,0,0)?;let mut b=alloc::vec![0u8;size];if fs().read(h,&mut b)?!=size{return Err(23);}Ok((b,false))
+    })();let _=fs().close(h);result
+}
+unsafe fn f98_query(f:&Frame)->Result<u64,u32>{
+    if f.r9&2==0||arg(f,40)!=Some(0){return Err(50);}let mut out=[0u64;6];
+    for(i,v)in out.iter_mut().enumerate(){*v=arg(f,48+i as u64*8).ok_or(998u32)?;if *v!=0&&phys(*v,if i<3{4}else{8},true).is_none(){return Err(998);}}
+    let(raw,embedded)=match f.rcx{1=>f98_file(f.rdx)?,2=>(f98_blob(f.rdx,1024*1024)?,false),_=>return Err(87)};
+    let mut message=None;let mut certs=alloc::vec::Vec::new();
+    let content=if let Ok(m)=f98_signed(&raw){let c=if embedded{10}else if m.signers.is_empty(){9}else{8};for raw in &m.certs{certs.push(f98_cert_parse(raw)?.0);}message=Some(m);c}
+        else if !embedded{certs.push(f98_cert_parse(&raw)?.0);1}else{return Err(F98_BAD);};
+    if f.r8&(1u64<<content)==0{return Err(F98_MISSING);}
+    let stores=&mut *ptr::addr_of_mut!(F98_STORES);let msgs=&mut *ptr::addr_of_mut!(F98_MESSAGES);
+    if stores.len()>=16||msgs.len()>=16||F98_NEXT>=0x100000{return Err(8);}stores.try_reserve(1).map_err(|_|8u32)?;msgs.try_reserve(1).map_err(|_|8u32)?;
+    let h=0x63000000+F98_NEXT;F98_NEXT+=1;let msg=if message.is_some()&&out[4]!=0{0x64000000+F98_NEXT}else{0};F98_NEXT+=1;
+    stores.push(F98Store{h,open:true,certs});
+    let context=if content==1&&out[5]!=0{match f98_context(h,0){Ok(v)=>v,Err(e)=>{(&mut *ptr::addr_of_mut!(F98_STORES)).retain(|s|s.h!=h);return Err(e);}}}else{0};
+    if msg!=0{let mut m=message.unwrap();m.h=msg;msgs.push(m);}
+    if out[3]==0{if let Some(s)=(&mut *ptr::addr_of_mut!(F98_STORES)).iter_mut().find(|s|s.h==h){s.open=false;}f98_collect();}
+    for(i,v)in [if content==1{1}else{0x10001},content,1].iter().enumerate(){if out[i]!=0{write32(out[i],*v);}}
+    for(i,v)in [if out[3]!=0{h}else{0},msg,context].iter().enumerate(){if out[i+3]!=0{write64(out[i+3],*v);}}Ok(1)
+}
+unsafe fn f98_out(out:u64,len:u64,b:&F98Build)->Result<u64,u32>{
+    let p=phys(len,4,true).ok_or(998u32)?;let cap=ptr::read_unaligned(p.cast::<u32>())as usize;ptr::write_unaligned(p.cast::<u32>(),b.b.len()as u32);
+    if out==0{return Ok(1);}if cap<b.b.len(){return Err(234);}b.write(out)?;Ok(1)
+}
+unsafe fn f98_wout(out:u64,cap:u64,s:&str)->Result<u64,u32>{
+    let v=s.encode_utf16().collect::<alloc::vec::Vec<_>>();if out==0||cap==0{return Ok((v.len()+1)as u64);}if cap>65536{return Err(87);}
+    let mut n=v.len().min(cap as usize-1);if n<v.len()&&n>0&&(0xd800..=0xdbff).contains(&v[n-1]){n-=1;}full2_write_w(out,&v[..n])?;Ok((n+1)as u64)
+}
+fn f98_sha1(b:&[u8])->[u8;20]{
+    let mut h=[0x67452301u32,0xefcdab89,0x98badcfe,0x10325476,0xc3d2e1f0];let mut data=b.to_vec();data.push(128);while data.len()%64!=56{data.push(0);}data.extend_from_slice(&(b.len()as u64*8).to_be_bytes());
+    for chunk in data.chunks_exact(64){let mut w=[0u32;80];for i in 0..16{w[i]=u32::from_be_bytes(chunk[i*4..i*4+4].try_into().unwrap());}for i in 16..80{w[i]=(w[i-3]^w[i-8]^w[i-14]^w[i-16]).rotate_left(1);}
+        let [mut a,mut b,mut c,mut d,mut e]=h;for i in 0..80{let(f,k)=match i{0..=19=>((b&c)|(!b&d),0x5a827999),20..=39=>(b^c^d,0x6ed9eba1),40..=59=>((b&c)|(b&d)|(c&d),0x8f1bbcdc),_=>(b^c^d,0xca62c1d6)};let t=a.rotate_left(5).wrapping_add(f).wrapping_add(e).wrapping_add(k).wrapping_add(w[i]);e=d;d=c;c=b.rotate_left(30);b=a;a=t;}
+        for(i,v)in [a,b,c,d,e].iter().enumerate(){h[i]=h[i].wrapping_add(*v);}}
+    let mut out=[0;20];for(i,v)in h.iter().enumerate(){out[i*4..i*4+4].copy_from_slice(&v.to_be_bytes());}out
+}
+unsafe fn full98_api(id:usize,f:&Frame)->Result<u64,u32>{
+    let(x,y,z,w)=(f.rcx,f.rdx,f.r8,f.r9);
+    match id{
+        847=>{if y&!3!=0||y==3{return Err(87);}let t=&mut *ptr::addr_of_mut!(F98_STORES);let s=t.iter_mut().find(|s|s.h==x&&s.open).ok_or(6u32)?;s.open=false;
+            let pending=(&*ptr::addr_of!(F98_CONTEXTS)).iter().any(|c|c.store==x);
+            if y==1{loop{let h=(&*ptr::addr_of!(F98_CONTEXTS)).iter().find(|c|c.store==x).map(|c|c.h);if let Some(h)=h{f98_free(h)?;}else{break;}}}
+            f98_collect();if y==2&&pending{return Err(0x8009200f);}Ok(1)},
+        848=>{let cert=f98_cert(x)?;let bytes=match y{3=>f98_sha1(&cert.raw).to_vec(),107=>sha256(&cert.raw).to_vec(),_=>return Err(F98_MISSING)};f98_out(z,w,&F98Build{b:bytes,rel:alloc::vec::Vec::new()})},
+        849=>{if z&!1!=0{return Err(50);}let cert=f98_cert(x)?;let raw=if z&1!=0{&cert.issuer}else{&cert.subject};
+            let name=if y==2{let style=if w==0{3}else{ptr::read_unaligned(phys(w,4,false).ok_or(998u32)?.cast::<u32>())};f98_name_string(raw,style)?}
+            else if matches!(y,4|5|1|3){let groups=f98_name(raw)?;let flat=groups.iter().flatten().collect::<alloc::vec::Vec<_>>();
+                let oid=if y==3{if w==0{return Err(87);}let n=c_len(w,false).ok_or(998u32)?;if n>128{return Err(87);}let p=phys(w,n,false).ok_or(998u32)?;Some(core::str::from_utf8(core::slice::from_raw_parts(p,n)).map_err(|_|87u32)?)}else{None};
+                let keys=if let Some(o)=oid{alloc::vec![o]}else if y==1{alloc::vec!["1.2.840.113549.1.9.1"]}else{alloc::vec!["2.5.4.3","2.5.4.11","2.5.4.10","1.2.840.113549.1.9.1"]};
+                keys.iter().find_map(|k|flat.iter().find(|pair|pair.0.as_str()==*k).map(|pair|pair.1.clone())).or_else(||if matches!(y,4|5){flat.first().map(|p|p.1.clone())}else{None}).unwrap_or_default()
+            }else{return Err(50);};f98_wout(arg(f,40).ok_or(998u32)?,arg(f,48).ok_or(998u32)? as u32 as u64,&name)},
+        850=>{if y&1==0||z!=0{return Err(87);}let param=arg(f,40).ok_or(998u32)?;let prev=arg(f,48).ok_or(998u32)?;
+            let start=if prev==0{0}else{let c=(&*ptr::addr_of!(F98_CONTEXTS)).iter().find(|c|c.h==prev&&c.store==x).ok_or(6u32)?;let i=c.index+1;f98_free(prev)?;i};
+            let store=(&*ptr::addr_of!(F98_STORES)).iter().find(|s|s.h==x&&s.open).ok_or(6u32)?;
+            let found=match w{0=>if start<store.certs.len(){Some(start)}else{None},0x10000=>{let hash=f98_blob(param,64)?;store.certs.iter().enumerate().skip(start).find(|(_,c)|f98_sha1(&c.raw).as_slice()==hash.as_slice()).map(|(i,_)|i)},
+                0xb0000=>{let serial=f98_blob(param.checked_add(8).ok_or(998u32)?,64)?;let issuer=f98_blob(param.checked_add(48).ok_or(998u32)?,65536)?;store.certs.iter().enumerate().skip(start).find(|(_,c)|c.serial==serial&&c.issuer==issuer).map(|(i,_)|i)},_=>return Err(50)}.ok_or(F98_MISSING)?;f98_context(x,found)},
+        851=>{let msg=(&*ptr::addr_of!(F98_MESSAGES)).iter().find(|m|m.h==x).ok_or(6u32)?;let i=z as u32 as usize;let b=match y as u32{
+            1|5|11|30=>{if i!=0{return Err(87);}let v=match y{1=>2,5=>msg.signers.len()as u32,11=>msg.certs.len()as u32,_=>msg.version};let mut b=F98Build::new(4);b.u32(0,v);b},
+            6..=10=>f98_signer(msg.signers.get(i).ok_or(87u32)?,y as u32)?,
+            12|28|29=>{let d=match y{12=>msg.certs.get(i).ok_or(87u32)?,28=>msg.signers.get(i).ok_or(87u32)?,_=>{if i!=0{return Err(87);}&msg.raw}};F98Build{b:d.clone(),rel:alloc::vec::Vec::new()}},_=>return Err(50)};f98_out(w,arg(f,40).ok_or(998u32)?,&b)},
+        852=>f98_query(f),
+        853=>{if x==0{return Ok(1);}let t=&mut *ptr::addr_of_mut!(F98_MESSAGES);let i=t.iter().position(|m|m.h==x).ok_or(6u32)?;t.swap_remove(i);Ok(1)},
+        854=>{if x&1==0{return Err(87);}let raw=f98_blob(y,65536)?;let name=f98_name_string(&raw,z as u32)?;f98_wout(w,arg(f,40).ok_or(998u32)? as u32 as u64,&name)},
+        913=>f98_free(x),_=>Err(87)
+    }
+}
+fn f98_tlv(tag:u8,b:&[u8])->alloc::vec::Vec<u8>{let mut out=alloc::vec![tag];if b.len()<128{out.push(b.len()as u8);}else if b.len()<256{out.extend_from_slice(&[0x81,b.len()as u8]);}else{out.extend_from_slice(&[0x82,(b.len()>>8)as u8,b.len()as u8]);}out.extend_from_slice(b);out}
+fn f98_join(tag:u8,parts:&[&[u8]])->alloc::vec::Vec<u8>{let mut b=alloc::vec::Vec::new();for p in parts{b.extend_from_slice(p);}f98_tlv(tag,&b)}
+unsafe fn full98_fixture(at:u64)->bool{
+    let Some(p)=phys(at,512,true)else{return false;};ptr::write_bytes(p,0,512);
+    // Synthetic DER: not a valid signature, only a structural test.
+    let alg=f98_join(0x30,&[&[6,9,0x2a,0x86,0x48,0x86,0xf7,0x0d,1,1,11],&[5,0]]);
+    let name=f98_join(0x30,&[&f98_join(0x31,&[&f98_join(0x30,&[&[6,3,0x55,4,3],&f98_tlv(0x0c,b"Hi5 Test")])])]);
+    let dates=f98_join(0x30,&[&f98_tlv(0x17,b"250101000000Z"),&f98_tlv(0x17,b"300101000000Z")]);let spki=f98_join(0x30,&[&alg,&[3,2,0,1]]);
+    let tbs=f98_join(0x30,&[&[0xa0,3,2,1,2],&[2,1,42],&alg,&name,&dates,&name,&spki]);let cert=f98_join(0x30,&[&tbs,&alg,&[3,2,0,1]]);
+    let signer=f98_join(0x30,&[&[2,1,1],&f98_join(0x30,&[&name,&[2,1,42]]),&alg,&alg,&[4,1,1]]);
+    let data_oid=[6,9,0x2a,0x86,0x48,0x86,0xf7,0x0d,1,7,1];let content=f98_join(0x30,&[&[2,1,1],&f98_join(0x31,&[&alg]),&f98_join(0x30,&[&data_oid]),&f98_join(0xa0,&[&cert]),&f98_join(0x31,&[&signer])]);
+    let signed=f98_join(0x30,&[&[6,9,0x2a,0x86,0x48,0x86,0xf7,0x0d,1,7,2],&f98_join(0xa0,&[&content])]);
+    let mut ok=f98_cert_parse(&cert).is_ok()&&f98_signed(&signed).is_ok()&&f98_signed(&signed[..signed.len()-1]).is_err()
+        &&f98_sha1(b"abc")==[0xa9,0x99,0x3e,0x36,0x47,0x06,0x81,0x6a,0xba,0x3e,0x25,0x71,0x78,0x50,0xc2,0x6c,0x9c,0xd0,0xd8,0x9d];
+    let mem=direct_heap_alloc(signed.len()as u64);if mem==0{return false;}ptr::copy_nonoverlapping(signed.as_ptr(),phys(mem,signed.len(),true).unwrap(),signed.len());
+    write32(at,signed.len()as u32);write64(at+8,mem);
+    let mut f=Frame{rcx:2,rdx:at,r8:1<<8,r9:2,rsp:at+64,..EMPTY_THREAD_FRAME};
+    for(i,v)in [0,at+176,at+180,at+184,at+192,at+200,0].iter().enumerate(){write64(f.rsp+40+i as u64*8,*v);}
+    ok&=full98_api(852,&f)==Ok(1);let store=ptr::read_unaligned(p.add(192).cast::<u64>());let msg=ptr::read_unaligned(p.add(200).cast::<u64>());
+    ok&=store!=0&&msg!=0&&ptr::read_unaligned(p.add(180).cast::<u32>())==8;
+    f=Frame{rcx:msg,rdx:5,r9:at+224,rsp:at+64,..EMPTY_THREAD_FRAME};write64(f.rsp+40,at+220);write32(at+220,4);
+    ok&=full98_api(851,&f)==Ok(1)&&ptr::read_unaligned(p.add(224).cast::<u32>())==1;
+    f.rdx=7;f.r9=0;ok&=full98_api(851,&f)==Ok(1);let n=ptr::read_unaligned(p.add(220).cast::<u32>())as u64;
+    let info=direct_heap_alloc(n);if info==0{return false;}f.r9=info;ok&=full98_api(851,&f)==Ok(1);
+    f=Frame{rcx:store,rdx:1,r9:0xb0000,rsp:at+64,..EMPTY_THREAD_FRAME};write64(f.rsp+40,info);write64(f.rsp+48,0);let ctx=full98_api(850,&f).unwrap_or(0);ok&=ctx!=0;
+    f=Frame{rcx:ctx,rdx:4,rsp:at+64,..EMPTY_THREAD_FRAME};write64(f.rsp+40,at+256);write64(f.rsp+48,32);
+    ok&=full98_api(849,&f)==Ok(9)&&full2_read_w(at+256,32)==Ok("Hi5 Test".encode_utf16().collect::<alloc::vec::Vec<_>>());
+    f=Frame{rcx:ctx,rdx:107,r8:at+320,r9:at+220,..EMPTY_THREAD_FRAME};write32(at+220,32);
+    ok&=full98_api(848,&f)==Ok(1)&&core::slice::from_raw_parts(p.add(320),32)==sha256(&cert);
+    let blob=direct_heap_alloc(name.len()as u64);if blob==0{return false;}ptr::copy_nonoverlapping(name.as_ptr(),phys(blob,name.len(),true).unwrap(),name.len());write32(at,name.len()as u32);write64(at+8,blob);
+    f=Frame{rcx:1,rdx:at,r8:3,r9:at+256,rsp:at+64,..EMPTY_THREAD_FRAME};write64(f.rsp+40,32);
+    ok&=full98_api(854,&f)==Ok(12)&&full2_read_w(at+256,32)==Ok("CN=Hi5 Test".encode_utf16().collect::<alloc::vec::Vec<_>>());
+    ok&=full98_api(847,&Frame{rcx:store,..EMPTY_THREAD_FRAME})==Ok(1)&&f98_cert(ctx).is_ok()
+        &&full98_api(913,&Frame{rcx:ctx,..EMPTY_THREAD_FRAME})==Ok(1)&&!full98_owned(ctx)&&f98_cert(ctx).is_err()
+        &&full98_api(853,&Frame{rcx:msg,..EMPTY_THREAD_FRAME})==Ok(1)&&full98_api(853,&Frame{rcx:msg,..EMPTY_THREAD_FRAME})==Err(6);
+    release(mem);release(info);release(blob);
+    for id in 847..=854{ok&=direct_api("CRYPT32.dll",DIRECT_NAMES[id])==Some(id);}ok&=direct_api("CRYPT32.dll","CertFreeCertificateContext")==Some(913);
+    full98_reset();ptr::write_bytes(p,0,512);ok
+}
+
+unsafe fn full5_reset(){full98_reset();full97_reset();full96_print_reset();full95_dib_reset();(&mut *ptr::addr_of_mut!(FULL5_BSTR)).clear();(&mut *ptr::addr_of_mut!(FULL5_WIN_EVENTS)).clear();(&mut *ptr::addr_of_mut!(FULL5_PATTERNS)).clear();(&mut *ptr::addr_of_mut!(FULL94_FLASHES)).clear();FULL5_MOUSE_BUTTONS=0;}
 // Flat popup menus: use the real HMENU item state and queued guest input.
 // Submenus, owner-draw, menu animation and the live desktop overlay remain
 // separate contracts. Never pick an item on behalf of the application.
@@ -13204,6 +13479,7 @@ unsafe fn full5_clsid(f:&Frame)->Result<u64,u32>{
 unsafe fn direct_full5(id:usize,f:&mut Frame)->Result<Option<u64>,u32>{
     let v=match id{
         838=>full97_assoc(f)?,
+        847..=854|913=>full98_api(id,f)?,
         841|843|846=>full5_shell(id,f)?,
         860=>full97_apc_queue(f.rcx,f.rdx,f.r8)?,
         862..=865=>full97_work_api(id,f)?,
@@ -13278,8 +13554,8 @@ unsafe fn direct_full5_fixture(entry:u64)->bool{
     f=Frame{rcx:at,r9:at+128,..EMPTY_THREAD_FRAME};
     ok&=direct_full5(857,&mut f)==Ok(Some(1))&&ptr::read_unaligned(p.add(148).cast::<u32>())==4&&ptr::read_unaligned(p.add(164).cast::<u16>())==8443&&ptr::read_unaligned(p.add(160).cast::<u32>())==11;
     f=Frame{rcx:at,..EMPTY_THREAD_FRAME};ok&=direct_full5(855,&mut f)==Ok(Some(0))&&ptr::read_unaligned(p.cast::<u32>())==0;
-    ok&=direct_api("USER32.dll","IsDialogMessageW")==Some(890)&&direct_api("OLEAUT32.dll","#4")==Some(911)&&direct_api("OLEAUT32.dll","SysFreeString")==Some(912)&&direct_api("CRYPT32.dll","CryptQueryObject").is_none()&&direct_api("USER32.dll","DialogBoxParamW")==Some(889)&&direct_api("USER32.dll","DialogBoxIndirectParamW")==Some(876)&&direct_api("USER32.dll","EndDialog")==Some(887);
-    ok&=(837..913).filter(|i|full5_active(*i)).count()==55;
+    ok&=direct_api("USER32.dll","IsDialogMessageW")==Some(890)&&direct_api("OLEAUT32.dll","#4")==Some(911)&&direct_api("OLEAUT32.dll","SysFreeString")==Some(912)&&direct_api("CRYPT32.dll","CryptQueryObject")==Some(852)&&direct_api("USER32.dll","DialogBoxParamW")==Some(889)&&direct_api("USER32.dll","DialogBoxIndirectParamW")==Some(876)&&direct_api("USER32.dll","EndDialog")==Some(887);
+    ok&=(837..913).filter(|i|full5_active(*i)).count()==63;
     // Popup command routing, disabled/separator skipping, cancel, and
     // both return-command and queued WM_COMMAND contracts.
     let menus=&mut *ptr::addr_of_mut!(DIRECT_MENUS);
@@ -13338,6 +13614,8 @@ unsafe fn direct_full5_fixture(entry:u64)->bool{
     if ok{serial::line("H5K: DIRECT_FULL96_PRINT_FIXTURE_OK");}
     ok&=full97_fixture(entry,at);
     if ok{serial::line("H5K: DIRECT_FULL97_ASYNC_ASSOC_FIXTURE_OK");}
+    ok&=full98_fixture(at);
+    if ok{serial::line("H5K: DIRECT_FULL98_CRYPT_FIXTURE_OK");}
     // Additional import fixtures, with real state and raster checks.
     let Some(temp_atom)=d.register(b"Hi5ClassRemove",entry)else{return false;};
     let Some(temp)=d.create_sync(temp_atom,0,[0,0,1,1])else{return false;};
@@ -15069,7 +15347,7 @@ unsafe fn direct_dispatch(f:&mut Frame){
         520|521=>{let result=match arg(f,40){Some(flags)=>direct_font_enum_begin(id,f,flags),None=>Err(998)};match result{Ok(None)=>return,Ok(Some(v))=>{f.rax=v;DIRECT_FONT_ENUM_OK+=1;serial::line("H5K: DIRECT_FONT_ENUM_EMPTY");},Err(e)=>{direct_set_error(e);serial::metric("H5K: DIRECT_FONT_ENUM_ERROR=",e as u64);}}true},
         522|523=>{match direct_common_api(id,x){Ok(v)=>{f.rax=v;DIRECT_COMMON_INIT_OK+=1;serial::write("H5K: DIRECT_COMMON_INIT_GUEST_OK|");serial::line(DIRECT_NAMES[id]);serial::metric("H5K: DIRECT_COMMON_MASK=",DIRECT_COMMON_MASK as u64);},Err(e)=>{direct_set_error(e);serial::metric("H5K: DIRECT_COMMON_INIT_ERROR=",e as u64);}}true},
         524|525=>{f.rax=direct_reg_get(f,id)as u64;true},
-        837..=912=>{if !full5_active(id){serial::write("H5K: DIRECT_FULL5_RESERVED|");serial::line(DIRECT_NAMES[id]);false}else{match direct_full5(id,f){Ok(None)=>return,Ok(Some(v))=>{f.rax=v;serial::write("H5K: DIRECT_FULL5_GUEST_RETURN|");serial::line(DIRECT_NAMES[id]);},Err(e)=>{f.rax=match id{838|841|908=>0x80070000u64|(e as u64&0xffff),843|846|905=>e as u64,874|897|898|900|901=>u32::MAX as u64,876|889=>u64::MAX,_=>0};direct_set_error(e);serial::write("H5K: DIRECT_FULL5_GUEST_ERROR|");serial::line(DIRECT_NAMES[id]);serial::metric("H5K: DIRECT_FULL5_ERROR=",e as u64);if matches!(id,866|910|912){H5_TRIAL_STATUS=4;return;}}}true}},
+        837..=913=>{if !full5_active(id){serial::write("H5K: DIRECT_FULL5_RESERVED|");serial::line(DIRECT_NAMES[id]);false}else{match direct_full5(id,f){Ok(None)=>return,Ok(Some(v))=>{f.rax=v;serial::write("H5K: DIRECT_FULL5_GUEST_RETURN|");serial::line(DIRECT_NAMES[id]);},Err(e)=>{f.rax=match id{838|841|908=>0x80070000u64|(e as u64&0xffff),843|846|905=>e as u64,874|897|898|900|901=>u32::MAX as u64,876|889=>u64::MAX,_=>0};direct_set_error(e);serial::write("H5K: DIRECT_FULL5_GUEST_ERROR|");serial::line(DIRECT_NAMES[id]);serial::metric("H5K: DIRECT_FULL5_ERROR=",e as u64);if matches!(id,866|910|912){H5_TRIAL_STATUS=4;return;}}}true}},
         787..=836=>{match direct_full4(id,f){Ok(None)=>return,Ok(Some(v))=>{f.rax=v;serial::write("H5K: DIRECT_FULL4_GUEST_RETURN|");serial::line(DIRECT_NAMES[id]);},Err(e)=>{f.rax=match id{800=>u32::MAX as u64,827=>u32::MAX as u64,_=>0};direct_set_error(e);serial::write("H5K: DIRECT_FULL4_GUEST_ERROR|");serial::line(DIRECT_NAMES[id]);serial::metric("H5K: DIRECT_FULL4_ERROR=",e as u64);}}true},
         737..=786=>{match direct_full3(id,f){Ok(None)=>return,Ok(Some(v))=>{f.rax=v;serial::write("H5K: DIRECT_FULL3_GUEST_OK|");serial::line(DIRECT_NAMES[id]);},Err(e)=>{f.rax=match id{766|767|770=>u64::MAX,783=>0x80070000u64|e as u64,779=>u32::MAX as u64,_=>0};direct_set_error(e);serial::write("H5K: DIRECT_FULL3_GUEST_ERROR|");serial::line(DIRECT_NAMES[id]);serial::metric("H5K: DIRECT_FULL3_ERROR=",e as u64);}}true},
         687..=736=>{
