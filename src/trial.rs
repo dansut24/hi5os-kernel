@@ -8822,12 +8822,37 @@ unsafe fn direct_toolbar_fixture(entry:u64)->bool{
     direct_prune_window_owners();ok&=(&*ptr::addr_of!(DIRECT_TOOLBAR_BUTTONS)).iter().all(|v|v.is_empty());
     direct_user_reset();ptr::write_bytes(p,0,128);ok
 }
+unsafe fn direct_rebar_fixture(entry:u64)->bool{
+    let at=STACK+0x2e00;let Some(p)=phys(at,32,true)else{return false;};ptr::write_bytes(p,0,32);
+    if direct_common_init(0x400)!=Ok(1){return false;}
+    let Some(a)=(&mut *ptr::addr_of_mut!(DIRECT_DESKTOP)).register(b"Hi5RebarFixture",entry)else{return false;};
+    let Some(parent)=(&mut *ptr::addr_of_mut!(DIRECT_DESKTOP)).create_sync(a,0,[0,0,320,200])else{return false;};
+    DIRECT_WINDOW_OWNERS[0]=(parent,DIRECT_THREAD_CURRENT);
+    let Some(atom)=(&*ptr::addr_of!(DIRECT_DESKTOP)).atom(b"ReBarWindow32")else{return false;};
+    let Ok(h)=direct_common_create(atom,[0,0,320,30],0,0x50000000,0,parent,1)else{return false;};
+    let Ok(h2)=direct_common_create(atom,[0,30,320,30],0,0x50000000,0,parent,2)else{return false;};
+    let Ok(list)=direct_image_list(526,16,16,0x21,0,2)else{return false;};
+    let send=|hwnd,id|direct_common_message(DirectMessage{hwnd,id,wparam:0,lparam:at},true);
+    let read=||ptr::read_unaligned(p.add(8).cast::<u64>());
+    let mut ok=write32(at,16)&&write32(at+4,1)&&write64(at+8,list)
+        &&send(h,0x404)==Ok(1)&&write64(at+8,0)&&send(h,0x403)==Ok(1)&&read()==list
+        &&send(h2,0x403)==Ok(1)&&read()==0;
+    ok&=write64(at+8,1)&&send(h,0x404)==Ok(0)&&send(h,0x403)==Ok(1)&&read()==list;
+    ok&=write32(at,8)&&send(h,0x404)==Ok(0)&&write32(at,16)&&write32(at+4,2)&&send(h,0x404)==Ok(0);
+    ok&=write32(at+4,0)&&write64(at+8,0)&&send(h,0x404)==Ok(1)&&write32(at+4,1)&&send(h,0x403)==Ok(1)&&read()==list;
+    ok&=write64(at+8,0)&&send(h,0x404)==Ok(1)&&send(h,0x403)==Ok(1)&&read()==0;
+    ok&=write64(at+8,list)&&send(h,0x404)==Ok(1)&&direct_image_list(527,list,0,0,0,0)==Ok(1)
+        &&send(h,0x403)==Ok(1)&&read()==0;
+    ok&=(&mut *ptr::addr_of_mut!(DIRECT_DESKTOP)).discard_tree(parent);
+    direct_prune_window_owners();direct_user_reset();ptr::write_bytes(p,0,32);direct_set_error(0);ok
+}
 unsafe fn direct_common_message(m:DirectMessage,wide:bool)->Result<u64,u32>{
     let i=(&*ptr::addr_of!(DIRECT_COMMON_WINDOWS)).iter().position(|v|v.hwnd==m.hwnd&&m.hwnd!=0).ok_or(1400u32)?;
     let name=(&*ptr::addr_of!(DIRECT_DESKTOP)).class_name(m.hwnd).ok_or(1400u32)?;
     let status=name.eq_ignore_ascii_case(b"msctls_statusbar32");
     let tab=name.eq_ignore_ascii_case(b"SysTabControl32");
     let toolbar=name.eq_ignore_ascii_case(b"ToolbarWindow32");
+    let rebar=name.eq_ignore_ascii_case(b"ReBarWindow32");
     if toolbar{if let Some(result)=direct_toolbar_message(i,m){if result.is_ok(){serial::metric("H5K: DIRECT_TOOLBAR_MESSAGE_OK=",m.id as u64);}return result;}}
     let c=&mut DIRECT_COMMON_WINDOWS[i];
     let items=&mut (*ptr::addr_of_mut!(DIRECT_TAB_ITEMS))[i];
@@ -8841,6 +8866,27 @@ unsafe fn direct_common_message(m:DirectMessage,wide:bool)->Result<u64,u32>{
         0x0031=>Ok(c.font),
         0x2005=>{let old=c.unicode;c.unicode=m.wparam!=0;Ok(old as u64)},
         0x2006=>Ok(c.unicode as u64),
+        // RB_GETBARINFO / RB_SETBARINFO: x64 REBARINFO is 16 bytes.
+        // The image list is borrowed from the caller, not owned by the rebar.
+        0x0403|0x0404 if rebar=>{
+            let set=m.id==0x0404;
+            let Some(p)=phys(m.lparam,16,false)else{direct_set_error(998);return Ok(0);};
+            let size=ptr::read_unaligned(p.cast::<u32>());
+            let mask=ptr::read_unaligned(p.add(4).cast::<u32>());
+            if size!=16||mask&!1!=0{direct_set_error(87);return Ok(0);}
+            if mask&1!=0{
+                if set{
+                    let list=ptr::read_unaligned(p.add(8).cast::<u64>());
+                    if list!=0&&!(&*ptr::addr_of!(DIRECT_IMAGE_LISTS)).valid(list){direct_set_error(6);return Ok(0);}
+                    c.images=list;
+                }else{
+                    let Some(out)=phys(m.lparam,16,true)else{direct_set_error(998);return Ok(0);};
+                    ptr::write_unaligned(out.add(8).cast::<u64>(),c.images);
+                }
+            }
+            serial::line(if set{"H5K: DIRECT_REBAR_BARINFO_SET"}else{"H5K: DIRECT_REBAR_BARINFO_GET"});
+            Ok(1)
+        },
         // TCM_SETEXTENDEDSTYLE returns the previous value; zero mask
         // replaces the full style word. Store flags per tab HWND. The
         // appearance and input effects of these flags are separate work.
@@ -12278,6 +12324,8 @@ unsafe fn native_editor_probe()->bool{
                 serial::line("H5K: NOTEPADPP_WINDOW_CAPACITY_FIXTURE_OK");
                 if !direct_full_import_fixture(DIRECT_BASE+plan.entry as u64){return Err("Editor full import window and allocation fixture");}
                 serial::line("H5K: NOTEPADPP_FULL_IMPORT_1_FIXTURE_OK");
+                if !direct_rebar_fixture(DIRECT_BASE+plan.entry as u64){return Err("Editor rebar image list fixture");}
+                serial::line("H5K: NOTEPADPP_REBAR_FIXTURE_OK");
                 if !direct_threads_start(){return Err("Editor thread initialization");}
                 // Full startup parses substantial XML and runs real C++.
                 // Keep a finite guest watchdog, separate from fixture budgets.
