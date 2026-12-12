@@ -12318,6 +12318,22 @@ unsafe fn direct_full5_fixture(entry:u64)->bool{
     // original global z-order index.
     ok&=d.reparent(b1,b2)==Some(root)&&direct_composition_path(d,root,b2).is_some_and(|a|direct_composition_path(d,root,b1).is_some_and(|b|b.starts_with(&a)&&a<b));
     if ok{serial::line("H5K: DIRECT_EXTTEXT_AND_COMPOSITION_FIXTURE_OK");}
+    // Application-owned page overlaps a real tab's display area but not
+    // its header. Confirm the exclusion is derived from real geometry.
+    ok&=direct_common_init(8)==Ok(1);
+    let Some(tab_atom)=d.atom(b"SysTabControl32")else{return false;};
+    let Ok(tab)=direct_common_create(tab_atom,[0,0,100,80],0,0x50000000,0,root,3)else{return false;};
+    let Some(page)=d.create_sync(a,root,[2,26,96,52])else{return false;};
+    let Some(slot)=(&*ptr::addr_of!(DIRECT_WINDOW_OWNERS)).iter().position(|v|v.0==0)else{return false;};
+    DIRECT_WINDOW_OWNERS[slot]=(page,DIRECT_THREAD_CURRENT);
+    ok&=d.configure(page,0x50000000,0,4)&&direct_window_surface(page).is_ok();
+    let Some(i)=(&*ptr::addr_of!(DIRECT_COMMON_WINDOWS)).iter().position(|c|c.hwnd==tab)else{return false;};
+    let mut item=EMPTY_TAB_ITEM;item.len=1;item.text[0]=65;
+    (*ptr::addr_of_mut!(DIRECT_TAB_ITEMS))[i].push(item);
+    let exclusions=direct_tab_page_exclusions(d,tab);
+    ok&=exclusions.as_slice()==[[2,26,98,78]];
+    ok&=direct_show_state(d,page,false)&&direct_tab_page_exclusions(d,tab).is_empty();
+    if ok{serial::line("H5K: DIRECT_TAB_PAGE_COMPOSITION_FIXTURE_OK");}
     direct_user_reset();ptr::write_bytes(p,0,512);direct_set_error(0);ok
 }
 
@@ -14452,6 +14468,38 @@ fn direct_composition_path(d:&crate::winwindow::Desktop,root:u64,h:u64)->Option<
         if cur==0{return None;}
     }None
 }
+// A Win32 tab container's display area is occupied by the application's
+// separate sibling page window. Keep the real tab header/border while
+// excluding visible sibling page pixels from its background composition.
+unsafe fn direct_tab_page_exclusions(d:&crate::winwindow::Desktop,h:u64)->alloc::vec::Vec<PaintRect>{
+    let mut out=alloc::vec::Vec::new();
+    if !d.class_name(h).is_some_and(|n|n.eq_ignore_ascii_case(b"SysTabControl32")){return out;}
+    let Some(i)=(&*ptr::addr_of!(DIRECT_COMMON_WINDOWS)).iter().position(|c|c.hwnd==h)else{return out;};
+    let c=&DIRECT_COMMON_WINDOWS[i];
+    let items=&(*ptr::addr_of!(DIRECT_TAB_ITEMS))[i];
+    let Some(r)=d.screen_rect(h)else{return out;};
+    let style=d.long(h,-16).unwrap_or(0);
+    let rows=direct_tab_layout(c,items,None).map_or(0,|v|v.0 as i32);
+    let strip=rows.saturating_mul(((c.tab_item_size>>16)as i32).max(1)).saturating_add(if rows==0{0}else{2});
+    let mut area=r;
+    if style&0x80!=0{if style&2!=0{area[2]=area[2].saturating_sub(strip);}else{area[0]=area[0].saturating_add(strip);}}
+    else if style&2!=0{area[3]=area[3].saturating_sub(strip);}
+    else{area[1]=area[1].saturating_add(strip);}
+    if !direct_rect_nonempty(area){return out;}
+    let parent=d.parent(h);
+    for k in 0..crate::winwindow::WINDOW_LIMIT{
+        let Some(page)=d.handle_at(k)else{continue;};
+        if page==h||!d.visible(page)||d.parent(page)!=parent{continue;}
+        // Only application-owned page windows with genuine painted surfaces.
+        // Do not infer or create page content, and do not erase other bars.
+        if d.procedure(page)==Some(DIRECT_COMMON_PROC){continue;}
+        let bitmap=(&*ptr::addr_of!(DIRECT_WINDOW_SURFACES)).iter().find(|v|v.0==page).map_or(0,|v|v.1);
+        if direct_bitmap_index(bitmap).is_none(){continue;}
+        if let Some(q)=d.screen_rect(page).and_then(|q|direct_rect_intersect(q,area)){
+            out.push(q);
+        }
+    }out
+}
 unsafe fn direct_editor_surface_capture(fb:crate::boot::Framebuffer)->bool{
     let d=&*ptr::addr_of!(DIRECT_DESKTOP);
     let root=(0..crate::winwindow::WINDOW_LIMIT).filter_map(|i|d.handle_at(i))
@@ -14528,6 +14576,8 @@ unsafe fn direct_editor_surface_capture(fb:crate::boot::Framebuffer)->bool{
         let b=&(*ptr::addr_of!(DIRECT_BITMAPS))[i];
         serial::metric("H5K: DIRECT_COMPOSE_LAYER_HWND=",h);
         serial::metric("H5K: DIRECT_COMPOSE_LAYER_NONZERO_PIXELS=",b.pixels.iter().filter(|&&p|p!=0).count()as u64);
+        let exclusions=direct_tab_page_exclusions(d,h);
+        let mut excluded=0u64;
         for y in clip[1]..clip[3]{
             let dy=y as i64-root_rect[1]as i64+offset;
             let sy=y as i64-r[1]as i64;
@@ -14535,9 +14585,24 @@ unsafe fn direct_editor_surface_capture(fb:crate::boot::Framebuffer)->bool{
             for x in clip[0]..clip[2]{
                 let dx=x as i64-root_rect[0]as i64+8;let sx=x as i64-r[0]as i64;
                 if dx<0||dx>=fb.width as i64||sx<0||sx>=b.w as i64{continue;}
+                if exclusions.iter().any(|q|x>=q[0]&&x<q[2]&&y>=q[1]&&y<q[3]){excluded+=1;continue;}
                 let color=b.pixels[sy as usize*b.w+sx as usize];
                 c.pixel(dx as usize,dy as usize,[color as u8,(color>>8)as u8,(color>>16)as u8]);drawn+=1;
             }
+        }
+        if excluded!=0{serial::metric("H5K: DIRECT_TAB_PAGE_PIXELS_PRESERVED=",excluded);}
+    }
+    // Draw the actual system caret only when the application has created
+    // and shown it, and its owner has focus. No synthetic caret.
+    for caret in &*ptr::addr_of!(DIRECT_CARETS){
+        if caret.hwnd==0||caret.hidden!=0||d.focus()!=caret.hwnd||!d.visible(caret.hwnd){continue;}
+        let Some(r)=d.screen_rect(caret.hwnd)else{continue;};
+        let left=r[0].saturating_add(caret.x);let top=r[1].saturating_add(caret.y);
+        if let Some(q)=direct_rect_intersect(r,[left,top,left.saturating_add(caret.w),top.saturating_add(caret.h)]){
+            let x=(q[0]as i64-root_rect[0]as i64+8).max(0)as usize;
+            let y=(q[1]as i64-root_rect[1]as i64+offset).max(0)as usize;
+            let w=(q[2]-q[0])as usize;let h=(q[3]-q[1])as usize;
+            if x<fb.width&&y<fb.height{c.rect(x,y,w.min(fb.width-x),h.min(fb.height-y),if caret.gray{[128,128,128]}else{[0,0,0]});serial::metric("H5K: DIRECT_EDITOR_CARET_RENDERED=",caret.hwnd);}
         }
     }
     c.present();serial::metric("H5K: DIRECT_EDITOR_COMPOSED_PIXELS=",drawn);drawn>0
