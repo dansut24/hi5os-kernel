@@ -6,9 +6,9 @@ First admitted application: PuTTY 0.85 standalone x86-64, official SHA-256
 Download from https://www.chiark.greenend.org.uk/~sgtatham/putty/releases/0.85.html
 and select the standalone 64-bit x86 putty.exe, not the MSI or ARM binary.
 
-## EXE01a media
+## EXE01b media
 
-Download `Hi5OS-Copied-EXE01a-Transfer-Media` from the EXE01a Actions run. It contains the verified 64 MiB FAT32 PuTTY drive (raw, QCOW2 and VMDK), separate blank 4 GiB expanded Hi5FS drives (QCOW2 and VMDK), publisher licence and media hashes. Use only one format of each drive. For UTM use QCOW2, for VMware use VMDK; attach as SATA. Download the boot image separately from the qualified `Hi5OS-Copied-EXE01a-Lab` artifact. Media is published independently of guest qualification; media availability alone does not qualify execution.
+Download `Hi5OS-Copied-EXE01b-Transfer-Media` from the EXE01b Actions run. It contains the verified 64 MiB FAT32 PuTTY drive (raw, QCOW2 and VMDK), separate blank 4 GiB expanded Hi5FS drives (QCOW2 and VMDK), publisher licence and media hashes. Use only one format of each drive. For UTM use QCOW2, for VMware use VMDK; attach as SATA. Download the boot image separately from the qualified `Hi5OS-Copied-EXE01b-Lab` artifact. The VM uses a disposable copy of the transfer image as writable SATA backing (required by QEMU ide-hd); the Hi5OS transfer reader itself is read-only. The test compares the entire copy and published image with their original hashes after shutdown. Media is published independently of guest qualification; media availability alone does not qualify execution.
 
 ## Manual lab sequence
 

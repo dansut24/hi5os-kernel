@@ -15,7 +15,11 @@ def main():
         # Sparse expanded volume, separate from both boot and transfer media.
         subprocess.run([sys.executable,str(ROOT/"scripts/data_image.py"),str(data),"--large"],check=True)
         if len(sys.argv)>2:
-            transfer=pathlib.Path(sys.argv[2]).resolve()
+            published=pathlib.Path(sys.argv[2]).resolve()
+            # QEMU ide-hd requires writable backing. Never attach the published image itself.
+            published_digest=hashlib.sha256(published.read_bytes()).digest()
+            shutil.copyfile(published,transfer)
+            assert hashlib.sha256(transfer.read_bytes()).digest()==published_digest
             extracted=tmp/"verify.exe"
             subprocess.run(["mcopy","-i",str(transfer),"::PUTTY.EXE",str(extracted)],check=True)
             assert hashlib.sha256(extracted.read_bytes()).hexdigest()==expected
@@ -29,7 +33,7 @@ def main():
             "-drive",f"if=pflash,format=raw,readonly=on,file={code}","-drive",f"if=pflash,format=raw,file={variables}",
             "-drive",f"if=none,id=os,format=raw,readonly=on,file={dist/'hi5os-v0.3.4.img'}","-device","qemu-xhci","-device","usb-storage,drive=os,bootindex=1",
             "-drive",f"if=none,id=data,format=raw,file={data}","-device","ide-hd,bus=ide.1,drive=data,bootindex=2",
-            "-drive",f"if=none,id=transfer,format=raw,readonly=on,file={transfer}","-device","ide-hd,bus=ide.2,drive=transfer",
+            "-drive",f"if=none,id=transfer,format=raw,file={transfer}","-device","ide-hd,bus=ide.2,drive=transfer",
             "-vga","std","-nic","none","-monitor","none","-no-reboot","-serial",f"file:{log}","-display","none","-qmp",f"unix:{qmp},server=on,wait=off"])
         def wait(marker,seconds=120,prior=0):
             end=time.monotonic()+seconds
@@ -37,7 +41,7 @@ def main():
                 b=log.read_bytes() if log.exists() else b""
                 if marker in b[prior:]:return b
                 if proc.poll() is not None or b"H5K: FAIL " in b or b"H5K: PANIC" in b:raise RuntimeError("Guest failed: "+b[-3000:].decode(errors="replace"))
-                if b"H5K: COPIED_EXE_ERROR|" in b[prior:]:raise RuntimeError("Copied EXE error: "+b[-3000:].decode(errors="replace"))
+                if any(err in b[prior:] for err in (b"H5K: COPIED_EXE_ERROR|",b"H5K: TRANSFER_ERROR|",b"H5K: AHCI_DATA_DMA_BLOCKED",b"H5K: TRANSFER_DMA_BLOCKED")):raise RuntimeError("Copied EXE or transfer error: "+b[-5000:].decode(errors="replace"))
                 time.sleep(.1)
             raise RuntimeError(f"Missing {marker!r}: {b[-3000:]!r}")
         try:
@@ -61,6 +65,7 @@ def main():
                 key("f2");wait(b"GUI_FILES_OPEN");key("ctrl-h");wait(b"HI5FS_EXPLORER")
                 command("init",b"HI5FS_MOUNTED")
                 command("cd documents",b"HI5FS_DIRECTORY_OPEN")
+                command("transfer",b"TRANSFER_LIST_OK")
                 command("getmedia putty.exe; putty.exe",b"TRANSFER_IMPORTED")
                 report=command("runexe putty.exe",b"COPIED_EXE_EXPLORER_RETURN")
                 for marker in (b"COPIED_EXE_SHA256="+expected.encode(),b"COPIED_EXE_GENUINE_ENTRY_BEGIN",b"COPIED_EXE_CONTAINED"):
@@ -70,7 +75,13 @@ def main():
                 ppm=tmp/"report.ppm"
                 call("screendump",{"filename":str(ppm)})
                 subprocess.run(["/usr/bin/python3","-c","from PIL import Image; import sys; Image.open(sys.argv[1]).save(sys.argv[2])",str(ppm),str(dist/"copied-exe-01.png")],check=True)
-                assert hashlib.sha256(transfer.read_bytes()).digest()==original
+                # Stop the VM before checking the full disk, so no later writes can race verification.
+                call("quit")
+                proc.wait(timeout=20)
+                assert hashlib.sha256(transfer.read_bytes()).digest()==original,"Guest modified transfer media"
+                if len(sys.argv)>2:
+                    assert hashlib.sha256(published.read_bytes()).digest()==published_digest,"Published transfer media changed"
+                print("COPIED_EXE_TRANSFER_UNCHANGED: full disk digest verified")
                 print("COPIED_EXE_HI5FS_ENTRY_ATTEMPT_QUALIFIED: original file, CPL3 entry, contained return")
                 for line in report.decode(errors="replace").splitlines():
                     if "COPIED_EXE_" in line and "IMPORT_BOUND|" not in line:print(line)
