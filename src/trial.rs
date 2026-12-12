@@ -7144,6 +7144,17 @@ unsafe fn direct_pos_fixture(entry:u64)->bool{
     }else{ok=false;}
     ok&=direct_pos_begin(537,&mut f,a,0,[1,2,30,40],0x414)==Ok(None)&&f.rdx==0x47;
     if DIRECT_POS_DEPTH==1{f.rsp+=8;ok&=direct_pos_return(&mut f)&&f.rax==1;}else{ok=false;}
+    // Exercise both synchronous layout callbacks, correct packed sizes,
+    // and the preserved SetWindowPlacement return value.
+    f=Frame{rsp:sp,rip:entry,cs:0x23,..EMPTY_THREAD_FRAME};
+    ok&=direct_layout_notify(&mut f,694,a,true,true,1)==Ok(None)&&f.rdx==3;
+    if DIRECT_MSG_DEPTH==1{
+        f.rsp+=8;f.rcx=77;
+        ok&=direct_message_return(&mut f)&&f.rdx==5&&f.r9==((40u64<<16)|30);
+        f.rsp+=8;f.rcx=99;
+        ok&=direct_message_return(&mut f)&&f.rax==1&&f.rsp==sp&&DIRECT_MSG_DEPTH==0;
+    }else{ok=false;}
+    if ok{serial::line("H5K: DIRECT_LAYOUT_NOTIFICATION_FIXTURE_OK");}
     ok&=direct_pos_commit(a,0,[0;4],0x97)==Ok(())&&!(&*ptr::addr_of!(DIRECT_DESKTOP)).visible(a)
         &&direct_api("USER32.dll","SetWindowPos")==Some(536)&&direct_api("KERNEL32.dll","SetWindowPos").is_none();
     direct_user_reset();DIRECT_API_CALLS=saved;ok
@@ -12276,7 +12287,7 @@ unsafe fn direct_window_query(id:usize,x:u64,y:u64,z:u64)->Result<u64,u32>{
         321=>{
             if desk.rect(x).is_none(){return Err(1400);}
             // Only known default message contracts; no close or composition claims.
-            match y as u32{0x81=>Ok(1),0x84=>Ok(1),0x0e|0x0d|0x01|0x18|0x05|0x46|0x47|0x85|0x14=>Ok(0),
+            match y as u32{0x81=>Ok(1),0x84=>Ok(1),0x0e|0x0d|0x01|0x03|0x18|0x05|0x46|0x47|0x85|0x14=>Ok(0),
                 // WM_THEMECHANGED has no default themed resources to release on the classic desktop.
                 0x031a=>Ok(0),
                 // A window timer with no TIMERPROC is application-owned.
@@ -12437,8 +12448,8 @@ unsafe fn direct_editor_idle_checkpoint()->bool{
     true
 }
 const DIRECT_MSG_RETURN:u64=DIRECT_GATE+1*16;
-#[derive(Clone,Copy)]struct DirectMsgFrame{sp:u64,rip:u64,callback_sp:u64,id:usize,hwnd:u64,sub_seq:u64}
-const EMPTY_MSG_FRAME:DirectMsgFrame=DirectMsgFrame{sp:0,rip:0,callback_sp:0,id:0,hwnd:0,sub_seq:0};
+#[derive(Clone,Copy)]struct DirectMsgFrame{sp:u64,rip:u64,callback_sp:u64,id:usize,hwnd:u64,sub_seq:u64,layout_next:Option<DirectMessage>,layout_result:Option<u64>}
+const EMPTY_MSG_FRAME:DirectMsgFrame=DirectMsgFrame{sp:0,rip:0,callback_sp:0,id:0,hwnd:0,sub_seq:0,layout_next:None,layout_result:None};
 static mut DIRECT_MSG_FRAMES:[DirectMsgFrame;8]=[EMPTY_MSG_FRAME;8];
 static mut DIRECT_MSG_DEPTH:usize=0;
 unsafe fn direct_messages_reset(){
@@ -12630,7 +12641,7 @@ unsafe fn direct_message_callback_at(f:&mut Frame,m:DirectMessage,id:usize,befor
     let sp=f.rsp.checked_sub(64).ok_or(998u32)?;
     if sp%16!=8||sp<direct_thread_bounds().0||phys(sp,64,true).is_none()||!write64(sp,DIRECT_MSG_RETURN){return Err(998);}
     if let Some(s)=subclass{if !write64(sp+40,s.id)||!write64(sp+48,s.data){return Err(998);}}
-    DIRECT_MSG_FRAMES[DIRECT_MSG_DEPTH]=DirectMsgFrame{sp:f.rsp,rip:f.rip,callback_sp:sp,id,hwnd:m.hwnd,sub_seq:subclass.map_or(0,|s|s.seq)};DIRECT_MSG_DEPTH+=1;
+    DIRECT_MSG_FRAMES[DIRECT_MSG_DEPTH]=DirectMsgFrame{sp:f.rsp,rip:f.rip,callback_sp:sp,id,hwnd:m.hwnd,sub_seq:subclass.map_or(0,|s|s.seq),layout_next:None,layout_result:None};DIRECT_MSG_DEPTH+=1;
     f.rsp=sp;f.rip=proc;f.rcx=m.hwnd;f.rdx=m.id as u64;f.r8=m.wparam;f.r9=m.lparam;Ok(())
 }
 unsafe fn direct_subclass_continue(f:&mut Frame,m:DirectMessage)->Result<(),u32>{
@@ -12639,12 +12650,55 @@ unsafe fn direct_subclass_continue(f:&mut Frame,m:DirectMessage)->Result<(),u32>
     if p.hwnd!=m.hwnd||p.sub_seq==0{return Err(50);}
     direct_message_callback_at(f,m,441,p.sub_seq)
 }
+// Deliver real guest layout notifications synchronously, retaining the
+// original API return value. A nested window procedure may itself resize
+// children; each callback frame owns its independent continuation.
+unsafe fn direct_layout_notify(f:&mut Frame,id:usize,h:u64,moved:bool,sized:bool,result:u64)->Result<Option<u64>,u32>{
+    let d=&*ptr::addr_of!(DIRECT_DESKTOP);
+    let r=d.rect(h).ok_or(1400u32)?;
+    if direct_window_owner(h)!=Some(DIRECT_THREAD_CURRENT){return Err(1400);}
+    let style=d.long(h,-16).ok_or(1400u32)?;
+    let pair=|x:i32,y:i32|x as u16 as u64|((y as u16 as u64)<<16);
+    let move_msg=DirectMessage{hwnd:h,id:3,wparam:0,lparam:pair(r[0],r[1])};
+    let size_msg=DirectMessage{hwnd:h,id:5,wparam:if style&0x20000000!=0{1}else if style&0x01000000!=0{2}else{0},lparam:pair(r[2],r[3])};
+    if sized||moved{let _=direct_paint_api(487,h,0,0);}
+    if !moved&&!sized{return Ok(Some(result));}
+    let first=if moved{move_msg}else{size_msg};
+    let next=if moved&&sized{Some(size_msg)}else{None};
+    let depth=DIRECT_MSG_DEPTH;
+    direct_message_callback_at(f,first,id,u64::MAX)?;
+    if DIRECT_MSG_DEPTH>depth{
+        DIRECT_MSG_FRAMES[depth].layout_next=next;
+        DIRECT_MSG_FRAMES[depth].layout_result=Some(result);
+        return Ok(None);
+    }
+    if let Some(m)=next{
+        direct_message_callback_at(f,m,id,u64::MAX)?;
+        if DIRECT_MSG_DEPTH>depth{DIRECT_MSG_FRAMES[depth].layout_result=Some(result);return Ok(None);}
+    }
+    Ok(Some(result))
+}
+unsafe fn direct_default_position_notify(f:&mut Frame,h:u64)->Result<Option<u64>,u32>{
+    let (_,_,flags)=direct_pos_read(f.r9,h)?;
+    direct_layout_notify(f,321,h,flags&0x1002==0,flags&0x0801==0,0)
+}
 unsafe fn direct_message_return(f:&mut Frame)->bool{
     if DIRECT_MSG_DEPTH==0||f.cs!=0x23{return false;}
     let i=DIRECT_MSG_DEPTH-1;let p=DIRECT_MSG_FRAMES[i];
     if f.rsp!=p.callback_sp+8{return false;}
     DIRECT_MSG_DEPTH-=1;DIRECT_MSG_FRAMES[i]=EMPTY_MSG_FRAME;
     f.rsp=p.sp;f.rip=p.rip;f.rax=if p.id==498{0}else if matches!(p.id,602|627|628|890){1}else{f.rcx};
+    if let Some(result)=p.layout_result{
+        DIRECT_MSG_DELIVERED+=1;
+        if let Some(m)=p.layout_next{
+            let depth=DIRECT_MSG_DEPTH;
+            if let Err(e)=direct_message_callback_at(f,m,p.id,u64::MAX){direct_set_error(e);H5_TRIAL_STATUS=4;return false;}
+            if DIRECT_MSG_DEPTH>depth{DIRECT_MSG_FRAMES[depth].layout_result=Some(result);return true;}
+        }
+        f.rax=result;DIRECT_API_CALLS+=1;
+        serial::metric("H5K: DIRECT_LAYOUT_NOTIFICATIONS_RETURNED=",p.hwnd);
+        return true;
+    }
     if p.id==602{serial::line("H5K: DIRECT_MENU_REDRAW_GUEST_OK|DrawMenuBar");}
     if p.id==498{DIRECT_THEME_NOTIFICATIONS+=1;serial::line("H5K: DIRECT_THEME_NOTIFICATION_RETURNED");}
     DIRECT_MSG_DELIVERED+=1;DIRECT_API_CALLS+=1;
@@ -13525,11 +13579,24 @@ unsafe fn direct_dispatch(f:&mut Frame){
         296..=311=>{match direct_user_call(id,x,f.rdx){Ok(v)=>{f.rax=v;if id==296&&v!=0{DIRECT_GETDC_OK+=1;}if matches!(id,300|301)&&v!=0{DIRECT_CLASS_OK+=1;}},Err(e)=>{if matches!(id,306|307|309){f.rax=u32::MAX as u64;}direct_set_error(e);}}true},
         312..=319=>{match direct_lstr(id,x,f.rdx,f.r8){Ok(v)=>{f.rax=v;if id==312&&v!=0{DIRECT_STRING_OK+=1;}},Err(e)=>direct_set_error(e)}true},
         320=>{f.rax=x;match direct_create_window(f){Ok(())=>return,Err(e)=>{f.rax=0;direct_set_error(e)}}true},
-        321..=327=>{let result=if id==321&&matches!(f.rdx as u32,0x0c|0x0d|0x0e){
+        321..=327=>{
+        if id==321&&f.rdx as u32==0x47{
+            match direct_default_position_notify(f,x){
+                Ok(None)=>return,Ok(Some(v))=>{f.rax=v;DIRECT_API_CALLS+=1;return;},
+                Err(e)=>{direct_set_error(e);serial::metric("H5K: DIRECT_DEFAULT_POSITION_ERROR=",e as u64);H5_TRIAL_STATUS=4;return;}
+            }
+        }
+        let first_show=id==322&&f.rdx!=0&&(&*ptr::addr_of!(DIRECT_DESKTOP)).parent(x)==Some(0)&&!(&*ptr::addr_of!(DIRECT_DESKTOP)).visible(x);
+        let result=if id==321&&matches!(f.rdx as u32,0x0c|0x0d|0x0e){
             direct_caption_message(x,f.rdx as u32,f.r8,f.r9,true)
         }else{direct_window_query(id,x,f.rdx,f.r8)};
         match result{
             Ok(v)=>{f.rax=v;
+                if first_show{
+                    match direct_layout_notify(f,322,x,true,true,v){
+                        Ok(None)=>return,Ok(Some(value))=>f.rax=value,Err(e)=>{direct_set_error(e);serial::metric("H5K: DIRECT_SHOW_LAYOUT_ERROR=",e as u64);H5_TRIAL_STATUS=4;return;}
+                    }
+                }
                 if id==321&&f.rdx==0x031a{serial::line("H5K: DIRECT_THEME_DEFAULT_MESSAGE_OK");}
                 if id==321&&(0x0400..=0xffff).contains(&(f.rdx as u32)){
                     serial::metric("H5K: DIRECT_PRIVATE_DEFAULT_MESSAGE=",f.rdx as u32 as u64);
@@ -13586,7 +13653,18 @@ unsafe fn direct_dispatch(f:&mut Frame){
         787..=836=>{match direct_full4(id,f){Ok(None)=>return,Ok(Some(v))=>{f.rax=v;serial::write("H5K: DIRECT_FULL4_GUEST_RETURN|");serial::line(DIRECT_NAMES[id]);},Err(e)=>{f.rax=match id{800=>u32::MAX as u64,827=>u32::MAX as u64,_=>0};direct_set_error(e);serial::write("H5K: DIRECT_FULL4_GUEST_ERROR|");serial::line(DIRECT_NAMES[id]);serial::metric("H5K: DIRECT_FULL4_ERROR=",e as u64);}}true},
         737..=786=>{match direct_full3(id,f){Ok(None)=>return,Ok(Some(v))=>{f.rax=v;serial::write("H5K: DIRECT_FULL3_GUEST_OK|");serial::line(DIRECT_NAMES[id]);},Err(e)=>{f.rax=match id{766|767|770=>u64::MAX,783=>0x80070000u64|e as u64,779=>u32::MAX as u64,_=>0};direct_set_error(e);serial::write("H5K: DIRECT_FULL3_GUEST_ERROR|");serial::line(DIRECT_NAMES[id]);serial::metric("H5K: DIRECT_FULL3_ERROR=",e as u64);}}true},
         687..=736=>{
-            match direct_full2(id,f){Ok(v)=>{f.rax=v;serial::write("H5K: DIRECT_FULL2_GUEST_OK|");serial::line(DIRECT_NAMES[id]);},
+            let old_rect=if id==694{(&*ptr::addr_of!(DIRECT_DESKTOP)).rect(x)}else{None};
+            let old_visible=id==694&&(&*ptr::addr_of!(DIRECT_DESKTOP)).visible(x);
+            match direct_full2(id,f){Ok(v)=>{f.rax=v;serial::write("H5K: DIRECT_FULL2_GUEST_OK|");serial::line(DIRECT_NAMES[id]);
+                if id==694&&v==1{
+                    if let (Some(old),Some(new))=(old_rect,(&*ptr::addr_of!(DIRECT_DESKTOP)).rect(x)){
+                        let shown=(!old_visible)&&(&*ptr::addr_of!(DIRECT_DESKTOP)).visible(x);
+                        match direct_layout_notify(f,694,x,shown||old[..2]!=new[..2],shown||old[2..]!=new[2..],v){
+                            Ok(None)=>return,Ok(Some(value))=>f.rax=value,Err(e)=>{direct_set_error(e);serial::metric("H5K: DIRECT_PLACEMENT_LAYOUT_ERROR=",e as u64);H5_TRIAL_STATUS=4;return;}
+                        }
+                    }
+                }
+            },
                 Err(e)=>{f.rax=match id{687|731..=733=>0x80070000u64|e as u64,710=>u32::MAX as u64,735=>0,736=>0x80070000u64|e as u64,_=>0};direct_set_error(e);serial::write("H5K: DIRECT_FULL2_GUEST_ERROR|");serial::line(DIRECT_NAMES[id]);serial::metric("H5K: DIRECT_FULL2_ERROR=",e as u64);}}true
         },
         652..=686=>{let result=if id<=675{direct_user_bulk(id,f)}else if id<=684{direct_kernel_bulk(id,f)}else{direct_gdi_bulk(id,f)};match result{Ok(v)=>{f.rax=v;serial::write("H5K: DIRECT_FULL_IMPORT_GUEST_OK|");serial::line(DIRECT_NAMES[id]);},Err(e)=>{if id==680{f.rax=x;}direct_set_error(e);serial::write("H5K: DIRECT_FULL_IMPORT_GUEST_ERROR|");serial::line(DIRECT_NAMES[id]);serial::metric("H5K: DIRECT_FULL_IMPORT_ERROR=",e as u64);}}true},
@@ -14181,6 +14259,15 @@ unsafe fn direct_editor_surface_capture(fb:crate::boot::Framebuffer)->bool{
     let mut layers:alloc::vec::Vec<(usize,u64,u64,PaintRect)>=alloc::vec::Vec::new();
     for i in 0..crate::winwindow::WINDOW_LIMIT{
         let Some(h)=d.handle_at(i)else{continue;};
+        if h==root||d.is_child(root,h){
+            if let Some(r)=d.rect(h){
+                serial::write("H5K: DIRECT_EDITOR_WINDOW_CLASS|");serial::line(core::str::from_utf8(d.class_name(h).unwrap_or(b"?")).unwrap_or("?"));
+                serial::metric("H5K: DIRECT_EDITOR_WINDOW_HANDLE=",h);serial::metric("H5K: DIRECT_EDITOR_WINDOW_PARENT=",d.parent(h).unwrap_or(0));
+                serial::metric("H5K: DIRECT_EDITOR_WINDOW_VISIBLE=",d.visible(h)as u64);
+                serial::metric("H5K: DIRECT_EDITOR_WINDOW_X=",r[0]as i64 as u64);serial::metric("H5K: DIRECT_EDITOR_WINDOW_Y=",r[1]as i64 as u64);
+                serial::metric("H5K: DIRECT_EDITOR_WINDOW_WIDTH=",r[2]as u64);serial::metric("H5K: DIRECT_EDITOR_WINDOW_HEIGHT=",r[3]as u64);
+            }
+        }
         if !d.visible(h)||h!=root&&!d.is_child(root,h){continue;}
         let Some(rect)=d.screen_rect(h)else{continue;};
         let mut clip=rect;let mut parent=d.parent(h).unwrap_or(0);let mut valid=true;
