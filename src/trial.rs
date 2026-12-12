@@ -8131,7 +8131,7 @@ unsafe fn direct_dispatch(f:&mut Frame){
         487..=491=>{match direct_paint_api(id,x,f.rdx,f.r8){Ok(v)=>{f.rax=v;DIRECT_PAINT_CALLS+=1;serial::write("H5K: DIRECT_PAINT_GUEST_OK|");serial::line(DIRECT_NAMES[id]);serial::metric("H5K: DIRECT_PAINT_RESULT=",v);},Err(e)=>{direct_set_error(e);serial::metric("H5K: DIRECT_PAINT_ERROR=",e as u64);}}true},
         492..=495=>{match direct_spi_api(id,x,f.rdx,f.r8,f.r9){Ok(v)=>{f.rax=v;DIRECT_SPI_CALLS+=1;serial::write("H5K: DIRECT_SPI_GUEST_OK|");serial::line(DIRECT_NAMES[id]);serial::metric("H5K: DIRECT_SPI_ACTION=",x);},Err(e)=>{direct_set_error(e);serial::metric("H5K: DIRECT_SPI_ERROR=",e as u64);serial::metric("H5K: DIRECT_SPI_ACTION=",x);}}true},
         496..=497=>{let v=direct_drop_api(id,x,f.rdx);f.rax=v;DIRECT_DROP_CALLS+=1;serial::write("H5K: DIRECT_DROP_GUEST_CALL|");serial::line(DIRECT_NAMES[id]);serial::metric("H5K: DIRECT_DROP_RESULT=",v);true},
-        498=>{DIRECT_THEME_CALLS+=1;serial::line("H5K: DIRECT_THEME_GUEST_CALL|SetWindowTheme");match direct_theme_set(f,x,f.rdx,f.r8){Ok(())=>return,Err(e)=>{f.rax=e;serial::metric("H5K: DIRECT_THEME_ERROR=",e);}}true},
+        498=>{DIRECT_THEME_CALLS+=1;serial::line("H5K: DIRECT_THEME_GUEST_CALL|SetWindowTheme");let app=f.rdx;let ids=f.r8;match direct_theme_set(f,x,app,ids){Ok(())=>return,Err(e)=>{f.rax=e;serial::metric("H5K: DIRECT_THEME_ERROR=",e);}}true},
         499..=503=>{f.rax=direct_theme_query(id,x,f.rdx);DIRECT_THEME_CALLS+=1;serial::write("H5K: DIRECT_THEME_GUEST_CALL|");serial::line(DIRECT_NAMES[id]);true},
         _=>false
     };
