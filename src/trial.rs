@@ -6755,6 +6755,10 @@ const EMPTY_WINDOW_EXTRA:DirectWindowExtra=DirectWindowExtra{hwnd:0,len:0,bytes:
 static mut DIRECT_WINDOW_EXTRA:[DirectWindowExtra;crate::winwindow::WINDOW_LIMIT]=[EMPTY_WINDOW_EXTRA;crate::winwindow::WINDOW_LIMIT];
 static mut DIRECT_DC:crate::compat_dc::Table=crate::compat_dc::Table::new();
 static mut DIRECT_DISPLAY:(u32,u32)=(0,0);
+// Retained client pixels are independent of the physical framebuffer.
+pub struct CopiedWindowSurface{pub title:alloc::string::String,pub client:crate::compositor::Surface}
+static mut COPIED_WINDOW_SURFACE:Option<CopiedWindowSurface>=None;
+pub fn take_copied_window()->Option<CopiedWindowSurface>{unsafe{(&mut *ptr::addr_of_mut!(COPIED_WINDOW_SURFACE)).take()}}
 static mut DIRECT_CAPTURE_FB:Option<crate::boot::Framebuffer>=None;
 pub fn set_direct_capture(fb:crate::boot::Framebuffer){unsafe{DIRECT_CAPTURE_FB=Some(fb);}}
 static mut DIRECT_GETDC_OK:u64=0;
@@ -15884,20 +15888,9 @@ unsafe fn exe06_copied_message_idle(f:&mut Frame,out:u64,hwnd:u64,min:u32,max:u3
     if children==0||caption.is_empty(){return Err(120);}
     let fb=DIRECT_CAPTURE_FB.ok_or(120u32)?;
     if !direct_editor_surface_capture(fb){return Err(120);}
+    let _=(out,hwnd,min,max);
+    if (&*ptr::addr_of!(COPIED_WINDOW_SURFACE)).is_none(){return Err(120);}
     serial::line("H5K: COPIED_EXE_WINDOW_PREVIEW_READY");
-    let start=platform::ticks();
-    loop{
-        if platform::ticks().saturating_sub(start)>=1500{break;}
-        let status=platform::input(0x64);
-        if status&0x21==1{
-            let key=platform::input(0x60);
-            if key==0x58{break;}
-        }
-        if let Some(m)=direct_message_peek(out,hwnd,min,max,true)?{
-            return Ok(Some((m.id!=0x12)as u64));
-        }
-        direct_idle_tick();
-    }
     // Contain without returning a fabricated WM_QUIT or successful API.
     H5_TRIAL_RIP=f.rip;H5_TRIAL_STATUS=7;
     serial::line("H5K: COPIED_EXE_PREVIEW_CONTAINED");
@@ -17967,6 +17960,41 @@ unsafe fn direct_editor_surface_capture(fb:crate::boot::Framebuffer)->bool{
     // Depth-first sibling z-order: a parent is below its own children,
     // and a lower sibling's subtree is below the entire higher subtree.
     layers.sort_unstable_by(|a,b|a.0.cmp(&b.0));
+    if DIRECT_COPIED_APP{
+        let width=(root_rect[2]-root_rect[0]).max(0)as usize;
+        let height=(root_rect[3]-root_rect[1]).max(0)as usize;
+        let Some(mut client)=crate::compositor::Surface::new(width,height)else{return false;};
+        for y in 0..height{client.row_mut(y).fill(crate::compat_dc::system_color(15).unwrap_or(0xc0c0c0));}
+        let mut drawn=0u64;
+        for (_,h,bitmap,clip) in layers{
+            let Some(r)=d.screen_rect(h)else{continue;};
+            let Some(i)=direct_bitmap_index(bitmap)else{continue;};
+            let b=&(*ptr::addr_of!(DIRECT_BITMAPS))[i];
+            let exclusions=direct_tab_page_exclusions(d,h);
+            for y in clip[1]..clip[3]{
+                let dy=y as i64-root_rect[1]as i64;let sy=y as i64-r[1]as i64;
+                if dy<0||dy>=height as i64||sy<0||sy>=b.height as i64{continue;}
+                let row=client.row_mut(dy as usize);
+                for x in clip[0]..clip[2]{
+                    let dx=x as i64-root_rect[0]as i64;let sx=x as i64-r[0]as i64;
+                    if dx<0||dx>=width as i64||sx<0||sx>=b.w as i64{continue;}
+                    if exclusions.iter().any(|q|x>=q[0]&&x<q[2]&&y>=q[1]&&y<q[3]){continue;}
+                    row[dx as usize]=b.pixels[sy as usize*b.w+sx as usize];drawn+=1;
+                }
+            }
+        }
+        let title=(&*ptr::addr_of!(DIRECT_COMMON_WINDOWS)).iter().find(|v|v.hwnd==root)
+            .map(|v|alloc::string::String::from_utf16_lossy(&v.text[..v.len.min(v.text.len())]))
+            .or_else(||(&*ptr::addr_of!(DIRECT_CAPTIONS)).iter().find(|v|v.hwnd==root).map(|v|alloc::string::String::from_utf16_lossy(&v.text[..v.len.min(v.text.len())])))
+            .unwrap_or_default();
+        if title.is_empty()||drawn==0{return false;}
+        *ptr::addr_of_mut!(COPIED_WINDOW_SURFACE)=Some(CopiedWindowSurface{title,client});
+        serial::metric("H5K: EXE12_CLIENT_WIDTH=",width as u64);
+        serial::metric("H5K: EXE12_CLIENT_HEIGHT=",height as u64);
+        serial::metric("H5K: DIRECT_EDITOR_COMPOSED_PIXELS=",drawn);
+        serial::line("H5K: EXE12_OFFSCREEN_CLIENT_READY");
+        return true;
+    }
     let c=crate::ui::Canvas::new(fb);
     c.rect(0,0,fb.width,fb.height,[22,34,48]);
     // Share the preview transform with the live pointer, including the
@@ -18626,6 +18654,7 @@ pub fn direct_launcher_probe()->bool{unsafe{
 // its integrity check; no UEFI payload, bundled substitute or host execution.
 pub fn copied_exe_attempt(file:&[u8])->Result<alloc::string::String,&'static str>{unsafe{
     if DIRECT_ACTIVE||LIVE||NATIVE_EDITOR_ACTIVE{return Err("Another compatibility guest is active");}
+    let _=(&mut *ptr::addr_of_mut!(COPIED_WINDOW_SURFACE)).take();
     if file.is_empty()||file.len()>4*1024*1024||!supported(){return Err("Copied EXE size or CPU unsupported");}
     if crate::update_sha::digest(file)!=COPIED_EXE_PIN{return Err("Only publisher-verified PuTTY 0.85 x64 is admitted in EXE01");}
     let read=|off:u64,out:&mut[u8]|->Result<(),&'static str>{
@@ -18741,5 +18770,6 @@ pub fn copied_exe_attempt(file:&[u8])->Result<alloc::string::String,&'static str
     ptr::write_bytes(ptr::addr_of_mut!(DIRECT_PT).cast::<u64>(),0,2560);
     ptr::write_bytes(raw,0,plan.size as usize);alloc::alloc::dealloc(raw,layout);
     direct_vm_reset();direct_loader_reset();reset();
+    if result.is_err(){let _=(&mut *ptr::addr_of_mut!(COPIED_WINDOW_SURFACE)).take();}
     result
 }}

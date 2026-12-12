@@ -67,6 +67,8 @@ def main():
                 command("cd documents",b"HI5FS_DIRECTORY_OPEN")
                 command("transfer",b"TRANSFER_LIST_OK")
                 command("getmedia putty.exe; putty.exe",b"TRANSFER_IMPORTED")
+                ppm=tmp/"before.ppm"
+                call("screendump",{"filename":str(ppm)})
                 prior=log.stat().st_size
                 for ch in "runexe putty.exe":key({" ":"spc",".":"dot"}.get(ch,ch))
                 key("ret")
@@ -78,13 +80,8 @@ def main():
                     tail=report[prior:]
                     if b"COPIED_EXE_EXPLORER_RETURN" in tail:break
                     if proc.poll() is not None or b"COPIED_EXE_ERROR|" in tail or b"H5K: PANIC" in tail:raise RuntimeError(tail[-6000:].decode(errors="replace"))
-                    if b"COPIED_EXE_WINDOW_PREVIEW_READY" in tail and not preview_seen:
+                    if b"COPIED_EXE_WINDOW_PREVIEW_READY" in tail:
                         preview_seen=True
-                        time.sleep(.3)
-                        ppm=tmp/"window.ppm"
-                        call("screendump",{"filename":str(ppm)})
-                        subprocess.run(["/usr/bin/python3","-c","from PIL import Image; import sys; Image.open(sys.argv[1]).save(sys.argv[2])",str(ppm),str(dist/"copied-exe-window.png")],check=True)
-                        key("f12")
                     pending=tail.count(b"COPIED_EXE_MESSAGE_PENDING")
                     if pending>seen:
                         seen=pending
@@ -96,6 +93,22 @@ def main():
                         key("ret")
                     if time.monotonic()>deadline:raise RuntimeError(tail[-6000:].decode(errors="replace"))
                     time.sleep(.1)
+                preview_seen=b"COPIED_EXE_WINDOW_PREVIEW_READY" in tail
+                assert b"EXE12_OFFSCREEN_CLIENT_READY" in tail
+                assert b"EXE12_NATIVE_WINDOW_PRESENTED" in tail
+                assert b"EXE12_EXPLORER_RETAINED" in tail
+                time.sleep(.5)
+                ppm=tmp/"window.ppm"
+                call("screendump",{"filename":str(ppm)})
+                subprocess.run(["/usr/bin/python3","-c","from PIL import Image; import sys; a=Image.open(sys.argv[1]); b=Image.open(sys.argv[2]); assert a.size==b.size; assert a.crop((4,4,180,42)).tobytes()==b.crop((4,4,180,42)).tobytes(), 'Native shell header lost'; b.save(sys.argv[3])",str(tmp/"before.ppm"),str(ppm),str(dist/"copied-exe-window.png")],check=True)
+                p0=log.stat().st_size
+                key("f2");wait(b"GUI_FILES_OPEN",30,p0)
+                p0=log.stat().st_size
+                key("alt-tab");wait(b"EXE12_NATIVE_WINDOW_FOCUSED",30,p0)
+                time.sleep(.5)
+                p0=log.stat().st_size
+                key("esc");wait(b"EXE12_NATIVE_WINDOW_CLOSED",30,p0)
+                report=log.read_bytes()
                 for marker in (b"COPIED_EXE_SHA256="+expected.encode(),b"COPIED_EXE_GENUINE_ENTRY_BEGIN",b"COPIED_EXE_CONTAINED"):
                     assert marker in report,marker
                 # Require every new shared binding, not just a numeric increase.
@@ -127,7 +140,7 @@ def main():
                 assert b"COPIED_EXE_WINSOCK_FIXTURE_OK" in report
                 assert b"COPIED_EXE_WINSOCK_STARTED" in report, "Genuine application never initialized Winsock"
                 for line in report.decode(errors="replace").splitlines():
-                    if any(t in line for t in ("COPIED_EXE_PREVIEW_","COPIED_EXE_WINDOW_","COPIED_EXE_NO_VISIBLE_ROOT","DIRECT_DIALOG_","DIRECT_MESSAGE_UNSUPPORTED","DIRECT_API_REJECTED","DIRECT_API_INVALID_RETURN","DIRECT_COMMON_WINDOW_CREATED","DIRECT_EDITOR_COMPOSED_PIXELS","DIRECT_USER32_CLASS|","DIRECT_SHOW_","EXE07_","EXE08_","EXE09_","EXE10_","EXE11_","DIRECT_COMMON_UNSUPPORTED_","DIRECT_COMMON_MESSAGE_UNSUPPORTED=","EXE02_SHARED_API_ERROR|","EXE03_SHARED_API_ERROR|","COPIED_EXE_STATUS=","COPIED_EXE_RIP=","COPIED_EXE_COMPLETED_APIS=","COPIED_EXE_FIRST_IMPORT|","COPIED_EXE_IMPORT_OUTSTANDING|")):print("EXE07_GUI:",line)
+                    if any(t in line for t in ("COPIED_EXE_PREVIEW_","COPIED_EXE_WINDOW_","COPIED_EXE_NO_VISIBLE_ROOT","DIRECT_DIALOG_","DIRECT_MESSAGE_UNSUPPORTED","DIRECT_API_REJECTED","DIRECT_API_INVALID_RETURN","DIRECT_COMMON_WINDOW_CREATED","DIRECT_EDITOR_COMPOSED_PIXELS","DIRECT_USER32_CLASS|","DIRECT_SHOW_","EXE07_","EXE08_","EXE09_","EXE10_","EXE11_","EXE12_","DIRECT_COMMON_UNSUPPORTED_","DIRECT_COMMON_MESSAGE_UNSUPPORTED=","EXE02_SHARED_API_ERROR|","EXE03_SHARED_API_ERROR|","COPIED_EXE_STATUS=","COPIED_EXE_RIP=","COPIED_EXE_COMPLETED_APIS=","COPIED_EXE_FIRST_IMPORT|","COPIED_EXE_IMPORT_OUTSTANDING|")):print("EXE07_GUI:",line)
                 for line in report.decode(errors="replace").splitlines():
                     if "EXE05_WINSOCK_" in line:print(line)
                 trace = report.decode(errors="replace").splitlines()

@@ -1,4 +1,4 @@
-name: Hi5OS copied EXE 11 - control focus and dialog default paint
+name: Hi5OS copied EXE 12 - native desktop hosted copied executable window
 on:
   push:
     branches: ['lab/hi5compat-copied-exe']
@@ -51,7 +51,7 @@ jobs:
       - name: Publish verified PuTTY transfer and expanded data drives
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5OS-Copied-EXE11-Transfer-Media
+          name: Hi5OS-Copied-EXE12-Transfer-Media
           path: ${{ runner.temp }}/hi5-manual/
           if-no-files-found: error
           retention-days: 14
@@ -63,7 +63,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5OS-Copied-EXE11-Evidence
+          name: Hi5OS-Copied-EXE12-Evidence
           path: |
             dist/copied-exe-01.log
             dist/copied-exe-01.png
@@ -74,7 +74,7 @@ jobs:
         if: success()
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5OS-Copied-EXE11-Lab
+          name: Hi5OS-Copied-EXE12-Lab
           path: |
             dist/hi5os-v0.3.4.img
             docs/hi5compat-copied-exe-01.md
@@ -88,6 +88,7 @@ jobs:
             docs/hi5compat-copied-exe-09.md
             docs/hi5compat-copied-exe-10.md
             docs/hi5compat-copied-exe-11.md
+            docs/hi5compat-copied-exe-12.md
           retention-days: 14
       - name: Remove downloaded executable
         if: always()
