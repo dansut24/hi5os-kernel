@@ -7260,8 +7260,8 @@ const DIRECT_COMMON_CLASSES:&[(u32,&[u8])]=&[
     (0x4000,b"ListBox"),(0x4000,b"ComboBox"),(0x4000,b"ScrollBar"),(0x8000,b"SysLink")
 ];
 #[derive(Clone,Copy)]
-struct DirectCommonWindow{hwnd:u64,font:u64,unicode:bool,enabled:bool,len:usize,text:[u16;128],parts:[i32;16],nparts:usize,tab_ex:u32,tab_item_size:u32,images:u64}
-const EMPTY_COMMON_WINDOW:DirectCommonWindow=DirectCommonWindow{hwnd:0,font:0,unicode:true,enabled:true,len:0,text:[0;128],parts:[0;16],nparts:0,tab_ex:0,tab_item_size:0x00180060,images:0};
+struct DirectCommonWindow{hwnd:u64,font:u64,unicode:bool,enabled:bool,len:usize,text:[u16;128],parts:[i32;16],nparts:usize,tab_ex:u32,tab_item_size:u32,tab_padding:u32,tab_min_width:i32,tab_tooltip:u64,images:u64}
+const EMPTY_COMMON_WINDOW:DirectCommonWindow=DirectCommonWindow{hwnd:0,font:0,unicode:true,enabled:true,len:0,text:[0;128],parts:[0;16],nparts:0,tab_ex:0,tab_item_size:0x00180060,tab_padding:0x00030006,tab_min_width:-1,tab_tooltip:0,images:0};
 static mut DIRECT_COMMON_WINDOWS:[DirectCommonWindow;32]=[EMPTY_COMMON_WINDOW;32];
 static mut DIRECT_COMMON_MASK:u32=0;
 static mut DIRECT_COMMON_INIT_OK:u64=0;
@@ -7420,11 +7420,11 @@ unsafe fn direct_common_message(m:DirectMessage,wide:bool)->Result<u64,u32>{
         // TCM_SETEXTENDEDSTYLE returns the previous value; zero mask
         // replaces the full style word. Store flags per tab HWND. The
         // appearance and input effects of these flags are separate work.
-        0x132e if tab=>{let old=c.tab_ex;let mask=m.wparam as u32;let style=m.lparam as u32;
+        0x1334 if tab=>{let old=c.tab_ex;let mask=m.wparam as u32;let style=m.lparam as u32;
             c.tab_ex=if mask==0{style}else{(old&!mask)|(style&mask)};
             serial::line("H5K: DIRECT_TAB_EXTENDED_STYLE_SET");
             serial::metric("H5K: DIRECT_TAB_EXTENDED_STYLE=",c.tab_ex as u64);Ok(old as u64)},
-        0x132f if tab=>Ok(c.tab_ex as u64),
+        0x1335 if tab=>Ok(c.tab_ex as u64),
         // TCM_SETITEMSIZE: LPARAM packs width and height in two WORDs.
         // Keep logical requested dimensions per control and return the previous
         // packed size; defaults are provisional until font-aware layout exists.
@@ -7435,6 +7435,33 @@ unsafe fn direct_common_message(m:DirectMessage,wide:bool)->Result<u64,u32>{
             serial::metric("H5K: DIRECT_TAB_ITEM_SIZE_PREVIOUS=",old as u64);
             serial::metric("H5K: DIRECT_TAB_ITEM_SIZE_VALUE=",c.tab_item_size as u64);
             Ok(old as u64)
+        },
+        // TCM_SETPADDING packs horizontal and vertical margins in LPARAM;
+        // the documented message has no return value.
+        0x132b if tab=>{
+            c.tab_padding=m.lparam as u32;
+            serial::line("H5K: DIRECT_TAB_PADDING_SET");
+            serial::metric("H5K: DIRECT_TAB_PADDING_HWND=",m.hwnd);
+            serial::metric("H5K: DIRECT_TAB_PADDING_VALUE=",c.tab_padding as u64);
+            Ok(0)
+        },
+        // TCM_GETTOOLTIPS and TCM_SETTOOLTIPS use actual HWND associations.
+        0x132d if tab=>Ok(c.tab_tooltip),
+        0x132e if tab=>{
+            let h=m.wparam;
+            if h!=0&&!(&*ptr::addr_of!(DIRECT_DESKTOP)).class_name(h).is_some_and(|n|n.eq_ignore_ascii_case(b"tooltips_class32")){return Err(1400);}
+            c.tab_tooltip=h;
+            serial::line("H5K: DIRECT_TAB_TOOLTIP_SET");
+            serial::metric("H5K: DIRECT_TAB_TOOLTIP_HWND=",h);
+            Ok(0)
+        },
+        // TCM_SETMINTABWIDTH: -1 restores the default; return prior setting.
+        0x1331 if tab=>{
+            let width=m.lparam as i32;
+            if width < -1{return Err(87);}
+            let old=c.tab_min_width;c.tab_min_width=width;
+            serial::line("H5K: DIRECT_TAB_MIN_WIDTH_SET");
+            Ok(old as i64 as u64)
         },
         0x1302 if tab=>Ok(c.images),
         0x0431 if toolbar=>if m.wparam==0{Ok(c.images)}else{Err(50)},
@@ -7485,21 +7512,39 @@ unsafe fn direct_common_fixture(entry:u64)->bool{
     let Some(tab)=(&*ptr::addr_of!(DIRECT_DESKTOP)).atom(b"SysTabControl32")else{return false;};
     let Ok(t)=direct_common_create(tab,[0,0,320,30],0,0x50000000,0,parent,8)else{return false;};
     let Ok(t2)=direct_common_create(tab,[0,30,320,30],0,0x50000000,0,parent,9)else{return false;};
+    let Some(tip_atom)=(&*ptr::addr_of!(DIRECT_DESKTOP)).atom(b"tooltips_class32")else{return false;};
+    let Ok(tip)=direct_common_create(tip_atom,[0,0,20,20],0,0x50000000,0,parent,10)else{return false;};
     let tm=|id,wparam,lparam|DirectMessage{hwnd:t,id,wparam,lparam};
-    ok&=direct_common_message(tm(0x132f,0,0),true)==Ok(0)
-        &&direct_common_message(tm(0x132e,0,3),true)==Ok(0)
-        &&direct_common_message(tm(0x132f,0,0),true)==Ok(3)
-        &&direct_common_message(tm(0x132e,1,0),true)==Ok(3)
-        &&direct_common_message(tm(0x132f,0,0),true)==Ok(2)
-        &&direct_common_message(tm(0x132e,0,1),true)==Ok(2)
-        &&direct_common_message(tm(0x132f,0,0),true)==Ok(1)
-        &&direct_common_message(DirectMessage{hwnd:t2,id:0x132f,wparam:0,lparam:0},true)==Ok(0)
+    ok&=direct_common_message(tm(0x1335,0,0),true)==Ok(0)
+        &&direct_common_message(tm(0x1334,0,3),true)==Ok(0)
+        &&direct_common_message(tm(0x1335,0,0),true)==Ok(3)
+        &&direct_common_message(tm(0x1334,1,0),true)==Ok(3)
+        &&direct_common_message(tm(0x1335,0,0),true)==Ok(2)
+        &&direct_common_message(tm(0x1334,0,1),true)==Ok(2)
+        &&direct_common_message(tm(0x1335,0,0),true)==Ok(1)
+        &&direct_common_message(DirectMessage{hwnd:t2,id:0x1335,wparam:0,lparam:0},true)==Ok(0)
         &&direct_common_message(tm(0x1329,0,0x001e0078),true)==Ok(0x00180060)
         &&direct_common_message(tm(0x1329,0,0x002800a0),false)==Ok(0x001e0078)
         &&direct_common_message(DirectMessage{hwnd:t2,id:0x1329,wparam:0,lparam:0x00200050},true)==Ok(0x00180060)
         &&direct_common_message(tm(0x1329,0,0x00140040),true)==Ok(0x002800a0)
+        &&direct_common_message(tm(0x132b,0,0x00040009),true)==Ok(0)
+        &&direct_common_message(tm(0x132b,0,0x00020007),false)==Ok(0)
+        &&(&*ptr::addr_of!(DIRECT_COMMON_WINDOWS)).iter().any(|v|v.hwnd==t&&v.tab_padding==0x00020007)
+        &&(&*ptr::addr_of!(DIRECT_COMMON_WINDOWS)).iter().any(|v|v.hwnd==t2&&v.tab_padding==0x00030006)
+        &&direct_common_message(tm(0x132d,0,0),true)==Ok(0)
+        &&direct_common_message(tm(0x132e,tip,0),true)==Ok(0)
+        &&direct_common_message(tm(0x132d,0,0),true)==Ok(tip)
+        &&direct_common_message(DirectMessage{hwnd:t2,id:0x132d,wparam:0,lparam:0},true)==Ok(0)
+        &&direct_common_message(tm(0x132e,h,0),true)==Err(1400)
+        &&direct_common_message(tm(0x132d,0,0),true)==Ok(tip)
+        &&direct_common_message(tm(0x132e,0,0),true)==Ok(0)
+        &&direct_common_message(tm(0x132d,0,0),true)==Ok(0)
+        &&direct_common_message(tm(0x1331,0,32),true)==Ok(u64::MAX)
+        &&direct_common_message(tm(0x1331,0,u64::MAX),true)==Ok(32)
+        &&direct_common_message(tm(0x1331,0,0xfffffffe),true)==Err(87)
+        &&direct_common_message(msg(0x132b,0,0),true)==Err(120)
         &&direct_common_message(msg(0x1329,0,1),true)==Err(120)
-        &&direct_common_message(msg(0x132e,0,1),true)==Err(120)
+        &&direct_common_message(msg(0x1334,0,1),true)==Err(120)
         &&direct_common_message(tm(0x7fff,0,0),true)==Err(120);
     ok&=(&mut *ptr::addr_of_mut!(DIRECT_DESKTOP)).discard_tree(parent);
     direct_prune_window_owners();ok&=DIRECT_COMMON_WINDOWS.iter().all(|v|v.hwnd==0);
@@ -8267,7 +8312,10 @@ unsafe fn direct_messages_reset(){
 }
 unsafe fn direct_prune_window_owners(){
     direct_paint_prune();
-    for c in &mut *ptr::addr_of_mut!(DIRECT_COMMON_WINDOWS){if c.hwnd!=0&&direct_window_owner(c.hwnd).is_none(){*c=EMPTY_COMMON_WINDOW;}}
+    for c in &mut *ptr::addr_of_mut!(DIRECT_COMMON_WINDOWS){
+        if c.hwnd!=0&&direct_window_owner(c.hwnd).is_none(){*c=EMPTY_COMMON_WINDOW;}
+        else if c.tab_tooltip!=0&&direct_window_owner(c.tab_tooltip).is_none(){c.tab_tooltip=0;}
+    }
     for t in &mut *ptr::addr_of_mut!(DIRECT_THEMES){if t.hwnd!=0&&direct_window_owner(t.hwnd).is_none(){*t=DIRECT_EMPTY_THEME;}}
     for c in &mut *ptr::addr_of_mut!(DIRECT_CARETS){if c.hwnd!=0&&(&*ptr::addr_of!(DIRECT_DESKTOP)).rect(c.hwnd).is_none(){*c=DIRECT_EMPTY_CARET;}}
     (&mut *ptr::addr_of_mut!(DIRECT_SUBCLASSES)).retain(|s|(&*ptr::addr_of!(DIRECT_DESKTOP)).rect(s.hwnd).is_some());
