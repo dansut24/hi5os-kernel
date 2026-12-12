@@ -90,7 +90,7 @@ impl ImageLists{
     pub fn replace_icon(&mut self,h:u64,index:i32,w:u32,height:u32,bytes:&[u8])->Result<usize,u32>{
         let i=self.index(h).ok_or(6u32)?;
         let l=&mut self.lists[i];
-        if w==0||height==0||w>256||height>256||bytes.is_empty()||bytes.len()>262144{return Err(87);}
+        if w==0||height==0||w>256||height>256||bytes.is_empty()||bytes.len()>300000{return Err(87);}
         let n=if index==-1{l.images.len()}else if index>=0&&(index as usize)<l.images.len(){index as usize}else{return Err(87);};
         if n>=1024{return Err(8);}
         let old=l.images.get(n).map_or(0,|v|v.bytes.len());
@@ -111,4 +111,51 @@ impl ImageLists{
         let Some(i)=self.index(h)else{return false;};
         let l=self.lists.remove(i);self.bytes-=l.images.iter().map(|v|v.bytes.len()).sum::<usize>();true
     }
+}
+
+// Decode uncompressed ICO DIB resources and resample into a 32-bit ICO DIB.
+// The source height includes both XOR pixels and the AND transparency mask.
+pub fn scale_icon_dib(data:&[u8],sw:u32,sh:u32,dw:u32,dh:u32)->Option<Vec<u8>>{
+    if [sw,sh,dw,dh].iter().any(|&v|v==0||v>256){return None;}
+    let d=|i:usize|Some(u32::from_le_bytes(data.get(i..i+4)?.try_into().ok()?));
+    let header=d(0)? as usize;
+    if header!=40||d(4)?!=sw||d(8)?!=sh*2||d(16)?!=0{return None;}
+    let planes=u16::from_le_bytes(data.get(12..14)?.try_into().ok()?);
+    let bpp=u16::from_le_bytes(data.get(14..16)?.try_into().ok()?)as usize;
+    if planes!=1||!matches!(bpp,1|4|8|24|32){return None;}
+    let used=d(32)? as usize;
+    let colors=if bpp<=8{if used==0{1usize<<bpp}else if used<=1usize<<bpp{used}else{return None;}}else{if used!=0{return None;}0};
+    let (sw,sh,dw,dh)=(sw as usize,sh as usize,dw as usize,dh as usize);
+    let start=header+colors*4;let stride=(sw*bpp).div_ceil(32)*4;let mask_stride=sw.div_ceil(32)*4;
+    let mask_start=start+stride*sh;
+    if mask_start>data.len(){return None;}
+    let has_mask=mask_start+mask_stride*sh<=data.len();
+    if !has_mask&&bpp!=32{return None;}
+    let alpha=bpp==32&&(0..sh).any(|y|(0..sw).any(|x|data[start+y*stride+x*4+3]!=0));
+    let pixel=|x:usize,y:usize|->Option<[u8;4]>{
+        let row=sh-1-y;let p=start+row*stride;
+        let (b,g,r,a)=if bpp<=8{
+            let ix=(data[p+x*bpp/8]>>(8-bpp-x*bpp%8))as usize&((1<<bpp)-1);
+            if ix>=colors{return None;}let q=header+ix*4;(data[q],data[q+1],data[q+2],255)
+        }else{let q=p+x*(bpp/8);(data[q],data[q+1],data[q+2],if alpha{data[q+3]}else{255})};
+        let masked=has_mask&&data[mask_start+row*mask_stride+x/8]&(0x80>>(x%8))!=0;
+        Some([b,g,r,if masked&&!alpha{0}else{a}])
+    };
+    let dst_mask=dw.div_ceil(32)*4;let dst_pixels=dw*dh*4;
+    let mut out=Vec::new();out.try_reserve_exact(40+dst_pixels+dst_mask*dh).ok()?;out.resize(40+dst_pixels+dst_mask*dh,0);
+    for (i,v) in [(0,40u32),(4,dw as u32),(8,(dh*2)as u32),(20,dst_pixels as u32)]{out[i..i+4].copy_from_slice(&v.to_le_bytes());}
+    out[12]=1;out[14]=32;
+    // Area averaging for downscaling, nearest source pixel for upscaling.
+    // Accumulate premultiplied colors to avoid dark transparent fringes.
+    for y in 0..dh{for x in 0..dw{
+        let x0=x*sw/dw;let x1=((x+1)*sw).div_ceil(dw).max(x0+1).min(sw);
+        let y0=y*sh/dh;let y1=((y+1)*sh).div_ceil(dh).max(y0+1).min(sh);
+        let mut sum=[0u64;4];let mut n=0u64;
+        for sy in y0..y1{for sx in x0..x1{let p=pixel(sx,sy)?;let a=p[3]as u64;for c in 0..3{sum[c]+=p[c]as u64*a;}sum[3]+=a;n+=1;}}
+        let row=dh-1-y;let q=40+(row*dw+x)*4;
+        if sum[3]!=0{for c in 0..3{out[q+c]=((sum[c]+sum[3]/2)/sum[3])as u8;}}
+        out[q+3]=((sum[3]+n/2)/n)as u8;
+        if out[q+3]==0{out[40+dst_pixels+row*dst_mask+x/8]|=0x80>>(x%8);}
+    }}
+    Some(out)
 }
