@@ -1960,6 +1960,7 @@ pub fn run_approved_gui_files(exe:&[u8],dll:&[u8])->bool{
 }
 #[allow(non_snake_case)]
 fn run_gui_fixture_bytes(EXE:&[u8],DLL:&[u8])->bool{unsafe{
+    if copied_session_active(){serial::line("H5K: EXE13_COMPAT_RUNTIME_BUSY");return false;}
     const OFF:usize=1024*1024;
     GUI_RECT=None;GUI_DC=0;GUI_ACTIVE=false;GUI=crate::winwindow::Desktop::new();
     if !supported()||!crate::pegraph::no_special_dirs(EXE)||!crate::pegraph::no_special_dirs(DLL){serial::line("H5K: GUI_FIXTURE_LAYOUT");return false;}
@@ -2047,6 +2048,7 @@ unsafe fn startup_api(f:&mut Frame,k:u8,x:u64,y:u64,z:u64,w:u64){
 pub fn original_gui_probe()->bool{original_gui_start(false,800,560)}
 pub fn original_gui_live(width:usize,height:usize)->bool{original_gui_start(true,width,height)&&live_active()}
 fn original_gui_start(live:bool,width:usize,height:usize)->bool{unsafe{
+    if copied_session_active(){serial::line("H5K: EXE13_COMPAT_RUNTIME_BUSY");return false;}
     const EXE:&[u8]=include_bytes!("../target/hi5-fixture/7zfm.exe");
     const DLL:&[u8]=include_bytes!("../target/hi5-fixture/7z.dll");
     const EXE_PIN:&[u8;32]=include_bytes!("../target/hi5-fixture/7zfm.exe.sha256");
@@ -2677,6 +2679,7 @@ unsafe fn compat1041_test()->bool{
     PANELS.reset();GUI_ACTIVE=false;LIVE_REQUEST=false;H5_TRIAL_STATUS=0;true
 }
 pub fn self_test()->bool{unsafe{
+    if copied_session_active(){serial::line("H5K: EXE13_COMPAT_RUNTIME_BUSY");return false;}
     WORK_ACTIVE=false;
     if key_state(0x10,1,0)!=0x8000||key_state(0x11,1,0)!=0||key_state(0x11,2,0)!=0x8000||key_state(0x12,4,0)!=0x8000||key_state(0x28,0,0x28)!=0x8000||key_state(0x28,0,0)!=0{return false;}
     if !supported(){serial::line("H5K: TRIAL_NX_UNAVAILABLE");return false;}
@@ -6758,6 +6761,54 @@ static mut DIRECT_DISPLAY:(u32,u32)=(0,0);
 // Retained client pixels are independent of the physical framebuffer.
 pub struct CopiedWindowSurface{pub title:alloc::string::String,pub client:crate::compositor::Surface}
 static mut COPIED_WINDOW_SURFACE:Option<CopiedWindowSurface>=None;
+// One pinned copied process owns the existing compatibility runtime between
+// cooperative turns. No user address-space mapping remains active in Hi5Desktop.
+struct CopiedSession{source:alloc::vec::Vec<u8>,previous_source:(*const u8,usize),layout:alloc::alloc::Layout}
+static mut COPIED_SESSION:Option<CopiedSession>=None;
+pub fn copied_session_active()->bool{unsafe{(&*ptr::addr_of!(COPIED_SESSION)).is_some()}}
+unsafe fn copied_release(raw:*mut u8,layout:alloc::alloc::Layout,previous_source:(*const u8,usize)){
+    DIRECT_ACTIVE=false;DIRECT_ATTACH_ACTIVE=false;DIRECT_COPIED_APP=false;DIRECT_COPIED_STACK=(0,0);DIRECT_SOURCE=previous_source;DIRECT_BACKING=(ptr::null_mut(),0);
+    ptr::write_bytes(ptr::addr_of_mut!(DIRECT_PT).cast::<u64>(),0,2560);
+    ptr::write_bytes(raw,0,layout.size());alloc::alloc::dealloc(raw,layout);
+    direct_vm_reset();direct_loader_reset();reset();
+    ptr::write_bytes(ptr::addr_of_mut!(HEAP_DATA.0).cast::<u8>(),0,HEAP_BYTES);
+    ptr::write_bytes(ptr::addr_of_mut!(H5_GUEST_FRAME).cast::<u64>(),0,10);
+}
+pub fn copied_session_close(){unsafe{
+    if let Some(mut session)=(&mut *ptr::addr_of_mut!(COPIED_SESSION)).take(){
+        let raw=DIRECT_BACKING.0;
+        copied_release(raw,session.layout,session.previous_source);
+        session.source.fill(0);
+        let _=(&mut *ptr::addr_of_mut!(COPIED_WINDOW_SURFACE)).take();
+        serial::line("H5K: EXE13_GUEST_RELEASED");
+    }
+}}
+pub fn copied_session_tab(reverse:bool)->Result<(), &'static str>{unsafe{
+    if !copied_session_active()||H5_TRIAL_STATUS!=5{return Err("Copied guest is not suspended");}
+    let d=&*ptr::addr_of!(DIRECT_DESKTOP);
+    let root=direct_manual_root(d).ok_or("No copied window")?;
+    let old=d.focus();
+    if old==0||!d.is_child(root,old)||direct_window_owner(old)!=Some(0){return Err("No focused guest control");}
+    let keys=&mut (*ptr::addr_of_mut!(DIRECT_KEY_STATE))[0];
+    keys[0x10]=if reverse{0x80}else{0};keys[0xa0]=keys[0x10];
+    direct_message_post(0,DirectMessage{hwnd:old,id:0x100,wparam:9,lparam:1|(0x0f<<16)}).map_err(|_|"Guest message queue full")?;
+    let calls=DIRECT_API_CALLS;let kernel_root=cpu::cr3();
+    serial::metric("H5K: EXE13_TAB_FOCUS_BEFORE=",old);
+    H5_RESUME=1;
+    let status=enter(0,300);
+    (*ptr::addr_of_mut!(DIRECT_KEY_STATE))[0][0x10]=0;(*ptr::addr_of_mut!(DIRECT_KEY_STATE))[0][0xa0]=0;
+    let pd=ptr::addr_of!(platform::USER_PD.0).cast::<u64>();
+    if status!=5||cpu::cr3()!=kernel_root||!platform::entry_stack_guard_ok()||!(0..3).all(|i|pd.add(DIRECT_PD+i).read()==0)||phys(DIRECT_COPIED_STACK.0,1,false).is_some(){
+        serial::metric("H5K: EXE13_RESUME_STOP_STATUS=",status);
+        return Err("Copied guest stopped during input");
+    }
+    let new=(&*ptr::addr_of!(DIRECT_DESKTOP)).focus();
+    serial::metric("H5K: EXE13_TAB_FOCUS_AFTER=",new);
+    serial::metric("H5K: EXE13_RESUMED_API_CALLS=",DIRECT_API_CALLS.saturating_sub(calls));
+    if DIRECT_API_CALLS<=calls||new==0||new==old||!(&*ptr::addr_of!(DIRECT_DESKTOP)).is_child(root,new)||(&*ptr::addr_of!(COPIED_WINDOW_SURFACE)).is_none(){return Err("Guest Tab did not change dialog focus");}
+    serial::line("H5K: EXE13_TAB_FOCUS_CHANGED");
+    Ok(())
+}}
 pub fn take_copied_window()->Option<CopiedWindowSurface>{unsafe{(&mut *ptr::addr_of_mut!(COPIED_WINDOW_SURFACE)).take()}}
 static mut DIRECT_CAPTURE_FB:Option<crate::boot::Framebuffer>=None;
 pub fn set_direct_capture(fb:crate::boot::Framebuffer){unsafe{DIRECT_CAPTURE_FB=Some(fb);}}
@@ -15863,10 +15914,9 @@ unsafe fn exe06_basic_paint(i:usize)->Result<(),u32>{
     direct_paint_api(488,c.hwnd,0,0)?;
     Ok(())
 }
-// At an actual empty GetMessage call, retain the live guest window tree
-// long enough for a screenshot. This is a bounded preview, not a fake
-// GetMessage result and not yet a general interactive process scheduler.
-unsafe fn exe06_copied_message_idle(f:&mut Frame,out:u64,hwnd:u64,min:u32,max:u32)->Result<Option<u64>,u32>{
+// Cooperatively yield at an actual empty GetMessage call. The window tree,
+// memory and saved CPL3 frame remain owned by the single copied session.
+unsafe fn exe06_copied_message_idle(id:usize,f:&mut Frame,out:u64,hwnd:u64,min:u32,max:u32)->Result<Option<u64>,u32>{
     let d=&*ptr::addr_of!(DIRECT_DESKTOP);
     let Some(root)=direct_manual_root(d)else{
         for h in (0..crate::winwindow::WINDOW_LIMIT).filter_map(|i|d.handle_at(i)).filter(|&h|d.parent(h)==Some(0)){
@@ -15891,9 +15941,11 @@ unsafe fn exe06_copied_message_idle(f:&mut Frame,out:u64,hwnd:u64,min:u32,max:u3
     let _=(out,hwnd,min,max);
     if (&*ptr::addr_of!(COPIED_WINDOW_SURFACE)).is_none(){return Err(120);}
     serial::line("H5K: COPIED_EXE_WINDOW_PREVIEW_READY");
-    // Contain without returning a fabricated WM_QUIT or successful API.
-    H5_TRIAL_RIP=f.rip;H5_TRIAL_STATUS=7;
-    serial::line("H5K: COPIED_EXE_PREVIEW_CONTAINED");
+    // Replay the real GetMessage trap on the next scheduled turn. The
+    // interrupt stub saves guest registers, stack and FX state on status 5.
+    // Never fabricate a successful GetMessage or WM_QUIT.
+    H5_TRIAL_RIP=f.rip;f.rip-=2;f.rax=id as u64;H5_TRIAL_STATUS=5;
+    serial::line("H5K: EXE13_GUEST_SUSPENDED");
     Ok(None)
 }
 
@@ -15911,7 +15963,7 @@ unsafe fn direct_message_call(id:usize,f:&mut Frame,x:u64)->Result<Option<u64>,u
             Ok(Some(direct_message_peek(x,y,z as u32,w as u32,flags==1)?.is_some()as u64))},
         336|337=>{
             if let Some(m)=direct_message_peek(x,y,z as u32,w as u32,true)?{return Ok(Some((m.id!=0x12)as u64));}
-            if DIRECT_COPIED_APP&&DIRECT_THREAD_CURRENT==0{return exe06_copied_message_idle(f,x,y,z as u32,w as u32);}
+            if DIRECT_COPIED_APP&&DIRECT_THREAD_CURRENT==0{return exe06_copied_message_idle(id,f,x,y,z as u32,w as u32);}
             if !NATIVE_EDITOR_ACTIVE||!direct_thread_safe_switch(){return Err(120);}
             DIRECT_MSG_EMPTY_WAIT+=1;
             serial::line("H5K: DIRECT_MESSAGE_LOOP_BLOCKED");
@@ -18657,6 +18709,9 @@ pub fn copied_exe_attempt(file:&[u8])->Result<alloc::string::String,&'static str
     let _=(&mut *ptr::addr_of_mut!(COPIED_WINDOW_SURFACE)).take();
     if file.is_empty()||file.len()>4*1024*1024||!supported(){return Err("Copied EXE size or CPU unsupported");}
     if crate::update_sha::digest(file)!=COPIED_EXE_PIN{return Err("Only publisher-verified PuTTY 0.85 x64 is admitted in EXE01");}
+    // Resource APIs retain a pointer to the original verified PE bytes.
+    let owned=file.to_vec();
+    let file=owned.as_slice();
     let read=|off:u64,out:&mut[u8]|->Result<(),&'static str>{
         let start=usize::try_from(off).map_err(|_|"Copied EXE offset")?;
         let end=start.checked_add(out.len()).ok_or("Copied EXE range")?;
@@ -18763,13 +18818,15 @@ pub fn copied_exe_attempt(file:&[u8])->Result<alloc::string::String,&'static str
             let (dll,name,_)=&symbols[((rip-DIRECT_TRAPS)/16)as usize];
             serial::write("H5K: COPIED_EXE_FIRST_IMPORT|");serial::write(dll);serial::write("|");serial::line(name);
             alloc::format!("Blocked: {}!{}",dll,name)
-        }else if status==1{alloc::format!("Process exit code: {}",EXIT)}else if status==7{alloc::format!("Genuine window preview reached; returned at idle")}else{alloc::format!("Stop status: {} / RIP {:x}",status,rip)};
-        Ok(alloc::format!("PuTTY x64 - copied executable attempt\nPhase: {}\nImports bound: {}/{}\nAPI calls: {}\n{}\nReturned to Hi5OS; interactive GUI not qualified",phase,bound,symbols.len(),DIRECT_API_CALLS,detail))
+        }else if status==1{alloc::format!("Process exit code: {}",EXIT)}else if status==5{alloc::format!("Guest suspended at GetMessage; Tab navigation available")}else{alloc::format!("Stop status: {} / RIP {:x}",status,rip)};
+        Ok(alloc::format!("PuTTY x64 - copied executable attempt\nPhase: {}\nImports bound: {}/{}\nAPI calls: {}\n{}\nReturned to Hi5OS; bounded live input pilot",phase,bound,symbols.len(),DIRECT_API_CALLS,detail))
     })();
-    DIRECT_ACTIVE=false;DIRECT_ATTACH_ACTIVE=false;DIRECT_COPIED_APP=false;DIRECT_COPIED_STACK=(0,0);DIRECT_SOURCE=previous_source;DIRECT_BACKING=(ptr::null_mut(),0);
-    ptr::write_bytes(ptr::addr_of_mut!(DIRECT_PT).cast::<u64>(),0,2560);
-    ptr::write_bytes(raw,0,plan.size as usize);alloc::alloc::dealloc(raw,layout);
-    direct_vm_reset();direct_loader_reset();reset();
+    if result.is_ok()&&H5_TRIAL_STATUS==5&&(&*ptr::addr_of!(COPIED_WINDOW_SURFACE)).is_some(){
+        *ptr::addr_of_mut!(COPIED_SESSION)=Some(CopiedSession{source:owned,previous_source,layout});
+        serial::line("H5K: EXE13_SESSION_RETAINED");
+        return result;
+    }
+    copied_release(raw,layout,previous_source);
     if result.is_err(){let _=(&mut *ptr::addr_of_mut!(COPIED_WINDOW_SURFACE)).take();}
     result
 }}
