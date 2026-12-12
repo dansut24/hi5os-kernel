@@ -1,4 +1,4 @@
-name: Hi5OS Notepad++ 54 / NT51 - pixel-backed GDI bitmap surfaces
+name: Hi5OS Notepad++ 55 / NT52 - bitmap rectangle drawing
 on:
   push:
     branches: ['lab/hi5compat-nt45-window-position']
@@ -40,7 +40,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5OS-NotepadPP-54-Evidence
+          name: Hi5OS-NotepadPP-55-Evidence
           path: |
             dist/notepadpp-compat.json
             dist/notepadpp-reloc-bind.json
@@ -61,7 +61,7 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
-          name: Hi5OS-NotepadPP-54-Evidence
+          name: Hi5OS-NotepadPP-55-Evidence
           path: dist
       - name: Install isolated inventory tools
         run: |
@@ -332,6 +332,10 @@ jobs:
           assert not re.search(r'H5K: NOTEPADPP_FIRST_IMPORT\|gdi32.dll\|CreateCompatibleBitmap',log,re.I)
           assert int(re.search(r'H5K: NOTEPADPP_COMPLETED_APIS=(0x[0-9a-fA-F]+)',log).group(1),16)>46004
           print('BITMAP_SURFACE_GENUINE_PROGRESS_OK')
+          assert not re.search(r'H5K: NOTEPADPP_FIRST_IMPORT\|user32.dll\|FillRect',log,re.I)
+          assert 'H5K: DIRECT_RECTANGLE_GUEST_OK|FillRect' in log
+          assert int(re.search(r'H5K: NOTEPADPP_COMPLETED_APIS=(0x[0-9a-fA-F]+)',log).group(1),16)>46008
+          print('RECTANGLE_DRAW_GENUINE_PROGRESS_OK')
           PY
           grep -F 'H5K: NOTEPADPP_PAINT_FIXTURE_OK' dist/boot-512m.log
           grep -F 'H5K: NOTEPADPP_SPI_FIXTURE_OK' dist/boot-512m.log
@@ -528,7 +532,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5OS-NotepadPP-54-Guest-Evidence
+          name: Hi5OS-NotepadPP-55-Guest-Evidence
           path: |
             dist/boot-512m.log
             dist/boot-512m.cpu-trace.txt
