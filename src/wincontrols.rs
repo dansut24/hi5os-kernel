@@ -56,3 +56,59 @@ pub fn self_test(c:&mut Controls)->bool{
     let mut dib=[0u8;44];dib[0]=40;dib[4]=1;dib[8]=1;dib[12]=1;dib[14]=24;
     let ok=dib_size(&dib)==Some((1,1))&&dib_size(&dib[..43]).is_none();c.reset();ok
 }
+
+// Owned image-list storage for the direct Win64 runtime. Unlike the legacy
+// DIB-offset store above, entries own their vendor resource bytes and survive
+// destruction of the source HICON. Rasterization remains a separate service.
+use alloc::vec::Vec;
+#[derive(Debug)]
+pub struct OwnedImage{pub w:u32,pub h:u32,pub bytes:Vec<u8>}
+struct OwnedList{handle:u64,w:u32,h:u32,flags:u32,grow:usize,bg:u32,images:Vec<OwnedImage>}
+pub struct ImageLists{lists:Vec<OwnedList>,next:u64,bytes:usize}
+impl ImageLists{
+    pub const fn new()->Self{Self{lists:Vec::new(),next:0x55000000,bytes:0}}
+    pub fn reset(&mut self){self.lists.clear();self.bytes=0;}
+    fn index(&self,h:u64)->Option<usize>{self.lists.iter().position(|v|v.handle==h)}
+    pub fn create(&mut self,w:i32,h:i32,flags:u32,initial:i32,grow:i32)->Result<u64,u32>{
+        if !(1..=256).contains(&w)||!(1..=256).contains(&h)||!(0..=1024).contains(&initial)||!(0..=1024).contains(&grow){return Err(87);}
+        // Accept known storage/color flags; reject mirrored and driver-specific flags.
+        if flags&!0xff!=0||!matches!(flags&0xfe,0|4|8|0x10|0x18|0x20|0xfe){return Err(50);}
+        if self.lists.len()>=64{return Err(8);}
+        let mut images=Vec::new();images.try_reserve_exact(initial as usize).map_err(|_|8u32)?;
+        self.lists.try_reserve(1).map_err(|_|8u32)?;
+        let handle=self.next;self.next=self.next.checked_add(1).filter(|v|*v<0x56000000).ok_or(8u32)?;
+        self.lists.push(OwnedList{handle,w:w as u32,h:h as u32,flags,grow:grow.max(1)as usize,bg:0xffffffff,images});Ok(handle)
+    }
+    pub fn valid(&self,h:u64)->bool{self.index(h).is_some()}
+    pub fn count(&self,h:u64)->Option<usize>{Some(self.lists[self.index(h)?].images.len())}
+    pub fn size(&self,h:u64)->Option<(u32,u32)>{let l=&self.lists[self.index(h)?];Some((l.w,l.h))}
+    pub fn flags(&self,h:u64)->Option<u32>{Some(self.lists[self.index(h)?].flags)}
+    pub fn background(&mut self,h:u64,color:Option<u32>)->Option<u32>{
+        let i=self.index(h)?;let l=&mut self.lists[i];let old=l.bg;if let Some(v)=color{l.bg=v;}Some(old)
+    }
+    pub fn image(&self,h:u64,index:usize)->Option<&OwnedImage>{self.lists[self.index(h)?].images.get(index)}
+    pub fn replace_icon(&mut self,h:u64,index:i32,w:u32,height:u32,bytes:&[u8])->Result<usize,u32>{
+        let i=self.index(h).ok_or(6u32)?;
+        let l=&mut self.lists[i];
+        if w==0||height==0||w>256||height>256||bytes.is_empty()||bytes.len()>262144{return Err(87);}
+        let n=if index==-1{l.images.len()}else if index>=0&&(index as usize)<l.images.len(){index as usize}else{return Err(87);};
+        if n>=1024{return Err(8);}
+        let old=l.images.get(n).map_or(0,|v|v.bytes.len());
+        let total=self.bytes.checked_sub(old).and_then(|v|v.checked_add(bytes.len())).ok_or(8u32)?;
+        if total>8*1024*1024{return Err(8);}
+        let mut copy=Vec::new();copy.try_reserve_exact(bytes.len()).map_err(|_|8u32)?;copy.extend_from_slice(bytes);
+        let item=OwnedImage{w,h:height,bytes:copy};
+        if n==l.images.len(){if n==l.images.capacity(){l.images.try_reserve_exact(l.grow.min(1024-n)).map_err(|_|8u32)?;}l.images.push(item);}else{l.images[n]=item;}
+        self.bytes=total;Ok(n)
+    }
+    pub fn remove(&mut self,h:u64,index:i32)->Result<(),u32>{
+        let i=self.index(h).ok_or(6u32)?;let l=&mut self.lists[i];
+        if index==-1{self.bytes-=l.images.iter().map(|v|v.bytes.len()).sum::<usize>();l.images.clear();}
+        else if index>=0&&(index as usize)<l.images.len(){self.bytes-=l.images.remove(index as usize).bytes.len();}
+        else{return Err(87);}Ok(())
+    }
+    pub fn destroy(&mut self,h:u64)->bool{
+        let Some(i)=self.index(h)else{return false;};
+        let l=self.lists.remove(i);self.bytes-=l.images.iter().map(|v|v.bytes.len()).sum::<usize>();true
+    }
+}
