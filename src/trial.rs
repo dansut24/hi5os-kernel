@@ -6784,6 +6784,8 @@ unsafe fn direct_user_reset(){
     (&mut *ptr::addr_of_mut!(DIRECT_SCALED_ICONS)).clear();DIRECT_ICON_SCALE_CALLS=0;DIRECT_ICON_SCALE_OK=0;DIRECT_ICON_RESAMPLED=0;
     (&mut *ptr::addr_of_mut!(DIRECT_IMAGE_LISTS)).reset();DIRECT_IMAGE_LIST_CALLS=0;DIRECT_IMAGE_LIST_CREATED=0;DIRECT_IMAGE_LIST_ICON_OK=0;
     for items in &mut *ptr::addr_of_mut!(DIRECT_TAB_ITEMS){items.clear();}
+    for items in &mut *ptr::addr_of_mut!(EXE09_TREE_ITEMS){items.clear();}
+    EXE09_TREE_SELECTION=[0;crate::winwindow::WINDOW_LIMIT];EXE09_TREE_NEXT=0x4a000000;
     for items in &mut *ptr::addr_of_mut!(DIRECT_TOOLBAR_BUTTONS){items.clear();}
     for items in &mut *ptr::addr_of_mut!(DIRECT_REBAR_BANDS){items.clear();}
     for items in &mut *ptr::addr_of_mut!(DIRECT_STATUS_PANES){items.clear();}
@@ -9758,6 +9760,149 @@ unsafe fn direct_common_paint(i:usize,tab:bool,m:DirectMessage)->Result<u64,u32>
     serial::write("H5K: DIRECT_COMMON_PAINT_SURFACE_OK|");serial::line(if tab{"Tab"}else{"Button"});
     Ok(value)
 }
+
+#[derive(Clone,Copy)]
+struct Exe09TreeItem{handle:u64,parent:u64,text:[u16;128],len:usize,param:u64,expanded:bool}
+static mut EXE09_TREE_ITEMS:[alloc::vec::Vec<Exe09TreeItem>;crate::winwindow::WINDOW_LIMIT]=[const {alloc::vec::Vec::new()};crate::winwindow::WINDOW_LIMIT];
+static mut EXE09_TREE_SELECTION:[u64;crate::winwindow::WINDOW_LIMIT]=[0;crate::winwindow::WINDOW_LIMIT];
+static mut EXE09_TREE_NEXT:u64=0x4a000000;
+unsafe fn exe09_tree_message(i:usize,m:DirectMessage)->Result<u64,u32>{
+    let items=&mut (*ptr::addr_of_mut!(EXE09_TREE_ITEMS))[i];
+    let selection=&mut (*ptr::addr_of_mut!(EXE09_TREE_SELECTION))[i];
+    let result=match m.id{
+        // TVINSERTSTRUCTA/W: parent, sibling, then the 56-byte TVITEM.
+        0x1100|0x1132=>{
+            let p=phys(m.lparam,72,false).ok_or(998u32)?;
+            let raw_parent=ptr::read_unaligned(p.cast::<u64>());
+            let parent=if raw_parent==0||raw_parent==0xffffffffffff0000{0}else{raw_parent};
+            let after=ptr::read_unaligned(p.add(8).cast::<u64>());
+            if parent!=0&&!items.iter().any(|v|v.handle==parent){return Ok(0);}
+            let mask=ptr::read_unaligned(p.add(16).cast::<u32>());
+            if mask&!5!=0{return Err(120);}
+            let (text,len)=if mask&1!=0{direct_common_text(ptr::read_unaligned(p.add(40).cast::<u64>()),m.id==0x1132)?}else{([0;128],0)};
+            let param=if mask&4!=0{ptr::read_unaligned(p.add(64).cast::<u64>())}else{0};
+            if items.len()>=512{return Err(8);}
+            let pos=match after{
+                0|0xffffffffffff0001=>items.iter().position(|v|v.parent==parent).unwrap_or(items.len()),
+                0xffffffffffff0002=>items.len(),
+                _=>{let Some(pos)=items.iter().position(|v|v.handle==after&&v.parent==parent)else{return Ok(0);};pos+1}
+            };
+            items.try_reserve(1).map_err(|_|8u32)?;
+            let handle=EXE09_TREE_NEXT;EXE09_TREE_NEXT=EXE09_TREE_NEXT.checked_add(1).ok_or(8u32)?;
+            items.insert(pos,Exe09TreeItem{handle,parent,text,len,param,expanded:false});
+            if DIRECT_COPIED_APP{serial::write("H5K: EXE09_TREE_ITEM|");serial::line(&alloc::string::String::from_utf16_lossy(&text[..len]));}
+            handle
+        },
+        0x1102=>{let Some(v)=items.iter_mut().find(|v|v.handle==m.lparam)else{return Ok(0);};
+            match m.wparam{1=>v.expanded=false,2=>v.expanded=true,3=>v.expanded=!v.expanded,_=>return Err(120)};1},
+        0x1105=>items.len()as u64,
+        0x110a=>match m.wparam{
+            0=>items.iter().find(|v|v.parent==0).map_or(0,|v|v.handle),
+            1|2=>{let Some(v)=items.iter().find(|v|v.handle==m.lparam)else{return Ok(0);};let siblings=items.iter().filter(|n|n.parent==v.parent);if m.wparam==1{siblings.skip_while(|n|n.handle!=v.handle).nth(1).map_or(0,|n|n.handle)}else{siblings.take_while(|n|n.handle!=v.handle).last().map_or(0,|n|n.handle)}},
+            3=>items.iter().find(|v|v.handle==m.lparam).map_or(0,|v|v.parent),
+            4=>items.iter().find(|v|v.parent==m.lparam).map_or(0,|v|v.handle),
+            9=>*selection,_=>return Err(120)
+        },
+        0x110b=>{if m.wparam!=9{return Err(120);}if m.lparam!=0&&!items.iter().any(|v|v.handle==m.lparam){return Ok(0);}*selection=m.lparam;1},
+        0x110c|0x113e=>{
+            let p=phys(m.lparam,56,true).ok_or(998u32)?;
+            let mask=ptr::read_unaligned(p.cast::<u32>());
+            if mask&!5!=0{return Err(120);}
+            let h=ptr::read_unaligned(p.add(8).cast::<u64>());
+            let Some(v)=items.iter().find(|v|v.handle==h)else{return Ok(0);};
+            if mask&1!=0{
+                let dest=ptr::read_unaligned(p.add(24).cast::<u64>());
+                let cap=ptr::read_unaligned(p.add(32).cast::<i32>());
+                if cap<=0{return Err(87);}
+                let n=v.len.min(cap as usize-1);let wide=m.id==0x113e;let step=if wide{2}else{1};
+                let out=phys(dest,(n+1)*step,true).ok_or(998u32)?;
+                for j in 0..n{if wide{ptr::write_unaligned(out.add(j*2).cast::<u16>(),v.text[j]);}else{*out.add(j)=direct_format_convert(v.text[j],true,false)as u8;}}
+                ptr::write_bytes(out.add(n*step),0,step);
+            }
+            if mask&4!=0{ptr::write_unaligned(p.add(48).cast::<u64>(),v.param);}1
+        },
+        _=>return Err(120)
+    };
+    if matches!(m.id,0x1100|0x1132|0x1102|0x110b){let _=direct_paint_api(487,m.hwnd,0,1);}
+    Ok(result)
+}
+unsafe fn exe09_tree_paint(i:usize)->Result<(),u32>{
+    let c=DIRECT_COMMON_WINDOWS[i];let d=&*ptr::addr_of!(DIRECT_DESKTOP);
+    let r=d.rect(c.hwnd).ok_or(1400u32)?;let (w,h)=(r[2],r[3]);if w<=0||h<=0{return Ok(());}
+    let bitmap=direct_window_surface(c.hwnd)?;let dc=direct_user_call(303,0,0)?;
+    let result=(||->Result<(),u32>{
+        direct_user_call(305,dc,bitmap)?;
+        let white=crate::compat_dc::system_color(5).ok_or(50u32)?;
+        let edge=crate::compat_dc::system_color(16).ok_or(50u32)?;
+        direct_tab_print_fill(dc,[0,0,w,h],edge)?;
+        direct_tab_print_fill(dc,[1,1,w-1,h-1],white)?;
+        direct_user_call(308,dc,1)?;
+        let items=&(*ptr::addr_of!(EXE09_TREE_ITEMS))[i];let selected=(*ptr::addr_of!(EXE09_TREE_SELECTION))[i];
+        let mut stack=alloc::vec::Vec::new();stack.try_reserve(items.len()).map_err(|_|8u32)?;
+        for v in items.iter().rev().filter(|v|v.parent==0){stack.push((v,0i32));}
+        let mut y=2i32;
+        while let Some((v,depth))=stack.pop(){
+            if y+16>=h{break;}
+            let x=4+depth*16;
+            let child=items.iter().any(|n|n.parent==v.handle);
+            if child{
+                direct_tab_print_fill(dc,[x,y+4,x+9,y+13],edge)?;
+                direct_tab_print_fill(dc,[x+1,y+5,x+8,y+12],white)?;
+                direct_tab_print_fill(dc,[x+2,y+8,x+7,y+9],0)?;
+                if !v.expanded{direct_tab_print_fill(dc,[x+4,y+6,x+5,y+11],0)?;}
+            }
+            let chosen=v.handle==selected;
+            if chosen{direct_tab_print_fill(dc,[x+12,y,w-2,y+16],crate::compat_dc::system_color(13).unwrap_or(0x800000))?;}
+            direct_user_call(306,dc,if chosen{crate::compat_dc::system_color(14).unwrap_or(0xffffff)as u64}else{0})?;
+            direct_bar_text(dc,c.font,&v.text[..v.len],[x+12,y,w-2,y+16])?;
+            if v.expanded{for n in items.iter().rev().filter(|n|n.parent==v.handle){stack.push((n,depth+1));}}
+            y+=16;
+        }Ok(())
+    })();
+    let cleanup=direct_user_call(304,dc,0);result?;cleanup?;direct_paint_api(488,c.hwnd,0,0)?;Ok(())
+}
+unsafe fn exe09_tree_fixture()->bool{
+    let (bottom,_)=direct_thread_bounds();let at=bottom+0x100;
+    let Some(p)=phys(at,512,true)else{return false;};ptr::write_bytes(p,0,512);
+    let saved=DIRECT_API_CALLS;
+    let result=(||->Result<bool,u32>{
+        direct_common_init(2)?;
+        let atom=(&*ptr::addr_of!(DIRECT_DESKTOP)).atom(b"SysTreeView32").ok_or(1407u32)?;
+        let h=direct_common_create(atom,[0,0,180,100],0,0x10000000,0,0,0)?;
+        let i=(&*ptr::addr_of!(DIRECT_COMMON_WINDOWS)).iter().position(|v|v.hwnd==h).ok_or(1400u32)?;
+        let msg=|id,wparam,lparam|DirectMessage{hwnd:h,id,wparam,lparam};
+        ptr::copy_nonoverlapping(b"Root\0".as_ptr(),p.add(128),5);
+        ptr::write_unaligned(p.cast::<u64>(),0xffffffffffff0000);
+        ptr::write_unaligned(p.add(16).cast::<u32>(),5);
+        ptr::write_unaligned(p.add(40).cast::<u64>(),at+128);
+        ptr::write_unaligned(p.add(64).cast::<u64>(),123);
+        let a=direct_common_message(msg(0x1100,0,at),false)?;
+        ptr::copy_nonoverlapping(b"Child\0".as_ptr(),p.add(128),6);
+        ptr::write_unaligned(p.cast::<u64>(),a);
+        ptr::write_unaligned(p.add(64).cast::<u64>(),456);
+        let b=direct_common_message(msg(0x1100,0,at),false)?;
+        let mut ok=a!=0&&b!=0&&a!=b&&direct_common_message(msg(0x1105,0,0),false)==Ok(2)
+            &&direct_common_message(msg(0x110a,4,a),false)==Ok(b)
+            &&direct_common_message(msg(0x110a,3,b),false)==Ok(a)
+            &&direct_common_message(msg(0x1102,2,a),false)==Ok(1)
+            &&direct_common_message(msg(0x110b,9,b),false)==Ok(1)
+            &&direct_common_message(msg(0x110a,9,0),false)==Ok(b);
+        ptr::write_bytes(p,0,72);ptr::write_unaligned(p.cast::<u32>(),5);
+        ptr::write_unaligned(p.add(8).cast::<u64>(),b);
+        ptr::write_unaligned(p.add(24).cast::<u64>(),at+192);
+        ptr::write_unaligned(p.add(32).cast::<u32>(),32);
+        ok&=direct_common_message(msg(0x110c,0,at),false)==Ok(1)
+            &&ptr::read_unaligned(p.add(48).cast::<u64>())==456
+            &&core::slice::from_raw_parts(p.add(192),6)==b"Child\0";
+        ok&=(*ptr::addr_of!(EXE09_TREE_ITEMS))[i].iter().any(|v|v.handle==a&&v.expanded);
+        ok&=(&mut *ptr::addr_of_mut!(DIRECT_DESKTOP)).discard_tree(h);direct_prune_window_owners();
+        ok&=(*ptr::addr_of!(EXE09_TREE_ITEMS))[i].is_empty()&&(*ptr::addr_of!(EXE09_TREE_SELECTION))[i]==0;
+        Ok(ok)
+    })();
+    direct_user_reset();DIRECT_API_CALLS=saved;ptr::write_bytes(p,0,512);
+    if result==Ok(true){serial::line("H5K: EXE09_TREE_FIXTURE_OK");true}else{false}
+}
+
 unsafe fn direct_common_message(m:DirectMessage,wide:bool)->Result<u64,u32>{
     let i=(&*ptr::addr_of!(DIRECT_COMMON_WINDOWS)).iter().position(|v|v.hwnd==m.hwnd&&m.hwnd!=0).ok_or(1400u32)?;
     let name=(&*ptr::addr_of!(DIRECT_DESKTOP)).class_name(m.hwnd).ok_or(1400u32)?;
@@ -9765,6 +9910,9 @@ unsafe fn direct_common_message(m:DirectMessage,wide:bool)->Result<u64,u32>{
         if exe06_basic_paint(i).is_ok(){return Ok(0);}
         return direct_default_paint(m.hwnd);
     }
+    let tree=name.eq_ignore_ascii_case(b"SysTreeView32");
+    if tree&&m.id==0x0f{exe09_tree_paint(i)?;return Ok(0);}
+    if tree&&(0x1100..=0x11ff).contains(&m.id){return exe09_tree_message(i,m);}
     let status=name.eq_ignore_ascii_case(b"msctls_statusbar32");
     let tab=name.eq_ignore_ascii_case(b"SysTabControl32");
     let toolbar=name.eq_ignore_ascii_case(b"ToolbarWindow32");
@@ -15177,7 +15325,7 @@ unsafe fn direct_prune_window_owners(){
     (&mut *ptr::addr_of_mut!(DIRECT_SCROLL)).retain(|v|direct_window_owner(v.hwnd).is_some());
     direct_paint_prune();direct_window_surfaces_prune(false);
     for (i,c) in (&mut *ptr::addr_of_mut!(DIRECT_COMMON_WINDOWS)).iter_mut().enumerate(){
-        if c.hwnd!=0&&direct_window_owner(c.hwnd).is_none(){if let Some(j)=direct_bitmap_index(c.paint_bitmap){(&mut *ptr::addr_of_mut!(DIRECT_BITMAPS)).swap_remove(j);}*c=EMPTY_COMMON_WINDOW;(*ptr::addr_of_mut!(DIRECT_TAB_ITEMS))[i].clear();(*ptr::addr_of_mut!(DIRECT_TOOLBAR_BUTTONS))[i].clear();(*ptr::addr_of_mut!(DIRECT_REBAR_BANDS))[i].clear();(*ptr::addr_of_mut!(DIRECT_STATUS_PANES))[i].clear();}
+        if c.hwnd!=0&&direct_window_owner(c.hwnd).is_none(){if let Some(j)=direct_bitmap_index(c.paint_bitmap){(&mut *ptr::addr_of_mut!(DIRECT_BITMAPS)).swap_remove(j);}*c=EMPTY_COMMON_WINDOW;(*ptr::addr_of_mut!(EXE09_TREE_ITEMS))[i].clear();(*ptr::addr_of_mut!(EXE09_TREE_SELECTION))[i]=0;(*ptr::addr_of_mut!(DIRECT_TAB_ITEMS))[i].clear();(*ptr::addr_of_mut!(DIRECT_TOOLBAR_BUTTONS))[i].clear();(*ptr::addr_of_mut!(DIRECT_REBAR_BANDS))[i].clear();(*ptr::addr_of_mut!(DIRECT_STATUS_PANES))[i].clear();}
         else if c.tab_tooltip!=0&&direct_window_owner(c.tab_tooltip).is_none(){c.tab_tooltip=0;}
     }
     for t in &mut *ptr::addr_of_mut!(DIRECT_THEMES){if t.hwnd!=0&&direct_window_owner(t.hwnd).is_none(){*t=DIRECT_EMPTY_THEME;}}
@@ -16803,7 +16951,7 @@ unsafe fn direct_dispatch(f:&mut Frame){
             },
             Err(e)=>{direct_set_error(e);if id==321&&e==50{serial::metric("H5K: DIRECT_DEFAULT_WINDOW_MESSAGE_UNSUPPORTED=",f.rdx);H5_TRIAL_RIP=f.rip;H5_TRIAL_STATUS=4;return;}}
         }true},
-        328..=341=>{match direct_message_call(id,f,x){Ok(Some(v))=>f.rax=v,Ok(None)=>return,Err(e)=>{direct_set_error(e);if matches!(id,336|337){f.rax=u32::MAX as u64;}if e==120{serial::line("H5K: DIRECT_MESSAGE_UNSUPPORTED");H5_TRIAL_STATUS=4;return;}}}true},
+        328..=341=>{match direct_message_call(id,f,x){Ok(Some(v))=>f.rax=v,Ok(None)=>return,Err(e)=>{direct_set_error(e);if matches!(id,336|337){f.rax=u32::MAX as u64;}if e==120{serial::line("H5K: DIRECT_MESSAGE_UNSUPPORTED");serial::metric("H5K: EXE09_UNSUPPORTED_MSG_ID=",f.rdx);serial::metric("H5K: EXE09_UNSUPPORTED_MSG_HWND=",x);serial::metric("H5K: EXE09_UNSUPPORTED_MSG_WPARAM=",f.r8);serial::metric("H5K: EXE09_UNSUPPORTED_MSG_LPARAM=",f.r9);H5_TRIAL_STATUS=4;return;}}}true},
         342|343=>{match direct_mutex_create(x,f.rdx as u32!=0,f.r8,id==343,DIRECT_THREAD_CURRENT){
             Ok((h,e))=>{f.rax=h;direct_set_error(e);DIRECT_MUTEX_OK+=1;serial::line("H5K: DIRECT_MUTEX_GUEST_CREATED");},
             Err(e)=>{direct_set_error(e);serial::metric("H5K: DIRECT_MUTEX_CREATE_ERROR=",e as u64);}
@@ -17541,6 +17689,8 @@ unsafe fn direct_editor_surface_capture(fb:crate::boot::Framebuffer)->bool{
         let name=d.class_name(h).unwrap_or(b"");
         if name.eq_ignore_ascii_case(b"ToolbarWindow32")||name.eq_ignore_ascii_case(b"msctls_statusbar32")||name.eq_ignore_ascii_case(b"ReBarWindow32"){
             let _=direct_bar_paint(i,DirectMessage{hwnd:h,id:0x0f,wparam:0,lparam:0});
+        }else if name.eq_ignore_ascii_case(b"SysTreeView32"){
+            let _=exe09_tree_paint(i);
         }else if name.eq_ignore_ascii_case(b"SysTabControl32"){
             let _=direct_common_paint(i,true,DirectMessage{hwnd:h,id:0x0f,wparam:0,lparam:0});
         }else if DIRECT_COPIED_APP&&d.procedure(h)==Some(DIRECT_COMMON_PROC){
@@ -18317,6 +18467,7 @@ pub fn copied_exe_attempt(file:&[u8])->Result<alloc::string::String,&'static str
         for page in (bottom..top).step_by(4096){let p=direct_vm_pte(page).ok_or("Copied EXE stack PTE")?;if p.read()&(7|NX)!=(7|NX){return Err("Copied EXE stack protection");}}
         serial::metric("H5K: COPIED_EXE_STACK_BYTES=",bytes);serial::metric("H5K: COPIED_EXE_STACK_BOTTOM=",bottom);serial::metric("H5K: COPIED_EXE_STACK_TOP=",top);serial::line("H5K: COPIED_EXE_STACK_GUARD_NX_OK");
         if !exe07_dialog_fixture(DIRECT_BASE+plan.entry as u64){return Err("Named dialog fixture failed");}
+        if !exe09_tree_fixture(){return Err("TreeView fixture failed");}
         if !exe05_winsock_fixture(){return Err("Offline Winsock fixture failed");}
         serial::line("H5K: COPIED_EXE_WINSOCK_FIXTURE_OK");
         let callbacks=direct_static_tls(&plan)?;

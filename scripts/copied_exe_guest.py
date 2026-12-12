@@ -114,6 +114,7 @@ def main():
                 assert f"COPIED_EXE_OUTSTANDING_IMPORTS=0x{25-len(new_bindings):016x}".encode() in report
                 assert b"EXE07_NAMED_DIALOG_FIXTURE_OK" in report
                 assert b"EXE08_DIALOG_DESKTOP_FIXTURE_OK" in report
+                assert b"EXE09_TREE_FIXTURE_OK" in report
                 # ExitProcess must not fall through to the former INT3.
                 assert b"COPIED_EXE_FAULT_RVA=0x00000000000ccff5" not in report
                 if b"COPIED_EXE_EXIT_NORETURN" in report:
@@ -124,7 +125,7 @@ def main():
                 assert b"COPIED_EXE_WINSOCK_FIXTURE_OK" in report
                 assert b"COPIED_EXE_WINSOCK_STARTED" in report, "Genuine application never initialized Winsock"
                 for line in report.decode(errors="replace").splitlines():
-                    if any(t in line for t in ("COPIED_EXE_PREVIEW_","COPIED_EXE_WINDOW_","COPIED_EXE_NO_VISIBLE_ROOT","DIRECT_DIALOG_","DIRECT_MESSAGE_UNSUPPORTED","DIRECT_API_REJECTED","DIRECT_API_INVALID_RETURN","DIRECT_COMMON_WINDOW_CREATED","DIRECT_EDITOR_COMPOSED_PIXELS","DIRECT_USER32_CLASS|","DIRECT_SHOW_","EXE07_","EXE08_","EXE02_SHARED_API_ERROR|","EXE03_SHARED_API_ERROR|","COPIED_EXE_STATUS=","COPIED_EXE_RIP=","COPIED_EXE_COMPLETED_APIS=","COPIED_EXE_FIRST_IMPORT|","COPIED_EXE_IMPORT_OUTSTANDING|")):print("EXE07_GUI:",line)
+                    if any(t in line for t in ("COPIED_EXE_PREVIEW_","COPIED_EXE_WINDOW_","COPIED_EXE_NO_VISIBLE_ROOT","DIRECT_DIALOG_","DIRECT_MESSAGE_UNSUPPORTED","DIRECT_API_REJECTED","DIRECT_API_INVALID_RETURN","DIRECT_COMMON_WINDOW_CREATED","DIRECT_EDITOR_COMPOSED_PIXELS","DIRECT_USER32_CLASS|","DIRECT_SHOW_","EXE07_","EXE08_","EXE09_","DIRECT_COMMON_UNSUPPORTED_","DIRECT_COMMON_MESSAGE_UNSUPPORTED=","EXE02_SHARED_API_ERROR|","EXE03_SHARED_API_ERROR|","COPIED_EXE_STATUS=","COPIED_EXE_RIP=","COPIED_EXE_COMPLETED_APIS=","COPIED_EXE_FIRST_IMPORT|","COPIED_EXE_IMPORT_OUTSTANDING|")):print("EXE07_GUI:",line)
                 for line in report.decode(errors="replace").splitlines():
                     if "EXE05_WINSOCK_" in line:print(line)
                 trace = report.decode(errors="replace").splitlines()
@@ -154,6 +155,7 @@ def main():
                 print("COPIED_EXE_TRANSFER_UNCHANGED: full disk digest verified")
                 assert b"EXE08_DESKTOP_WINDOW_RETURN" in report, "Genuine application never queried desktop HWND"
                 assert b"EXE03_SHARED_API_ERROR|MapDialogRect" not in report, "Named dialog geometry failed"
+                assert b"EXE09_TREE_ITEM|Session" in report, "Genuine application category tree not populated"
                 assert preview_seen, "No genuine window preview captured"
                 assert b"EXE07_PREVIEW_CLASS|PuTTYConfigBox" in report, "Wrong dialog class"
                 assert b"COPIED_EXE_PREVIEW_TITLE|PuTTY Configuration" in report, "Wrong dialog title"
