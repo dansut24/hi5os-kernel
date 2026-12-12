@@ -2900,7 +2900,7 @@ pub fn large_pe64_guest_probe()->bool{unsafe{
 // Only these exact approved Kernel32 exports are bound. Unlike the legacy
 // 7-Zip path, the direct diagnostic rejects every other interrupt entry.
 fn direct_api(dll:&str,name:&str)->Option<usize>{
-    let full5_active=|id:usize|matches!(id,841|843|846|855|856|857|858|859|866|870|872|874|883|884|886|888|890|892|893|894|899|902|905|906|908|910|911|912);
+    let full5_active=|id:usize|matches!(id,841|843|846|855|856|857|858|859|866|870|872|874|875|883|884|886|888|890|892|893|894|899|902|905|906|908|910|911|912);
     if dll.eq_ignore_ascii_case("comctl32.dll"){if let Some(i)=DIRECT_NAMES[837..838].iter().position(|&n|n==name){let id=i+837;return if full5_active(id){Some(id)}else{None};}}
     if dll.eq_ignore_ascii_case("shlwapi.dll"){if let Some(i)=DIRECT_NAMES[838..839].iter().position(|&n|n==name){let id=i+838;return if full5_active(id){Some(id)}else{None};}}
     if dll.eq_ignore_ascii_case("shell32.dll"){if let Some(i)=DIRECT_NAMES[839..847].iter().position(|&n|n==name){let id=i+839;return if full5_active(id){Some(id)}else{None};}}
@@ -11832,7 +11832,26 @@ fn full5_active(id:usize)->bool{
     direct_api(dll,DIRECT_NAMES[id])==Some(id)
 }
 static mut FULL5_BSTR:alloc::vec::Vec<(u64,u64)>=alloc::vec::Vec::new();
-unsafe fn full5_reset(){(&mut *ptr::addr_of_mut!(FULL5_BSTR)).clear();}
+// Session-local accessibility event publication. No external accessibility
+// clients are connected to this isolated guest yet. Retain a bounded event
+// history for diagnostics and future event-hook consumers.
+#[derive(Clone,Copy,PartialEq,Eq)]
+struct DirectWinEvent{event:u32,hwnd:u64,object:i32,child:i32,thread:usize,tick:u64}
+static mut FULL5_WIN_EVENTS:alloc::vec::Vec<DirectWinEvent>=alloc::vec::Vec::new();
+unsafe fn full5_reset(){(&mut *ptr::addr_of_mut!(FULL5_BSTR)).clear();(&mut *ptr::addr_of_mut!(FULL5_WIN_EVENTS)).clear();}
+unsafe fn full5_notify_event(event:u32,hwnd:u64,object:i32,child:i32)->Result<u64,u32>{
+    if !(1..=0x7fffffff).contains(&event){return Err(87);}
+    if hwnd!=0&&direct_window_owner(hwnd)!=Some(DIRECT_THREAD_CURRENT){return Err(1400);}
+    let q=&mut *ptr::addr_of_mut!(FULL5_WIN_EVENTS);
+    if q.len()>=256{q.remove(0);}
+    q.try_reserve(1).map_err(|_|8u32)?;
+    q.push(DirectWinEvent{event,hwnd,object,child,thread:DIRECT_THREAD_CURRENT,tick:platform::ticks()});
+    serial::metric("H5K: DIRECT_WIN_EVENT_PUBLISHED=",event as u64);
+    serial::metric("H5K: DIRECT_WIN_EVENT_HWND=",hwnd);
+    serial::metric("H5K: DIRECT_WIN_EVENT_OBJECT=",object as i64 as u64);
+    serial::metric("H5K: DIRECT_WIN_EVENT_CHILD=",child as i64 as u64);
+    Ok(0)
+}
 unsafe fn full5_bstr(id:usize,f:&Frame)->Result<u64,u32>{
     if id==912{
         if f.rcx==0{return Ok(0);}
@@ -12261,6 +12280,7 @@ unsafe fn direct_full5(id:usize,f:&mut Frame)->Result<Option<u64>,u32>{
         857=>full5_url(f)?,
         858|859|866|870|872=>return full5_kernel(id,f),
         874=>return full5_wait_messages(f),
+        875=>full5_notify_event(f.rcx as u32,f.rdx,f.r8 as i32,f.r9 as i32)?,
         883|892=>full5_draw_text(id,f)?,
         884=>full5_edge(f)?,
         886=>{
@@ -12292,6 +12312,16 @@ unsafe fn direct_full5_fixture(entry:u64)->bool{
     d.set_focus(b1);write64(at,b1);write32(at+8,0x100);write64(at+16,9);
     let mut f=Frame{rcx:root,rdx:at,..EMPTY_THREAD_FRAME};
     let mut ok=direct_full5(890,&mut f)==Ok(Some(1))&&d.focus()==b2;
+    let events=&mut *ptr::addr_of_mut!(FULL5_WIN_EVENTS);events.clear();
+    let mut event=Frame{rcx:0x800b,rdx:b2,r8:(-8i32)as u32 as u64,r9:0,..EMPTY_THREAD_FRAME};
+    ok&=direct_api("user32.dll","NotifyWinEvent")==Some(875)&&direct_full5(875,&mut event)==Ok(Some(0));
+    ok&=events.last().is_some_and(|v|v.event==0x800b&&v.hwnd==b2&&v.object==-8&&v.child==0&&v.thread==DIRECT_THREAD_CURRENT);
+    event.rdx=u64::MAX;ok&=direct_full5(875,&mut event)==Err(1400)&&events.len()==1;
+    event.rdx=b2;event.rcx=0;ok&=direct_full5(875,&mut event)==Err(87)&&events.len()==1;
+    for child in 0..260{ok&=full5_notify_event(0x800b,b2,-8,child)==Ok(0);}
+    ok&=events.len()==256&&events.first().is_some_and(|v|v.child==4)&&events.last().is_some_and(|v|v.child==259);
+    events.clear();
+    if ok{serial::line("H5K: DIRECT_WIN_EVENT_FIXTURE_OK");}
     write32(at+8,0x113);ok&=direct_full5(890,&mut f)==Ok(Some(0));
     full2_write_w(at,&[65,66,67]).ok();f=Frame{rcx:at,rdx:3,..EMPTY_THREAD_FRAME};let Ok(Some(h))=direct_full5(911,&mut f)else{return false;};
     ok&=phys(h-4,12,false).is_some_and(|q|ptr::read_unaligned(q.cast::<u32>())==6&&ptr::read_unaligned(q.add(4).cast::<u16>())==65&&ptr::read_unaligned(q.add(10).cast::<u16>())==0);
@@ -12302,7 +12332,7 @@ unsafe fn direct_full5_fixture(entry:u64)->bool{
     ok&=direct_full5(857,&mut f)==Ok(Some(1))&&ptr::read_unaligned(p.add(148).cast::<u32>())==4&&ptr::read_unaligned(p.add(164).cast::<u16>())==8443&&ptr::read_unaligned(p.add(160).cast::<u32>())==11;
     f=Frame{rcx:at,..EMPTY_THREAD_FRAME};ok&=direct_full5(855,&mut f)==Ok(Some(0))&&ptr::read_unaligned(p.cast::<u32>())==0;
     ok&=direct_api("USER32.dll","IsDialogMessageW")==Some(890)&&direct_api("OLEAUT32.dll","#4")==Some(911)&&direct_api("OLEAUT32.dll","SysFreeString")==Some(912)&&direct_api("CRYPT32.dll","CryptQueryObject").is_none()&&direct_api("USER32.dll","DialogBoxParamW").is_none();
-    ok&=(837..913).filter(|i|full5_active(*i)).count()==28;
+    ok&=(837..913).filter(|i|full5_active(*i)).count()==29;
     // Raster regression: baseline-aligned text and empty opaque fills.
     let Ok(dc)=direct_user_call(303,0,0)else{return false;};
     let Ok(bm)=direct_bitmap_create(64,32,32,0)else{return false;};
@@ -15090,7 +15120,12 @@ unsafe fn native_editor_probe()->bool{
             let pd=ptr::addr_of!(platform::USER_PD.0).cast::<u64>();
             if cpu::cr3()!=root||!(0..5).all(|i|pd.add(DIRECT_PD+i).read()==0){return Err("Editor mapping restoration");}
             if !(status==1||status==2&&(trap||native)||status==5&&MSG_BOX.is_some()||status==6&&DIRECT_EXCEPTION_COUNT>0||status==7&&DIRECT_MSG_IDLE_QUALIFIED&&DIRECT_MSG_WAIT[0].is_some()){return Err("Editor unexpected stop");}
-            serial::line("H5K: NOTEPADPP_NATIVE_EXECUTION_CONTAINED");Ok(())
+            serial::line("H5K: NOTEPADPP_NATIVE_EXECUTION_CONTAINED");
+            // Containment is necessary but is not a functional editing pass.
+            if status!=7||!DIRECT_MSG_IDLE_QUALIFIED||DIRECT_EDITOR_INPUT_PHASE!=9{
+                return Err("Editor interactive qualification incomplete");
+            }
+            serial::line("H5K: NOTEPADPP_EDIT_QUALIFICATION_OK");Ok(())
         })();
         DIRECT_ACTIVE=false;NATIVE_EDITOR_ACTIVE=false;DIRECT_ATTACH_ACTIVE=false;DIRECT_BACKING=(ptr::null_mut(),0);
         ptr::write_bytes(ptr::addr_of_mut!(DIRECT_PT).cast::<u64>(),0,2560);
