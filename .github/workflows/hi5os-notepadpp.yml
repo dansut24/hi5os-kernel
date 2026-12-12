@@ -1,7 +1,7 @@
-name: Hi5OS Notepad++ 38 / NT35 - UxTheme classic visual policy
+name: Hi5OS Notepad++ 39 / NT36 - GDI logical fonts
 on:
   push:
-    branches: ['lab/hi5compat-nt35-uxtheme']
+    branches: ['lab/hi5compat-nt36-gdi-fonts']
   workflow_dispatch:
 permissions:
   contents: read
@@ -33,7 +33,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5OS-NotepadPP-38-Evidence
+          name: Hi5OS-NotepadPP-39-Evidence
           path: |
             dist/notepadpp-compat.json
             dist/notepadpp-reloc-bind.json
@@ -54,7 +54,7 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
-          name: Hi5OS-NotepadPP-38-Evidence
+          name: Hi5OS-NotepadPP-39-Evidence
           path: dist
       - name: Install isolated inventory tools
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends p7zip-full python3-pefile python3-olefile ca-certificates curl
@@ -70,7 +70,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5Compat-Master-Catalogue-38-Evidence
+          name: Hi5Compat-Master-Catalogue-39-Evidence
           path: |
             dist/hi5compat-master-catalogue.json
             dist/compat-family-inventory.json
@@ -116,6 +116,17 @@ jobs:
           grep -F 'H5K: NOTEPADPP_NATIVE_EXECUTION_CONTAINED' dist/boot-512m.log
           grep -F 'H5K: NOTEPADPP_MODULE_LOOKUP_FIXTURE_OK' dist/boot-512m.log
           grep -F 'H5K: NOTEPADPP_GDI_OBJECT_FIXTURE_OK' dist/boot-512m.log
+          grep -F 'H5K: NOTEPADPP_FONT_FIXTURE_OK' dist/boot-512m.log
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          log=Path('dist/boot-512m.log').read_text(errors='replace').split('H5K: NOTEPADPP_GENUINE_ENTRY_BEGIN',1)[1]
+          assert 'H5K: DIRECT_FONT_GUEST_OK|CreateFontIndirectW' in log
+          assert not re.search(r'H5K: NOTEPADPP_FIRST_IMPORT\|gdi32.dll\|CreateFontIndirectW',log,re.I)
+          assert int(re.search(r'H5K: NOTEPADPP_FONT_CREATED=(0x[0-9a-fA-F]+)',log).group(1),16)>0
+          assert int(re.search(r'H5K: NOTEPADPP_COMPLETED_APIS=(0x[0-9a-fA-F]+)',log).group(1),16)>42812
+          print('GDI_FONT_GENUINE_PROGRESS_OK')
+          PY
           grep -F 'H5K: NOTEPADPP_PATH_FAMILY_FIXTURE_OK' dist/boot-512m.log
           grep -F 'H5K: NOTEPADPP_USER32_DC_FIXTURE_OK' dist/boot-512m.log
           grep -F 'H5K: NOTEPADPP_LSTR_FIXTURE_OK' dist/boot-512m.log
@@ -335,7 +346,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5OS-NotepadPP-38-Guest-Evidence
+          name: Hi5OS-NotepadPP-39-Guest-Evidence
           path: |
             dist/boot-512m.log
             dist/desktop-512m.ppm
