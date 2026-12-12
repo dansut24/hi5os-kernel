@@ -1,4 +1,4 @@
-name: Hi5OS copied EXE 07 - named Win32 dialog classes and genuine configuration preview
+name: Hi5OS copied EXE 08 - named dialog geometry and desktop window
 on:
   push:
     branches: ['lab/hi5compat-copied-exe']
@@ -51,7 +51,7 @@ jobs:
       - name: Publish verified PuTTY transfer and expanded data drives
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5OS-Copied-EXE07-Transfer-Media
+          name: Hi5OS-Copied-EXE08-Transfer-Media
           path: ${{ runner.temp }}/hi5-manual/
           if-no-files-found: error
           retention-days: 14
@@ -63,7 +63,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5OS-Copied-EXE07-Evidence
+          name: Hi5OS-Copied-EXE08-Evidence
           path: |
             dist/copied-exe-01.log
             dist/copied-exe-01.png
@@ -74,7 +74,7 @@ jobs:
         if: success()
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5OS-Copied-EXE07-Lab
+          name: Hi5OS-Copied-EXE08-Lab
           path: |
             dist/hi5os-v0.3.4.img
             docs/hi5compat-copied-exe-01.md
@@ -84,6 +84,7 @@ jobs:
             docs/hi5compat-copied-exe-05.md
             docs/hi5compat-copied-exe-06.md
             docs/hi5compat-copied-exe-07.md
+            docs/hi5compat-copied-exe-08.md
           retention-days: 14
       - name: Remove downloaded executable
         if: always()

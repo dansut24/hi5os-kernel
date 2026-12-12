@@ -1,0 +1,7 @@
+# Copied EXE 08 — named-dialog geometry and virtual desktop HWND
+
+EXE07 reached the genuine PuTTYConfigBox WM_INITDIALOG and created three Button controls. It stopped after 3148 completed API calls at USER32 GetDesktopWindow; MapDialogRect had rejected the registered dialog class.
+
+EXE08 reuses the existing template scaling for named dialog classes registered with DefDlgProcA/W, keeps the current-thread check, and adds a read-only virtual desktop HWND with actual guest-display geometry, IsWindow, IsWindowVisible, GetParent, coordinate mapping and monitor selection. It is not an application window or compositor root, cannot be shown/hidden, and does not implement desktop painting or desktop ownership semantics. Dialog font and layout scaling remain approximate.
+
+The named-dialog fixture now checks signed rectangle mapping, invalid HWND rejection, desktop handle binding and read-only query contracts; fixture state is removed before the genuine copied executable runs. The CI retains all previous requirements, requires the actual GetDesktopWindow import/call and no MapDialogRect failures, and still requires a genuine PuTTY Configuration preview screenshot, class, title and contained return. No fixture image or mock window can pass. Static bindings are expected to increase by one from EXE07; not yet verified. Offline Winsock only, live networking and complete UI interaction remain unqualified.
