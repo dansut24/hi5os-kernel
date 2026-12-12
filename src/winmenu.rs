@@ -2,8 +2,8 @@
 pub const LABEL:usize=128;
 const MAX_MENUS:usize=256;
 const MAX_ITEMS:usize=256;
-#[derive(Clone,Copy)]pub struct Item{pub typ:u32,pub state:u32,pub id:u32,pub sub:u64,pub len:usize,pub text:[u16;LABEL]}
-pub const EMPTY:Item=Item{typ:0,state:0,id:0,sub:0,len:0,text:[0;LABEL]};
+#[derive(Clone,Copy)]pub struct Item{pub typ:u32,pub state:u32,pub id:u32,pub sub:u64,pub checked_bitmap:u64,pub unchecked_bitmap:u64,pub bitmap:u64,pub data:u64,pub len:usize,pub text:[u16;LABEL]}
+pub const EMPTY:Item=Item{typ:0,state:0,id:0,sub:0,checked_bitmap:0,unchecked_bitmap:0,bitmap:0,data:0,len:0,text:[0;LABEL]};
 struct Menu{handle:u64,len:usize,items:alloc::vec::Vec<Item>}
 const MENU:Menu=Menu{handle:0,len:0,items:alloc::vec::Vec::new()};
 pub struct Menus{slots:alloc::vec::Vec<Menu>,next:u64,base:u64}
@@ -17,6 +17,19 @@ impl Menus{
     pub fn count(&self,h:u64)->Option<usize>{Some(self.slots[self.index(h)?].len)}
     fn pos(&self,h:u64,key:u32,by_pos:bool)->Option<usize>{let m=&self.slots[self.index(h)?];if by_pos{((key as usize)<m.len).then_some(key as usize)}else{m.items[..m.len].iter().position(|v|v.id==key&&v.sub==0)}}
     pub fn get(&self,h:u64,key:u32,by_pos:bool)->Option<Item>{let p=self.pos(h,key,by_pos)?;Some(self.slots[self.index(h)?].items[p])}
+    // Command lookup follows the menu tree, while positional lookup is local.
+    pub fn locate(&self,h:u64,key:u32,by_pos:bool)->Option<(u64,u32)>{
+        if by_pos{return self.pos(h,key,true).map(|p|(h,p as u32));}
+        self.locate_command(h,key,0)
+    }
+    fn locate_command(&self,h:u64,key:u32,depth:usize)->Option<(u64,u32)>{
+        if depth>=MAX_MENUS{return None;}
+        let m=&self.slots[self.index(h)?];
+        for (p,v) in m.items[..m.len].iter().enumerate(){
+            if v.sub==0&&v.id==key{return Some((h,p as u32));}
+            if v.sub!=0{if let Some(found)=self.locate_command(v.sub,key,depth+1){return Some(found);}}
+        }None
+    }
     pub fn attached(&self,h:u64)->bool{self.slots.iter().any(|m|m.handle!=0&&m.items[..m.len].iter().any(|i|i.sub==h))}
     fn reaches(&self,h:u64,target:u64,depth:usize)->bool{if h==target||depth>=MAX_MENUS{return true;}let Some(i)=self.index(h)else{return false;};self.slots[i].items[..self.slots[i].len].iter().any(|v|v.sub!=0&&self.reaches(v.sub,target,depth+1))}
     fn acceptable(&self,h:u64,item:Item,old:u64)->bool{item.len<LABEL&&item.typ&!0x4b60==0&&item.state&!0x108b==0&&(item.sub==0||self.valid(item.sub)&&!self.reaches(item.sub,h,0)&&(item.sub==old||!self.attached(item.sub)))}
