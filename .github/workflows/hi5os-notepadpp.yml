@@ -1,7 +1,7 @@
-name: Hi5OS Notepad++ 30 / NT27 - registered clipboard formats
+name: Hi5OS Notepad++ 31 / NT28 - native caret state
 on:
   push:
-    branches: ['lab/hi5compat-nt27-clipboard-formats']
+    branches: ['lab/hi5compat-nt28-caret-state']
   workflow_dispatch:
 permissions:
   contents: read
@@ -33,7 +33,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5OS-NotepadPP-30-Evidence
+          name: Hi5OS-NotepadPP-31-Evidence
           path: |
             dist/notepadpp-compat.json
             dist/notepadpp-reloc-bind.json
@@ -54,7 +54,7 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
-          name: Hi5OS-NotepadPP-30-Evidence
+          name: Hi5OS-NotepadPP-31-Evidence
           path: dist
       - name: Install isolated inventory tools
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends p7zip-full python3-pefile python3-olefile ca-certificates curl
@@ -70,7 +70,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5Compat-Master-Catalogue-30-Evidence
+          name: Hi5Compat-Master-Catalogue-31-Evidence
           path: |
             dist/hi5compat-master-catalogue.json
             dist/compat-family-inventory.json
@@ -128,6 +128,10 @@ jobs:
           grep -F 'H5K: NOTEPADPP_SUBCLASS_FIXTURE_OK' dist/boot-512m.log
           grep -F 'H5K: NOTEPADPP_MENU_FIXTURE_OK' dist/boot-512m.log
           grep -F 'H5K: NOTEPADPP_CLIP_FORMAT_FIXTURE_OK' dist/boot-512m.log
+          grep -F 'H5K: NOTEPADPP_CARET_FIXTURE_OK' dist/boot-512m.log
+          grep -F 'H5K: DIRECT_CARET_GUEST_OK|GetCaretBlinkTime' dist/boot-512m.log
+          tr -d '\r' < dist/boot-512m.log | grep -E 'H5K: NOTEPADPP_CARET_CALLS=0x[0-9a-fA-F]*[1-9a-fA-F][0-9a-fA-F]*$'
+          if grep -Ei 'H5K: NOTEPADPP_FIRST_IMPORT\|USER32.dll\|GetCaretBlinkTime' dist/boot-512m.log; then exit 1; fi
           grep -F 'H5K: DIRECT_CLIP_FORMAT_GUEST_OK|RegisterClipboardFormatW' dist/boot-512m.log
           tr -d '\r' < dist/boot-512m.log | grep -E 'H5K: NOTEPADPP_CLIP_FORMAT_COUNT=0x[0-9a-fA-F]*[1-9a-fA-F][0-9a-fA-F]*$'
           if grep -Ei 'H5K: NOTEPADPP_FIRST_IMPORT\|USER32.dll\|RegisterClipboardFormatW' dist/boot-512m.log; then exit 1; fi
@@ -285,7 +289,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5OS-NotepadPP-30-Guest-Evidence
+          name: Hi5OS-NotepadPP-31-Guest-Evidence
           path: |
             dist/boot-512m.log
             dist/desktop-512m.ppm
