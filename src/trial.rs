@@ -7258,6 +7258,20 @@ unsafe fn direct_paint_fixture(entry:u64)->bool{
         &&direct_paint_api(487,h,0,0)==Ok(1)&&direct_paint_api(488,h,0,0)==Ok(1)
         &&direct_paint_api(489,h,0,0)==Ok(0)&&direct_paint_api(487,h,1,0)==Err(998)
         &&direct_api("USER32.dll","InvalidateRect")==Some(487)&&direct_api("KERNEL32.dll","InvalidateRect").is_none();
+    // Default WM_PAINT must consume a pending invalidation, not endlessly
+    // redispatch it, and must leave an outstanding BeginPaint DC intact.
+    ok&=direct_paint_api(487,h,0,1)==Ok(1)
+        &&direct_pending_paint(h,0,0).is_some()
+        &&direct_window_query(321,h,0x0f,0)==Ok(0)
+        &&direct_pending_paint(h,0,0).is_none()
+        &&direct_paint_api(489,h,b,0)==Ok(0)
+        &&direct_window_query(321,h,0x0f,0)==Ok(0)
+        &&direct_window_query(321,0,0x0f,0)==Err(1400)
+        &&direct_paint_api(487,h,0,0)==Ok(1)
+        &&direct_paint_api(490,h,ps,0).is_ok()
+        &&direct_window_query(321,h,0x0f,0)==Ok(0)
+        &&direct_paint_api(491,h,ps,0)==Ok(1);
+    if ok{serial::line("H5K: DIRECT_DEFAULT_PAINT_FIXTURE_OK");}
     ok&=(&mut *ptr::addr_of_mut!(DIRECT_DESKTOP)).discard_tree(h);
     direct_prune_window_owners();ok&=(&*ptr::addr_of!(DIRECT_PAINT)).is_empty();
     direct_user_reset();ptr::write_bytes(p,0,144);ok
@@ -12177,12 +12191,26 @@ unsafe fn direct_window_family_fixture(entry:u64)->bool{
         &&direct_window_family(551,0,0,0,0)==Ok(0);
     direct_user_reset();ptr::write_bytes(p,0,160);ok
 }
+// DefWindowProc(WM_PAINT) validates the update region when the app
+// delegates painting to the default procedure. No application pixels are
+// fabricated; background erase and nonclient composition remain separate.
+unsafe fn direct_default_paint(h:u64)->Result<u64,u32>{
+    if direct_window_owner(h)!=Some(DIRECT_THREAD_CURRENT){return Err(1400);}
+    let t=&mut *ptr::addr_of_mut!(DIRECT_PAINT);
+    if let Some(q)=t.iter_mut().find(|q|q.hwnd==h){
+        if q.dc!=0{return Ok(0);} // an outstanding BeginPaint owns validation
+        q.dirty.clear();q.erase=false;
+    }
+    serial::metric("H5K: DIRECT_DEFAULT_PAINT_VALIDATED=",h);
+    Ok(0)
+}
 unsafe fn direct_window_query(id:usize,x:u64,y:u64,z:u64)->Result<u64,u32>{
+    if id==321&&y as u32==0x0f{return direct_default_paint(x);}
     let desk=&mut *ptr::addr_of_mut!(DIRECT_DESKTOP);
     match id{
         321=>{
             if desk.rect(x).is_none(){return Err(1400);}
-            // Only known default message contracts; no paint or close claims.
+            // Only known default message contracts; no close or composition claims.
             match y as u32{0x81=>Ok(1),0x84=>Ok(1),0x0e|0x0d|0x01|0x18|0x05|0x46|0x47|0x85|0x14=>Ok(0),
                 // WM_THEMECHANGED has no default themed resources to release on the classic desktop.
                 0x031a=>Ok(0),
