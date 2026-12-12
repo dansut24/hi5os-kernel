@@ -2902,7 +2902,7 @@ pub fn large_pe64_guest_probe()->bool{unsafe{
 // Only these exact approved Kernel32 exports are bound. Unlike the legacy
 // 7-Zip path, the direct diagnostic rejects every other interrupt entry.
 fn direct_api(dll:&str,name:&str)->Option<usize>{
-    let full5_active=|id:usize|matches!(id,841|843|846|855|856|857|858|859|866|868|870|872|873|874|875|876|877|878|879|880|881|882|883|884|885|886|887|888|889|890|891|892|893|894|895|896|897|898|899|900|901|902|903|905|906|908|910|911|912);
+    let full5_active=|id:usize|matches!(id,838|841|843|846|855|856|857|858|859|860|862|863|864|865|866|868|870|872|873|874|875|876|877|878|879|880|881|882|883|884|885|886|887|888|889|890|891|892|893|894|895|896|897|898|899|900|901|902|903|905|906|908|910|911|912);
     if dll.eq_ignore_ascii_case("comctl32.dll"){if let Some(i)=DIRECT_NAMES[837..838].iter().position(|&n|n==name){let id=i+837;return if full5_active(id){Some(id)}else{None};}}
     if dll.eq_ignore_ascii_case("shlwapi.dll"){if let Some(i)=DIRECT_NAMES[838..839].iter().position(|&n|n==name){let id=i+838;return if full5_active(id){Some(id)}else{None};}}
     if dll.eq_ignore_ascii_case("shell32.dll"){if let Some(i)=DIRECT_NAMES[839..847].iter().position(|&n|n==name){let id=i+839;return if full5_active(id){Some(id)}else{None};}}
@@ -6586,9 +6586,10 @@ unsafe fn direct_thread_safe_switch()->bool{
     (&*ptr::addr_of!(LOCKS)).iter().all(|l|l.depth==0)&&(&*ptr::addr_of!(DIRECT_ONCE_PENDING)).iter().all(|p|p.is_none())&&DIRECT_CREATE_DEPTH==0&&DIRECT_MSG_DEPTH==0&&DIRECT_FONT_ENUM_DEPTH==0&&DIRECT_POS_DEPTH==0&&DIRECT_HOOK_DEPTH==0&&(&*ptr::addr_of!(FULL3_CALLBACKS)).is_empty()&&DIRECT_EXCEPTION_PENDING.is_none()
 }
 unsafe fn direct_thread_poll(){
-    let now=platform::ticks();full94_flash_poll(now);
+    let now=platform::ticks();full94_flash_poll(now);full97_work_poll();
     for i in 0..DIRECT_THREAD_LIMIT{
         let t=DIRECT_THREADS[i];if t.state!=THREAD_WAIT{continue;}
+        if FULL97_ALERT[i]&&full97_apc_pending(i){DIRECT_THREADS[i].state=THREAD_READY;continue;}
         if DIRECT_MSG_WAIT[i].is_some(){
             if let Some(v)=direct_message_wait_poll(i){DIRECT_THREADS[i].frame.rax=v;DIRECT_THREADS[i].state=THREAD_READY;}
             continue;
@@ -6603,7 +6604,7 @@ unsafe fn direct_thread_poll(){
             if event_wait(t.wait,0)==Ok(0){Some(0)}else{None}
         }else{Some(u32::MAX as u64)};
         let result=result.or_else(||if t.deadline!=u64::MAX&&now>=t.deadline{Some(258)}else{None});
-        if let Some(v)=result{DIRECT_THREADS[i].frame.rax=v;DIRECT_THREADS[i].state=THREAD_READY;}
+        if let Some(v)=result{FULL97_ALERT[i]=false;DIRECT_THREADS[i].frame.rax=v;DIRECT_THREADS[i].state=THREAD_READY;}
     }
 }
 unsafe fn direct_thread_schedule(f:&mut Frame,force:bool)->bool{
@@ -6642,11 +6643,11 @@ unsafe fn direct_thread_schedule(f:&mut Frame,force:bool)->bool{
     };
     DIRECT_THREADS[next].state=THREAD_RUNNING;
     *f=DIRECT_THREADS[next].frame;
-    if next==current{return false;}
+    if next==current{full97_apc_resume(f);return false;}
     DIRECT_THREAD_CURRENT=next;LAST=DIRECT_THREADS[next].last;
     H5_DIRECT_NV=DIRECT_THREADS[next].nv;H5_DIRECT_FX.0=DIRECT_THREADS[next].fx;
     set_msr(0xc0000101,direct_thread_teb());H5_DIRECT_SWITCH=1;
-    DIRECT_THREAD_SWITCHES+=1;true
+    DIRECT_THREAD_SWITCHES+=1;full97_apc_resume(f);true
 }
 unsafe fn direct_thread_wait(f:&mut Frame,h:u64,ms:u32)->Result<Option<u64>,u32>{
     let target=direct_thread_handle(h,0x100000);
@@ -6670,6 +6671,7 @@ unsafe fn direct_thread_exit(f:&mut Frame,code:u32){
     if !NATIVE_EDITOR_ACTIVE||i==0||!direct_thread_safe_switch()||(&*ptr::addr_of!(DIRECT_FLS)).iter().enumerate().any(|(n,s)|s.used&&s.callback!=0&&DIRECT_THREAD_FLS[i][n]!=0){
         serial::line("H5K: DIRECT_THREAD_EXIT_UNSUPPORTED");H5_TRIAL_STATUS=4;return;
     }
+    full97_thread_finished(i);
     direct_mutex_abandon(i);
     DIRECT_APARTMENTS[i]=DIRECT_EMPTY_APARTMENT;
     DIRECT_THREADS[i].state=THREAD_EXITED;DIRECT_THREADS[i].exit=code;DIRECT_THREAD_EXITS+=1;
@@ -11561,8 +11563,12 @@ unsafe fn full3_callback_return(f:&mut Frame)->bool{
         while c.index<c.len&&direct_window_owner(c.list[c.index]).is_none(){c.index+=1;}
         if c.index<c.len{return full3_callback_deliver(f);}
     }
+    if c.id==860&&full97_apc_pending(DIRECT_THREAD_CURRENT){
+        let Some((proc,data))=full97_apc_take(DIRECT_THREAD_CURRENT)else{return false;};
+        c.proc=proc;c.args=[data,0,0,0];return full3_callback_deliver(f);
+    }
     let c=t.pop().unwrap();f.rsp=c.sp;f.rip=c.rip;
-    f.rax=match c.id{737|833=>1,738|739=>(result!=0)as u64,742=>{if c.out!=0&&!write64(c.out,result){return false;}1},743=>1,_=>result};
+    f.rax=match c.id{860=>192,737|833=>1,738|739=>(result!=0)as u64,742=>{if c.out!=0&&!write64(c.out,result){return false;}1},743=>1,_=>result};
     DIRECT_API_CALLS+=1;serial::write("H5K: DIRECT_FULL3_CALLBACK_RETURNED|");serial::line(DIRECT_NAMES[c.id]);true
 }
 unsafe fn full3_call_window(f:&mut Frame,id:usize,h:u64,msg:u32,wp:u64,lp:u64,out:u64)->Result<Option<u64>,u32>{
@@ -11927,8 +11933,11 @@ unsafe fn full4_kernel(id:usize,f:&mut Frame)->Result<Option<u64>,u32>{
             for(i,h)in hs.iter().enumerate(){let r=if let Some(j)=direct_thread_handle(*h,0x100000){if DIRECT_THREADS[j].state==THREAD_EXITED{0}else{258}}else if direct_mutex_is(*h){direct_mutex_try_wait(*h,DIRECT_THREAD_CURRENT)?}else{event_wait(*h,0)?};
                 if r!=258{return Ok(Some(i as u64+r as u64));}}
             if w as u32==0{Ok(Some(258))}else{Err(50)}},
-        828=>{if y!=0{return Err(50);}if !NATIVE_EDITOR_ACTIVE||!direct_thread_safe_switch(){return Err(120);}f.rax=0;if x as u32==0{direct_thread_schedule(f,true);return Ok(None);}
-            let t=&mut DIRECT_THREADS[DIRECT_THREAD_CURRENT];t.state=THREAD_WAIT;t.wait=0;t.deadline=platform::ticks().saturating_add((x as u32 as u64).div_ceil(10));direct_thread_schedule(f,true);Ok(None)},
+        828=>{if !NATIVE_EDITOR_ACTIVE||!direct_thread_safe_switch(){return Err(120);}
+            if y!=0&&full97_apc_pending(DIRECT_THREAD_CURRENT){return full97_apc_begin(f);}
+            f.rax=0;if x as u32==0{direct_thread_schedule(f,true);return Ok(None);}
+            FULL97_ALERT[DIRECT_THREAD_CURRENT]=y!=0;
+            let t=&mut DIRECT_THREADS[DIRECT_THREAD_CURRENT];t.state=THREAD_WAIT;t.wait=0;t.deadline=if x as u32==u32::MAX{u64::MAX}else{platform::ticks().saturating_add((x as u32 as u64).div_ceil(10))};direct_thread_schedule(f,true);Ok(None)},
         829=>{if z!=0||w&!1!=0||arg(f,40)!=Some(0)||arg(f,48)!=Some(0){return Err(50);}let dst=direct_path(x,true).ok_or(123u32)?;let src=direct_path(y,true).ok_or(123u32)?;if dst==src{return Err(87);}fs().attrs(dst)?;fs().move_replace(src,dst,true)?;Ok(Some(1))},
         830|832=>{if id==832&&!full3_process(x,1){return Err(5);}if !NATIVE_EDITOR_ACTIVE||!direct_thread_safe_switch(){return Err(50);}
             EXIT=if id==830{x as u32}else{y as u32};H5_TRIAL_STATUS=1;Ok(None)},
@@ -12323,7 +12332,233 @@ unsafe fn full96_print_fixture(at:u64)->bool{
     ptr::write_bytes(p,0,512);ok
 }
 
-unsafe fn full5_reset(){full96_print_reset();full95_dib_reset();(&mut *ptr::addr_of_mut!(FULL5_BSTR)).clear();(&mut *ptr::addr_of_mut!(FULL5_WIN_EVENTS)).clear();(&mut *ptr::addr_of_mut!(FULL5_PATTERNS)).clear();(&mut *ptr::addr_of_mut!(FULL94_FLASHES)).clear();FULL5_MOUSE_BUTTONS=0;}
+
+/* Build 97: cooperative default threadpool, guest APC delivery and
+   private registry file associations. No native host execution. */
+#[derive(Clone,Copy)]
+struct Full97Apc{thread:usize,proc:u64,data:u64}
+static mut FULL97_APC:alloc::vec::Vec<Full97Apc>=alloc::vec::Vec::new();
+static mut FULL97_ALERT:[bool;DIRECT_THREAD_LIMIT]=[false;DIRECT_THREAD_LIMIT];
+struct Full97Work{h:u64,proc:u64,context:u64,queued:u32,running:u32,closed:bool}
+static mut FULL97_WORK:alloc::vec::Vec<Full97Work>=alloc::vec::Vec::new();
+static mut FULL97_NEXT:u64=1;
+#[derive(Clone,Copy)]
+struct Full97Worker{work:u64,instance:u64,release:u64}
+const FULL97_NO_WORKER:Full97Worker=Full97Worker{work:0,instance:0,release:0};
+static mut FULL97_WORKER:[Full97Worker;DIRECT_THREAD_LIMIT]=[FULL97_NO_WORKER;DIRECT_THREAD_LIMIT];
+unsafe fn full97_reset(){
+    (&mut *ptr::addr_of_mut!(FULL97_APC)).clear();
+    (&mut *ptr::addr_of_mut!(FULL97_WORK)).clear();
+    FULL97_ALERT=[false;DIRECT_THREAD_LIMIT];FULL97_WORKER=[FULL97_NO_WORKER;DIRECT_THREAD_LIMIT];FULL97_NEXT=1;
+}
+unsafe fn full97_apc_queue(proc:u64,thread:u64,data:u64)->Result<u64,u32>{
+    let i=direct_thread_handle(thread,0x10).ok_or(6u32)?;
+    if matches!(DIRECT_THREADS[i].state,THREAD_FREE|THREAD_EXITED){return Err(31);}
+    if proc==0||!direct_callback_valid(proc){return Err(87);}
+    let q=&mut *ptr::addr_of_mut!(FULL97_APC);
+    if q.len()>=256||q.iter().filter(|a|a.thread==i).count()>=64{return Err(8);}
+    q.try_reserve(1).map_err(|_|8u32)?;q.push(Full97Apc{thread:i,proc,data});Ok(1)
+}
+unsafe fn full97_apc_pending(i:usize)->bool{
+    (&*ptr::addr_of!(FULL97_APC)).iter().any(|a|a.thread==i)
+}
+unsafe fn full97_apc_take(i:usize)->Option<(u64,u64)>{
+    let q=&mut *ptr::addr_of_mut!(FULL97_APC);
+    let n=q.iter().position(|a|a.thread==i)?;
+    let a=q.remove(n);Some((a.proc,a.data))
+}
+unsafe fn full97_apc_begin(f:&mut Frame)->Result<Option<u64>,u32>{
+    let i=DIRECT_THREAD_CURRENT;
+    let (proc,data)=full97_apc_take(i).ok_or(87u32)?;
+    match full3_callback_begin(f,860,proc,[data,0,0,0],[0;64],1,0){
+        Ok(v)=>Ok(v),Err(e)=>{(&mut *ptr::addr_of_mut!(FULL97_APC)).insert(0,Full97Apc{thread:i,proc,data});Err(e)}
+    }
+}
+unsafe fn full97_apc_resume(f:&mut Frame){
+    let i=DIRECT_THREAD_CURRENT;
+    if !FULL97_ALERT[i]{return;}
+    FULL97_ALERT[i]=false;
+    if full97_apc_pending(i)&&full97_apc_begin(f).is_err(){H5_TRIAL_STATUS=4;}
+}
+unsafe fn full97_alert_wait(f:&mut Frame)->Result<Option<u64>,u32>{
+    if !NATIVE_EDITOR_ACTIVE||!direct_thread_safe_switch(){return Err(120);}
+    let h=f.rcx;
+    if direct_thread_handle(h,0x100000).is_none()&&!direct_mutex_is(h)&&event_index(h).is_none(){return Err(6);}
+    let i=DIRECT_THREAD_CURRENT;
+    if full97_apc_pending(i){return full97_apc_begin(f);}
+    FULL97_ALERT[i]=true;
+    let result=direct_thread_wait(f,h,f.rdx as u32);
+    if !matches!(result,Ok(None)){FULL97_ALERT[i]=false;}
+    result
+}
+unsafe fn full97_work_api(id:usize,f:&Frame)->Result<u64,u32>{
+    let t=&mut *ptr::addr_of_mut!(FULL97_WORK);
+    match id{
+        864=>{
+            if f.rcx==0||!direct_callback_valid(f.rcx){return Err(87);}
+            if f.r8!=0{return Err(50);} // default callback environment only
+            if t.len()>=64||FULL97_NEXT>=0x1000000{return Err(8);}
+            t.try_reserve(1).map_err(|_|8u32)?;
+            let h=0x61000000+FULL97_NEXT;FULL97_NEXT+=1;
+            t.push(Full97Work{h,proc:f.rcx,context:f.rdx,queued:0,running:0,closed:false});Ok(h)
+        },
+        862|863=>{
+            let w=t.iter_mut().find(|w|w.h==f.rcx&&!w.closed).ok_or(6u32)?;
+            if id==863{if w.queued>=64{return Err(8);}w.queued+=1;}
+            else{w.closed=true;}
+            t.retain(|w|!w.closed||w.queued!=0||w.running!=0);Ok(0)
+        },
+        865=>{
+            let w=&mut FULL97_WORKER[DIRECT_THREAD_CURRENT];
+            if w.work==0||w.instance!=f.rcx||w.release!=0||direct_facade(f.rdx).is_none(){return Err(87);}
+            w.release=f.rdx;Ok(0)
+        },
+        _=>Err(87)
+    }
+}
+unsafe fn full97_work_poll(){
+    if !NATIVE_EDITOR_ACTIVE||DIRECT_THREADS[0].state==THREAD_FREE{return;}
+    for i in 1..DIRECT_THREAD_LIMIT{
+        if i==DIRECT_THREAD_CURRENT||FULL97_WORKER[i].work==0||DIRECT_THREADS[i].state!=THREAD_EXITED{continue;}
+        // The hidden worker handle was closed at dispatch. A duplicated
+        // external thread handle or window owner prevents slot reuse.
+        if (&*ptr::addr_of!(DIRECT_OBJECTS)).references(i as u64+1,crate::compat_objects::Kind::Thread)!=0
+            ||(&*ptr::addr_of!(DIRECT_WINDOW_OWNERS)).iter().any(|v|v.0!=0&&v.1==i){continue;}
+        let region=DIRECT_THREADS[i].region;
+        if region!=0&&!direct_virtual_free(region,0,0x8000){continue;}
+        DIRECT_THREADS[i]=EMPTY_THREAD;DIRECT_THREAD_TLS[i]=[0;DIRECT_TLS_LIMIT];DIRECT_THREAD_FLS[i]=[0;DIRECT_FLS_LIMIT];
+        FULL97_WORKER[i]=FULL97_NO_WORKER;
+    }
+    if !direct_thread_safe_switch(){return;}
+    let Some((h,proc,context))=(&*ptr::addr_of!(FULL97_WORK)).iter()
+        .find(|w|w.queued!=0&&w.running==0).map(|w|(w.h,w.proc,w.context))else{return;};
+    if !(1..DIRECT_THREAD_LIMIT).any(|i|DIRECT_THREADS[i].state==THREAD_FREE){return;}
+    let Ok(handle)=direct_thread_create(0,1024*1024,proc,0,4,0)else{return;};
+    let Some(i)=direct_thread_handle(handle,0x10)else{H5_TRIAL_STATUS=4;return;};
+    let _=direct_mapping_close(handle);
+    let instance=0x62000000+FULL97_NEXT;FULL97_NEXT+=1;
+    FULL97_WORKER[i]=Full97Worker{work:h,instance,release:0};
+    DIRECT_THREADS[i].frame.rcx=instance;DIRECT_THREADS[i].frame.rdx=context;DIRECT_THREADS[i].frame.r8=h;
+    let t=&mut *ptr::addr_of_mut!(FULL97_WORK);
+    let Some(w)=t.iter_mut().find(|w|w.h==h)else{H5_TRIAL_STATUS=4;return;};
+    w.queued-=1;w.running+=1;DIRECT_THREADS[i].state=THREAD_READY;
+    serial::metric("H5K: DIRECT_FULL97_WORK_DISPATCH=",h);
+}
+unsafe fn full97_thread_finished(i:usize){
+    FULL97_ALERT[i]=false;
+    (&mut *ptr::addr_of_mut!(FULL97_APC)).retain(|a|a.thread!=i);
+    let worker=&mut FULL97_WORKER[i];
+    if worker.work==0{return;}
+    if worker.release!=0{
+        if !direct_free_library(worker.release){serial::line("H5K: DIRECT_FULL97_MODULE_RELEASE_FAILED");}
+        worker.release=0;
+    }
+    let t=&mut *ptr::addr_of_mut!(FULL97_WORK);
+    if let Some(w)=t.iter_mut().find(|w|w.h==worker.work){w.running=w.running.saturating_sub(1);}
+    t.retain(|w|!w.closed||w.running!=0||w.queued!=0);
+    serial::metric("H5K: DIRECT_FULL97_WORK_COMPLETED=",worker.work);
+}
+unsafe fn full97_assoc_registry(key:&str)->Result<alloc::vec::Vec<u16>,u32>{
+    let at=direct_heap_alloc(4096);if at==0{return Err(8);}
+    let result=(||->Result<alloc::vec::Vec<u16>,u32>{
+        let name=key.encode_utf16().collect::<alloc::vec::Vec<_>>();
+        if name.len()>480{return Err(206);}
+        full2_write_w(at,&name)?;
+        direct_registry_ready();let sess=LIVE_REG.as_mut().ok_or(6u32)?;
+        let mut args=[0;9];args[0]=0x80000002;args[1]=at;args[3]=1;args[4]=at+1024;
+        let status=crate::live_registry::call(sess,&RegistryMem64,0,true,8,&args);
+        if status!=0{return Err(status as u32);}
+        let h=ptr::read_unaligned(phys(at+1024,8,false).ok_or(998u32)?.cast::<u64>());
+        args=[0;9];args[0]=h;args[3]=at+1032;args[4]=at+1040;args[5]=at+1036;write32(at+1036,2048);
+        let status=crate::live_registry::call(sess,&RegistryMem64,3,true,8,&args);
+        let mut close=[0;9];close[0]=h;let _=crate::live_registry::call(sess,&RegistryMem64,8,true,8,&close);
+        if status!=0{return Err(status as u32);}
+        let raw=phys(at+1032,8,false).ok_or(998u32)?;
+        if ptr::read_unaligned(raw.cast::<u32>())!=1{return Err(50);} // REG_SZ
+        let bytes=ptr::read_unaligned(raw.add(4).cast::<u32>())as usize;
+        if bytes<2||bytes>2048||bytes%2!=0{return Err(13);}
+        full2_read_w(at+1040,bytes/2)
+    })();
+    release(at);result
+}
+fn full97_assoc_key(v:&[u16])->Result<alloc::string::String,u32>{
+    if v.is_empty()||v.len()>128||v.iter().any(|c|!matches!(*c,45|46|48..=57|65..=90|95|97..=122)){return Err(87);}
+    Ok(alloc::string::String::from_utf16_lossy(v))
+}
+unsafe fn full97_assoc(f:&Frame)->Result<u64,u32>{
+    if f.rcx&!0x20!=0||!matches!(f.rdx,1|3){return Err(50);}
+    let out=arg(f,40).ok_or(998u32)?;let cap=arg(f,48).ok_or(998u32)?;
+    let size=phys(cap,4,true).ok_or(998u32)?;
+    let available=ptr::read_unaligned(size.cast::<u32>())as usize;
+    let assoc=full97_assoc_key(&full2_read_w(f.r8,129)?)?;
+    let class=if assoc.starts_with('.'){
+        full97_assoc_key(&full97_assoc_registry(&alloc::format!("Software\\Classes\\{}",assoc))?)?
+    }else{assoc};
+    let key=if f.rdx==1{
+        let verb=if f.r9==0{alloc::string::String::from("open")}else{full97_assoc_key(&full2_read_w(f.r9,129)?)?};
+        alloc::format!("Software\\Classes\\{}\\shell\\{}\\command",class,verb)
+    }else{alloc::format!("Software\\Classes\\{}",class)};
+    let value=full97_assoc_registry(&key)?;
+    let required=value.len()+1;ptr::write_unaligned(size.cast::<u32>(),required as u32);
+    if out==0{return Ok(1);}
+    if available<required{
+        if f.rcx&0x20!=0{return Ok(0x80004003);}
+        if available!=0{full2_write_w(out,&value[..available-1])?;}
+        return Ok(1);
+    }
+    full2_write_w(out,&value)?;Ok(0)
+}
+unsafe fn full97_fixture(entry:u64,at:u64)->bool{
+    let Some(p)=phys(at,512,true)else{return false;};ptr::write_bytes(p,0,512);
+    let saved=DIRECT_THREADS[0];DIRECT_THREADS[0].state=THREAD_RUNNING;
+    let old_calls=DIRECT_API_CALLS;
+    let mut ok=full97_apc_queue(entry,u64::MAX-1,11)==Ok(1)&&full97_apc_queue(entry,u64::MAX-1,22)==Ok(1)
+        &&full97_apc_queue(0,u64::MAX-1,33)==Err(87);
+    let mut f=Frame{rsp:at+264,rip:entry,..EMPTY_THREAD_FRAME};
+    ok&=full97_apc_begin(&mut f)==Ok(None)&&f.rcx==11&&f.rip==entry;
+    f.rsp+=8;ok&=full3_callback_return(&mut f)&&f.rcx==22;
+    f.rsp+=8;ok&=full3_callback_return(&mut f)&&f.rax==192&&f.rsp==at+264&&!full97_apc_pending(0);
+    DIRECT_THREADS[0]=saved;DIRECT_API_CALLS=old_calls;
+    let mut f=Frame{rcx:entry,rdx:0x1234,..EMPTY_THREAD_FRAME};
+    let Ok(h)=full97_work_api(864,&f)else{return false;};
+    f.rcx=h;ok&=full97_work_api(863,&f)==Ok(0)&&full97_work_api(863,&f)==Ok(0)&&full97_work_api(862,&f)==Ok(0)
+        &&full97_work_api(863,&f)==Err(6)&&(&*ptr::addr_of!(FULL97_WORK)).iter().any(|w|w.h==h&&w.closed&&w.queued==2&&w.context==0x1234);
+    ok&=full97_work_api(865,&f)==Err(87);
+    // Registry fixture uses a dedicated temporary class and actual REG_SZ.
+    let key="Software\\Classes\\Hi5Build97\\shell\\open\\command";
+    let command="C:\\Hi5Editor.exe \"%1\"";
+    let value=command.encode_utf16().chain(core::iter::once(0)).collect::<alloc::vec::Vec<_>>();
+    let scratch=direct_heap_alloc(2048);if scratch==0{return false;}
+    ok&=full2_write_w(scratch,&key.encode_utf16().collect::<alloc::vec::Vec<_>>()).is_ok();
+    ok&=full2_write_w(scratch+512,&value[..value.len()-1]).is_ok();
+    direct_registry_ready();
+    if let Some(sess)=LIVE_REG.as_mut(){
+        let mut args=[0;9];args[0]=0x80000002;args[1]=scratch;args[5]=0xf003f;args[7]=scratch+1024;
+        let status=crate::live_registry::call(sess,&RegistryMem64,1,true,8,&args);
+        ok&=status==0;
+        if status==0{
+            let h=ptr::read_unaligned(phys(scratch+1024,8,false).unwrap().cast::<u64>());
+            args=[0;9];args[0]=h;args[3]=1;args[4]=scratch+512;args[5]=(value.len()*2)as u64;
+            ok&=crate::live_registry::call(sess,&RegistryMem64,2,true,8,&args)==0;
+            args=[0;9];args[0]=h;ok&=crate::live_registry::call(sess,&RegistryMem64,8,true,8,&args)==0;
+        }
+    }else{ok=false;}
+    release(scratch);
+    full2_write_w(at,&"Hi5Build97".encode_utf16().collect::<alloc::vec::Vec<_>>()).ok();
+    let f=Frame{rcx:0x20,rdx:1,r8:at,rsp:at+128,..EMPTY_THREAD_FRAME};
+    write64(f.rsp+40,0);write64(f.rsp+48,at+96);
+    ok&=full97_assoc(&f)==Ok(1)&&ptr::read_unaligned(p.add(96).cast::<u32>())==value.len()as u32;
+    write64(f.rsp+40,at+256);write32(at+96,2);ok&=full97_assoc(&f)==Ok(0x80004003);
+    write32(at+96,128);ok&=full97_assoc(&f)==Ok(0)&&full2_read_w(at+256,128)==Ok(value[..value.len()-1].to_vec());
+    // Restore the fixture-only registry; this runs before genuine entry.
+    LIVE_REG=None;
+    for (dll,id) in [("SHLWAPI.dll",838),("KERNEL32.dll",860),("KERNEL32.dll",862),("KERNEL32.dll",863),("KERNEL32.dll",864),("KERNEL32.dll",865)]{
+        ok&=direct_api(dll,DIRECT_NAMES[id])==Some(id);
+    }
+    full97_reset();ptr::write_bytes(p,0,512);ok
+}
+
+unsafe fn full5_reset(){full97_reset();full96_print_reset();full95_dib_reset();(&mut *ptr::addr_of_mut!(FULL5_BSTR)).clear();(&mut *ptr::addr_of_mut!(FULL5_WIN_EVENTS)).clear();(&mut *ptr::addr_of_mut!(FULL5_PATTERNS)).clear();(&mut *ptr::addr_of_mut!(FULL94_FLASHES)).clear();FULL5_MOUSE_BUTTONS=0;}
 // Flat popup menus: use the real HMENU item state and queued guest input.
 // Submenus, owner-draw, menu animation and the live desktop overlay remain
 // separate contracts. Never pick an item on behalf of the application.
@@ -12707,6 +12942,7 @@ unsafe fn full5_kernel(id:usize,f:&mut Frame)->Result<Option<u64>,u32>{
             let i=direct_thread_handle(f.rcx,1).ok_or(6u32)?;
             if i==0||i==DIRECT_THREAD_CURRENT||!direct_thread_safe_switch(){return Err(50);}
             if DIRECT_THREADS[i].state==THREAD_EXITED{return Err(5);}
+            if FULL97_WORKER[i].work!=0{return Err(50);}full97_thread_finished(i);
             direct_mutex_abandon(i);DIRECT_APARTMENTS[i]=DIRECT_EMPTY_APARTMENT;
             DIRECT_THREADS[i].state=THREAD_EXITED;DIRECT_THREADS[i].exit=f.rdx as u32;DIRECT_THREAD_EXITS+=1;Ok(Some(1))
         },
@@ -12967,7 +13203,10 @@ unsafe fn full5_clsid(f:&Frame)->Result<u64,u32>{
 }
 unsafe fn direct_full5(id:usize,f:&mut Frame)->Result<Option<u64>,u32>{
     let v=match id{
+        838=>full97_assoc(f)?,
         841|843|846=>full5_shell(id,f)?,
+        860=>full97_apc_queue(f.rcx,f.rdx,f.r8)?,
+        862..=865=>full97_work_api(id,f)?,
         855=>{if !write32(f.rcx,0){return Err(998);}direct_set_error(0);0}, // private guest has no network stack exposed
         856=>{if c_len(f.rcx,true).is_none(){return Err(87);}if f.rdx!=0{let p=phys(f.rdx,16,true).ok_or(998u32)?;if ptr::read_unaligned(p.cast::<u32>())!=16{return Err(87);}ptr::write_bytes(p.add(4),0,12);}direct_set_error(0);0},
         857=>full5_url(f)?,
@@ -13040,7 +13279,7 @@ unsafe fn direct_full5_fixture(entry:u64)->bool{
     ok&=direct_full5(857,&mut f)==Ok(Some(1))&&ptr::read_unaligned(p.add(148).cast::<u32>())==4&&ptr::read_unaligned(p.add(164).cast::<u16>())==8443&&ptr::read_unaligned(p.add(160).cast::<u32>())==11;
     f=Frame{rcx:at,..EMPTY_THREAD_FRAME};ok&=direct_full5(855,&mut f)==Ok(Some(0))&&ptr::read_unaligned(p.cast::<u32>())==0;
     ok&=direct_api("USER32.dll","IsDialogMessageW")==Some(890)&&direct_api("OLEAUT32.dll","#4")==Some(911)&&direct_api("OLEAUT32.dll","SysFreeString")==Some(912)&&direct_api("CRYPT32.dll","CryptQueryObject").is_none()&&direct_api("USER32.dll","DialogBoxParamW")==Some(889)&&direct_api("USER32.dll","DialogBoxIndirectParamW")==Some(876)&&direct_api("USER32.dll","EndDialog")==Some(887);
-    ok&=(837..913).filter(|i|full5_active(*i)).count()==49;
+    ok&=(837..913).filter(|i|full5_active(*i)).count()==55;
     // Popup command routing, disabled/separator skipping, cancel, and
     // both return-command and queued WM_COMMAND contracts.
     let menus=&mut *ptr::addr_of_mut!(DIRECT_MENUS);
@@ -13097,6 +13336,8 @@ unsafe fn direct_full5_fixture(entry:u64)->bool{
     if ok{serial::line("H5K: DIRECT_FULL95_DIB_FIXTURE_OK");}
     ok&=full96_print_fixture(at);
     if ok{serial::line("H5K: DIRECT_FULL96_PRINT_FIXTURE_OK");}
+    ok&=full97_fixture(entry,at);
+    if ok{serial::line("H5K: DIRECT_FULL97_ASYNC_ASSOC_FIXTURE_OK");}
     // Additional import fixtures, with real state and raster checks.
     let Some(temp_atom)=d.register(b"Hi5ClassRemove",entry)else{return false;};
     let Some(temp)=d.create_sync(temp_atom,0,[0,0,1,1])else{return false;};
@@ -14697,7 +14938,7 @@ unsafe fn direct_dispatch(f:&mut Frame){
         158..=162=>{if let Some(v)=direct_slist(x,(id-157)as u8,f.rdx,f.r8,f.r9){f.rax=v;true}else{false}},
         163|164=>{match event_create(x,f.rdx as u32!=0,f.r8 as u32!=0,f.r9,id==163){Ok(h)=>f.rax=h,Err(e)=>direct_set_error(e)}true},
         165|166=>{match event_set(x,id==165){Ok(())=>f.rax=1,Err(e)=>direct_set_error(e)}true},
-        167|168=>{f.rax=u32::MAX as u64;if id==168&&f.r8!=0{direct_set_error(120);}else if NATIVE_EDITOR_ACTIVE{match direct_thread_wait(f,x,f.rdx as u32){Ok(None)=>{DIRECT_API_CALLS+=1;return;},Ok(Some(v))=>f.rax=v,Err(e)=>direct_set_error(e)}}else if direct_mutex_is(x){match direct_mutex_try_wait(x,DIRECT_THREAD_CURRENT){Ok(258) if f.rdx as u32!=0=>direct_set_error(120),Ok(v)=>f.rax=v as u64,Err(e)=>direct_set_error(e)}}else{match event_wait(x,f.rdx as u32){Ok(v)=>f.rax=v as u64,Err(e)=>direct_set_error(e)}}true},
+        167|168=>{f.rax=u32::MAX as u64;if id==168&&f.r8!=0{match full97_alert_wait(f){Ok(None)=>return,Ok(Some(v))=>f.rax=v,Err(e)=>direct_set_error(e)}}else if NATIVE_EDITOR_ACTIVE{match direct_thread_wait(f,x,f.rdx as u32){Ok(None)=>{DIRECT_API_CALLS+=1;return;},Ok(Some(v))=>f.rax=v,Err(e)=>direct_set_error(e)}}else if direct_mutex_is(x){match direct_mutex_try_wait(x,DIRECT_THREAD_CURRENT){Ok(258) if f.rdx as u32!=0=>direct_set_error(120),Ok(v)=>f.rax=v as u64,Err(e)=>direct_set_error(e)}}else{match event_wait(x,f.rdx as u32){Ok(v)=>f.rax=v as u64,Err(e)=>direct_set_error(e)}}true},
         169=>{if direct_mutex_is(x)||event_index(x).is_some()||direct_console_index(x).is_some()||fs().handle_info(x).is_ok(){let flags=if (0x100..0x120).contains(&x)&&DIRECT_FILE_INHERIT[(x-0x100)as usize]{1}else{0};if write32(f.rdx,flags){f.rax=1;}else{direct_set_error(998);}}else{direct_set_error(6);}true},
         170=>{f.rax=DIRECT_ERROR_MODE as u64;true},
         171=>{f.rax=DIRECT_ERROR_MODE as u64;DIRECT_ERROR_MODE=x as u32&0x8007;true},
@@ -14828,7 +15069,7 @@ unsafe fn direct_dispatch(f:&mut Frame){
         520|521=>{let result=match arg(f,40){Some(flags)=>direct_font_enum_begin(id,f,flags),None=>Err(998)};match result{Ok(None)=>return,Ok(Some(v))=>{f.rax=v;DIRECT_FONT_ENUM_OK+=1;serial::line("H5K: DIRECT_FONT_ENUM_EMPTY");},Err(e)=>{direct_set_error(e);serial::metric("H5K: DIRECT_FONT_ENUM_ERROR=",e as u64);}}true},
         522|523=>{match direct_common_api(id,x){Ok(v)=>{f.rax=v;DIRECT_COMMON_INIT_OK+=1;serial::write("H5K: DIRECT_COMMON_INIT_GUEST_OK|");serial::line(DIRECT_NAMES[id]);serial::metric("H5K: DIRECT_COMMON_MASK=",DIRECT_COMMON_MASK as u64);},Err(e)=>{direct_set_error(e);serial::metric("H5K: DIRECT_COMMON_INIT_ERROR=",e as u64);}}true},
         524|525=>{f.rax=direct_reg_get(f,id)as u64;true},
-        837..=912=>{if !full5_active(id){serial::write("H5K: DIRECT_FULL5_RESERVED|");serial::line(DIRECT_NAMES[id]);false}else{match direct_full5(id,f){Ok(None)=>return,Ok(Some(v))=>{f.rax=v;serial::write("H5K: DIRECT_FULL5_GUEST_RETURN|");serial::line(DIRECT_NAMES[id]);},Err(e)=>{f.rax=match id{841|908=>0x80070000u64|(e as u64&0xffff),843|846|905=>e as u64,874|897|898|900|901=>u32::MAX as u64,876|889=>u64::MAX,_=>0};direct_set_error(e);serial::write("H5K: DIRECT_FULL5_GUEST_ERROR|");serial::line(DIRECT_NAMES[id]);serial::metric("H5K: DIRECT_FULL5_ERROR=",e as u64);if matches!(id,866|910|912){H5_TRIAL_STATUS=4;return;}}}true}},
+        837..=912=>{if !full5_active(id){serial::write("H5K: DIRECT_FULL5_RESERVED|");serial::line(DIRECT_NAMES[id]);false}else{match direct_full5(id,f){Ok(None)=>return,Ok(Some(v))=>{f.rax=v;serial::write("H5K: DIRECT_FULL5_GUEST_RETURN|");serial::line(DIRECT_NAMES[id]);},Err(e)=>{f.rax=match id{838|841|908=>0x80070000u64|(e as u64&0xffff),843|846|905=>e as u64,874|897|898|900|901=>u32::MAX as u64,876|889=>u64::MAX,_=>0};direct_set_error(e);serial::write("H5K: DIRECT_FULL5_GUEST_ERROR|");serial::line(DIRECT_NAMES[id]);serial::metric("H5K: DIRECT_FULL5_ERROR=",e as u64);if matches!(id,866|910|912){H5_TRIAL_STATUS=4;return;}}}true}},
         787..=836=>{match direct_full4(id,f){Ok(None)=>return,Ok(Some(v))=>{f.rax=v;serial::write("H5K: DIRECT_FULL4_GUEST_RETURN|");serial::line(DIRECT_NAMES[id]);},Err(e)=>{f.rax=match id{800=>u32::MAX as u64,827=>u32::MAX as u64,_=>0};direct_set_error(e);serial::write("H5K: DIRECT_FULL4_GUEST_ERROR|");serial::line(DIRECT_NAMES[id]);serial::metric("H5K: DIRECT_FULL4_ERROR=",e as u64);}}true},
         737..=786=>{match direct_full3(id,f){Ok(None)=>return,Ok(Some(v))=>{f.rax=v;serial::write("H5K: DIRECT_FULL3_GUEST_OK|");serial::line(DIRECT_NAMES[id]);},Err(e)=>{f.rax=match id{766|767|770=>u64::MAX,783=>0x80070000u64|e as u64,779=>u32::MAX as u64,_=>0};direct_set_error(e);serial::write("H5K: DIRECT_FULL3_GUEST_ERROR|");serial::line(DIRECT_NAMES[id]);serial::metric("H5K: DIRECT_FULL3_ERROR=",e as u64);}}true},
         687..=736=>{
