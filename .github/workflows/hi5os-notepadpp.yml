@@ -1,4 +1,4 @@
-name: Hi5OS Notepad++ 56 / NT53 - menu bitmaps and item metadata
+name: Hi5OS Notepad++ 57 / NT54 - dynamic menu insertion and modification
 on:
   push:
     branches: ['lab/hi5compat-nt45-window-position']
@@ -40,7 +40,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5OS-NotepadPP-56-Evidence
+          name: Hi5OS-NotepadPP-57-Evidence
           path: |
             dist/notepadpp-compat.json
             dist/notepadpp-reloc-bind.json
@@ -61,7 +61,7 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
-          name: Hi5OS-NotepadPP-56-Evidence
+          name: Hi5OS-NotepadPP-57-Evidence
           path: dist
       - name: Install isolated inventory tools
         run: |
@@ -340,6 +340,10 @@ jobs:
           assert 'H5K: DIRECT_MENU_ITEM_GUEST_OK|SetMenuItemBitmaps' in log
           assert int(re.search(r'H5K: NOTEPADPP_COMPLETED_APIS=(0x[0-9a-fA-F]+)',log).group(1),16)>46017
           print('MENU_ITEM_BITMAP_GENUINE_PROGRESS_OK')
+          assert not re.search(r'H5K: NOTEPADPP_FIRST_IMPORT\|user32.dll\|InsertMenuW',log,re.I)
+          assert 'H5K: DIRECT_MENU_MUTATE_GUEST_OK|InsertMenuW' in log
+          assert int(re.search(r'H5K: NOTEPADPP_COMPLETED_APIS=(0x[0-9a-fA-F]+)',log).group(1),16)>46209
+          print('MENU_MUTATE_GENUINE_PROGRESS_OK')
           PY
           grep -F 'H5K: NOTEPADPP_PAINT_FIXTURE_OK' dist/boot-512m.log
           grep -F 'H5K: NOTEPADPP_SPI_FIXTURE_OK' dist/boot-512m.log
@@ -415,6 +419,7 @@ jobs:
           grep -F 'H5K: NOTEPADPP_HOOK_FIXTURE_OK' dist/boot-512m.log
           grep -F 'H5K: NOTEPADPP_BITMAP_FIXTURE_OK' dist/boot-512m.log
           grep -F 'H5K: NOTEPADPP_MENU_ITEM_FIXTURE_OK' dist/boot-512m.log
+          grep -F 'H5K: NOTEPADPP_MENU_MUTATE_FIXTURE_OK' dist/boot-512m.log
           grep -F 'H5K: DIRECT_GUI_RESOURCE_GUEST_OK|LoadIconW' dist/boot-512m.log
           tr -d '\r' < dist/boot-512m.log | grep -E 'H5K: NOTEPADPP_GUI_RESOURCE_OK=0x[0-9a-fA-F]*[1-9a-fA-F][0-9a-fA-F]*$'
           if grep -Ei 'H5K: NOTEPADPP_FIRST_IMPORT\|USER32.dll\|LoadIconW' dist/boot-512m.log; then exit 1; fi
@@ -537,7 +542,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5OS-NotepadPP-56-Guest-Evidence
+          name: Hi5OS-NotepadPP-57-Guest-Evidence
           path: |
             dist/boot-512m.log
             dist/boot-512m.cpu-trace.txt
