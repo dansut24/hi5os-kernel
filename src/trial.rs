@@ -6570,6 +6570,7 @@ unsafe fn direct_user_reset(){
     (&mut *ptr::addr_of_mut!(DIRECT_SCALED_ICONS)).clear();DIRECT_ICON_SCALE_CALLS=0;DIRECT_ICON_SCALE_OK=0;DIRECT_ICON_RESAMPLED=0;
     (&mut *ptr::addr_of_mut!(DIRECT_IMAGE_LISTS)).reset();DIRECT_IMAGE_LIST_CALLS=0;DIRECT_IMAGE_LIST_CREATED=0;DIRECT_IMAGE_LIST_ICON_OK=0;
     for items in &mut *ptr::addr_of_mut!(DIRECT_TAB_ITEMS){items.clear();}
+    for items in &mut *ptr::addr_of_mut!(DIRECT_TOOLBAR_BUTTONS){items.clear();}
     DIRECT_COMMON_WINDOWS=[EMPTY_COMMON_WINDOW;32];DIRECT_COMMON_MASK=0;DIRECT_COMMON_INIT_OK=0;DIRECT_COMMON_CREATED=0;DIRECT_COMMON_MESSAGES=0;
     DIRECT_DESKTOP=crate::winwindow::Desktop::new();
     DIRECT_CLASS_INFO=[[0;80];crate::winwindow::CLASS_LIMIT];DIRECT_WINDOW_EXTRA=[EMPTY_WINDOW_EXTRA;32];
@@ -8234,13 +8235,16 @@ const DIRECT_COMMON_CLASSES:&[(u32,&[u8])]=&[
     (0x4000,b"ListBox"),(0x4000,b"ComboBox"),(0x4000,b"ScrollBar"),(0x8000,b"SysLink")
 ];
 #[derive(Clone,Copy)]
-struct DirectCommonWindow{hwnd:u64,font:u64,unicode:bool,enabled:bool,len:usize,text:[u16;128],parts:[i32;16],nparts:usize,status_min_height:i32,tab_ex:u32,tab_item_size:u32,tab_padding:u32,tab_min_width:i32,tab_tooltip:u64,tab_selected:i32,images:u64}
-const EMPTY_COMMON_WINDOW:DirectCommonWindow=DirectCommonWindow{hwnd:0,font:0,unicode:true,enabled:true,len:0,text:[0;128],parts:[0;16],nparts:0,status_min_height:0,tab_ex:0,tab_item_size:0x00180060,tab_padding:0x00030006,tab_min_width:-1,tab_tooltip:0,tab_selected:-1,images:0};
+struct DirectCommonWindow{hwnd:u64,font:u64,unicode:bool,enabled:bool,len:usize,text:[u16;128],parts:[i32;16],nparts:usize,status_min_height:i32,tab_ex:u32,tab_item_size:u32,tab_padding:u32,tab_min_width:i32,tab_tooltip:u64,tab_selected:i32,images:u64,toolbar_abi:bool,toolbar_tooltip:u64,toolbar_hot:u64,toolbar_disabled:u64,toolbar_size:u32,toolbar_bitmap:u32,toolbar_padding:u32,toolbar_ex:u32}
+const EMPTY_COMMON_WINDOW:DirectCommonWindow=DirectCommonWindow{hwnd:0,font:0,unicode:true,enabled:true,len:0,text:[0;128],parts:[0;16],nparts:0,status_min_height:0,tab_ex:0,tab_item_size:0x00180060,tab_padding:0x00030006,tab_min_width:-1,tab_tooltip:0,tab_selected:-1,images:0,toolbar_abi:false,toolbar_tooltip:0,toolbar_hot:0,toolbar_disabled:0,toolbar_size:0x00160018,toolbar_bitmap:0x00100010,toolbar_padding:0x00060007,toolbar_ex:0};
 static mut DIRECT_COMMON_WINDOWS:[DirectCommonWindow;32]=[EMPTY_COMMON_WINDOW;32];
 #[derive(Clone,Copy)]
 struct DirectTabItem{state:u32,image:i32,param:u64,len:usize,text:[u16;128]}
 const EMPTY_TAB_ITEM:DirectTabItem=DirectTabItem{state:0,image:-1,param:0,len:0,text:[0;128]};
 static mut DIRECT_TAB_ITEMS:[alloc::vec::Vec<DirectTabItem>;32]=[const {alloc::vec::Vec::new()};32];
+#[derive(Clone,Copy)]
+struct DirectToolbarButton{image:i32,command:i32,state:u8,style:u8,data:u64,string:u64,text:[u16;128],len:usize}
+static mut DIRECT_TOOLBAR_BUTTONS:[alloc::vec::Vec<DirectToolbarButton>;32]=[const {alloc::vec::Vec::new()};32];
 static mut DIRECT_COMMON_MASK:u32=0;
 static mut DIRECT_COMMON_INIT_OK:u64=0;
 static mut DIRECT_COMMON_CREATED:u64=0;
@@ -8318,7 +8322,7 @@ unsafe fn direct_image_list(id:usize,x:u64,y:u64,z:u64,w:u64,grow:u64)->Result<u
         527=>{
             if !lists.destroy(x){return Err(6);}
             // Invalidate native control associations without retaining stale handles.
-            for c in &mut *ptr::addr_of_mut!(DIRECT_COMMON_WINDOWS){if c.images==x{c.images=0;}}
+            for c in &mut *ptr::addr_of_mut!(DIRECT_COMMON_WINDOWS){if c.images==x{c.images=0;}if c.toolbar_hot==x{c.toolbar_hot=0;}if c.toolbar_disabled==x{c.toolbar_disabled=0;}}
             Ok(1)
         },
         528=>direct_image_icon(x,y as i32,z),
@@ -8518,12 +8522,147 @@ unsafe fn direct_tab_layout(c:&DirectCommonWindow,items:&[DirectTabItem],target:
     }
     Ok((if items.is_empty(){0}else{(row+1)as u64},found))
 }
+// Win64 toolbar state and bounded button storage. Tooltip HWNDs are real
+// logical common-control windows, created on demand for TBSTYLE_TOOLTIPS.
+// Painting, tooltip popup text and hit-testing are separate services.
+unsafe fn direct_toolbar_tooltip(i:usize,h:u64)->Result<u64,u32>{
+    let old=DIRECT_COMMON_WINDOWS[i].toolbar_tooltip;
+    if old!=0&&direct_window_owner(old).is_some(){return Ok(old);}
+    DIRECT_COMMON_WINDOWS[i].toolbar_tooltip=0;
+    let desk=&*ptr::addr_of!(DIRECT_DESKTOP);
+    if desk.long(h,-16).ok_or(1400u32)?&0x100==0{return Ok(0);}
+    let atom=desk.atom(b"tooltips_class32").ok_or(1411u32)?;
+    let tip=direct_common_create(atom,[0,0,1,1],0,0x80000000,0,h,0)?;
+    DIRECT_COMMON_WINDOWS[i].toolbar_tooltip=tip;
+    Ok(tip)
+}
+unsafe fn direct_toolbar_read(at:u64,wide:bool)->Result<DirectToolbarButton,u32>{
+    let p=phys(at,32,false).ok_or(998u32)?;
+    let string=ptr::read_unaligned(p.add(24).cast::<u64>());
+    // iString is either -1, an integer string-table index, or a pointer.
+    // Copy pointer-backed strings while keeping integer indices intact.
+    let (text,len)=if string==u64::MAX||string<=0xffff{([0;128],0)}else{direct_common_text(string,wide)?};
+    Ok(DirectToolbarButton{image:ptr::read_unaligned(p.cast::<i32>()),command:ptr::read_unaligned(p.add(4).cast::<i32>()),state:*p.add(8),style:*p.add(9),data:ptr::read_unaligned(p.add(16).cast::<u64>()),string:if string<=0xffff||string==u64::MAX{string}else{u64::MAX},text,len})
+}
+unsafe fn direct_toolbar_message(i:usize,m:DirectMessage)->Option<Result<u64,u32>>{
+    if m.id==0x423{
+        let r=direct_toolbar_tooltip(i,m.hwnd);
+        if r.is_ok(){serial::line("H5K: DIRECT_TOOLBAR_TOOLTIP_OK");}
+        return Some(r);
+    }
+    let c=&mut DIRECT_COMMON_WINDOWS[i];let b=&mut (*ptr::addr_of_mut!(DIRECT_TOOLBAR_BUTTONS))[i];
+    let wp=m.wparam;let lp=m.lparam;
+    let result=(||->Result<u64,u32>{match m.id{
+        0x424=>{
+            if wp!=0&&!(&*ptr::addr_of!(DIRECT_DESKTOP)).class_name(wp).is_some_and(|n|n.eq_ignore_ascii_case(b"tooltips_class32")){return Err(1400);}
+            c.toolbar_tooltip=wp;Ok(0)
+        },
+        0x41e=>{if wp!=32{return Err(87);}c.toolbar_abi=true;Ok(0)},
+        0x41f|0x420=>{
+            let v=lp as u32;if v&0xffff==0||v>>16==0{return Ok(0);}
+            if m.id==0x41f{c.toolbar_size=v;}else{c.toolbar_bitmap=v;}Ok(1)
+        },
+        0x43a=>Ok(c.toolbar_size as u64),
+        0x454=>{let old=c.toolbar_ex;let mask=wp as u32;c.toolbar_ex=if mask==0{lp as u32}else{(old&!mask)|(lp as u32&mask)};Ok(old as u64)},
+        0x455=>Ok(c.toolbar_ex as u64),
+        0x456=>Ok(c.toolbar_padding as u64),
+        0x457=>{let old=c.toolbar_padding;c.toolbar_padding=lp as u32;Ok(old as u64)},
+        0x434|0x436=>{
+            if lp!=0&&!(&*ptr::addr_of!(DIRECT_IMAGE_LISTS)).valid(lp){return Err(6);}
+            let dst=if m.id==0x434{&mut c.toolbar_hot}else{&mut c.toolbar_disabled};
+            let old=*dst;*dst=lp;Ok(old)
+        },
+        0x435=>Ok(c.toolbar_hot),
+        0x437=>Ok(c.toolbar_disabled),
+        0x414|0x444|0x415|0x443=>{
+            if !c.toolbar_abi{return Err(87);}
+            let insert=matches!(m.id,0x415|0x443);
+            let count=if insert{1}else{wp as u32 as usize};
+            let pos=if insert{wp as u32 as usize}else{b.len()};
+            if count==0||pos>b.len()||b.len().checked_add(count).is_none_or(|n|n>256){return Ok(0);}
+            let mut pending=alloc::vec::Vec::new();pending.try_reserve_exact(count).map_err(|_|8u32)?;
+            for k in 0..count{pending.push(direct_toolbar_read(lp.checked_add(k as u64*32).ok_or(998u32)?,matches!(m.id,0x444|0x443))?);}
+            b.try_reserve_exact(count).map_err(|_|8u32)?;
+            for (k,v) in pending.into_iter().enumerate(){b.insert(pos+k,v);}
+            Ok(1)
+        },
+        0x416=>{let k=wp as u32 as usize;if k>=b.len(){return Ok(0);}b.remove(k);Ok(1)},
+        0x417=>{
+            let Some(v)=b.get(wp as u32 as usize)else{return Ok(0);};
+            let p=phys(lp,32,true).ok_or(998u32)?;ptr::write_bytes(p,0,32);
+            ptr::write_unaligned(p.cast::<i32>(),v.image);ptr::write_unaligned(p.add(4).cast::<i32>(),v.command);
+            *p.add(8)=v.state;*p.add(9)=v.style;ptr::write_unaligned(p.add(16).cast::<u64>(),v.data);
+            ptr::write_unaligned(p.add(24).cast::<u64>(),v.string);Ok(1)
+        },
+        0x418=>Ok(b.len()as u64),
+        0x419=>Ok(b.iter().position(|v|v.command==wp as i32).map_or(u32::MAX as u64,|n|n as u64)),
+        0x401..=0x406|0x409..=0x40e|0x411|0x412=>{
+            let Some(v)=b.iter_mut().find(|v|v.command==wp as i32)else{return Ok(if m.id==0x412{u32::MAX as u64}else{0});};
+            if m.id==0x411{v.state=lp as u8;return Ok(1);}
+            if m.id==0x412{return Ok(v.state as u64);}
+            let bit=match m.id{0x401|0x409=>4,0x402|0x40a=>1,0x403|0x40b=>2,0x404|0x40c=>8,0x405|0x40d=>16,_=>128};
+            if m.id>=0x409{return Ok((v.state&bit!=0)as u64);}
+            if lp&0xffff!=0{v.state|=bit;}else{v.state&=!bit;}Ok(1)
+        },
+        0x41d|0x433|0x453|0x421=>{
+            let target=if m.id==0x41d{Some(wp as u32 as usize)}else if m.id==0x433{b.iter().position(|v|v.command==wp as i32)}else{None};
+            let width=(c.toolbar_size&0xffff)as i32;let height=(c.toolbar_size>>16)as i32;
+            let mut x=0i32;let mut found=None;
+            for (k,v) in b.iter().enumerate(){
+                if v.state&8!=0{continue;}
+                let bw=if v.style&1!=0{v.image.max(1)}else{width};
+                if target==Some(k){found=Some([x,0,x+bw,height]);}
+                x+=bw;
+            }
+            if matches!(m.id,0x41d|0x433){
+                let Some(rect)=found else{return Ok(0);};let p=phys(lp,16,true).ok_or(998u32)?;direct_paint_write_rect(p,rect);return Ok(1);
+            }
+            if m.id==0x453{
+                let p=phys(lp,8,true).ok_or(998u32)?;
+                ptr::write_unaligned(p.cast::<i32>(),x);ptr::write_unaligned(p.add(4).cast::<i32>(),height);return Ok(1);
+            }
+            let d=&mut *ptr::addr_of_mut!(DIRECT_DESKTOP);let r=d.rect(m.hwnd).ok_or(1400u32)?;
+            let parent_width=d.parent(m.hwnd).and_then(|h|d.rect(h)).map_or(x,|r|r[2]);
+            let w=if d.long(m.hwnd,-16).unwrap_or(0)&4!=0{x}else{parent_width.max(0)};
+            if !d.move_window(m.hwnd,r[0],r[1],w,height){return Err(87);}Ok(0)
+        },
+        _=>Err(120)
+    }})();
+    if result==Err(120){None}else{Some(result)}
+}
+unsafe fn direct_toolbar_fixture(entry:u64)->bool{
+    let at=STACK+0x2e00;let Some(p)=phys(at,128,true)else{return false;};ptr::write_bytes(p,0,128);
+    if direct_common_init(4)!=Ok(1){return false;}
+    let d=&mut *ptr::addr_of_mut!(DIRECT_DESKTOP);
+    let Some(a)=d.register(b"Hi5ToolbarFixture",entry)else{return false;};
+    let Some(parent)=d.create_sync(a,0,[0,0,320,200])else{return false;};
+    DIRECT_WINDOW_OWNERS[0]=(parent,DIRECT_THREAD_CURRENT);
+    let Some(atom)=d.atom(b"ToolbarWindow32")else{return false;};
+    let Ok(h)=direct_common_create(atom,[0,0,320,30],0,0x50000100,0,parent,1)else{return false;};
+    let send=|id,wp,lp|direct_common_message(DirectMessage{hwnd:h,id,wparam:wp,lparam:lp},true);
+    let Ok(tip)=send(0x423,0,0)else{return false;};
+    let mut ok=tip!=0&&send(0x423,0,0)==Ok(tip)&&(&*ptr::addr_of!(DIRECT_DESKTOP)).class_name(tip).is_some_and(|v|v.eq_ignore_ascii_case(b"tooltips_class32"));
+    ok&=send(0x41e,32,0)==Ok(0)&&send(0x41f,0,0x00180020)==Ok(1)&&send(0x43a,0,0)==Ok(0x00180020);
+    ok&=send(0x420,0,0x00100010)==Ok(1)&&send(0x454,0,0x8)==Ok(0)&&send(0x455,0,0)==Ok(8);
+    ok&=send(0x457,0,0x00040004)==Ok(0x00060007)&&send(0x456,0,0)==Ok(0x00040004);
+    ptr::write_unaligned(p.add(4).cast::<i32>(),42);*p.add(8)=4;ptr::write_unaligned(p.add(24).cast::<u64>(),u64::MAX);
+    ok&=send(0x444,1,at)==Ok(1)&&send(0x418,0,0)==Ok(1)&&send(0x419,42,0)==Ok(0);
+    ok&=send(0x409,42,0)==Ok(1)&&send(0x401,42,0)==Ok(1)&&send(0x409,42,0)==Ok(0);
+    ok&=send(0x411,42,4)==Ok(1)&&send(0x412,42,0)==Ok(4)&&send(0x417,0,at+32)==Ok(1)&&ptr::read_unaligned(p.add(36).cast::<i32>())==42;
+    ok&=send(0x41d,0,at+64)==Ok(1)&&ptr::read_unaligned(p.add(72).cast::<i32>())==32;
+    ok&=send(0x453,0,at+80)==Ok(1)&&ptr::read_unaligned(p.add(80).cast::<i32>())==32&&send(0x421,0,0)==Ok(0);
+    ok&=send(0x416,0,0)==Ok(1)&&send(0x418,0,0)==Ok(0)&&send(0x424,1,0)==Err(1400);
+    ok&=(&mut *ptr::addr_of_mut!(DIRECT_DESKTOP)).discard_tree(parent);
+    direct_prune_window_owners();ok&=(&*ptr::addr_of!(DIRECT_TOOLBAR_BUTTONS)).iter().all(|v|v.is_empty());
+    direct_user_reset();ptr::write_bytes(p,0,128);ok
+}
 unsafe fn direct_common_message(m:DirectMessage,wide:bool)->Result<u64,u32>{
     let i=(&*ptr::addr_of!(DIRECT_COMMON_WINDOWS)).iter().position(|v|v.hwnd==m.hwnd&&m.hwnd!=0).ok_or(1400u32)?;
     let name=(&*ptr::addr_of!(DIRECT_DESKTOP)).class_name(m.hwnd).ok_or(1400u32)?;
     let status=name.eq_ignore_ascii_case(b"msctls_statusbar32");
     let tab=name.eq_ignore_ascii_case(b"SysTabControl32");
     let toolbar=name.eq_ignore_ascii_case(b"ToolbarWindow32");
+    if toolbar{if let Some(result)=direct_toolbar_message(i,m){if result.is_ok(){serial::metric("H5K: DIRECT_TOOLBAR_MESSAGE_OK=",m.id as u64);}return result;}}
     let c=&mut DIRECT_COMMON_WINDOWS[i];
     let items=&mut (*ptr::addr_of_mut!(DIRECT_TAB_ITEMS))[i];
     match m.id{
@@ -9861,7 +10000,7 @@ unsafe fn direct_messages_reset(){
 unsafe fn direct_prune_window_owners(){
     direct_paint_prune();
     for (i,c) in (&mut *ptr::addr_of_mut!(DIRECT_COMMON_WINDOWS)).iter_mut().enumerate(){
-        if c.hwnd!=0&&direct_window_owner(c.hwnd).is_none(){*c=EMPTY_COMMON_WINDOW;(*ptr::addr_of_mut!(DIRECT_TAB_ITEMS))[i].clear();}
+        if c.hwnd!=0&&direct_window_owner(c.hwnd).is_none(){*c=EMPTY_COMMON_WINDOW;(*ptr::addr_of_mut!(DIRECT_TAB_ITEMS))[i].clear();(*ptr::addr_of_mut!(DIRECT_TOOLBAR_BUTTONS))[i].clear();}
         else if c.tab_tooltip!=0&&direct_window_owner(c.tab_tooltip).is_none(){c.tab_tooltip=0;}
     }
     for t in &mut *ptr::addr_of_mut!(DIRECT_THEMES){if t.hwnd!=0&&direct_window_owner(t.hwnd).is_none(){*t=DIRECT_EMPTY_THEME;}}
@@ -11714,6 +11853,8 @@ unsafe fn native_editor_probe()->bool{
                 serial::line("H5K: NOTEPADPP_ACCEL_FIXTURE_OK");
                 if !direct_image_extended_fixture(){return Err("Editor extended image list fixture");}
                 serial::line("H5K: NOTEPADPP_IMAGE_EXTENDED_FIXTURE_OK");
+                if !direct_toolbar_fixture(DIRECT_BASE+plan.entry as u64){return Err("Editor toolbar state and tooltip fixture");}
+                serial::line("H5K: NOTEPADPP_TOOLBAR_FIXTURE_OK");
                 if !direct_threads_start(){return Err("Editor thread initialization");}
                 // Full startup parses substantial XML and runs real C++.
                 // Keep a finite guest watchdog, separate from fixture budgets.
