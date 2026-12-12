@@ -10785,7 +10785,7 @@ unsafe fn full3_user(id:usize,f:&mut Frame)->Result<Option<u64>,u32>{
             if x==DIRECT_COMMON_PROC{return Ok(Some(direct_common_message(DirectMessage{hwnd:y,id:z as u32,wparam:w,lparam:lp},true)?));}
             return full3_callback_begin(f,id,x,[y,z,w,lp],[0;64],1,0)
         },
-        741=>{let h=d.dialog_item(x,y as u32).ok_or(1400u32)?;return full3_call_window(f,id,h,z as u32,w,arg(f,40).ok_or(998u32)?,0)},
+        741=>{let h=d.dialog_item(x,y as u32).ok_or(1400u32)?;let lp=arg(f,40).ok_or(998u32)?;return full3_call_window(f,id,h,z as u32,w,lp,0)},
         742=>{let flags=arg(f,40).ok_or(998u32)?;let out=arg(f,56).ok_or(998u32)?;if flags&!0x2b!=0{return Err(87);}if out!=0&&phys(out,8,true).is_none(){return Err(998);}
             return full3_call_window(f,id,x,y as u32,z,w,out)},
         743=>{if d.rect(x).is_none(){return Err(1400);}if direct_pending_paint(x,0,0).is_none(){1}else{return full3_call_window(f,id,x,0x0f,0,0,0)}},
@@ -10948,7 +10948,7 @@ unsafe fn direct_full3_fixture(entry:u64)->bool{
     f.rsp+=8;f.rcx=1;ok&=full3_callback_return(&mut f)&&f.rcx==child2;f.rsp+=8;f.rcx=0;ok&=full3_callback_return(&mut f)&&f.rsp==sp&&f.rax==1;
     f=Frame{rcx:root,rdx:9,r8:20,..EMPTY_THREAD_FRAME};ok&=direct_full3(752,&mut f)==Ok(Some(9))&&direct_full3(753,&mut f)==Ok(Some(1));
     f=Frame{rcx:at,rdx:at+64,..EMPTY_THREAD_FRAME};ok&=full2_write_w(at,&[72,53,67]).is_ok()&&full2_write_w(at+64,&[79,75]).is_ok()&&direct_full3(773,&mut f)==Ok(Some(1))&&direct_env_get(at,at+128,16,true)==2&&ptr::read_unaligned(p.add(128).cast::<u16>())==79;
-    (&mut *ptr::addr_of_mut!(FULL3_ENV)).retain(|v|v.0!=b"H5C");
+    (&mut *ptr::addr_of_mut!(FULL3_ENV)).retain(|v|v.0.as_slice()!=b"H5C");
     f=Frame{rcx:at,rdx:at+64,r8:39,..EMPTY_THREAD_FRAME};ptr::write_bytes(p,0,16);ok&=direct_full3(784,&mut f)==Ok(Some(39))&&ptr::read_unaligned(p.add(64).cast::<u16>())==123;
     ok&=direct_api("USER32.dll","EnumChildWindows")==Some(737)&&direct_api("KERNEL32.dll","EnumChildWindows").is_none()&&direct_api("GDI32.dll","RoundRect")==Some(782);
     direct_user_reset();DIRECT_API_CALLS=saved;ptr::write_bytes(p,0,512);direct_set_error(0);ok
