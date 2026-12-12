@@ -7928,7 +7928,7 @@ unsafe fn direct_menu_api(id:usize,f:&Frame)->Result<u64,u32>{
         444=>Ok(m.get(x,y as u32,true).map_or(0,|i|i.sub)),
         445=>Ok(m.count(x).unwrap_or(0)as u64),
         446=>Ok(m.get(x,y as u32,true).filter(|i|i.sub==0).map_or(u32::MAX as u64,|i|i.id as u64)),
-        447=>{let i=m.get(x,y as u32,z as u32&0x400!=0).ok_or(1456u32)?;Ok((i.typ|i.state|if i.sub!=0{0x10|((m.count(i.sub).unwrap_or(0)as u32)<<8)}else{0})as u64)},
+        447=>{let (menu,pos)=m.locate(x,y as u32,z as u32&0x400!=0).ok_or(1456u32)?;let i=m.get(menu,pos,true).ok_or(1456u32)?;Ok((i.typ|i.state|if i.sub!=0{0x10|((m.count(i.sub).unwrap_or(0)as u32)<<8)}else{0})as u64)},
         450=>{if direct_menu_in_use(x,0)||!m.destroy(x){Err(1401)}else{Ok(1)}},
         454|455=>{
             let flags=y as u32;
@@ -7943,16 +7943,18 @@ unsafe fn direct_menu_api(id:usize,f:&Frame)->Result<u64,u32>{
             }
             if m.insert(x,u32::MAX,true,i){Ok(1)}else{Err(1456)}
         },
-        456|457=>{if z as u32&!0x400!=0{return Err(87);}if m.remove(x,y as u32,z as u32&0x400!=0,id==457){Ok(1)}else{Err(1456)}},
+        456|457=>{if z as u32&!0x400!=0{return Err(87);}let (menu,pos)=m.locate(x,y as u32,z as u32&0x400!=0).ok_or(1456u32)?;if m.remove(menu,pos,true,id==457){Ok(1)}else{Err(1456)}},
         458|459=>{
             let flags=z as u32;let mask=if id==458{8}else{3};if flags&!(0x400|mask)!=0{return Err(87);}
-            let pos=flags&0x400!=0;let mut i=m.get(x,y as u32,pos).ok_or(1456u32)?;
+            let (menu,pos)=m.locate(x,y as u32,flags&0x400!=0).ok_or(1456u32)?;
+            let mut i=m.get(menu,pos,true).ok_or(1456u32)?;
             let prev=i.state&mask;i.state=(i.state&!mask)|(flags&mask);
-            if m.set(x,y as u32,pos,i){Ok(prev as u64)}else{Err(1456)}
+            if m.set(menu,pos,true,i){Ok(prev as u64)}else{Err(1456)}
         },
         460|461=>{
             let flags=arg(f,40).ok_or(998u32)? as u32;if flags&!0x400!=0{return Err(87);}
-            let i=m.get(x,y as u32,flags&0x400!=0).ok_or(1456u32)?;
+            let (menu,pos)=m.locate(x,y as u32,flags&0x400!=0).ok_or(1456u32)?;
+            let i=m.get(menu,pos,true).ok_or(1456u32)?;
             let cap=w as i32;if cap<0{return Err(87);}if z==0||cap==0{return Ok(i.len as u64);}
             let n=i.len.min(cap as usize-1);let wide=id==460;let step=if wide{2}else{1};
             let p=phys(z,(n+1)*step,true).ok_or(998u32)?;
@@ -8493,7 +8495,14 @@ unsafe fn direct_menu_fixture(entry:u64)->bool{
     ok&=direct_menu_api(454,&f)==Ok(1);f.rdx=0;ok&=direct_menu_api(444,&f)==Ok(sub);
     f.rcx=sub;f.rdx=0;f.r8=42;ok&=direct_menu_api(454,&f)==Ok(1);
     f.rdx=42;f.r8=8;ok&=direct_menu_api(458,&f)==Ok(0)&&direct_menu_api(447,&f)==Ok(8);
-    f.rcx=root;ok&=direct_menu_api(450,&f)==Ok(1);f.rcx=sub;ok&=direct_menu_api(453,&f)==Ok(0);
+    f.rcx=root;f.rdx=42;f.r8=0;
+    // Command IDs resolve through submenus; positions remain local.
+    ok&=direct_menu_api(447,&f)==Ok(8)&&direct_menu_api(459,&f)==Ok(0);
+    f.r8=3;ok&=direct_menu_api(459,&f)==Ok(0)&&direct_menu_api(447,&f)==Ok(11);
+    f.r8=0x400;ok&=direct_menu_api(447,&f)==Err(1456);
+    f.r8=0;ok&=direct_menu_api(456,&f)==Ok(1)&&direct_menu_api(447,&f)==Err(1456);
+    if ok{serial::line("H5K: DIRECT_MENU_RECURSIVE_COMMAND_FIXTURE_OK");}
+    ok&=direct_menu_api(450,&f)==Ok(1);f.rcx=sub;ok&=direct_menu_api(453,&f)==Ok(0);
     ok&=direct_api("USER32.dll","GetMenu")==Some(442)&&direct_api("KERNEL32.dll","GetMenu").is_none();
     serial::metric("H5K: DIRECT_MENU_FIXTURE_MUTATION_OK=",ok as u64);
     direct_user_reset();ptr::write_bytes(p,0,128);ok
@@ -12641,6 +12650,29 @@ unsafe fn direct_message_return(f:&mut Frame)->bool{
     DIRECT_MSG_DELIVERED+=1;DIRECT_API_CALLS+=1;
     serial::write(if p.id==441{"H5K: CHROME64_API_COMPLETED|COMCTL32.dll|"}else if p.id==498{"H5K: CHROME64_API_COMPLETED|UxTheme.dll|"}else{"H5K: CHROME64_API_COMPLETED|USER32.dll|"});serial::line(DIRECT_NAMES[p.id]);true
 }
+// TranslateMessage posts character messages, not direct text edits.
+// Use the already advertised US keyboard layout and per-thread state.
+unsafe fn direct_translate_message(m:DirectMessage)->Result<u64,u32>{
+    if matches!(m.id,0x101|0x105){return Ok(1);}
+    if !matches!(m.id,0x100|0x104){return Ok(0);}
+    if m.hwnd!=0&&direct_window_owner(m.hwnd)!=Some(DIRECT_THREAD_CURRENT){return Err(1400);}
+    let keys=&(*ptr::addr_of!(DIRECT_KEY_STATE))[DIRECT_THREAD_CURRENT];
+    let shift=keys[0x10]&0x80!=0||keys[0xa0]&0x80!=0||keys[0xa1]&0x80!=0;
+    let ctrl=keys[0x11]&0x80!=0||keys[0xa2]&0x80!=0||keys[0xa3]&0x80!=0;
+    let caps=keys[0x14]&1!=0;
+    let vk=m.wparam as u32;
+    let ch=if (65..=90).contains(&vk){
+        Some(if ctrl{vk-64}else if shift^caps{vk}else{vk+32})
+    }else if ctrl{None}
+    else if let Some(v)=DIRECT_KEY_CHARS.iter().find(|v|v.0 as u32==vk){Some(if shift{v.2}else{v.1}as u32)}
+    else if (0x60..=0x69).contains(&vk)&&keys[0x90]&1!=0{Some(vk-0x60+48)}
+    else{None};
+    if let Some(ch)=ch{
+        direct_message_post(DIRECT_THREAD_CURRENT,DirectMessage{hwnd:m.hwnd,id:if m.id==0x104{0x106}else{0x102},wparam:ch as u64,lparam:m.lparam})?;
+        serial::metric("H5K: DIRECT_TRANSLATED_CHARACTER=",ch as u64);
+    }
+    Ok(1)
+}
 unsafe fn direct_message_call(id:usize,f:&mut Frame,x:u64)->Result<Option<u64>,u32>{
     let y=f.rdx;let z=f.r8;let w=f.r9;
     match id{
@@ -12666,7 +12698,7 @@ unsafe fn direct_message_call(id:usize,f:&mut Frame,x:u64)->Result<Option<u64>,u
             // event is delivered. The saved frame is resumed by the scheduler.
             Ok(None)
         },
-        338=>{let m=direct_message_read(x)?;if matches!(m.id,0x100|0x104){return Err(120);}Ok(Some(0))},
+        338=>direct_translate_message(direct_message_read(x)?).map(Some),
         339|340=>{let m=direct_message_read(x)?;if m.hwnd==0{return Ok(Some(0));}direct_message_callback(f,m,id)?;Ok(None)},
         341=>{direct_message_post(DIRECT_THREAD_CURRENT,DirectMessage{hwnd:0,id:0x12,wparam:x as u32 as u64,lparam:0})?;Ok(Some(0))},
         _=>Err(87)
@@ -12704,6 +12736,22 @@ unsafe fn direct_message_fixture()->bool{
     (&mut *ptr::addr_of_mut!(FULL3_TIMERS)).retain(|v|v.id!=id||v.owner!=owner);
     DIRECT_API_CALLS=saved;
     if ok{serial::line("H5K: DIRECT_MESSAGE_WAIT_TIMER_FIXTURE_OK");}
+    let key=DirectMessage{hwnd:0,id:0x100,wparam:65,lparam:0x001e0001};
+    let state=(*ptr::addr_of!(DIRECT_KEY_STATE))[owner];
+    (*ptr::addr_of_mut!(DIRECT_KEY_STATE))[owner]=[0;256];
+    ok&=direct_translate_message(key)==Ok(1)
+        &&direct_message_peek(out,0,0,0,true)==Ok(Some(DirectMessage{id:0x102,wparam:97,..key}));
+    (*ptr::addr_of_mut!(DIRECT_KEY_STATE))[owner][0x10]=0x80;
+    ok&=direct_translate_message(key)==Ok(1)
+        &&direct_message_peek(out,0,0,0,true)==Ok(Some(DirectMessage{id:0x102,wparam:65,..key}));
+    (*ptr::addr_of_mut!(DIRECT_KEY_STATE))[owner][0x10]=0;
+    (*ptr::addr_of_mut!(DIRECT_KEY_STATE))[owner][0x11]=0x80;
+    ok&=direct_translate_message(key)==Ok(1)
+        &&direct_message_peek(out,0,0,0,true)==Ok(Some(DirectMessage{id:0x102,wparam:1,..key}))
+        &&direct_translate_message(DirectMessage{wparam:37,..key})==Ok(1)
+        &&direct_message_peek(out,0,0,0,true)==Ok(None);
+    (*ptr::addr_of_mut!(DIRECT_KEY_STATE))[owner]=state;
+    if ok{serial::line("H5K: DIRECT_TRANSLATE_MESSAGE_FIXTURE_OK");}
     ptr::write_bytes(p,0,240);direct_messages_reset();ok
 }
 
