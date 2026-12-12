@@ -2900,6 +2900,7 @@ pub fn large_pe64_guest_probe()->bool{unsafe{
 // Only these exact approved Kernel32 exports are bound. Unlike the legacy
 // 7-Zip path, the direct diagnostic rejects every other interrupt entry.
 fn direct_api(dll:&str,name:&str)->Option<usize>{
+    let full5_active=|id:usize|matches!(id,841|843|846|855|856|857|858|859|866|870|872|874|883|884|886|888|890|892|893|894|899|902|905|906|908|910|911|912);
     if dll.eq_ignore_ascii_case("comctl32.dll"){if let Some(i)=DIRECT_NAMES[837..838].iter().position(|&n|n==name){let id=i+837;return if full5_active(id){Some(id)}else{None};}}
     if dll.eq_ignore_ascii_case("shlwapi.dll"){if let Some(i)=DIRECT_NAMES[838..839].iter().position(|&n|n==name){let id=i+838;return if full5_active(id){Some(id)}else{None};}}
     if dll.eq_ignore_ascii_case("shell32.dll"){if let Some(i)=DIRECT_NAMES[839..847].iter().position(|&n|n==name){let id=i+839;return if full5_active(id){Some(id)}else{None};}}
@@ -11418,7 +11419,10 @@ unsafe fn direct_full4(id:usize,f:&mut Frame)->Result<Option<u64>,u32>{
 /* FULL05: all 76 remaining symbols are inventoried. Only operations with
    bounded real semantics are exposed by direct_api. The remaining entries
    deliberately retain the genuine unresolved import trap. */
-fn full5_active(id:usize)->bool{matches!(id,841|843|846|855|856|857|858|859|866|870|872|874|883|884|886|888|890|892|893|894|899|902|905|906|908|910|911|912)}
+fn full5_active(id:usize)->bool{
+    let dll=match id{837=>"comctl32.dll",838=>"shlwapi.dll",839..=846=>"shell32.dll",847..=854=>"crypt32.dll",855..=856=>"sensapi.dll",857=>"wininet.dll",858..=872=>"kernel32.dll",873..=894=>"user32.dll",895..=902=>"gdi32.dll",903..=904=>"comdlg32.dll",905..=906=>"advapi32.dll",907..=910=>"ole32.dll",911..=912=>"oleaut32.dll",_=>return false};
+    direct_api(dll,DIRECT_NAMES[id])==Some(id)
+}
 static mut FULL5_BSTR:alloc::vec::Vec<(u64,u64)>=alloc::vec::Vec::new();
 unsafe fn full5_reset(){(&mut *ptr::addr_of_mut!(FULL5_BSTR)).clear();}
 unsafe fn full5_bstr(id:usize,f:&Frame)->Result<u64,u32>{
@@ -11443,6 +11447,15 @@ unsafe fn full5_dialog_message(f:&mut Frame)->Result<Option<u64>,u32>{
     let m=direct_message_read(f.rdx)?;
     if m.hwnd!=root&&!d.is_child(root,m.hwnd){return Ok(Some(0));}
     if m.id!=0x100{return Ok(Some(0));}
+    // Do not steal keyboard input from a custom/subclassed WNDPROC or
+    // multiline edit control before a synchronous WM_GETDLGCODE path exists.
+    if m.hwnd!=root{
+        let name=d.class_name(m.hwnd).unwrap_or(b"");
+        if d.procedure(m.hwnd)!=Some(DIRECT_COMMON_PROC)||direct_subclass_select(m.hwnd,u64::MAX).is_some()
+            ||name.eq_ignore_ascii_case(b"Edit")&&d.long(m.hwnd,-16).unwrap_or(0)&4!=0{return Ok(Some(0));}
+    }
+    let keys=&(*ptr::addr_of!(DIRECT_KEY_STATE))[DIRECT_THREAD_CURRENT];
+    if keys[0x11]&0x80!=0||keys[0x12]&0x80!=0{return Ok(Some(0));}
     if m.wparam==9{
         let mut targets=alloc::vec::Vec::new();
         for i in 0..crate::winwindow::WINDOW_LIMIT{if let Some(h)=d.handle_at(i){
