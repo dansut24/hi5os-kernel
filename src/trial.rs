@@ -2903,7 +2903,7 @@ pub fn large_pe64_guest_probe()->bool{unsafe{
 // Only these exact approved Kernel32 exports are bound. Unlike the legacy
 // 7-Zip path, the direct diagnostic rejects every other interrupt entry.
 fn direct_api(dll:&str,name:&str)->Option<usize>{
-    let full5_active=|id:usize|matches!(id,838|841|843|846|847..=855|856|857|858|859|860|862|863|864|865|866|868|870|872|873|874|875|876|877|878|879|880|881|882|883|884|885|886|887|888|889|890|891|892|893|894|895|896|897|898|899|900|901|902|903|905|906|908|910|911|912);
+    let full5_active=|id:usize|matches!(id,838|841|843|846|847..=855|856|857|858|859|860|861|862|863|864|865|866|867|868|869|870|871|872|873|874|875|876|877|878|879|880|881|882|883|884|885|886|887|888|889|890|891|892|893|894|895|896|897|898|899|900|901|902|903|905|906|908|910|911|912);
     if dll.eq_ignore_ascii_case("comctl32.dll"){if let Some(i)=DIRECT_NAMES[837..838].iter().position(|&n|n==name){let id=i+837;return if full5_active(id){Some(id)}else{None};}}
     if dll.eq_ignore_ascii_case("shlwapi.dll"){if let Some(i)=DIRECT_NAMES[838..839].iter().position(|&n|n==name){let id=i+838;return if full5_active(id){Some(id)}else{None};}}
     if dll.eq_ignore_ascii_case("shell32.dll"){if let Some(i)=DIRECT_NAMES[839..847].iter().position(|&n|n==name){let id=i+839;return if full5_active(id){Some(id)}else{None};}}
@@ -3931,6 +3931,7 @@ unsafe fn direct_io(f:&mut Frame,write:bool){
     }},Err(e)=>{if trace{serial::metric("H5K: EDITOR_IO_ERROR=",e as u64);}direct_set_error(e)}}
 }
 unsafe fn direct_close(h:u64)->bool{
+    if let Some(v)=full99_dir_close(h){return v;}
     if full3_close(h){return true;}
     if token_close(h){return true;}
     if let Some(ok)=direct_mapping_close(h){return ok;}
@@ -4005,6 +4006,7 @@ unsafe fn direct_file_security(sa:u64)->Result<bool,u32>{
 }
 unsafe fn direct_file_open(path:crate::trialfs::Path,access:u32,share:u32,sa:u64,mode:u32,flags:u32,template:u64)->Result<(u64,u32),u32>{
     let inherit=direct_file_security(sa)?;
+    if fs().attrs(path)==Ok(16)&&flags&0x02000000!=0{return full99_dir_open(path,access,share,inherit,mode,flags,template).map(|h|(h,0));}
     // Default DACL only; no cross-process handle transfer, asynchronous I/O,
     // reparse traversal or security descriptor emulation.
     if template!=0||flags&!0x0e2000a7!=0||access&!0xc0100080!=0{return Err(87);}
@@ -6591,9 +6593,10 @@ unsafe fn direct_thread_safe_switch()->bool{
     (&*ptr::addr_of!(LOCKS)).iter().all(|l|l.depth==0)&&(&*ptr::addr_of!(DIRECT_ONCE_PENDING)).iter().all(|p|p.is_none())&&DIRECT_CREATE_DEPTH==0&&DIRECT_MSG_DEPTH==0&&DIRECT_FONT_ENUM_DEPTH==0&&DIRECT_POS_DEPTH==0&&DIRECT_HOOK_DEPTH==0&&(&*ptr::addr_of!(FULL3_CALLBACKS)).is_empty()&&DIRECT_EXCEPTION_PENDING.is_none()
 }
 unsafe fn direct_thread_poll(){
-    let now=platform::ticks();full94_flash_poll(now);full97_work_poll();
+    let now=platform::ticks();full94_flash_poll(now);full99_dir_poll();full97_work_poll();
     for i in 0..DIRECT_THREAD_LIMIT{
         let t=DIRECT_THREADS[i];if t.state!=THREAD_WAIT{continue;}
+        if full99_dir_waiting(i){continue;}
         if FULL97_ALERT[i]&&full97_apc_pending(i){DIRECT_THREADS[i].state=THREAD_READY;continue;}
         if DIRECT_MSG_WAIT[i].is_some(){
             if let Some(v)=direct_message_wait_poll(i){DIRECT_THREADS[i].frame.rax=v;DIRECT_THREADS[i].state=THREAD_READY;}
@@ -11707,7 +11710,7 @@ unsafe fn full3_kernel(id:usize,f:&Frame)->Result<u64,u32>{
             let dst=arg(f,40).ok_or(998u32)?;let cap=arg(f,48).ok_or(998u32)?;if cap!=0{if cap<n as u64{return Err(122);}let q=phys(dst,n,true).ok_or(998u32)?;ptr::copy_nonoverlapping(v.as_ptr(),q,n);}Ok(n as u64)},
         775=>{if !direct_lcid(x)||y!=1{return Err(1004);}let n=if w as i32==-1{c_len(z,false).ok_or(998u32)?+1}else if w as i32>0{w as usize}else{return Err(87);};if n>65536{return Err(87);}let p=phys(z,n,false).ok_or(998u32)?;let out=arg(f,40).ok_or(998u32)?;let q=phys(out,n*2,true).ok_or(998u32)?;
             for i in 0..n{let u=legacy_decode(1252,*p.add(i));let c=char::from_u32(u as u32).ok_or(1113u32)?;let mut flags=0x200u16;if c.is_uppercase(){flags|=1;}if c.is_lowercase(){flags|=2;}if c.is_ascii_digit(){flags|=4;}if c.is_whitespace(){flags|=8;}if c.is_ascii_punctuation(){flags|=16;}if c.is_control(){flags|=32;}if c==' '||c=='\t'{flags|=64;}if c.is_ascii_hexdigit(){flags|=128;}if c.is_alphabetic(){flags|=256;}ptr::write_unaligned(q.add(i*2).cast::<u16>(),flags);}Ok(1)},
-        776=>{fs().handle_info(x)?;Ok(1)}, // synchronous private file service has no pending overlapped operations
+        776=>{if full99_dir_cancel(x)?{return Ok(1);}fs().handle_info(x)?;Ok(1)}, // ordinary private files are synchronous
         _=>Err(87)
     }
 }
@@ -12833,7 +12836,265 @@ unsafe fn full98_fixture(at:u64)->bool{
     full98_reset();ptr::write_bytes(p,0,512);ok
 }
 
-unsafe fn full5_reset(){full98_reset();full97_reset();full96_print_reset();full95_dib_reset();(&mut *ptr::addr_of_mut!(FULL5_BSTR)).clear();(&mut *ptr::addr_of_mut!(FULL5_WIN_EVENTS)).clear();(&mut *ptr::addr_of_mut!(FULL5_PATTERNS)).clear();(&mut *ptr::addr_of_mut!(FULL94_FLASHES)).clear();FULL5_MOUSE_BUTTONS=0;}
+
+/* Build 99: private directory change reads and bounded AMD64 unwind.
+   Directory records use the existing private Fs notification service,
+   never a host directory. Unwind transfer only crosses handler-free
+   frames and refuses unsupported operations rather than skipping cleanup. */
+#[derive(Clone,Copy)]
+struct Full99Entry{path:crate::trialfs::Path,attrs:u32,size:u32,times:[u64;3],hash:[u8;32]}
+#[derive(Clone,Copy)]
+struct Full99Read{thread:usize,buf:u64,cap:usize,bytes:u64,ov:u64,event:u64}
+struct Full99Dir{h:u64,path:crate::trialfs::Path,async_io:bool,watch:u64,subtree:bool,filter:u32,baseline:alloc::vec::Vec<Full99Entry>,read:Option<Full99Read>}
+static mut FULL99_DIRS:alloc::vec::Vec<Full99Dir>=alloc::vec::Vec::new();
+static mut FULL99_NEXT:u64=1;
+fn full99_under(path:crate::trialfs::Path,root:crate::trialfs::Path,subtree:bool)->Option<usize>{
+    let p=path.bytes();let r=root.bytes();
+    let start=if r.is_empty(){0}else{if !p.starts_with(r)||p.get(r.len())!=Some(&b'\\'){return None;}r.len()+1};
+    let name=p.get(start..)?;if name.is_empty()||!subtree&&name.contains(&b'\\'){return None;}Some(start)
+}
+unsafe fn full99_snapshot(path:crate::trialfs::Path,subtree:bool)->alloc::vec::Vec<Full99Entry>{
+    let mut a=alloc::vec::Vec::new();
+    // Private RAM namespace has sixteen files and sixteen directories.
+    // The optional read-only native mount is deliberately not watched.
+    for i in 0..32{if let Some(e)=fs().entry(i){if full99_under(e.path,path,subtree).is_some(){
+        let hash=fs().contents(e.path).map_or([0;32],sha256);
+        a.push(Full99Entry{path:e.path,attrs:e.attrs,size:e.size,times:e.times,hash});
+    }}}a
+}
+unsafe fn full99_dir_open(path:crate::trialfs::Path,access:u32,share:u32,inherit:bool,mode:u32,flags:u32,template:u64)->Result<u64,u32>{
+    if inherit||template!=0||mode!=3||share&!7!=0||access&!0x80100081!=0||access&0x80000001==0||flags&!0x42000080!=0{return Err(50);}
+    let t=&mut *ptr::addr_of_mut!(FULL99_DIRS);if t.len()>=16||FULL99_NEXT>=0x10000{return Err(8);}
+    t.try_reserve(1).map_err(|_|8u32)?;let h=0x65000000+FULL99_NEXT;FULL99_NEXT+=1;
+    t.push(Full99Dir{h,path,async_io:flags&0x40000000!=0,watch:0,subtree:false,filter:0,baseline:alloc::vec::Vec::new(),read:None});Ok(h)
+}
+unsafe fn full99_reset(){
+    let t=&mut *ptr::addr_of_mut!(FULL99_DIRS);for d in t.drain(..){if d.watch!=0{let _=fs().watch_close(d.watch);}}
+    FULL99_NEXT=1;
+}
+unsafe fn full99_dir_waiting(i:usize)->bool{
+    (&*ptr::addr_of!(FULL99_DIRS)).iter().any(|d|d.read.is_some_and(|r|r.ov==0&&r.thread==i))
+}
+unsafe fn full99_finish(r:Full99Read,bytes:usize,error:u32){
+    let success=error==0;
+    if r.ov==0{
+        if r.bytes!=0{let _=write32(r.bytes,bytes as u32);}
+        DIRECT_THREADS[r.thread].frame.rax=success as u64;
+        if !success{DIRECT_THREADS[r.thread].last=error;let teb=DIRECT_THREADS[r.thread].teb;if teb!=0{let _=write32(teb+0x68,error);}}
+        if DIRECT_THREADS[r.thread].state==THREAD_WAIT{DIRECT_THREADS[r.thread].state=THREAD_READY;}
+    }else{
+        // OVERLAPPED status and event completion; no APC completion routine.
+        let status=if success{0u64}else if error==995{0xc0000120}else{0xc0000005};
+        let _=write64(r.ov,status);let _=write64(r.ov+8,bytes as u64);
+        if r.bytes!=0{let _=write32(r.bytes,bytes as u32);}if r.event!=0{let _=event_set(r.event,true);}
+    }
+}
+unsafe fn full99_dir_close(h:u64)->Option<bool>{
+    let t=&mut *ptr::addr_of_mut!(FULL99_DIRS);let i=t.iter().position(|d|d.h==h)?;
+    let d=t.swap_remove(i);if let Some(r)=d.read{full99_finish(r,0,995);}
+    if d.watch!=0{let _=fs().watch_close(d.watch);}Some(true)
+}
+unsafe fn full99_dir_cancel(h:u64)->Result<bool,u32>{
+    let Some(d)=(&mut *ptr::addr_of_mut!(FULL99_DIRS)).iter_mut().find(|d|d.h==h)else{return Ok(false);};
+    if d.read.is_some_and(|r|r.thread==DIRECT_THREAD_CURRENT){let r=d.read.take().unwrap();full99_finish(r,0,995);}
+    Ok(true)
+}
+fn full99_changes(d:&Full99Dir,new:&[Full99Entry])->alloc::vec::Vec<(u32,crate::trialfs::Path)>{
+    let mut a=alloc::vec::Vec::new();
+    for old in &d.baseline{if !new.iter().any(|e|e.path==old.path){
+        if d.filter&(if old.attrs&16!=0{2}else{1})!=0{a.push((2,old.path));}
+    }}
+    for e in new{
+        if let Some(old)=d.baseline.iter().find(|q|q.path==e.path){
+            let mask=(if old.attrs!=e.attrs{4}else{0})|(if old.size!=e.size{8}else{0})|
+                (if old.hash!=e.hash||old.times[2]!=e.times[2]{16}else{0})|
+                (if old.times[1]!=e.times[1]{32}else{0})|(if old.times[0]!=e.times[0]{64}else{0});
+            if mask&d.filter!=0{a.push((3,e.path));}
+        }else if d.filter&(if e.attrs&16!=0{2}else{1})!=0{a.push((1,e.path));}
+    }a
+}
+unsafe fn full99_dir_poll(){
+    let t=&mut *ptr::addr_of_mut!(FULL99_DIRS);
+    for d in t.iter_mut(){
+        let Some(r)=d.read else{continue;};if fs().watch_wait(d.watch,0)!=Ok(0){continue;}
+        let new=full99_snapshot(d.path,d.subtree);let changes=full99_changes(d,&new);d.baseline=new;
+        let _=fs().watch_rearm(d.watch);d.read=None;
+        if phys(r.buf,r.cap,true).is_none()||r.ov!=0&&phys(r.ov,32,true).is_none(){full99_finish(r,0,998);continue;}
+        let mut data:alloc::vec::Vec<u8>=alloc::vec::Vec::new();let mut prior:Option<usize>=None;
+        for(action,path)in changes{
+            let Some(start)=full99_under(path,d.path,d.subtree)else{continue;};
+            let name=&path.bytes()[start..];let n=(12+name.len()*2+3)&!3;
+            if data.len()+n>r.cap{data.clear();break;}
+            let at=data.len();if let Some(p)=prior{data[p..p+4].copy_from_slice(&((at-p)as u32).to_le_bytes());}
+            prior=Some(at);data.resize(at+n,0);data[at+4..at+8].copy_from_slice(&action.to_le_bytes());
+            data[at+8..at+12].copy_from_slice(&((name.len()*2)as u32).to_le_bytes());
+            for(i,c)in name.iter().enumerate(){data[at+12+i*2]=*c;}
+        }
+        // If a change cannot be reconstructed (e.g. identical write,
+        // create+delete between polls, overflow), return zero bytes so
+        // the caller re-enumerates instead of inventing a filename.
+        if !data.is_empty(){ptr::copy_nonoverlapping(data.as_ptr(),phys(r.buf,data.len(),true).unwrap(),data.len());}
+        full99_finish(r,data.len(),0);
+    }
+}
+unsafe fn full99_read_changes(f:&mut Frame)->Result<Option<u64>,u32>{
+    let h=f.rcx;let cap=f.r8 as u32 as usize;let subtree=f.r9!=0;
+    let filter=arg(f,40).ok_or(998u32)? as u32;let bytes=arg(f,48).ok_or(998u32)?;let ov=arg(f,56).ok_or(998u32)?;
+    if arg(f,64)!=Some(0)||filter==0||filter&!0x7f!=0||cap<12||cap>65536||f.rdx%4!=0{return Err(87);}
+    if phys(f.rdx,cap,true).is_none()||bytes!=0&&phys(bytes,4,true).is_none(){return Err(998);}
+    let t=&mut *ptr::addr_of_mut!(FULL99_DIRS);let d=t.iter_mut().find(|d|d.h==h).ok_or(6u32)?;
+    if d.read.is_some(){return Err(170);}if d.async_io!=(ov!=0)||ov==0&&bytes==0{return Err(87);}
+    let event=if ov!=0{let p=phys(ov,32,true).ok_or(998u32)?;let v=ptr::read_unaligned(p.add(24).cast::<u64>());
+        if v==0||event_index(v).is_none(){return Err(6);}v}else{0};
+    if ov==0&&(!NATIVE_EDITOR_ACTIVE||!direct_thread_safe_switch()){return Err(120);}
+    if d.watch==0||d.filter!=filter||d.subtree!=subtree{
+        if d.watch!=0{fs().watch_close(d.watch)?;d.watch=0;}
+        d.watch=fs().watch_open(d.path,subtree,filter)?;d.filter=filter;d.subtree=subtree;d.baseline=full99_snapshot(d.path,subtree);
+    }
+    if bytes!=0{write32(bytes,0);}if ov!=0{event_set(event,false)?;write64(ov,0x103);write64(ov+8,0);}
+    d.read=Some(Full99Read{thread:DIRECT_THREAD_CURRENT,buf:f.rdx,cap,bytes,ov,event});
+    if ov!=0{full99_dir_poll();return Ok(Some(1));}
+    let thread=&mut DIRECT_THREADS[DIRECT_THREAD_CURRENT];thread.state=THREAD_WAIT;thread.wait=0;thread.deadline=u64::MAX;
+    direct_thread_schedule(f,true);Ok(None)
+}
+fn full99_unwind_codes(info:&[u8])->Result<(),u32>{
+    if info.len()<4||info[0]&7!=1||info[0]>>3&4!=0{return Err(50);}
+    let mut i=0usize;let n=info[2]as usize;if info.len()<4+n*2{return Err(87);}
+    while i<n{let op=info[5+i*2]&15;let r=info[5+i*2]>>4;
+        let slots=match op{0|2|3=>1,1 if r==0=>2,1 if r==1=>3,4=>2,5=>3,_=>return Err(50)};
+        i+=slots;if i>n{return Err(87);}
+    }Ok(())
+}
+unsafe fn full99_stack_read(at:u64)->Option<u64>{
+    let(bottom,top)=direct_thread_bounds();if at<bottom||at.checked_add(8)?>top{return None;}
+    phys(at,8,false).map(|p|ptr::read_unaligned(p.cast::<u64>()))
+}
+unsafe fn full99_context(at:u64)->Result<crate::compat_unwind::Context,u32>{
+    let p=phys(at,1232,false).ok_or(998u32)?;
+    if ptr::read_unaligned(p.add(48).cast::<u32>())&0x00100003!=0x00100003{return Err(87);}
+    let mut regs=[0;16];for(i,v)in regs.iter_mut().enumerate(){*v=ptr::read_unaligned(p.add(120+i*8).cast::<u64>());}
+    Ok(crate::compat_unwind::Context{pc:ptr::read_unaligned(p.add(248).cast::<u64>()),sp:regs[4],regs})
+}
+unsafe fn full99_context_update(at:u64,c:crate::compat_unwind::Context)->Result<(),u32>{
+    let p=phys(at,1232,true).ok_or(998u32)?;
+    for(i,v)in c.regs.iter().enumerate(){ptr::write_unaligned(p.add(120+i*8).cast::<u64>(),*v);}
+    ptr::write_unaligned(p.add(152).cast::<u64>(),c.sp);ptr::write_unaligned(p.add(248).cast::<u64>(),c.pc);Ok(())
+}
+struct Full99Step{establisher:u64,handler:u64,data:u64,flags:u8}
+unsafe fn full99_step(c:&mut crate::compat_unwind::Context,pc:u64,base:u64,size:usize,record:Option<(u32,u32,u32)>,kind:u32)->Result<Full99Step,u32>{
+    use crate::compat_unwind as u;
+    let(bottom,top)=direct_thread_bounds();if c.sp<bottom||c.sp>=top{return Err(87);}
+    let old=c.sp;let mut step=Full99Step{establisher:old,handler:0,data:0,flags:0};
+    if let Some((begin,end,rva))=record{
+        if begin>=end||end as usize>size||pc<base+begin as u64||pc>=base+end as u64{return Err(87);}
+        let h=phys(base+rva as u64,4,false).ok_or(998u32)?;let n=4+2*(*h.add(2)as usize);
+        if rva as usize+n>size{return Err(87);}
+        let p=phys(base+rva as u64,n,false).ok_or(998u32)?;let info=core::slice::from_raw_parts(p,n);full99_unwind_codes(info)?;
+        let offset=(pc-base-begin as u64)as u32;step.flags=info[0]>>3;
+        // The bounded integer interpreter cannot recover an already
+        // dismantled epilog. Recognize simple pop/ret epilogs explicitly.
+        if offset>=info[1]as u32{
+            let mut q=*c;let mut ip=pc;let mut done=false;
+            for _ in 0..16{
+                let Some(b)=phys(ip,1,false).map(|p|*p)else{break;};
+                if b==0xc3{u::leaf(&mut q,|a|full99_stack_read(a)).map_err(|_|998u32)?;done=true;break;}
+                let (reg,len)=if b==0x41{let Some(v)=phys(ip+1,1,false).map(|p|*p)else{break;};if !(0x58..=0x5f).contains(&v){break;}(8+(v-0x58)as usize,2)}
+                    else if (0x58..=0x5f).contains(&b){((b-0x58)as usize,1)}else{
+                        if b==0x48{if let Some(p)=phys(ip,4,false){if *p.add(1)==0x83&&*p.add(2)==0xc4&&*p.add(3)<128{q.sp=q.sp.checked_add(*p.add(3)as u64).ok_or(87u32)?;ip+=4;continue;}}
+                            if let Some(p)=phys(ip,7,false){if *p.add(1)==0x81&&*p.add(2)==0xc4{let n=ptr::read_unaligned(p.add(3).cast::<u32>());if n>i32::MAX as u32{return Err(50);}q.sp=q.sp.checked_add(n as u64).ok_or(87u32)?;ip+=7;continue;}}}
+                        break;
+                    };
+                if !matches!(reg,3|5|6|7|12..=15){break;}
+                q.regs[reg]=full99_stack_read(q.sp).ok_or(998u32)?;q.sp=q.sp.checked_add(8).ok_or(87u32)?;ip+=len;
+            }
+            if done{if q.sp<=old||q.sp>top{return Err(87);}*c=q;return Ok(step);}
+        }
+        let reg=(info[3]&15)as usize;
+        if reg!=0{
+            if !matches!(reg,3|5|6|7|12..=15){return Err(87);}
+            // Before SET_FPREG has executed the current stack is the frame.
+            let mut i=0;let mut set=false;
+            while i<info[2]as usize{let op=info[5+i*2]&15;let r=info[5+i*2]>>4;
+                if op==3&&offset>=info[4+i*2]as u32{set=true;}
+                i+=match op{1 if r==0=>2,1=>3,4=>2,5=>3,_=>1};
+            }
+            if set{step.establisher=c.regs[reg].checked_sub((info[3]>>4)as u64*16).ok_or(87u32)?;}
+        }
+        if step.establisher<bottom||step.establisher>=top{return Err(87);}
+        u::unwind(c,offset,info,|a|full99_stack_read(a)).map_err(|_|50u32)?;
+        if kind!=0&&step.flags as u32&kind!=0&&offset>=info[1]as u32{
+            let off=(n+3)&!3;if rva as usize+off+4>size{return Err(87);}
+            let p=phys(base+rva as u64+off as u64,4,false).ok_or(998u32)?;
+            let handler=base.checked_add(ptr::read_unaligned(p.cast::<u32>())as u64).ok_or(87u32)?;
+            if handler<base||handler>=base+size as u64||!direct_callback_valid(handler){return Err(87);}
+            step.handler=handler;step.data=base+rva as u64+off as u64+4;
+        }
+    }else{u::leaf(c,|a|full99_stack_read(a)).map_err(|_|998u32)?;}
+    if c.sp<=old||c.sp>top{return Err(87);}Ok(step)
+}
+unsafe fn full99_virtual_unwind(f:&Frame)->Result<u64,u32>{
+    let kind=f.rcx as u32;if kind&!3!=0{return Err(87);}
+    let ctx=arg(f,40).ok_or(998u32)?;let data=arg(f,48).ok_or(998u32)?;let frame=arg(f,56).ok_or(998u32)?;
+    if arg(f,64)!=Some(0){return Err(50);} // nonvolatile context-pointer table not yet implemented
+    if phys(data,8,true).is_none()||phys(frame,8,true).is_none()||phys(ctx,1232,true).is_none(){return Err(998);}
+    let(base,size,record)=direct_unwind_record(f.r8).ok_or(87u32)?;if base!=f.rdx{return Err(87);}
+    if let Some((b,e,rva))=record{let p=phys(f.r9,12,false).ok_or(998u32)?;
+        if ptr::read_unaligned(p.cast::<u32>())!=b||ptr::read_unaligned(p.add(4).cast::<u32>())!=e||ptr::read_unaligned(p.add(8).cast::<u32>())!=rva{return Err(87);}
+    }else if f.r9!=0{return Err(87);}
+    let mut c=full99_context(ctx)?;let step=full99_step(&mut c,f.r8,base,size,record,kind)?;
+    full99_context_update(ctx,c)?;write64(data,step.data);write64(frame,step.establisher);Ok(step.handler)
+}
+unsafe fn full99_unwind_transfer(id:usize,f:&mut Frame)->Result<Option<u64>,u32>{
+    if !NATIVE_EDITOR_ACTIVE||!direct_thread_safe_switch()||f.rcx==0||f.rdx==0||f.r8!=0||!direct_callback_valid(f.rdx){return Err(50);}
+    let ctx=if id==869{let at=arg(f,40).ok_or(998u32)?;if phys(at,1232,true).is_none()||arg(f,48)!=Some(0){return Err(50);}at}else{0};
+    let target=f.rcx;let ip=f.rdx;let value=f.r9;
+    let ret=full99_stack_read(f.rsp).ok_or(998u32)?;
+    let mut regs=[0u64;16];for(i,j)in [3,5,6,7,12,13,14,15].iter().enumerate(){regs[*j]=H5_DIRECT_NV[i];}
+    let mut c=crate::compat_unwind::Context{pc:ret,sp:f.rsp+8,regs};c.regs[4]=c.sp;
+    let (bottom,top)=direct_thread_bounds();if target<c.sp||target>=top||target<bottom{return Err(87);}
+    for _ in 0..64{
+        let pc=c.pc.checked_sub(1).ok_or(87u32)?;let(base,size,record)=direct_unwind_record(pc).ok_or(87u32)?;
+        let before=c;let step=full99_step(&mut c,pc,base,size,record,0)?;
+        if step.flags&7!=0{return Err(50);} // never bypass exception/termination handlers
+        if step.establisher==target{
+            let (tb,_,tr)=direct_unwind_record(ip).ok_or(87u32)?;
+            if tb!=base||tr!=record||record.is_none(){return Err(87);}
+            let mut resume=before;resume.pc=ip;resume.regs[0]=value;
+            if ctx!=0&&!direct_write_language_context(ctx,resume,f.flags){return Err(998);}
+            for(i,j)in [3,5,6,7,12,13,14,15].iter().enumerate(){H5_DIRECT_NV[i]=resume.regs[*j];}
+            f.rsp=resume.sp;f.rip=ip;f.rax=value;H5_DIRECT_SWITCH=1;DIRECT_API_CALLS+=1;return Ok(None);
+        }
+        if c.sp>target||c.pc==0||!direct_callback_valid(c.pc){return Err(87);}
+    }Err(50)
+}
+unsafe fn full99_fixture(at:u64)->bool{
+    let Some(p)=phys(at,512,true)else{return false;};ptr::write_bytes(p,0,512);
+    let Some(root)=crate::trialfs::Path::parse(b"C:\\Hi5Watch99")else{return false;};
+    let Some(file)=crate::trialfs::Path::parse(b"C:\\Hi5Watch99\\demo.txt")else{return false;};
+    if fs().mkdir(root).is_err(){return false;}
+    let Ok(h)=full99_dir_open(root,1,7,false,3,0x42000000,0)else{return false;};
+    let Ok(event)=event_create(0,true,false,0,true)else{return false;};
+    write64(at+24,event);
+    let mut f=Frame{rcx:h,rdx:at+256,r8:128,r9:0,rsp:at+64,..EMPTY_THREAD_FRAME};
+    for(i,v)in [1|16,at+192,at,0].iter().enumerate(){write64(f.rsp+40+i as u64*8,*v);}
+    let mut ok=full99_read_changes(&mut f)==Ok(Some(1))&&event_wait(event,0)==Ok(258);
+    ok&=fs().put(file,b"one");full99_dir_poll();
+    ok&=event_wait(event,0)==Ok(0)&&ptr::read_unaligned(p.add(192).cast::<u32>())==28
+        &&ptr::read_unaligned(p.add(260).cast::<u32>())==1&&ptr::read_unaligned(p.add(264).cast::<u32>())==16
+        &&core::slice::from_raw_parts(p.add(268),16)==[100,0,101,0,109,0,111,0,46,0,116,0,120,0,116,0];
+    ok&=full99_read_changes(&mut f)==Ok(Some(1))&&fs().put(file,b"two");full99_dir_poll();
+    ok&=event_wait(event,0)==Ok(0)&&ptr::read_unaligned(p.add(260).cast::<u32>())==3;
+    ok&=full99_read_changes(&mut f)==Ok(Some(1))&&full99_dir_cancel(h)==Ok(true)
+        &&ptr::read_unaligned(p.cast::<u64>())==0xc0000120;
+    ok&=full99_dir_close(h)==Some(true)&&event_close(event)&&fs().delete(file).is_ok()&&fs().rmdir(root).is_ok();
+    ok&=full99_unwind_codes(&[1,5,2,0,5,0x32,1,0x30]).is_ok()
+        &&full99_unwind_codes(&[1,5,2,0,5,0x68,1,0]).is_err()&&full99_unwind_codes(&[0x21,0,0,0]).is_err()
+        &&crate::compat_unwind::self_test();
+    for id in [861,867,869,871]{ok&=direct_api("KERNEL32.dll",DIRECT_NAMES[id])==Some(id);}
+    full99_reset();ptr::write_bytes(p,0,512);ok
+}
+
+unsafe fn full5_reset(){full99_reset();full98_reset();full97_reset();full96_print_reset();full95_dib_reset();(&mut *ptr::addr_of_mut!(FULL5_BSTR)).clear();(&mut *ptr::addr_of_mut!(FULL5_WIN_EVENTS)).clear();(&mut *ptr::addr_of_mut!(FULL5_PATTERNS)).clear();(&mut *ptr::addr_of_mut!(FULL94_FLASHES)).clear();FULL5_MOUSE_BUTTONS=0;}
 // Flat popup menus: use the real HMENU item state and queued guest input.
 // Submenus, owner-draw, menu animation and the live desktop overlay remain
 // separate contracts. Never pick an item on behalf of the application.
@@ -13482,6 +13743,9 @@ unsafe fn direct_full5(id:usize,f:&mut Frame)->Result<Option<u64>,u32>{
         847..=854|913=>full98_api(id,f)?,
         841|843|846=>full5_shell(id,f)?,
         860=>full97_apc_queue(f.rcx,f.rdx,f.r8)?,
+        861=>return full99_read_changes(f),
+        867=>full99_virtual_unwind(f)?,
+        869|871=>return full99_unwind_transfer(id,f),
         862..=865=>full97_work_api(id,f)?,
         855=>{if !write32(f.rcx,0){return Err(998);}direct_set_error(0);0}, // private guest has no network stack exposed
         856=>{if c_len(f.rcx,true).is_none(){return Err(87);}if f.rdx!=0{let p=phys(f.rdx,16,true).ok_or(998u32)?;if ptr::read_unaligned(p.cast::<u32>())!=16{return Err(87);}ptr::write_bytes(p.add(4),0,12);}direct_set_error(0);0},
@@ -13555,7 +13819,7 @@ unsafe fn direct_full5_fixture(entry:u64)->bool{
     ok&=direct_full5(857,&mut f)==Ok(Some(1))&&ptr::read_unaligned(p.add(148).cast::<u32>())==4&&ptr::read_unaligned(p.add(164).cast::<u16>())==8443&&ptr::read_unaligned(p.add(160).cast::<u32>())==11;
     f=Frame{rcx:at,..EMPTY_THREAD_FRAME};ok&=direct_full5(855,&mut f)==Ok(Some(0))&&ptr::read_unaligned(p.cast::<u32>())==0;
     ok&=direct_api("USER32.dll","IsDialogMessageW")==Some(890)&&direct_api("OLEAUT32.dll","#4")==Some(911)&&direct_api("OLEAUT32.dll","SysFreeString")==Some(912)&&direct_api("CRYPT32.dll","CryptQueryObject")==Some(852)&&direct_api("USER32.dll","DialogBoxParamW")==Some(889)&&direct_api("USER32.dll","DialogBoxIndirectParamW")==Some(876)&&direct_api("USER32.dll","EndDialog")==Some(887);
-    ok&=(837..913).filter(|i|full5_active(*i)).count()==63;
+    ok&=(837..913).filter(|i|full5_active(*i)).count()==67;
     // Popup command routing, disabled/separator skipping, cancel, and
     // both return-command and queued WM_COMMAND contracts.
     let menus=&mut *ptr::addr_of_mut!(DIRECT_MENUS);
@@ -13616,6 +13880,8 @@ unsafe fn direct_full5_fixture(entry:u64)->bool{
     if ok{serial::line("H5K: DIRECT_FULL97_ASYNC_ASSOC_FIXTURE_OK");}
     ok&=full98_fixture(at);
     if ok{serial::line("H5K: DIRECT_FULL98_CRYPT_FIXTURE_OK");}
+    ok&=full99_fixture(at);
+    if ok{serial::line("H5K: DIRECT_FULL99_DIRECTORY_UNWIND_FIXTURE_OK");}
     // Additional import fixtures, with real state and raster checks.
     let Some(temp_atom)=d.register(b"Hi5ClassRemove",entry)else{return false;};
     let Some(temp)=d.create_sync(temp_atom,0,[0,0,1,1])else{return false;};
@@ -15347,7 +15613,7 @@ unsafe fn direct_dispatch(f:&mut Frame){
         520|521=>{let result=match arg(f,40){Some(flags)=>direct_font_enum_begin(id,f,flags),None=>Err(998)};match result{Ok(None)=>return,Ok(Some(v))=>{f.rax=v;DIRECT_FONT_ENUM_OK+=1;serial::line("H5K: DIRECT_FONT_ENUM_EMPTY");},Err(e)=>{direct_set_error(e);serial::metric("H5K: DIRECT_FONT_ENUM_ERROR=",e as u64);}}true},
         522|523=>{match direct_common_api(id,x){Ok(v)=>{f.rax=v;DIRECT_COMMON_INIT_OK+=1;serial::write("H5K: DIRECT_COMMON_INIT_GUEST_OK|");serial::line(DIRECT_NAMES[id]);serial::metric("H5K: DIRECT_COMMON_MASK=",DIRECT_COMMON_MASK as u64);},Err(e)=>{direct_set_error(e);serial::metric("H5K: DIRECT_COMMON_INIT_ERROR=",e as u64);}}true},
         524|525=>{f.rax=direct_reg_get(f,id)as u64;true},
-        837..=913=>{if !full5_active(id){serial::write("H5K: DIRECT_FULL5_RESERVED|");serial::line(DIRECT_NAMES[id]);false}else{match direct_full5(id,f){Ok(None)=>return,Ok(Some(v))=>{f.rax=v;serial::write("H5K: DIRECT_FULL5_GUEST_RETURN|");serial::line(DIRECT_NAMES[id]);},Err(e)=>{f.rax=match id{838|841|908=>0x80070000u64|(e as u64&0xffff),843|846|905=>e as u64,874|897|898|900|901=>u32::MAX as u64,876|889=>u64::MAX,_=>0};direct_set_error(e);serial::write("H5K: DIRECT_FULL5_GUEST_ERROR|");serial::line(DIRECT_NAMES[id]);serial::metric("H5K: DIRECT_FULL5_ERROR=",e as u64);if matches!(id,866|910|912){H5_TRIAL_STATUS=4;return;}}}true}},
+        837..=913=>{if !full5_active(id){serial::write("H5K: DIRECT_FULL5_RESERVED|");serial::line(DIRECT_NAMES[id]);false}else{match direct_full5(id,f){Ok(None)=>return,Ok(Some(v))=>{f.rax=v;serial::write("H5K: DIRECT_FULL5_GUEST_RETURN|");serial::line(DIRECT_NAMES[id]);},Err(e)=>{f.rax=match id{838|841|908=>0x80070000u64|(e as u64&0xffff),843|846|905=>e as u64,874|897|898|900|901=>u32::MAX as u64,876|889=>u64::MAX,_=>0};direct_set_error(e);serial::write("H5K: DIRECT_FULL5_GUEST_ERROR|");serial::line(DIRECT_NAMES[id]);serial::metric("H5K: DIRECT_FULL5_ERROR=",e as u64);if matches!(id,866|867|869|871|910|912){H5_TRIAL_STATUS=4;return;}}}true}},
         787..=836=>{match direct_full4(id,f){Ok(None)=>return,Ok(Some(v))=>{f.rax=v;serial::write("H5K: DIRECT_FULL4_GUEST_RETURN|");serial::line(DIRECT_NAMES[id]);},Err(e)=>{f.rax=match id{800=>u32::MAX as u64,827=>u32::MAX as u64,_=>0};direct_set_error(e);serial::write("H5K: DIRECT_FULL4_GUEST_ERROR|");serial::line(DIRECT_NAMES[id]);serial::metric("H5K: DIRECT_FULL4_ERROR=",e as u64);}}true},
         737..=786=>{match direct_full3(id,f){Ok(None)=>return,Ok(Some(v))=>{f.rax=v;serial::write("H5K: DIRECT_FULL3_GUEST_OK|");serial::line(DIRECT_NAMES[id]);},Err(e)=>{f.rax=match id{766|767|770=>u64::MAX,783=>0x80070000u64|e as u64,779=>u32::MAX as u64,_=>0};direct_set_error(e);serial::write("H5K: DIRECT_FULL3_GUEST_ERROR|");serial::line(DIRECT_NAMES[id]);serial::metric("H5K: DIRECT_FULL3_ERROR=",e as u64);}}true},
         687..=736=>{
