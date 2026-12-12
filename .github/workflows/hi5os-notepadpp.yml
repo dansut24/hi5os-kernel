@@ -1,4 +1,4 @@
-name: Hi5OS Notepad++ 51 / NT48 - genuine modeless dialog creation
+name: Hi5OS Notepad++ 51.1 / NT48 - private default window messages
 on:
   push:
     branches: ['lab/hi5compat-nt45-window-position']
@@ -40,7 +40,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5OS-NotepadPP-51-Evidence
+          name: Hi5OS-NotepadPP-51.1-Evidence
           path: |
             dist/notepadpp-compat.json
             dist/notepadpp-reloc-bind.json
@@ -61,7 +61,7 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
-          name: Hi5OS-NotepadPP-51-Evidence
+          name: Hi5OS-NotepadPP-51.1-Evidence
           path: dist
       - name: Install isolated inventory tools
         run: |
@@ -84,7 +84,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5Compat-Master-Catalogue-51-Evidence
+          name: Hi5Compat-Master-Catalogue-51.1-Evidence
           path: |
             dist/hi5compat-master-catalogue.json
             dist/compat-family-inventory.json
@@ -188,6 +188,7 @@ jobs:
           print('USER32_FORMAT_GENUINE_PROGRESS_OK')
           PY
           grep -F 'H5K: NOTEPADPP_WINDOW_STATE_FIXTURE_OK' dist/boot-512m.log
+          grep -F 'H5K: DIRECT_PRIVATE_DEFAULT_FIXTURE_OK' dist/boot-512m.log
           grep -F 'H5K: DIRECT_ZERO_WINDOW_FIXTURE_OK' dist/boot-512m.log
           grep -F 'H5K: DIRECT_USER32_CLASS|Notepad++' dist/boot-512m.log
           grep -F 'H5K: DIRECT_CREATE_WINDOW_CALLBACK_ENTER' dist/boot-512m.log
@@ -315,6 +316,10 @@ jobs:
           assert not re.search(r'H5K: NOTEPADPP_FIRST_IMPORT\|user32.dll\|CreateDialogIndirectParamW',log,re.I)
           assert int(re.search(r'H5K: NOTEPADPP_COMPLETED_APIS=(0x[0-9a-fA-F]+)',log).group(1),16)>45735
           print('MODELESS_DIALOG_GENUINE_PROGRESS_OK')
+          assert 'H5K: DIRECT_PRIVATE_DEFAULT_MESSAGE=0x00000000000007f4' in log
+          assert 'H5K: DIRECT_DEFAULT_WINDOW_MESSAGE_UNSUPPORTED=0x00000000000007f4' not in log
+          assert int(re.search(r'H5K: NOTEPADPP_COMPLETED_APIS=(0x[0-9a-fA-F]+)',log).group(1),16)>45763
+          print('PRIVATE_DEFAULT_GENUINE_PROGRESS_OK')
           PY
           grep -F 'H5K: NOTEPADPP_PAINT_FIXTURE_OK' dist/boot-512m.log
           grep -F 'H5K: NOTEPADPP_SPI_FIXTURE_OK' dist/boot-512m.log
@@ -508,7 +513,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5OS-NotepadPP-51-Guest-Evidence
+          name: Hi5OS-NotepadPP-51.1-Guest-Evidence
           path: |
             dist/boot-512m.log
             dist/boot-512m.cpu-trace.txt

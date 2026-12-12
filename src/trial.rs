@@ -8750,7 +8750,15 @@ unsafe fn direct_window_query(id:usize,x:u64,y:u64,z:u64)->Result<u64,u32>{
             // Only known default message contracts; no paint or close claims.
             match y as u32{0x81=>Ok(1),0x84=>Ok(1),0x0e|0x0d|0x01|0x18|0x05|0x46|0x47|0x85|0x14=>Ok(0),
                 // WM_THEMECHANGED has no default themed resources to release on the classic desktop.
-                0x031a=>Ok(0),_=>{let _=z;Err(50)}}
+                0x031a=>Ok(0),
+                // DefWindowProc does not implement application-private
+                // protocols. Once the application explicitly delegates an
+                // unhandled WM_USER/WM_APP/registered message here, the
+                // default result is zero. This is not SendMessage success
+                // emulation: actual control procedures and subclass chains
+                // still have their own independent dispatch and validation.
+                0x0400..=0xffff=>Ok(0),
+                _=>{let _=z;Err(50)}}
         },
         322=>{if desk.rect(x).is_none(){return Err(1400);}if y>11{return Err(87);}let old=desk.visible(x);if !desk.show(x,y!=0){return Err(8);}Ok(old as u64)},
         323=>Ok(desk.rect(x).is_some()as u64),
@@ -8775,6 +8783,18 @@ unsafe fn direct_window_fixture(entry:u64)->bool{
     f.rsp=sp+8;ok&=direct_window_return(&mut f,0)&&f.rax==h&&f.rsp==TOP-40&&DIRECT_CREATE_DEPTH==0;
     ok&=direct_window_query(323,h,0,0)==Ok(1)&&direct_window_query(325,h,STACK+0x2c00,0)==Ok(1)
         &&direct_window_query(324,h,0,0)==Ok(0)&&direct_window_query(322,h,1,0)==Ok(0)&&direct_window_query(324,h,0,0)==Ok(1);
+    // Default dispatch for private messages must not interpret caller
+    // arguments as pointers, modify window state or bypass standard-message
+    // coverage checks. Include all three private-message namespaces.
+    for msg in [0x400,0x7f4,0x7fff,0x8000,0xbfff,0xc000,0xffff]{
+        ok&=direct_window_query(321,h,msg,u64::MAX)==Ok(0);
+    }
+    ok&=direct_window_query(321,h,0x3ff,0)==Err(50)
+        &&direct_window_query(321,h,0x10000,0)==Err(50)
+        &&direct_window_query(321,0,0x7f4,0)==Err(1400)
+        &&(&*ptr::addr_of!(DIRECT_DESKTOP)).rect(h)==Some([20,30,320,240])
+        &&(&*ptr::addr_of!(DIRECT_DESKTOP)).visible(h);
+    if ok{serial::line("H5K: DIRECT_PRIVATE_DEFAULT_FIXTURE_OK");}
     // Second creation mirrors applications that start with a zero-sized
     // hidden top-level window and size it only after WM_CREATE.
     let mut z=Frame{rip:entry,rsp:TOP-40,..EMPTY_THREAD_FRAME};
@@ -9734,7 +9754,17 @@ unsafe fn direct_dispatch(f:&mut Frame){
         296..=311=>{match direct_user_call(id,x,f.rdx){Ok(v)=>{f.rax=v;if id==296&&v!=0{DIRECT_GETDC_OK+=1;}if matches!(id,300|301)&&v!=0{DIRECT_CLASS_OK+=1;}},Err(e)=>{if matches!(id,306|307|309){f.rax=u32::MAX as u64;}direct_set_error(e);}}true},
         312..=319=>{match direct_lstr(id,x,f.rdx,f.r8){Ok(v)=>{f.rax=v;if id==312&&v!=0{DIRECT_STRING_OK+=1;}},Err(e)=>direct_set_error(e)}true},
         320=>{f.rax=x;match direct_create_window(f){Ok(())=>return,Err(e)=>{f.rax=0;direct_set_error(e)}}true},
-        321..=327=>{match direct_window_query(id,x,f.rdx,f.r8){Ok(v)=>{f.rax=v;if id==321&&f.rdx==0x031a{serial::line("H5K: DIRECT_THEME_DEFAULT_MESSAGE_OK");}},Err(e)=>{direct_set_error(e);if id==321&&e==50{serial::metric("H5K: DIRECT_DEFAULT_WINDOW_MESSAGE_UNSUPPORTED=",f.rdx);H5_TRIAL_RIP=f.rip;H5_TRIAL_STATUS=4;return;}}}true},
+        321..=327=>{match direct_window_query(id,x,f.rdx,f.r8){
+            Ok(v)=>{f.rax=v;
+                if id==321&&f.rdx==0x031a{serial::line("H5K: DIRECT_THEME_DEFAULT_MESSAGE_OK");}
+                if id==321&&(0x0400..=0xffff).contains(&(f.rdx as u32)){
+                    serial::metric("H5K: DIRECT_PRIVATE_DEFAULT_MESSAGE=",f.rdx as u32 as u64);
+                    serial::metric("H5K: DIRECT_PRIVATE_DEFAULT_HWND=",x);
+                    serial::metric("H5K: DIRECT_PRIVATE_DEFAULT_RESULT=",v);
+                }
+            },
+            Err(e)=>{direct_set_error(e);if id==321&&e==50{serial::metric("H5K: DIRECT_DEFAULT_WINDOW_MESSAGE_UNSUPPORTED=",f.rdx);H5_TRIAL_RIP=f.rip;H5_TRIAL_STATUS=4;return;}}
+        }true},
         328..=341=>{match direct_message_call(id,f,x){Ok(Some(v))=>f.rax=v,Ok(None)=>return,Err(e)=>{direct_set_error(e);if matches!(id,336|337){f.rax=u32::MAX as u64;}if e==120{serial::line("H5K: DIRECT_MESSAGE_UNSUPPORTED");H5_TRIAL_STATUS=4;return;}}}true},
         342|343=>{match direct_mutex_create(x,f.rdx as u32!=0,f.r8,id==343,DIRECT_THREAD_CURRENT){
             Ok((h,e))=>{f.rax=h;direct_set_error(e);DIRECT_MUTEX_OK+=1;serial::line("H5K: DIRECT_MUTEX_GUEST_CREATED");},
