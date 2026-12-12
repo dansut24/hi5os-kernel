@@ -9260,6 +9260,64 @@ unsafe fn direct_status_text_fixture(entry:u64)->bool{
     direct_user_reset();ptr::write_bytes(p,0,512);direct_set_error(0);ok
 }
 
+// Bounded WM_PRINT/WM_PRINTCLIENT for the actual tab control. Render into
+// the caller's selected memory bitmap, respecting its origin and clip.
+unsafe fn direct_tab_print_fill(h:u64,r:PaintRect,color:u32)->Result<(),u32>{
+    let (i,_)=direct_bitmap_dc(h)?;
+    let state=full2_dc(h)?.state.clone();
+    let b=&mut (&mut *ptr::addr_of_mut!(DIRECT_BITMAPS))[i];
+    let left=r[0].saturating_sub(state.origin[0]).clamp(0,b.w as i32);
+    let top=r[1].saturating_sub(state.origin[1]).clamp(0,b.height as i32);
+    let right=r[2].saturating_sub(state.origin[0]).clamp(0,b.w as i32);
+    let bottom=r[3].saturating_sub(state.origin[1]).clamp(0,b.height as i32);
+    for y in top..bottom{for x in left..right{
+        if state.clip.as_ref().is_none_or(|v|full2_contains(v,x,y)){
+            b.pixels[y as usize*b.w+x as usize]=direct_bitmap_color(b.bpp,color);
+        }
+    }}
+    Ok(())
+}
+unsafe fn direct_tab_print(c:&DirectCommonWindow,items:&[DirectTabItem],m:DirectMessage)->Result<u64,u32>{
+    let desk=&*ptr::addr_of!(DIRECT_DESKTOP);
+    let style=desk.long(m.hwnd,-16).ok_or(1400u32)? as u32;
+    let flags=m.lparam as u32;
+    // PRF_CHECKVISIBLE, PRF_CLIENT, PRF_ERASEBKGND only. Nonclient,
+    // child and owned-window composition is deliberately not claimed.
+    if flags&!0x0d!=0{return Err(50);}
+    if flags&1!=0&&style&0x10000000==0{return Ok(0);}
+    if flags&0x0c==0{return Ok(0);}
+    direct_bitmap_dc(m.wparam)?;
+    let r=desk.rect(m.hwnd).ok_or(1400u32)?;
+    let client=[0,0,r[2].max(0),r[3].max(0)];
+    let face_color=crate::compat_dc::system_color(15).ok_or(50u32)?;
+    let selected=crate::compat_dc::system_color(5).ok_or(50u32)?;
+    let shadow=crate::compat_dc::system_color(16).ok_or(50u32)?;
+    direct_tab_print_fill(m.wparam,client,face_color)?;
+    if flags&4!=0{
+        for (index,item) in items.iter().enumerate(){
+            let (_,bounds)=direct_tab_layout(c,items,Some(index))?;
+            let Some(bounds)=bounds.and_then(|v|direct_rect_intersect(v,client))else{continue;};
+            direct_tab_print_fill(m.wparam,bounds,shadow)?;
+            let inside=[bounds[0]+1,bounds[1]+1,bounds[2]-1,bounds[3]-1];
+            if !direct_rect_nonempty(inside){continue;}
+            direct_tab_print_fill(m.wparam,inside,if c.tab_selected==index as i32{selected}else{face_color})?;
+            if item.len!=0{
+                let face=if c.font!=0{direct_text_face_font(c.font)?}else{direct_text_face(m.wparam)?};
+                let mut x=inside[0]+2;
+                let y=inside[1]+((inside[3]-inside[1]-(face.ascent+face.descent)as i32)/2).max(0);
+                for &ch in &item.text[..item.len.min(item.text.len())]{
+                    if x>=inside[2]{break;}
+                    let g=if (32..=126).contains(&ch){ch as usize-32}else{31};
+                    let advance=face.adv[g] as i32;
+                    full5_raster(m.wparam,[x,y],ch,&face,advance,Some(inside))?;
+                    x=x.saturating_add(advance);
+                }
+            }
+        }
+    }
+    serial::line("H5K: DIRECT_TAB_PRINT_MEMORY_OK");
+    Ok(0)
+}
 unsafe fn direct_common_message(m:DirectMessage,wide:bool)->Result<u64,u32>{
     let i=(&*ptr::addr_of!(DIRECT_COMMON_WINDOWS)).iter().position(|v|v.hwnd==m.hwnd&&m.hwnd!=0).ok_or(1400u32)?;
     let name=(&*ptr::addr_of!(DIRECT_DESKTOP)).class_name(m.hwnd).ok_or(1400u32)?;
@@ -9305,6 +9363,7 @@ unsafe fn direct_common_message(m:DirectMessage,wide:bool)->Result<u64,u32>{
             serial::line(if set{"H5K: DIRECT_REBAR_BARINFO_SET"}else{"H5K: DIRECT_REBAR_BARINFO_GET"});
             Ok(1)
         },
+        0x0317|0x0318 if tab=>direct_tab_print(c,items,m),
         // TCM_SETEXTENDEDSTYLE returns the previous value; zero mask
         // replaces the full style word. Store flags per tab HWND. The
         // appearance and input effects of these flags are separate work.
@@ -9535,7 +9594,18 @@ unsafe fn direct_common_fixture(entry:u64)->bool{
         &&direct_common_message(tm2(0x133c,0,at),true)==Ok(1)
         &&ptr::read_unaligned(p.add(80).cast::<u16>())==65
         &&ptr::read_unaligned(p.add(32).cast::<u64>())==0x12345678
-        &&direct_common_message(tm2(0x1308,0,0),true)==Ok(1)
+        &&direct_common_message(tm2(0x0317,0,0x0c),true)==Err(6);
+    // Pixel-level proof: actual background and tab border, not an ignored message.
+    let Ok(dc)=direct_user_call(303,0,0)else{return false;};
+    let Ok(bitmap)=direct_bitmap_create(80,30,32,0)else{return false;};
+    ok&=direct_user_call(305,dc,bitmap)==Ok(BITMAP_BASE)
+        &&direct_common_message(tm2(0x0317,dc,0x0c),true)==Ok(0)
+        &&direct_bitmap_pixel(dc,0,0,None)==crate::compat_dc::system_color(15).map(|v|v as u64).ok_or(50u32)
+        &&direct_bitmap_pixel(dc,2,2,None)==crate::compat_dc::system_color(16).map(|v|v as u64).ok_or(50u32)
+        &&direct_common_message(tm2(0x0317,dc,0x10),true)==Err(50)
+        &&direct_user_call(304,dc,0)==Ok(1)&&direct_gdi_call(271,bitmap,0,0)==Ok(1);
+    if ok{serial::line("H5K: DIRECT_TAB_PRINT_PIXEL_FIXTURE_OK");}
+    ok&=direct_common_message(tm2(0x1308,0,0),true)==Ok(1)
         &&direct_common_message(tm2(0x130b,0,0),true)==Ok(0)
         &&direct_common_message(tm2(0x132c,0,0),true)==Ok(1)
         &&direct_common_message(tm2(0x1309,0,0),true)==Ok(1)
