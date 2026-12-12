@@ -10748,7 +10748,7 @@ unsafe fn full3_callback_deliver(f:&mut Frame)->bool{
     f.rsp=c.cb;f.rip=c.proc;f.rcx=a[0];f.rdx=a[1];f.r8=a[2];f.r9=a[3];true
 }
 unsafe fn full3_callback_begin(f:&mut Frame,id:usize,proc:u64,args:[u64;4],list:[u64;64],len:usize,out:u64)->Result<Option<u64>,u32>{
-    if !direct_callback_valid(proc)||(&*ptr::addr_of!(FULL3_CALLBACKS)).len()>=8{return Err(87);}
+    if proc==0||!direct_callback_valid(proc)||(&*ptr::addr_of!(FULL3_CALLBACKS)).len()>=8{return Err(87);}
     if len==0{return Ok(Some(1));}
     let cb=f.rsp.checked_sub(96).ok_or(998u32)?;
     if cb%16!=8||cb<direct_thread_bounds().0||phys(cb,96,true).is_none(){return Err(998);}
@@ -10970,7 +10970,6 @@ unsafe fn direct_full3(id:usize,f:&mut Frame)->Result<Option<u64>,u32>{
 struct Full4Ime{h:u64,hwnd:u64,owner:usize,refs:u32,composition:alloc::vec::Vec<u8>,reading:alloc::vec::Vec<u8>,candidate:[u8;32],window:[u8;28],font:[u8;92]}
 struct Full4Provider{h:u64}
 struct Full4Hash{h:u64,provider:u64,alg:CngAlgorithm,state:Option<CngHashState>,value:Option<[u8;32]>}
-#[derive(Clone)]
 struct Full4Drag{image:crate::wincontrols::OwnedImage,hot:[i32;2],pos:[i32;2],window:u64,visible:bool}
 static mut FULL4_IMES:alloc::vec::Vec<Full4Ime>=alloc::vec::Vec::new();
 static mut FULL4_PROVIDERS:alloc::vec::Vec<Full4Provider>=alloc::vec::Vec::new();
@@ -11187,12 +11186,17 @@ unsafe fn direct_full3_fixture(entry:u64)->bool{
     let d=&mut *ptr::addr_of_mut!(DIRECT_DESKTOP);let Some(a)=d.register(b"Hi5Full3Fixture",entry)else{return false;};
     let Some(root)=d.create_sync(a,0,[0,0,120,100])else{return false;};let Some(child)=d.create_sync(a,root,[1,2,30,20])else{return false;};let Some(child2)=d.create_sync(a,child,[1,2,10,10])else{return false;};
     DIRECT_WINDOW_OWNERS[0]=(root,DIRECT_THREAD_CURRENT);DIRECT_WINDOW_OWNERS[1]=(child,DIRECT_THREAD_CURRENT);DIRECT_WINDOW_OWNERS[2]=(child2,DIRECT_THREAD_CURRENT);
+    // Child relationships require WS_CHILD, not merely an owner HWND.
+    if !d.configure(root,0x10000000,0,0)||!d.configure(child,0x50000000,0,1)||!d.configure(child2,0x50000000,0,2){return false;}
     let saved=DIRECT_API_CALLS;let sp=TOP-40;let mut f=Frame{rcx:root,rdx:entry,r8:77,rsp:sp,rip:entry,cs:0x23,..EMPTY_THREAD_FRAME};
     let mut ok=direct_full3(737,&mut f)==Ok(None)&&f.rcx==child&&f.rdx==77&&full3_callback_tail(FULL3_CALLBACK_RETURN,f.rsp);
     f.rsp+=8;f.rcx=1;ok&=full3_callback_return(&mut f)&&f.rcx==child2;f.rsp+=8;f.rcx=0;ok&=full3_callback_return(&mut f)&&f.rsp==sp&&f.rax==1;
+    serial::metric("H5K: DIRECT_FULL3_ENUM_FIXTURE=",ok as u64);
     f=Frame{rcx:root,rdx:9,r8:20,..EMPTY_THREAD_FRAME};ok&=direct_full3(752,&mut f)==Ok(Some(9))&&direct_full3(753,&mut f)==Ok(Some(1));
+    serial::metric("H5K: DIRECT_FULL3_TIMER_FIXTURE=",ok as u64);
     f=Frame{rcx:at,rdx:at+64,..EMPTY_THREAD_FRAME};ok&=full2_write_w(at,&[72,53,67]).is_ok()&&full2_write_w(at+64,&[79,75]).is_ok()&&direct_full3(773,&mut f)==Ok(Some(1))&&direct_env_get(at,at+128,16,true)==2&&ptr::read_unaligned(p.add(128).cast::<u16>())==79;
     (&mut *ptr::addr_of_mut!(FULL3_ENV)).retain(|v|v.0.as_slice()!=b"H5C");
+    serial::metric("H5K: DIRECT_FULL3_ENV_FIXTURE=",ok as u64);
     f=Frame{rcx:at,rdx:at+64,r8:39,..EMPTY_THREAD_FRAME};ptr::write_bytes(p,0,16);ok&=direct_full3(784,&mut f)==Ok(Some(39))&&ptr::read_unaligned(p.add(64).cast::<u16>())==123;
     ok&=direct_api("USER32.dll","EnumChildWindows")==Some(737)&&direct_api("KERNEL32.dll","EnumChildWindows").is_none()&&direct_api("GDI32.dll","RoundRect")==Some(782);
     direct_user_reset();DIRECT_API_CALLS=saved;ptr::write_bytes(p,0,512);direct_set_error(0);ok
