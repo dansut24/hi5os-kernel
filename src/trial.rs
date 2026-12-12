@@ -9253,6 +9253,9 @@ unsafe fn direct_theme_tail_return(ret:u64,sp:u64)->bool{
     let p=DIRECT_MSG_FRAMES[DIRECT_MSG_DEPTH-1];
     p.id==498&&sp==p.callback_sp&&direct_window_owner(p.hwnd)==Some(DIRECT_THREAD_CURRENT)
 }
+// Keep the large compatibility dispatcher in its own stack frame rather than
+// merging its scratch storage with the legacy dispatcher at the interrupt gate.
+#[inline(never)]
 unsafe fn direct_dispatch(f:&mut Frame){
     if f.rax==DIRECT_EXCEPTION_ID&&f.rip==DIRECT_EXCEPTION_RETURN+10{if !direct_exception_return(f){H5_TRIAL_STATUS=4;}return;}
     if f.rax==DIRECT_MSG_ID&&f.rip==DIRECT_MSG_RETURN+10{if !direct_message_return(f){H5_TRIAL_STATUS=4;}return;}
@@ -10349,6 +10352,8 @@ unsafe fn native_editor_probe()->bool{
                 serial::write("H5K: NOTEPADPP_FIRST_IMPORT|");serial::write(&symbols[i].0);serial::write("|");serial::line(&symbols[i].1);
             }else if status==2&&native{direct_native_fault(raw,plan.size,rip,fault);}
             let blocker=if status==2&&trap{let i=((rip-DIRECT_TRAPS)/16)as usize;Some((symbols[i].0.as_str(),symbols[i].1.as_str()))}else{None};
+            if !platform::entry_stack_guard_ok(){return Err("Editor privilege entry stack canary damaged");}
+            serial::line("H5K: NOTEPADPP_ENTRY_STACK_CANARY_OK");
             direct_editor_capture(status,blocker);
             let pd=ptr::addr_of!(platform::USER_PD.0).cast::<u64>();
             if cpu::cr3()!=root||!(0..5).all(|i|pd.add(DIRECT_PD+i).read()==0){return Err("Editor mapping restoration");}

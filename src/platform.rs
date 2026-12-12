@@ -30,9 +30,17 @@ static mut GDT:Gdt=Gdt([0,0x00af9a000000ffff,0x00cf92000000ffff,0x00cff2000000ff
 #[repr(C,align(16))]
 struct Tss([u8;104]);
 static mut TSS:Tss=Tss([0;104]);
-#[repr(C,align(16))]
-struct EntryStack([u8;16384]);
-static mut ENTRY:EntryStack=EntryStack([0;16384]);
+// CPL3 -> CPL0 entry stack: separate from the main kernel stack and IST1.
+// The growing Windows dispatcher needs headroom for nested Rust helpers.
+const ENTRY_STACK_BYTES:usize=128*1024;
+const ENTRY_STACK_CANARY_BYTES:usize=64;
+#[repr(C,align(4096))]
+struct EntryStack([u8;ENTRY_STACK_BYTES]);
+static mut ENTRY:EntryStack=EntryStack([0;ENTRY_STACK_BYTES]);
+pub fn entry_stack_guard_ok()->bool{unsafe{
+    let p=ptr::addr_of!(ENTRY).cast::<u8>();
+    (0..ENTRY_STACK_CANARY_BYTES).all(|i|p.add(i).read_volatile()==0xa7)
+}}
 #[repr(C,align(4096))]struct EmergencyStack([u8;16384]);
 static mut EMERGENCY:EmergencyStack=EmergencyStack([0;16384]);
 #[repr(C)]
@@ -304,13 +312,20 @@ pub fn init(info:&BootInfo)->Result<(), &'static str>{
     let guard=cpu::stack_base() as u64;
     // Candidate explicitly limited to identity-mapped low 4 GiB VM firmware.
     if guard%4096!=0 || guard>=1<<32 || addr(ptr::addr_of!(ROOT))>=1<<32 ||
-       addr(ptr::addr_of!(USER_STACK))+4096>1<<32 || addr(ptr::addr_of!(EMERGENCY))+16384>1<<32 ||
+       addr(ptr::addr_of!(USER_STACK))+4096>1<<32 ||
+       addr(ptr::addr_of!(ENTRY))+ENTRY_STACK_BYTES as u64>1<<32 ||
+       addr(ptr::addr_of!(EMERGENCY))+16384>1<<32 ||
        addr(h5_fatal as *const ())>=1<<32 ||
        info.framebuffer.map(|f|(f.base as u64).checked_add(f.size as u64).map_or(true,|e|e>1<<32)).unwrap_or(false) {return Err("ADDRESS_OUTSIDE_VM_MAP");}
     unsafe{
         for p in [addr(ptr::addr_of!(ROOT)),addr(ptr::addr_of!(PDPT)),addr(ptr::addr_of!(PD)),addr(ptr::addr_of!(GUARD)),addr(ptr::addr_of!(USER_PD)),addr(ptr::addr_of!(USER_PT)),addr(ptr::addr_of!(USER_CODE)),addr(ptr::addr_of!(USER_STACK)),guard]{
             if !cpu::writable_identity(p){return Err("BOOTSTRAP_MAPPING_UNSUPPORTED");}
         }
+        let entry=addr(ptr::addr_of!(ENTRY));
+        for offset in (0..ENTRY_STACK_BYTES).step_by(4096){
+            if !cpu::writable_identity(entry+offset as u64){return Err("ENTRY_STACK_MAPPING_UNSUPPORTED");}
+        }
+        ptr::write_bytes(ptr::addr_of_mut!(ENTRY).cast::<u8>(),0xa7,ENTRY_STACK_CANARY_BYTES);
         let r=ptr::addr_of_mut!(ROOT.0).cast::<u64>();
         let p=ptr::addr_of_mut!(PDPT.0).cast::<u64>();
         r.write(addr(ptr::addr_of!(PDPT))|7);
@@ -338,7 +353,8 @@ pub fn init(info:&BootInfo)->Result<(), &'static str>{
         ptr::copy_nonoverlapping(code.as_ptr(),ptr::addr_of_mut!(USER_CODE).cast::<u8>(),code.len());
 
         let t=ptr::addr_of_mut!(TSS).cast::<u8>();
-        ptr::write_unaligned(t.add(4).cast::<u64>(),addr(ptr::addr_of!(ENTRY))+16384);
+        ptr::write_unaligned(t.add(4).cast::<u64>(),addr(ptr::addr_of!(ENTRY))+ENTRY_STACK_BYTES as u64);
+        serial::metric("H5K: PRIVILEGE_ENTRY_STACK_BYTES=",ENTRY_STACK_BYTES as u64);
         // IST1: independent stack for double faults, including kernel stack overflow.
         ptr::write_unaligned(t.add(36).cast::<u64>(),addr(ptr::addr_of!(EMERGENCY))+16384);
         ptr::write_unaligned(t.add(102).cast::<u16>(),104);

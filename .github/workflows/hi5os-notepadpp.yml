@@ -1,4 +1,4 @@
-name: Hi5OS Notepad++ 49.1 / NT46 - status bar and system fonts
+name: Hi5OS Notepad++ 49.2 / NT46 - privilege entry stack hardening
 on:
   push:
     branches: ['lab/hi5compat-nt45-window-position']
@@ -40,7 +40,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5OS-NotepadPP-49.1-Evidence
+          name: Hi5OS-NotepadPP-49.2-Evidence
           path: |
             dist/notepadpp-compat.json
             dist/notepadpp-reloc-bind.json
@@ -61,7 +61,7 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
-          name: Hi5OS-NotepadPP-49.1-Evidence
+          name: Hi5OS-NotepadPP-49.2-Evidence
           path: dist
       - name: Install isolated inventory tools
         run: |
@@ -84,7 +84,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5Compat-Master-Catalogue-49.1-Evidence
+          name: Hi5Compat-Master-Catalogue-49.2-Evidence
           path: |
             dist/hi5compat-master-catalogue.json
             dist/compat-family-inventory.json
@@ -132,9 +132,11 @@ jobs:
       - name: Attempt genuine CPL3 execution at 512 MiB
         run: |
           set -euo pipefail
-          python3 scripts/smoke.py --memory 512 --timeout 180 --capture-failure --capture-editor-attempt --cpu qemu64,+rdrand
+          python3 scripts/smoke.py --memory 512 --timeout 180 --capture-failure --capture-editor-attempt --cpu-trace --cpu qemu64,+rdrand
           grep -F 'H5K: NOTEPADPP_SOURCE_VERIFIED' dist/boot-512m.log
           grep -F 'H5K: NOTEPADPP_NATIVE_EXECUTION_CONTAINED' dist/boot-512m.log
+          grep -F 'H5K: PRIVILEGE_ENTRY_STACK_BYTES=0x0000000000020000' dist/boot-512m.log
+          grep -F 'H5K: NOTEPADPP_ENTRY_STACK_CANARY_OK' dist/boot-512m.log
           grep -F 'H5K: NOTEPADPP_MODULE_LOOKUP_FIXTURE_OK' dist/boot-512m.log
           grep -F 'H5K: NOTEPADPP_GDI_OBJECT_FIXTURE_OK' dist/boot-512m.log
           grep -F 'H5K: NOTEPADPP_FONT_FIXTURE_OK' dist/boot-512m.log
@@ -495,9 +497,10 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5OS-NotepadPP-49.1-Guest-Evidence
+          name: Hi5OS-NotepadPP-49.2-Guest-Evidence
           path: |
             dist/boot-512m.log
+            dist/boot-512m.cpu-trace.txt
             dist/desktop-512m.ppm
             dist/notepadpp-attempt-512m.ppm
             dist/notepadpp-attempt-512m.png
