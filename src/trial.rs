@@ -10212,7 +10212,7 @@ unsafe fn direct_gdi_bulk(id:usize,f:&Frame)->Result<u64,u32>{
     if id==686{return direct_text_api(510,f.rcx,f.rdx,f.r8,f.r9);}
     let mut logfont=[0u8;92];
     for(i,v)in [f.rcx,f.rdx,f.r8,f.r9,arg(f,40).ok_or(998u32)?].iter().enumerate(){logfont[i*4..i*4+4].copy_from_slice(&(*v as u32).to_le_bytes());}
-    for i in 0..8{logfont[20+i]=arg(f,48+i*8).ok_or(998u32)? as u8;}
+    for i in 0..8{logfont[20+i]=arg(f,48+(i as u64)*8).ok_or(998u32)? as u8;}
     let name=arg(f,112).ok_or(998u32)?;
     if name!=0{let n=c_len(name,true).ok_or(998u32)?.min(31);for i in 0..n{let ch=direct_format_unit(name,i,true)?;logfont[28+i*2..30+i*2].copy_from_slice(&ch.to_le_bytes());}}
     (&mut *ptr::addr_of_mut!(DIRECT_GDI)).create(crate::compat_gdi::Object::Font{logfont}).ok_or(8u32)
