@@ -31,7 +31,7 @@ fn stock(id:u32)->Option<Object>{
         10|11|12|13|14|16|17=>{
             let mut logfont=[0u8;92];logfont[..4].copy_from_slice(&(-12i32).to_le_bytes());
             logfont[16..20].copy_from_slice(&400i32.to_le_bytes());logfont[23]=1;
-            let name=match id{10|16=>"Courier",11=>"Arial",12=>"Courier New",14=>"Terminal",17=>"MS Shell Dlg",_=>"System"};
+            let name=match id{10=>"Terminal",11|16=>"Courier",12=>"Arial",17=>"MS Shell Dlg",_=>"System"};
             for(i,c)in name.encode_utf16().enumerate(){logfont[28+i*2..30+i*2].copy_from_slice(&c.to_le_bytes());}
             Object::Font{logfont}
         },
