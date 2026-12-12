@@ -1,7 +1,7 @@
-name: Hi5OS Notepad++ 39 / NT36 - GDI logical fonts
+name: Hi5OS Notepad++ 40 / NT37 - GDI text measurement
 on:
   push:
-    branches: ['lab/hi5compat-nt36-gdi-fonts']
+    branches: ['lab/hi5compat-nt37-text-metrics']
   workflow_dispatch:
 permissions:
   contents: read
@@ -33,7 +33,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5OS-NotepadPP-39-Evidence
+          name: Hi5OS-NotepadPP-40-Evidence
           path: |
             dist/notepadpp-compat.json
             dist/notepadpp-reloc-bind.json
@@ -54,7 +54,7 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
-          name: Hi5OS-NotepadPP-39-Evidence
+          name: Hi5OS-NotepadPP-40-Evidence
           path: dist
       - name: Install isolated inventory tools
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends p7zip-full python3-pefile python3-olefile ca-certificates curl
@@ -70,7 +70,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5Compat-Master-Catalogue-39-Evidence
+          name: Hi5Compat-Master-Catalogue-40-Evidence
           path: |
             dist/hi5compat-master-catalogue.json
             dist/compat-family-inventory.json
@@ -117,6 +117,17 @@ jobs:
           grep -F 'H5K: NOTEPADPP_MODULE_LOOKUP_FIXTURE_OK' dist/boot-512m.log
           grep -F 'H5K: NOTEPADPP_GDI_OBJECT_FIXTURE_OK' dist/boot-512m.log
           grep -F 'H5K: NOTEPADPP_FONT_FIXTURE_OK' dist/boot-512m.log
+          grep -F 'H5K: NOTEPADPP_TEXT_FIXTURE_OK' dist/boot-512m.log
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          log=Path('dist/boot-512m.log').read_text(errors='replace').split('H5K: NOTEPADPP_GENUINE_ENTRY_BEGIN',1)[1]
+          assert 'H5K: DIRECT_TEXT_GUEST_OK|GetTextMetricsW' in log
+          assert not re.search(r'H5K: NOTEPADPP_FIRST_IMPORT\|gdi32.dll\|GetTextMetricsW',log,re.I)
+          assert int(re.search(r'H5K: NOTEPADPP_TEXT_METRICS_OK=(0x[0-9a-fA-F]+)',log).group(1),16)>0
+          assert int(re.search(r'H5K: NOTEPADPP_COMPLETED_APIS=(0x[0-9a-fA-F]+)',log).group(1),16)>42814
+          print('GDI_TEXT_METRICS_GENUINE_PROGRESS_OK')
+          PY
           python3 - <<'PY'
           from pathlib import Path
           import re
@@ -346,7 +357,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5OS-NotepadPP-39-Guest-Evidence
+          name: Hi5OS-NotepadPP-40-Guest-Evidence
           path: |
             dist/boot-512m.log
             dist/desktop-512m.ppm
