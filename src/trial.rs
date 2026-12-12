@@ -6253,6 +6253,7 @@ unsafe fn direct_user_reset(){
     DIRECT_GUI_RESOURCES=[DIRECT_EMPTY_GUI_RESOURCE;128];DIRECT_GUI_RESOURCE_OK=0;
     (&mut *ptr::addr_of_mut!(DIRECT_SCALED_ICONS)).clear();DIRECT_ICON_SCALE_CALLS=0;DIRECT_ICON_SCALE_OK=0;DIRECT_ICON_RESAMPLED=0;
     (&mut *ptr::addr_of_mut!(DIRECT_IMAGE_LISTS)).reset();DIRECT_IMAGE_LIST_CALLS=0;DIRECT_IMAGE_LIST_CREATED=0;DIRECT_IMAGE_LIST_ICON_OK=0;
+    for items in &mut *ptr::addr_of_mut!(DIRECT_TAB_ITEMS){items.clear();}
     DIRECT_COMMON_WINDOWS=[EMPTY_COMMON_WINDOW;32];DIRECT_COMMON_MASK=0;DIRECT_COMMON_INIT_OK=0;DIRECT_COMMON_CREATED=0;DIRECT_COMMON_MESSAGES=0;
     DIRECT_DESKTOP=crate::winwindow::Desktop::new();
     DIRECT_CLASS_INFO=[[0;80];crate::winwindow::CLASS_LIMIT];DIRECT_WINDOW_EXTRA=[EMPTY_WINDOW_EXTRA;32];
@@ -7260,9 +7261,13 @@ const DIRECT_COMMON_CLASSES:&[(u32,&[u8])]=&[
     (0x4000,b"ListBox"),(0x4000,b"ComboBox"),(0x4000,b"ScrollBar"),(0x8000,b"SysLink")
 ];
 #[derive(Clone,Copy)]
-struct DirectCommonWindow{hwnd:u64,font:u64,unicode:bool,enabled:bool,len:usize,text:[u16;128],parts:[i32;16],nparts:usize,tab_ex:u32,tab_item_size:u32,tab_padding:u32,tab_min_width:i32,tab_tooltip:u64,images:u64}
-const EMPTY_COMMON_WINDOW:DirectCommonWindow=DirectCommonWindow{hwnd:0,font:0,unicode:true,enabled:true,len:0,text:[0;128],parts:[0;16],nparts:0,tab_ex:0,tab_item_size:0x00180060,tab_padding:0x00030006,tab_min_width:-1,tab_tooltip:0,images:0};
+struct DirectCommonWindow{hwnd:u64,font:u64,unicode:bool,enabled:bool,len:usize,text:[u16;128],parts:[i32;16],nparts:usize,tab_ex:u32,tab_item_size:u32,tab_padding:u32,tab_min_width:i32,tab_tooltip:u64,tab_selected:i32,images:u64}
+const EMPTY_COMMON_WINDOW:DirectCommonWindow=DirectCommonWindow{hwnd:0,font:0,unicode:true,enabled:true,len:0,text:[0;128],parts:[0;16],nparts:0,tab_ex:0,tab_item_size:0x00180060,tab_padding:0x00030006,tab_min_width:-1,tab_tooltip:0,tab_selected:-1,images:0};
 static mut DIRECT_COMMON_WINDOWS:[DirectCommonWindow;32]=[EMPTY_COMMON_WINDOW;32];
+#[derive(Clone,Copy)]
+struct DirectTabItem{state:u32,image:i32,param:u64,len:usize,text:[u16;128]}
+const EMPTY_TAB_ITEM:DirectTabItem=DirectTabItem{state:0,image:-1,param:0,len:0,text:[0;128]};
+static mut DIRECT_TAB_ITEMS:[alloc::vec::Vec<DirectTabItem>;32]=[const {alloc::vec::Vec::new()};32];
 static mut DIRECT_COMMON_MASK:u32=0;
 static mut DIRECT_COMMON_INIT_OK:u64=0;
 static mut DIRECT_COMMON_CREATED:u64=0;
@@ -7400,6 +7405,69 @@ unsafe fn direct_image_list_fixture(entry:u64)->bool{
         &&direct_api("GDI32.dll","ImageList_Create").is_none();
     direct_user_reset();ptr::write_bytes(p,0,64);direct_set_error(0);ok
 }
+// The x64 TCITEM header is 40 bytes. Store text and application data
+// by value, not guest pointers. Callback text and custom extra bytes are
+// not supported by this bounded logical implementation.
+unsafe fn direct_tab_read_item(at:u64,wide:bool,mut item:DirectTabItem)->Result<DirectTabItem,u32>{
+    let p=phys(at,40,false).ok_or(998u32)?;
+    let mask=ptr::read_unaligned(p.cast::<u32>());
+    if mask&!0x1f!=0{return Err(87);}
+    if mask&1!=0{
+        let text=ptr::read_unaligned(p.add(16).cast::<u64>());
+        if text==u64::MAX{return Err(50);}
+        let (v,n)=direct_common_text(text,wide)?;item.text=v;item.len=n;
+    }
+    if mask&2!=0{item.image=ptr::read_unaligned(p.add(28).cast::<i32>());}
+    if mask&8!=0{item.param=ptr::read_unaligned(p.add(32).cast::<u64>());}
+    if mask&16!=0{let bits=ptr::read_unaligned(p.add(8).cast::<u32>());let v=ptr::read_unaligned(p.add(4).cast::<u32>());item.state=(item.state&!bits)|(v&bits);}
+    Ok(item)
+}
+unsafe fn direct_tab_write_item(at:u64,wide:bool,item:DirectTabItem)->Result<(),u32>{
+    let p=phys(at,40,true).ok_or(998u32)?;
+    let mask=ptr::read_unaligned(p.cast::<u32>());
+    if mask&!0x1f!=0{return Err(87);}
+    if mask&1!=0{
+        let cap=ptr::read_unaligned(p.add(24).cast::<i32>());
+        if cap<=0{return Err(87);}
+        let n=item.len.min(cap as usize-1);let step=if wide{2}else{1};
+        let text=ptr::read_unaligned(p.add(16).cast::<u64>());
+        let out=phys(text,(n+1)*step,true).ok_or(998u32)?;
+        for k in 0..n{if wide{ptr::write_unaligned(out.add(k*2).cast::<u16>(),item.text[k]);}else{*out.add(k)=direct_format_convert(item.text[k],true,false)as u8;}}
+        ptr::write_bytes(out.add(n*step),0,step);
+    }
+    if mask&2!=0{ptr::write_unaligned(p.add(28).cast::<i32>(),item.image);}
+    if mask&8!=0{ptr::write_unaligned(p.add(32).cast::<u64>(),item.param);}
+    if mask&16!=0{let bits=ptr::read_unaligned(p.add(8).cast::<u32>());ptr::write_unaligned(p.add(4).cast::<u32>(),item.state&bits);}
+    Ok(())
+}
+// A bounded layout model, shared by row count and item rectangles.
+// Empty controls have zero rows. Fixed-width and multiline layout use
+// current window geometry; variable widths use approximate text metrics.
+// This is logical geometry, not compositor rendering.
+unsafe fn direct_tab_layout(c:&DirectCommonWindow,items:&[DirectTabItem],target:Option<usize>)->Result<(u64,Option<[i32;4]>),u32>{
+    let desk=&*ptr::addr_of!(DIRECT_DESKTOP);
+    let rect=desk.rect(c.hwnd).ok_or(1400u32)?;
+    let style=desk.long(c.hwnd,-16).ok_or(1400u32)? as u32;
+    let vertical=style&0x80!=0;let multi=vertical||style&0x200!=0;
+    let fixed=style&0x400!=0;
+    let available=if vertical{rect[3]}else{rect[2]}.saturating_sub(4).max(1);
+    let height=((c.tab_item_size>>16)as i32).max(1);
+    let base_width=(c.tab_item_size&0xffff)as i32;
+    let min_width=if c.tab_min_width<0{32}else{c.tab_min_width};
+    let mut row=0i32;let mut offset=0i32;let mut found=None;
+    for (index,item) in items.iter().enumerate(){
+        let image_width=if item.image>=0{(&*ptr::addr_of!(DIRECT_IMAGE_LISTS)).size(c.images).map_or(0,|v|v.0 as i32+4)}else{0};
+        let width=if fixed{base_width.max(image_width)}else{((item.len as i32)*8+2*(c.tab_padding&0xffff)as i32+image_width).max(min_width)}.max(1);
+        if multi&&offset>0&&offset.saturating_add(width)>available{row+=1;offset=0;}
+        if target==Some(index){
+            let cross=row*height;
+            let end=offset+width;
+            found=Some(if vertical{[2+cross,2+offset,2+cross+height,2+end]}else{[2+offset,2+cross,2+end,2+cross+height]});
+        }
+        offset+=width;
+    }
+    Ok((if items.is_empty(){0}else{(row+1)as u64},found))
+}
 unsafe fn direct_common_message(m:DirectMessage,wide:bool)->Result<u64,u32>{
     let i=(&*ptr::addr_of!(DIRECT_COMMON_WINDOWS)).iter().position(|v|v.hwnd==m.hwnd&&m.hwnd!=0).ok_or(1400u32)?;
     let name=(&*ptr::addr_of!(DIRECT_DESKTOP)).class_name(m.hwnd).ok_or(1400u32)?;
@@ -7407,6 +7475,7 @@ unsafe fn direct_common_message(m:DirectMessage,wide:bool)->Result<u64,u32>{
     let tab=name.eq_ignore_ascii_case(b"SysTabControl32");
     let toolbar=name.eq_ignore_ascii_case(b"ToolbarWindow32");
     let c=&mut DIRECT_COMMON_WINDOWS[i];
+    let items=&mut (*ptr::addr_of_mut!(DIRECT_TAB_ITEMS))[i];
     match m.id{
         0x000c=>{let (text,len)=direct_common_text(m.lparam,wide)?;c.text=text;c.len=len;Ok(1)},
         0x000d=>{let cap=m.wparam as u32 as usize;if cap==0{return Ok(0);}let n=c.len.min(cap-1);let step=if wide{2}else{1};let p=phys(m.lparam,(n+1)*step,true).ok_or(998u32)?;
@@ -7463,6 +7532,50 @@ unsafe fn direct_common_message(m:DirectMessage,wide:bool)->Result<u64,u32>{
             serial::line("H5K: DIRECT_TAB_MIN_WIDTH_SET");
             Ok(old as i64 as u64)
         },
+        0x1304 if tab=>Ok(items.len() as u64),
+        // TCM_GETITEM/SETITEM/INSERTITEM have distinct A/W message IDs.
+        0x1305|0x133c if tab=>{
+            let Some(item)=items.get(m.wparam as u32 as usize).copied()else{return Ok(0);};
+            direct_tab_write_item(m.lparam,m.id==0x133c,item)?;Ok(1)
+        },
+        0x1306|0x133d if tab=>{
+            let Some(item)=items.get_mut(m.wparam as u32 as usize)else{return Ok(0);};
+            *item=direct_tab_read_item(m.lparam,m.id==0x133d,*item)?;Ok(1)
+        },
+        0x1307|0x133e if tab=>{
+            let index=m.wparam as i32;
+            if index<0||items.len()>=128{return Ok(u64::MAX);}
+            let item=direct_tab_read_item(m.lparam,m.id==0x133e,EMPTY_TAB_ITEM)?;
+            items.try_reserve(1).map_err(|_|8u32)?;
+            let index=(index as usize).min(items.len());items.insert(index,item);
+            if c.tab_selected<0{c.tab_selected=0;}else if index as i32<=c.tab_selected{c.tab_selected+=1;}
+            serial::line("H5K: DIRECT_TAB_ITEM_INSERTED");Ok(index as u64)
+        },
+        0x1308 if tab=>{
+            let index=m.wparam as u32 as usize;if index>=items.len(){return Ok(0);}
+            items.remove(index);
+            if items.is_empty(){c.tab_selected=-1;}else if (index as i32)<c.tab_selected{c.tab_selected-=1;}else if c.tab_selected>=items.len()as i32{c.tab_selected=items.len()as i32-1;}
+            Ok(1)
+        },
+        0x1309 if tab=>{items.clear();c.tab_selected=-1;Ok(1)},
+        0x130a if tab=>{
+            let (_,r)=direct_tab_layout(c,items,Some(m.wparam as u32 as usize))?;
+            let Some(r)=r else{serial::line("H5K: DIRECT_TAB_ITEM_RECT_EMPTY");return Ok(0);};
+            let p=phys(m.lparam,16,true).ok_or(998u32)?;
+            for(k,v)in r.iter().enumerate(){ptr::write_unaligned(p.add(k*4).cast::<i32>(),*v);}
+            serial::line("H5K: DIRECT_TAB_ITEM_RECT_OK");Ok(1)
+        },
+        0x130b if tab=>Ok(c.tab_selected as i64 as u64),
+        0x130c if tab=>{
+            let index=m.wparam as i32;if index < -1||index>=items.len()as i32{return Ok(u64::MAX);}
+            let old=c.tab_selected;c.tab_selected=index;Ok(old as i64 as u64)
+        },
+        0x132c if tab=>{
+            let (rows,_)=direct_tab_layout(c,items,None)?;
+            serial::line("H5K: DIRECT_TAB_ROW_COUNT_OK");
+            serial::metric("H5K: DIRECT_TAB_ROW_COUNT=",rows);
+            Ok(rows)
+        },
         0x1302 if tab=>Ok(c.images),
         0x0431 if toolbar=>if m.wparam==0{Ok(c.images)}else{Err(50)},
         0x1303 if tab=>{if m.lparam!=0&&!(&*ptr::addr_of!(DIRECT_IMAGE_LISTS)).valid(m.lparam){return Err(6);}let old=c.images;c.images=m.lparam;Ok(old)},
@@ -7511,7 +7624,7 @@ unsafe fn direct_common_fixture(entry:u64)->bool{
         &&direct_api("USER32.dll","InitCommonControlsEx").is_none();
     let Some(tab)=(&*ptr::addr_of!(DIRECT_DESKTOP)).atom(b"SysTabControl32")else{return false;};
     let Ok(t)=direct_common_create(tab,[0,0,320,30],0,0x50000000,0,parent,8)else{return false;};
-    let Ok(t2)=direct_common_create(tab,[0,30,320,30],0,0x50000000,0,parent,9)else{return false;};
+    let Ok(t2)=direct_common_create(tab,[0,30,80,30],0,0x50000600,0,parent,9)else{return false;};
     let Some(tip_atom)=(&*ptr::addr_of!(DIRECT_DESKTOP)).atom(b"tooltips_class32")else{return false;};
     let Ok(tip)=direct_common_create(tip_atom,[0,0,20,20],0,0x50000000,0,parent,10)else{return false;};
     let tm=|id,wparam,lparam|DirectMessage{hwnd:t,id,wparam,lparam};
@@ -7546,8 +7659,36 @@ unsafe fn direct_common_fixture(entry:u64)->bool{
         &&direct_common_message(msg(0x1329,0,1),true)==Err(120)
         &&direct_common_message(msg(0x1334,0,1),true)==Err(120)
         &&direct_common_message(tm(0x7fff,0,0),true)==Err(120);
+    let tm2=|id,wparam,lparam|DirectMessage{hwnd:t2,id,wparam,lparam};
+    ptr::write_bytes(p,0,128);
+    // TCIF_TEXT|TCIF_IMAGE|TCIF_PARAM, x64 structure plus a UTF-16 label.
+    ok&=write32(at,11)&&write64(at+16,at+64)&&write32(at+28,u32::MAX)&&write64(at+32,0x12345678)
+        &&write32(at+64,65)
+        &&direct_common_message(tm(0x132c,0,0),true)==Ok(0)
+        &&direct_common_message(tm(0x130a,0,at+48),true)==Ok(0)
+        &&direct_common_message(tm2(0x133e,0,at),true)==Ok(0)
+        &&direct_common_message(tm2(0x133e,1,at),true)==Ok(1)
+        &&direct_common_message(tm2(0x1304,0,0),true)==Ok(2)
+        &&direct_common_message(tm2(0x132c,0,0),true)==Ok(2)
+        &&direct_common_message(tm2(0x130a,1,at+48),true)==Ok(1)
+        &&ptr::read_unaligned(p.add(52).cast::<i32>())==34
+        &&direct_common_message(tm2(0x130b,0,0),true)==Ok(0)
+        &&direct_common_message(tm2(0x130c,1,0),true)==Ok(0)
+        &&direct_common_message(tm2(0x130b,0,0),true)==Ok(1)
+        &&write32(at+24,8)&&write64(at+16,at+80)&&write64(at+32,0)
+        &&direct_common_message(tm2(0x133c,0,at),true)==Ok(1)
+        &&ptr::read_unaligned(p.add(80).cast::<u16>())==65
+        &&ptr::read_unaligned(p.add(32).cast::<u64>())==0x12345678
+        &&direct_common_message(tm2(0x1308,0,0),true)==Ok(1)
+        &&direct_common_message(tm2(0x130b,0,0),true)==Ok(0)
+        &&direct_common_message(tm2(0x132c,0,0),true)==Ok(1)
+        &&direct_common_message(tm2(0x1309,0,0),true)==Ok(1)
+        &&direct_common_message(tm2(0x132c,0,0),true)==Ok(0)
+        &&direct_common_message(tm(0x1304,0,0),true)==Ok(0)
+        &&direct_common_message(msg(0x132c,0,0),true)==Err(120);
     ok&=(&mut *ptr::addr_of_mut!(DIRECT_DESKTOP)).discard_tree(parent);
-    direct_prune_window_owners();ok&=DIRECT_COMMON_WINDOWS.iter().all(|v|v.hwnd==0);
+    direct_prune_window_owners();ok&=DIRECT_COMMON_WINDOWS.iter().all(|v|v.hwnd==0)
+        &&(&*ptr::addr_of!(DIRECT_TAB_ITEMS)).iter().all(|v|v.is_empty());
     direct_user_reset();DIRECT_API_CALLS=saved;ptr::write_bytes(p,0,128);ok
 }
 unsafe fn direct_register_class(at:u64,ex:bool)->Result<u64,u32>{
@@ -8312,8 +8453,8 @@ unsafe fn direct_messages_reset(){
 }
 unsafe fn direct_prune_window_owners(){
     direct_paint_prune();
-    for c in &mut *ptr::addr_of_mut!(DIRECT_COMMON_WINDOWS){
-        if c.hwnd!=0&&direct_window_owner(c.hwnd).is_none(){*c=EMPTY_COMMON_WINDOW;}
+    for (i,c) in (&mut *ptr::addr_of_mut!(DIRECT_COMMON_WINDOWS)).iter_mut().enumerate(){
+        if c.hwnd!=0&&direct_window_owner(c.hwnd).is_none(){*c=EMPTY_COMMON_WINDOW;(*ptr::addr_of_mut!(DIRECT_TAB_ITEMS))[i].clear();}
         else if c.tab_tooltip!=0&&direct_window_owner(c.tab_tooltip).is_none(){c.tab_tooltip=0;}
     }
     for t in &mut *ptr::addr_of_mut!(DIRECT_THEMES){if t.hwnd!=0&&direct_window_owner(t.hwnd).is_none(){*t=DIRECT_EMPTY_THEME;}}

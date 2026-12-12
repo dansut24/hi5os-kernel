@@ -1,4 +1,4 @@
-name: Hi5OS Notepad++ 48.2 / NT45 - tab padding and tooltip ABI
+name: Hi5OS Notepad++ 48.3 / NT45 - tab geometry and item lifecycle
 on:
   push:
     branches: ['lab/hi5compat-nt45-window-position']
@@ -40,7 +40,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5OS-NotepadPP-48.2-Evidence
+          name: Hi5OS-NotepadPP-48.3-Evidence
           path: |
             dist/notepadpp-compat.json
             dist/notepadpp-reloc-bind.json
@@ -61,7 +61,7 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
-          name: Hi5OS-NotepadPP-48.2-Evidence
+          name: Hi5OS-NotepadPP-48.3-Evidence
           path: dist
       - name: Install isolated inventory tools
         run: |
@@ -84,7 +84,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5Compat-Master-Catalogue-48.2-Evidence
+          name: Hi5Compat-Master-Catalogue-48.3-Evidence
           path: |
             dist/hi5compat-master-catalogue.json
             dist/compat-family-inventory.json
@@ -292,6 +292,10 @@ jobs:
           assert 'H5K: DIRECT_COMMON_MESSAGE_UNSUPPORTED=0x000000000000132b' not in log
           assert int(re.search(r'H5K: NOTEPADPP_COMPLETED_APIS=(0x[0-9a-fA-F]+)',log).group(1),16)>45381
           print('TAB_PADDING_GENUINE_PROGRESS_OK')
+          assert 'H5K: DIRECT_TAB_ROW_COUNT_OK' in log
+          assert 'H5K: DIRECT_COMMON_MESSAGE_UNSUPPORTED=0x000000000000132c' not in log
+          assert int(re.search(r'H5K: NOTEPADPP_COMPLETED_APIS=(0x[0-9a-fA-F]+)',log).group(1),16)>45480
+          print('TAB_ROW_COUNT_GENUINE_PROGRESS_OK')
           PY
           grep -F 'H5K: NOTEPADPP_PAINT_FIXTURE_OK' dist/boot-512m.log
           grep -F 'H5K: NOTEPADPP_SPI_FIXTURE_OK' dist/boot-512m.log
@@ -483,7 +487,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5OS-NotepadPP-48.2-Guest-Evidence
+          name: Hi5OS-NotepadPP-48.3-Guest-Evidence
           path: |
             dist/boot-512m.log
             dist/desktop-512m.ppm
