@@ -5,8 +5,8 @@ type R<T>=Result<T,u32>;
 const MAX:usize=256*1024*1024;
 const BASE:u64=0x51000;
 #[derive(Clone,Copy)]struct Handle{id:u32,pos:usize,read:bool,write:bool,share:u32}
-pub struct Session<D:Device>{fs:Fs,disk:D,root:u32,write:bool,handles:[Option<Handle>;16]}
-fn io(_: &'static str)->u32{29}
+pub struct Session<D:Device>{fs:Fs,disk:D,root:u32,write:bool,source:Option<u32>,handles:[Option<Handle>;16]}
+fn io(e: &'static str)->u32{crate::serial::write("H5K: PERSISTFS_ERROR|");crate::serial::line(e);if e.contains("full")||e.contains("space"){112}else{29}}
 fn now()->u64{crate::security::now().unwrap_or(0)}
 impl<D:Device> Session<D>{
     pub fn new(fs:Fs,disk:D,root:u32,write:bool)->R<Self>{
@@ -15,7 +15,27 @@ impl<D:Device> Session<D>{
         let top=fs.entry(app.parent).filter(|e|e.dir&&e.owner==1&&e.name().eq_ignore_ascii_case("wincompat")&&e.parent==crate::hi5fs::HOME).ok_or(5u32)?;
         let _=top;
         if fs.version()!=2||fs.readonly{return Err(5);}
-        Ok(Self{fs,disk,root,write,handles:[None;16]})
+        Ok(Self{fs,disk,root,write,source:None,handles:[None;16]})
+    }
+    // Shared C: is a view of the existing native user workspace.
+    pub fn shared(fs:Fs,disk:D,source:u32)->R<Self>{
+        let root=crate::hi5fs::HOME;
+        if fs.version()!=2||fs.readonly||!fs.entry(root).is_some_and(|e|e.dir)||
+            !fs.entry(source).is_some_and(|e|!e.dir&&e.owner==1&&e.parent==crate::hi5fs::DOWNLOADS){return Err(5);}
+        Ok(Self{fs,disk,root,write:true,source:Some(source),handles:[None;16]})
+    }
+    // Refresh at each guest resume; native and guest execute serially.
+    pub fn refresh(&mut self)->R<()>{
+        if let Some(source)=self.source{
+            let fresh=Fs::mount(&mut self.disk).map_err(io)?.ok_or(29u32)?;
+            if fresh.version()!=2||fresh.readonly||!fresh.entry(self.root).is_some_and(|e|e.dir)||
+                !fresh.entry(source).is_some_and(|e|!e.dir&&e.owner==1&&e.parent==crate::hi5fs::DOWNLOADS)||
+                self.handles.iter().flatten().any(|h|!fresh.entry(h.id).is_some_and(|e|!e.dir&&e.owner==1)){return Err(5);}
+            self.fs=fresh;
+        }Ok(())
+    }
+    fn allowed(&self,e:&Entry)->bool{
+        e.owner==1||self.source.is_some()&&e.dir&&(e.id==self.root||matches!(e.id,6..=11)&&e.parent==self.root)
     }
     fn parts(p:Path)->R<Vec<alloc::string::String>>{
         let text=core::str::from_utf8(p.bytes()).map_err(|_|123u32)?;
@@ -24,15 +44,15 @@ impl<D:Device> Session<D>{
     fn walk(&self,parts:&[alloc::string::String])->R<u32>{
         let mut id=self.root;
         for n in parts{
-            if !self.fs.entry(id).is_some_and(|e|e.dir&&e.owner==1){return Err(3);}
-            id=self.fs.child(id,n).filter(|i|self.fs.entry(*i).is_some_and(|e|e.owner==1)).ok_or(3u32)?;
+            if !self.fs.entry(id).is_some_and(|e|e.dir&&self.allowed(e)){return Err(3);}
+            id=self.fs.child(id,n).filter(|i|self.fs.entry(*i).is_some_and(|e|self.allowed(e))).ok_or(3u32)?;
         }Ok(id)
     }
     fn locate(&self,p:Path)->R<Entry>{let parts=Self::parts(p)?;let id=self.walk(&parts).map_err(|e|if e==3{2}else{e})?;self.fs.entry(id).copied().ok_or(2)}
     fn parent(&self,p:Path)->R<(u32,alloc::string::String)>{
         let mut parts=Self::parts(p)?;let name=parts.pop().ok_or(5u32)?;
         let id=self.walk(&parts)?;
-        if !self.fs.entry(id).is_some_and(|e|e.dir&&e.owner==1){return Err(3);}
+        if !self.fs.entry(id).is_some_and(|e|e.dir&&self.allowed(e)){return Err(3);}
         Ok((id,name))
     }
     fn handle(&self,h:u64)->R<(usize,Handle)>{
@@ -49,6 +69,7 @@ impl<D:Device> Session<D>{
         let i=self.handles.iter().position(|h|h.is_none()).ok_or(4u32)?;
         let(parent,name)=self.parent(p)?;
         let existing=self.fs.child(parent,&name);
+        if self.source.is_some()&&existing==self.source&&(write||mode!=3){return Err(5);}
         if mode==1&&existing.is_some(){return Err(80);}
         if matches!(mode,3|5)&&existing.is_none(){return Err(2);}
         let id=if let Some(id)=existing{
@@ -81,7 +102,9 @@ impl<D:Device> Session<D>{
         let end=a.pos.checked_add(data.len()).filter(|v|*v<=MAX).ok_or(112u32)?;
         let len=end.max(self.length(a.id)?);
         self.fs.rewrite_range(&mut self.disk,a.id,len,a.pos,data,now()).map_err(io)?;
-        self.handles[i].as_mut().unwrap().pos=end;Ok(data.len())
+        self.handles[i].as_mut().unwrap().pos=end;
+        if self.source.is_some(){crate::serial::metric("H5K: EXE24_SHARED_WRITE_ID=",a.id as u64);crate::serial::metric("H5K: EXE24_SHARED_WRITE_BYTES=",data.len()as u64);}
+        Ok(data.len())
     }
     pub fn truncate(&mut self,h:u64)->R<()>{
         self.writable()?;let(_,a)=self.handle(h)?;if !a.write{return Err(5);}
@@ -95,7 +118,7 @@ impl<D:Device> Session<D>{
     }
     pub fn remove(&mut self,p:Path,dir:bool)->R<()>{
         self.writable()?;let e=self.locate(p)?;
-        if e.id==self.root||e.dir!=dir{return Err(5);}
+        if e.id==self.root||e.dir!=dir||e.owner!=1||self.source==Some(e.id){return Err(5);}
         if self.handles.iter().flatten().any(|h|h.id==e.id){return Err(32);}
         if dir&&self.fs.entries().iter().any(|c|c.parent==e.id){return Err(145);}
         self.fs.remove(&mut self.disk,e.id).map_err(io)

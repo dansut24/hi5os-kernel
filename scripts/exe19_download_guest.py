@@ -31,6 +31,24 @@ def verify_disk(data):
         payload=read(32769+34+start,size)
         assert zlib.crc32(payload)==crc and hashlib.sha256(payload).hexdigest()==SHA
         print("EXE19_RAW_DISK_SHA256_OK",SHA,flush=True)
+        entries={struct.unpack_from("<I",raw,i*128)[0]:raw[i*128:(i+1)*128] for i in range(count)}
+        install=next((i for i,r in entries.items() if struct.unpack_from("<I",r,4)[0]==5 and r[40:40+r[10]].lower()==b"7-zip"),None)
+        assert install is not None,"Actual installer did not create a native 7-Zip directory"
+        def under(i):
+            for _ in range(12):
+                if i==install:return True
+                if i not in entries:return False
+                i=struct.unpack_from("<I",entries[i],4)[0]
+            return False
+        verified=0
+        for i,r in entries.items():
+            if r[8]!=2 or not under(i):continue
+            length,start,crc=struct.unpack_from("<3I",r,12)
+            if length:
+                assert zlib.crc32(read(32769+34+start,length))==crc
+                verified+=1
+        assert verified>0,"No actual nonempty installer output persisted"
+        print("EXE24_NATIVE_INSTALLER_FILES_VERIFIED",verified,flush=True)
 def main():
     code,var=firmware()
     log=DIST/"exe19-download.log";log.unlink(missing_ok=True)
@@ -136,6 +154,21 @@ def main():
                 assert status==5 and window, ("Genuine installer window not reached",status,calls)
                 assert b"EXE12_NATIVE_WINDOW_W=" in b and b"COPIED_EXE_PREVIEW_TITLE|Install 7-Zip" in b
                 print("EXE23_INSTALLER_WINDOW_QUALIFIED", "status",status,"calls",calls,flush=True)
+                assert b"EXE24_SHARED_HI5FS_ATTACHED" in b
+                assert b"EXE24_NATIVE_CATALOGUE_REFRESHED" in b
+                target=exe20_metric(b"EXE24_INSTALL_POINT");x,y=target>>32,target&0xffffffff
+                for _ in range(60):
+                    p=exe20_metric(b"EXE14_POINTER");px,py=p>>32,p&0xffffffff
+                    if abs(px-x)<=2 and abs(py-y)<=2:break
+                    call("human-monitor-command",{"command-line":f"mouse_move {max(-80,min(80,x-px))} {max(-80,min(80,y-py))}"});time.sleep(.18)
+                else:raise RuntimeError("EXE24 pointer failed to reach Install")
+                off=log.stat().st_size
+                call("human-monitor-command",{"command-line":"mouse_button 1"});time.sleep(.08)
+                call("human-monitor-command",{"command-line":"mouse_button 0"})
+                b=wait(b"EXE24_SHARED_WRITE_BYTES=",180,off)
+                print(b[-24000:].decode(errors="replace"),flush=True)
+                call("screendump",{"filename":str(DIST/"exe24-install-progress.ppm")})
+                # First real persistent write, not completed installation.
                 call("quit")
             proc.wait(timeout=20);verify_disk(data)
         except Exception:

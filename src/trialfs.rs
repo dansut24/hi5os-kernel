@@ -81,6 +81,11 @@ impl Fs{
         if self.native.is_some()||self.persistent.is_some(){return Err(32);}
         self.persistent=Some(crate::persistfs::Session::new(fs,disk,root,write)?);Ok(())
     }
+    pub fn attach_shared(&mut self,fs:crate::hi5fs::Fs,disk:crate::disk::Hi5Disk,source:u32)->Result<(),u32>{
+        if self.native.is_some()||self.persistent.is_some(){return Err(32);}
+        self.persistent=Some(crate::persistfs::Session::shared(fs,disk,source)?);Ok(())
+    }
+    pub fn refresh_persistent(&mut self)->Result<(),u32>{if let Some(s)=self.persistent.as_mut(){s.refresh()?;}Ok(())}
     pub fn persistent_closed(&self)->bool{self.persistent.as_ref().is_some_and(|s|s.closed())}
     pub fn flush(&mut self,h:u64)->Result<(),u32>{
         if let Some(s)=self.persistent.as_mut(){return s.flush(h);}

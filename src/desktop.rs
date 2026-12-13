@@ -1046,6 +1046,7 @@ impl Ui{
     }
     fn copied_modal_targets(&self){
         if let Some((r,sw,sh))=self.copied_client_rect(){
+            if let Some((x,y))=crate::trial::copied_installer_target(){serial::metric("H5K: EXE24_INSTALL_POINT=",(((r.x+x*r.w/sw)as u64)<<32)|(r.y+y*r.h/sh)as u64);}
             let [about,close]=crate::trial::copied_modal_targets();
             for (target,marker) in [(about,"H5K: EXE16B_TEST_ABOUT_POINT="),(close,"H5K: EXE16B_TEST_CLOSE_POINT=")]{
                 if let Some((x,y))=target{serial::metric(marker,(((r.x+x*r.w/sw)as u64)<<32)|(r.y+y*r.h/sh)as u64);}
@@ -1113,7 +1114,15 @@ impl Ui{
             Err(e)=>{serial::write("H5K: EXE16F_PICKER_ERROR|");serial::line(e);d.msg=e;self.picker=Some(d);self.draw();}
         }
     }
+    fn copied_shared_refresh(&mut self){
+        let Some(mut disk)=self.store.hi5disk()else{self.hi5fs=None;return;};
+        match crate::hi5fs::Fs::mount(&mut disk){
+            Ok(Some(fs))=>{self.hi5fs=Some(fs);serial::line("H5K: EXE24_NATIVE_CATALOGUE_REFRESHED");},
+            _=>{self.hi5fs=None;self.fs_msg="Shared Hi5FS remount failed";serial::line("H5K: EXE24_NATIVE_REMOUNT_FAILED");}
+        }
+    }
     fn copied_input_result(&mut self,result:Result<bool,&'static str>){
+        if crate::trial::copied_shared_active(){self.copied_shared_refresh();}
         match result{
             Ok(true)=>{if let Some(surface)=crate::trial::take_copied_window(){self.copied_surface_update(surface);}self.draw();self.copied_list_targets();self.copied_modal_targets();self.copied_geometry_metric();self.copied_picker_targets();self.copied_picker_begin();serial::line("H5K: EXE14_NATIVE_REPAINT");},
             Ok(false)=>{},
@@ -1218,6 +1227,7 @@ impl Ui{
                 crate::trial::copied_installer_attempt(&a.data,native,disk,a.id)
             })()
         }else{crate::trial::copied_exe_attempt(&a.data)};
+        if installer{self.copied_shared_refresh();}
         match result{
             Ok(report)=>{self.fs_preview=report.into_bytes();self.fs_msg="EXE attempt returned to Hi5Explorer";if let Some(surface)=crate::trial::take_copied_window(){self.copied_window_open(surface);}serial::line("H5K: COPIED_EXE_EXPLORER_RETURN");},
             Err(e)=>{self.fs_msg=e;self.fs_preview=alloc::format!("EXE launch refused or blocked\n{}",e).into_bytes();serial::write("H5K: COPIED_EXE_ERROR|");serial::line(e);}
