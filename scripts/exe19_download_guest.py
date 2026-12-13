@@ -281,7 +281,10 @@ def main():
                 assert b"EXE29D_RESTRICTED_LSA_FIXTURE_OK" in b
                 assert b"CHROME64_API_COMPLETED|ADVAPI32.dll|LsaOpenPolicy" in b
                 assert exe20_metric(b"EXE29D_LSA_OPEN_STATUS")==0xc0000022,"Policy access must be denied"
-                assert exe20_metric(b"EXE28_INSTALLED_APIS")>129,"Genuine FM must advance past EXE29C"
+                assert b"EXE29E_SHARED_BATCH_FIXTURE_OK" in b
+                assert b"CHROME64_API_COMPLETED|ADVAPI32.dll|LookupPrivilegeValueW" in b
+                assert exe20_metric(b"EXE29E_PRIVILEGE_LOOKUP_RESULT")==1
+                assert exe20_metric(b"EXE28_INSTALLED_APIS")>136,"Genuine FM must advance past EXE29D"
                 assert exe20_metric(b"EXE28_INSTALLED_STOP") in (1,2,5),"FM fault must be contained; no timeout or kernel fault"
                 print("EXE28_INSTALLED_ENTRY_QUALIFIED",exe20_metric(b"EXE28_INSTALLED_APIS"),"stop",exe20_metric(b"EXE28_INSTALLED_STOP"),flush=True)
                 # A contained first import fault is diagnostic, not a GUI pass.
