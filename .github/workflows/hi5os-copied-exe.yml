@@ -1,4 +1,4 @@
-name: Hi5OS copied EXE 16E - Hi5FS file picker bridge
+name: Hi5OS copied EXE 16F - qualify workspace file grant
 on:
   push:
     branches: ['lab/hi5compat-copied-exe']
@@ -51,7 +51,7 @@ jobs:
       - name: Publish verified PuTTY transfer and expanded data drives
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5OS-Copied-EXE16E-Transfer-Media
+          name: Hi5OS-Copied-EXE16F-Transfer-Media
           path: ${{ runner.temp }}/hi5-manual/
           if-no-files-found: error
           retention-days: 14
@@ -63,7 +63,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5OS-Copied-EXE16E-Evidence
+          name: Hi5OS-Copied-EXE16F-Evidence
           path: |
             dist/copied-exe-01.log
             dist/copied-exe-01.png
@@ -81,7 +81,7 @@ jobs:
         if: success()
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5OS-Copied-EXE16E-Lab
+          name: Hi5OS-Copied-EXE16F-Lab
           path: |
             dist/hi5os-v0.3.4.img
             docs/hi5compat-copied-exe-01.md

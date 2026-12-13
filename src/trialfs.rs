@@ -95,7 +95,18 @@ impl Fs{
     pub fn attach_selected(&mut self,fs:crate::hi5fs::Fs,disk:crate::disk::Hi5Disk,folder:u32,selected:Option<u32>)->Result<(),u32>{
         let root=Path::parse(b"C:\\Hi5FS").ok_or(87u32)?;
         let id=selected.unwrap_or(0);
-        if !fs.entry(folder).is_some_and(|e|e.dir&&e.owner==1){return Err(5);}
+        // Formatted workspace directories (HOME, Documents, Downloads, etc.)
+        // have owner 0. Their ancestry, not the leaf owner, determines
+        // whether they are eligible. Files must still be user-owned.
+        let mut current=folder;let mut in_home=false;
+        for _ in 0..64{
+            let e=fs.entry(current).ok_or(3u32)?;
+            if !e.dir{return Err(5);}
+            if current==crate::hi5fs::HOME{in_home=true;break;}
+            if e.parent==current||e.parent==0{break;}
+            current=e.parent;
+        }
+        if !in_home{return Err(5);}
         if id!=0&&!fs.entry(id).is_some_and(|e|e.owner==1&&!e.dir&&e.parent==folder&&e.len<=4*1024*1024){return Err(5);}
         if let Some(n)=self.native.as_ref(){
             return if n.root==root&&n.folder==folder&&n.selected==Some(id){Ok(())}else{Err(32)};

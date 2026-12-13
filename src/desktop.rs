@@ -1072,7 +1072,7 @@ impl Ui{
         })();
         match result{
             Ok(path)=>{let result=crate::trial::copied_file_complete(Some(path));self.copied_input_result(result);},
-            Err(e)=>{d.msg=e;self.picker=Some(d);self.draw();}
+            Err(e)=>{serial::write("H5K: EXE16F_PICKER_ERROR|");serial::line(e);d.msg=e;self.picker=Some(d);self.draw();}
         }
     }
     fn copied_input_result(&mut self,result:Result<bool,&'static str>){

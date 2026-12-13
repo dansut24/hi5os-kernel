@@ -41,7 +41,7 @@ def main():
                 b=log.read_bytes() if log.exists() else b""
                 if marker in b[prior:]:return b
                 if proc.poll() is not None or b"H5K: FAIL " in b or b"H5K: PANIC" in b:raise RuntimeError("Guest failed: "+b[-3000:].decode(errors="replace"))
-                if any(err in b[prior:] for err in (b"H5K: EXE14_INPUT_ERROR|",b"H5K: COPIED_EXE_ERROR|",b"H5K: TRANSFER_ERROR|",b"H5K: AHCI_DATA_DMA_BLOCKED",b"H5K: TRANSFER_DMA_BLOCKED")):raise RuntimeError("Copied EXE or transfer error: "+b[-5000:].decode(errors="replace"))
+                if any(err in b[prior:] for err in (b"H5K: EXE14_INPUT_ERROR|",b"H5K: EXE16F_PICKER_ERROR|",b"H5K: COPIED_EXE_ERROR|",b"H5K: TRANSFER_ERROR|",b"H5K: AHCI_DATA_DMA_BLOCKED",b"H5K: TRANSFER_DMA_BLOCKED")):raise RuntimeError("Copied EXE or transfer error: "+b[-5000:].decode(errors="replace"))
                 time.sleep(.1)
             raise RuntimeError(f"Missing {marker!r}: {b[-3000:]!r}")
         try:
@@ -326,6 +326,9 @@ def main():
                 for ch in "putty.exe":key({"." :"dot"}.get(ch,ch))
                 key("ret")
                 wait(b"EXE16E_HI5FS_GRANT_READONLY",30,off)
+                grant=log.read_bytes()[off:]
+                assert metric(b"EXE16F_SELECTED_READ_BYTES",grant)==16
+                assert b"EXE16F_SELECTED_WRITE_DENIED" in grant
                 wait(b"EXE16E_FILE_DIALOG_SELECTED",30,off)
                 wait(b"EXE14_NATIVE_REPAINT",30,off)
                 assert b"EXE13_GUEST_RELEASED" not in log.read_bytes()[off:]
@@ -384,7 +387,7 @@ def main():
                 assert b"COPIED_EXE_WINSOCK_FIXTURE_OK" in report
                 assert b"COPIED_EXE_WINSOCK_STARTED" in report, "Genuine application never initialized Winsock"
                 for line in report.decode(errors="replace").splitlines():
-                    if any(t in line for t in ("COPIED_EXE_PREVIEW_","COPIED_EXE_WINDOW_","COPIED_EXE_NO_VISIBLE_ROOT","DIRECT_DIALOG_","DIRECT_MESSAGE_UNSUPPORTED","DIRECT_API_REJECTED","DIRECT_API_INVALID_RETURN","DIRECT_COMMON_WINDOW_CREATED","DIRECT_EDITOR_COMPOSED_PIXELS","DIRECT_USER32_CLASS|","DIRECT_SHOW_","EXE07_","EXE08_","EXE09_","EXE10_","EXE11_","EXE12_","EXE13_","EXE14_","EXE15_","EXE15B_","EXE15C_","EXE16_","EXE16B_","EXE16C_","EXE16D_","EXE16E_","DIRECT_MODAL_","DIRECT_COMMON_UNSUPPORTED_","DIRECT_COMMON_MESSAGE_UNSUPPORTED=","EXE02_SHARED_API_ERROR|","EXE03_SHARED_API_ERROR|","COPIED_EXE_STATUS=","COPIED_EXE_RIP=","COPIED_EXE_COMPLETED_APIS=","COPIED_EXE_FIRST_IMPORT|","COPIED_EXE_IMPORT_OUTSTANDING|")):print("EXE07_GUI:",line)
+                    if any(t in line for t in ("COPIED_EXE_PREVIEW_","COPIED_EXE_WINDOW_","COPIED_EXE_NO_VISIBLE_ROOT","DIRECT_DIALOG_","DIRECT_MESSAGE_UNSUPPORTED","DIRECT_API_REJECTED","DIRECT_API_INVALID_RETURN","DIRECT_COMMON_WINDOW_CREATED","DIRECT_EDITOR_COMPOSED_PIXELS","DIRECT_USER32_CLASS|","DIRECT_SHOW_","EXE07_","EXE08_","EXE09_","EXE10_","EXE11_","EXE12_","EXE13_","EXE14_","EXE15_","EXE15B_","EXE15C_","EXE16_","EXE16B_","EXE16C_","EXE16D_","EXE16E_","EXE16F_","DIRECT_MODAL_","DIRECT_COMMON_UNSUPPORTED_","DIRECT_COMMON_MESSAGE_UNSUPPORTED=","EXE02_SHARED_API_ERROR|","EXE03_SHARED_API_ERROR|","COPIED_EXE_STATUS=","COPIED_EXE_RIP=","COPIED_EXE_COMPLETED_APIS=","COPIED_EXE_FIRST_IMPORT|","COPIED_EXE_IMPORT_OUTSTANDING|")):print("EXE07_GUI:",line)
                 for line in report.decode(errors="replace").splitlines():
                     if "EXE05_WINSOCK_" in line:print(line)
                 trace = report.decode(errors="replace").splitlines()
@@ -437,7 +440,7 @@ def main():
         except Exception:
             if log.exists():
                 for line in log.read_text(errors="replace").splitlines():
-                    if any(k in line for k in ("EXE16E_", "EXE16D_", "EXE16C_", "EXE16B_", "DIRECT_MODAL_", "EXE16_", "EXE15C_", "EXE15B_", "EXE15_", "EXE14_", "EXE13_", "DIRECT_TRANSLATED_CHARACTER", "DIRECT_API_REJECTED", "DIRECT_COMMON_MESSAGE_UNSUPPORTED", "EXE12_NATIVE_WINDOW_")):
+                    if any(k in line for k in ("EXE16F_", "EXE16E_", "EXE16D_", "EXE16C_", "EXE16B_", "DIRECT_MODAL_", "EXE16_", "EXE15C_", "EXE15B_", "EXE15_", "EXE14_", "EXE13_", "DIRECT_TRANSLATED_CHARACTER", "DIRECT_API_REJECTED", "DIRECT_COMMON_MESSAGE_UNSUPPORTED", "EXE12_NATIVE_WINDOW_")):
                         print("EXE14_DIAGNOSTIC:",line,flush=True)
             raise
         finally:

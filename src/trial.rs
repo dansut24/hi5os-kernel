@@ -6853,7 +6853,27 @@ pub fn copied_file_grant(native:crate::hi5fs::Fs,disk:crate::disk::Hi5Disk,folde
     let path=alloc::format!("C:\\Hi5FS\\{}",name);
     if !name.is_ascii()||name.contains('\\')||name.contains('/')||crate::trialfs::Path::parse(path.as_bytes()).is_none()||path.len()+1>req.cap{return Err("Unsupported Windows filename");}
     if !req.save&&selected.is_none(){return Err("Select an existing file");}
-    fs().attach_selected(native,disk,folder,selected).map_err(|_|"File grant unavailable; one read-only selection per guest")?;
+    // Check actual catalogue entry and selected bytes, not merely the path.
+    let mut disk=disk;
+    let mut expected=[0u8;16];let n=if let Some(id)=selected{
+        let e=native.entry(id).ok_or("Selected file missing")?;
+        let n=(e.len as usize).min(expected.len());
+        if n!=0{native.read_at(&mut disk,id,0,&mut expected[..n])?;}n
+    }else{0};
+    fs().attach_selected(native,disk,folder,selected).map_err(|e|{
+        serial::metric("H5K: EXE16F_GRANT_ERROR=",e as u64);
+        "File grant unavailable; one read-only selection per guest"
+    })?;
+    if selected.is_some(){
+        let p=crate::trialfs::Path::parse(path.as_bytes()).ok_or("Unsupported Windows filename")?;
+        let (h,_)=fs().open(p,0x80000000,1,3).map_err(|_|"Selected file read access failed")?;
+        let mut actual=[0u8;16];let read=fs().read(h,&mut actual[..n]);
+        fs().close(h).map_err(|_|"Selected file handle close failed")?;
+        if read.ok()!=Some(n)||actual[..n]!=expected[..n]{return Err("Selected file read verification failed");}
+        if let Ok((h,_))=fs().open(p,0x40000000,1,3){let _=fs().close(h);return Err("Unexpected selected file write access");}
+        serial::metric("H5K: EXE16F_SELECTED_READ_BYTES=",n as u64);
+        serial::line("H5K: EXE16F_SELECTED_WRITE_DENIED");
+    }
     serial::line("H5K: EXE16E_HI5FS_GRANT_READONLY");Ok(path)
 }}
 pub fn copied_failure_detail()->alloc::string::String{unsafe{
