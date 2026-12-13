@@ -1,4 +1,4 @@
-name: Hi5Compat DISC02A - expanded Windows utility discovery
+name: Hi5Compat DISC02B - third-party packages and CORE candidates
 on:
   push:
     branches: ['lab/hi5compat-discovery']
@@ -100,6 +100,47 @@ jobs:
           print("DISC02A_EXPANDED_CORPUS_QUALIFIED",len(s["applications"]),s["unique_arch_dll_symbols"])
           '@ | python -
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Add four official third-party release archives
+        shell: pwsh
+        run: |
+          $corpus = Join-Path $env:RUNNER_TEMP 'disc-expanded'
+          python scripts/hi5compat_discovery_packages.py $corpus dist/disc02b
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python scripts/hi5compat_discovery.py --corpus $corpus --runtime runtime-baseline/src/trial.rs --out dist/disc02b
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python scripts/hi5compat_discovery_packages.py worklist dist/disc02b
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Qualify expanded packages and family worklist
+        shell: pwsh
+        run: |
+          @'
+          import csv,json
+          from pathlib import Path
+          a=Path("dist/disc02a")
+          p=Path("dist/disc02b")
+          old=json.loads((a/"summary.json").read_text())
+          s=json.loads((p/"summary.json").read_text())
+          packages=json.loads((p/"package-provenance.json").read_text())
+          assert len(packages)==4 and len(s["applications"])==26 and not s["errors"]
+          assert s["unique_arch_dll_symbols"]>old["unique_arch_dll_symbols"]
+          assert s["binary_count"]==old["binary_count"]+sum(x["binary_count"] for x in packages)
+          assert all(any(b["app"]==x["app"] and b["machine"]=="0x8664" and b["binary"].lower().endswith(".exe") for b in s["binaries"]) for x in packages)
+          with (p/"core-family-candidates.csv").open() as f:
+              rows=list(csv.DictReader(f))
+          assert sum(int(r["missing_name_identities"]) for r in rows)==s["missing_name_candidates"]
+          assert any(int(r["shared_identities"])>0 for r in rows)
+          for filename in ("windows-provenance.json","runtime-baseline.json"):
+              (p/filename).write_bytes((a/filename).read_bytes())
+          print("DISC02B_EXPANDED_QUALIFIED",len(s["applications"]),s["binary_count"],s["unique_arch_dll_symbols"])
+          '@ | python -
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Publish DISC02B metadata-only reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Hi5Compat-DISC02B-Reports
+          path: dist/disc02b/
+          if-no-files-found: warn
       - name: Publish expanded metadata-only reports
         if: always()
         uses: actions/upload-artifact@v4
