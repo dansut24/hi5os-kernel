@@ -1,4 +1,4 @@
-name: Hi5Compat DISC02B - third-party packages and CORE candidates
+name: Hi5Compat DISC03 - exact resolver and CORE system worklist
 on:
   push:
     branches: ['lab/hi5compat-discovery']
@@ -134,6 +134,27 @@ jobs:
           print("DISC02B_EXPANDED_QUALIFIED",len(s["applications"]),s["binary_count"],s["unique_arch_dll_symbols"])
           '@ | python -
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/checkout@v4
+        with:
+          ref: 9a5cbe6943349ec5301f79fa1e21bee4a04b99ce
+          path: runtime-exact
+          persist-credentials: false
+          sparse-checkout: src/trial.rs
+          sparse-checkout-cone-mode: false
+      - name: Qualify exact DLL and symbol binding against green EXE29F
+        shell: pwsh
+        run: |
+          rustc --version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python scripts/hi5compat_discovery_resolver.py dist/disc02b runtime-exact/src/trial.rs dist/disc03 9a5cbe6943349ec5301f79fa1e21bee4a04b99ce
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Publish DISC03 catalogue and CORE worklist
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Hi5Compat-DISC03-Exact-Reports
+          path: dist/disc03/
+          if-no-files-found: warn
       - name: Publish DISC02B metadata-only reports
         if: always()
         uses: actions/upload-artifact@v4
