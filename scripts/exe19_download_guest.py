@@ -13,12 +13,12 @@ def verify_disk(data):
             file.seek(lba*512)
             return file.read(n)
         banks=[]
-        for base in (32769,32786):
+        for base in (32769,32769+257):
             h=read(base,512)
             if h[:8]!=b"H5FS0001" or zlib.crc32(h[:508])!=struct.unpack_from("<I",h,508)[0]:continue
             version,gen,_,count,crc=struct.unpack_from("<5I",h,8)
-            raw=read(base+1,8192)
-            if version==2 and count<=64 and zlib.crc32(raw)==crc:banks.append((gen,raw,count))
+            raw=read(base+1,131072)
+            if version==3 and count<=1024 and struct.unpack_from("<I",h,28)[0]==6466+514 and zlib.crc32(raw)==crc:banks.append((gen,raw,count))
         assert banks,"No valid expanded Hi5FS catalogue"
         _,raw,count=max(banks,key=lambda b:b[0])
         matches=[]
@@ -28,7 +28,7 @@ def verify_disk(data):
         assert len(matches)==1,"Installer not uniquely present in Downloads"
         r=matches[0];size,start,crc=struct.unpack_from("<3I",r,12)
         assert size==SIZE and r[9]==1
-        payload=read(32769+34+start,size)
+        payload=read(32769+514+start,size)
         assert zlib.crc32(payload)==crc and hashlib.sha256(payload).hexdigest()==SHA
         print("EXE19_RAW_DISK_SHA256_OK",SHA,flush=True)
         entries={struct.unpack_from("<I",raw,i*128)[0]:raw[i*128:(i+1)*128] for i in range(count)}
@@ -45,16 +45,16 @@ def verify_disk(data):
             if r[8]!=2 or not under(i):continue
             length,start,crc=struct.unpack_from("<3I",r,12)
             if length:
-                assert zlib.crc32(read(32769+34+start,length))==crc
+                assert zlib.crc32(read(32769+514+start,length))==crc
                 verified+=1
-        assert verified>0,"No actual nonempty installer output persisted"
-        print("EXE24_NATIVE_INSTALLER_FILES_VERIFIED",verified,flush=True)
+        assert verified>64, ("Installer must persist more than the former entire catalogue capacity",verified)
+        print("EXE25_NATIVE_INSTALLER_FILES_VERIFIED",verified,"catalogue entries",count,flush=True)
 def main():
     code,var=firmware()
     log=DIST/"exe19-download.log";log.unlink(missing_ok=True)
     with tempfile.TemporaryDirectory(prefix="hi5-exe19-") as td:
         t=pathlib.Path(td);data=t/"data.img";vars=t/"vars.fd";qmp=t/"qmp.sock"
-        subprocess.run([sys.executable,str(ROOT/"scripts/data_image.py"),str(data),"--large"],check=True)
+        subprocess.run([sys.executable,str(ROOT/"scripts/data_image.py"),str(data),"--large","--catalogue-v3"],check=True)
         shutil.copyfile(var,vars)
         proc=subprocess.Popen(["qemu-system-x86_64","-machine","q35,accel=tcg","-cpu","max,+rdrand","-m","1024","-smp","1",
             "-drive",f"if=pflash,format=raw,readonly=on,file={code}","-drive",f"if=pflash,format=raw,file={vars}",
@@ -70,7 +70,9 @@ def main():
                 time.sleep(.15)
             raise RuntimeError(f"Missing {marker!r}: {b[-4000:]!r}")
         try:
-            validate(wait(b"KERNEL_READY"))
+            boot=wait(b"KERNEL_READY")
+            validate(boot)
+            assert b"EXE25_V3_CATALOGUE_FIXTURE_OK" in log.read_bytes()
             with socket.socket(socket.AF_UNIX) as sock:
                 sock.settimeout(20);sock.connect(str(qmp));stream=sock.makefile("rwb");json.loads(stream.readline())
                 def call(name,args=None):
@@ -85,7 +87,7 @@ def main():
                     for ch in s:key({":":"shift-semicolon","/":"slash",".":"dot","-":"minus"," ":"spc"}.get(ch,ch))
                 call("qmp_capabilities")
                 key("f2");wait(b"GUI_FILES_OPEN");key("ctrl-h");wait(b"HI5FS_EXPLORER")
-                type_text("init");key("ret");wait(b"HI5FS_MOUNTED")
+                type_text("init");key("ret");wait(b"HI5FS_VOLUME_VERSION=0x0000000000000003")
                 # Explorer consumes numeric desktop shortcuts when its
                 # Hi5FS command field is active. F8 is the global browser key.
                 off=log.stat().st_size
@@ -165,10 +167,21 @@ def main():
                 off=log.stat().st_size
                 call("human-monitor-command",{"command-line":"mouse_button 1"});time.sleep(.08)
                 call("human-monitor-command",{"command-line":"mouse_button 0"})
-                b=wait(b"EXE24_SHARED_WRITE_BYTES=",180,off)
+                import re
+                deadline=time.monotonic()+180
+                while time.monotonic()<deadline:
+                    b=log.read_bytes()[off:]
+                    written=set(re.findall(rb"EXE24_SHARED_WRITE_ID=0x([0-9a-fA-F]+)",b))
+                    if len(written)>64:break
+                    if proc.poll() is not None or any(m in b for m in (b"H5K: PANIC",b"EXE14_INPUT_ERROR|",b"COPIED_EXE_MESSAGE_PENDING",b"PERSISTFS_ERROR|")):
+                        raise RuntimeError(b[-24000:].decode(errors="replace"))
+                    time.sleep(.2)
+                else:raise RuntimeError(f"Only {len(written)} distinct output IDs: {b[-12000:]!r}")
+                # Every successful write is committed before its marker; verify
+                # actual bytes from raw disk after stopping the VM.
                 print(b[-24000:].decode(errors="replace"),flush=True)
-                call("screendump",{"filename":str(DIST/"exe24-install-progress.ppm")})
-                # First real persistent write, not completed installation.
+                call("screendump",{"filename":str(DIST/"exe25-install-progress.ppm")})
+                # Capacity qualification, not completed installation.
                 call("quit")
             proc.wait(timeout=20);verify_disk(data)
         except Exception:

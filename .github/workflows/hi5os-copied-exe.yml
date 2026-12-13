@@ -1,4 +1,4 @@
-name: Hi5OS EXE24 - shared Hi5FS installer output
+name: Hi5OS EXE25 - Hi5FS v3 catalogue and real installer extraction
 on:
   push:
     branches: ['lab/hi5compat-copied-exe']
@@ -39,7 +39,7 @@ jobs:
           mcopy -i "$media/hi5-putty-transfer.img" "$media/PUTTY-LICENCE.txt" ::LICENCE.TXT
           mcopy -i "$media/hi5-putty-transfer.img" ::PUTTY.EXE "$RUNNER_TEMP/verify-putty.exe"
           cmp "$RUNNER_TEMP/PUTTY.EXE" "$RUNNER_TEMP/verify-putty.exe"
-          python3 scripts/data_image.py "$RUNNER_TEMP/hi5os-data-expanded.img" --large
+          python3 scripts/data_image.py "$RUNNER_TEMP/hi5os-data-expanded.img" --large --catalogue-v3
           for format in qcow2 vmdk; do
             qemu-img convert -f raw -O "$format" "$media/hi5-putty-transfer.img" "$media/hi5-putty-transfer.$format"
             qemu-img convert -f raw -O "$format" "$RUNNER_TEMP/hi5os-data-expanded.img" "$media/hi5os-data-expanded.$format"
@@ -51,7 +51,7 @@ jobs:
       - name: Publish verified PuTTY transfer and expanded data drives
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5OS-EXE24-Transfer-Media
+          name: Hi5OS-EXE25-Transfer-Media
           path: ${{ runner.temp }}/hi5-manual/
           if-no-files-found: error
           retention-days: 14
@@ -61,13 +61,13 @@ jobs:
         run: python3 scripts/copied_exe_guest.py "$RUNNER_TEMP/PUTTY.EXE" "$RUNNER_TEMP/hi5-manual/hi5-putty-transfer.img"
       - name: Qualify persistent x64 files and shared registry across cold boot
         run: python3 scripts/exe21_persist_guest.py
-      - name: Download genuine 7-Zip and qualify first persistent installer output
+      - name: Download genuine 7-Zip and qualify more than 64 persistent installer files
         run: python3 scripts/exe19_download_guest.py
       - name: Publish copied EXE diagnostics
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5OS-EXE24-Evidence
+          name: Hi5OS-EXE25-Evidence
           path: |
             dist/copied-exe-01.log
             dist/copied-exe-01.png
@@ -87,7 +87,7 @@ jobs:
             dist/exe19-browser.ppm
             dist/exe19-downloads.ppm
             dist/exe20-approval.ppm
-            dist/exe24-install-progress.ppm
+            dist/exe25-install-progress.ppm
             dist/exe22-installer-window.ppm
             dist/exe22-installer-startup-stop.ppm
             dist/exe20-putty-approval.ppm
@@ -97,7 +97,7 @@ jobs:
         if: success()
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5OS-EXE24-Lab
+          name: Hi5OS-EXE25-Lab
           path: |
             dist/hi5os-v0.3.4.img
             docs/hi5compat-copied-exe-01.md

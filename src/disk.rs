@@ -338,7 +338,7 @@ impl Store{
 }
 
 // Hi5FS can address ONLY the proven unused gap 6466..8191. All legacy banks stay unchanged.
-pub struct Hi5Disk{p:Port,end:u32,physical:u32,sectors:u32}
+pub struct Hi5Disk{p:Port,end:u32,physical:u32,sectors:u32,version:u32}
 impl Hi5Disk{
     // The active AHCI port must remain mapped in the supervisor identity region.
     // Conservatively exclude the containing 64 KiB MMIO block.
@@ -355,6 +355,7 @@ impl Hi5Disk{
 }
 impl crate::hi5fs::Device for Hi5Disk{
     fn end(&self)->u32{self.end}
+    fn version(&self)->u32{self.version}
     fn read(&mut self,lba:u32,b:&mut[u8;512])->bool{self.read_blocks(lba,b)}
     fn write(&mut self,lba:u32,b:&[u8;512])->bool{self.write_blocks(lba,b)}
     fn read_blocks(&mut self,lba:u32,b:&mut[u8])->bool{
@@ -379,10 +380,11 @@ impl Store{
             if !p.transfer_bounded(0x25,crate::hi5fs::EXPANSION_LBA,&mut b,false,sectors as u64){return None;}
             if b.iter().any(|v|*v!=0){
                 let end=crate::hi5fs::expansion_end(&b,sectors)?;
-                return Some(Hi5Disk{p,end,physical:crate::hi5fs::EXPANSION_LBA+1,sectors});
+                let version=u32::from_le_bytes(b[8..12].try_into().ok()?);
+                return Some(Hi5Disk{p,end,physical:crate::hi5fs::EXPANSION_LBA+1,sectors,version});
             }
         }
-        Some(Hi5Disk{p,end:crate::hi5fs::END,physical:crate::hi5fs::FIRST,sectors})
+        Some(Hi5Disk{p,end:crate::hi5fs::END,physical:crate::hi5fs::FIRST,sectors,version:1})
     }
     pub fn legacy_note(&self,file:usize)->Option<alloc::vec::Vec<u8>>{if file>=FILE_COUNT{return None;}let p=self.port?;let mut a=[0;512];let mut b=[0;512];if !p.read(1+file as u32*2,&mut a)||!p.read(2+file as u32*2,&mut b){return None;}let r=[(&a,decode(&a)),(&b,decode(&b))].into_iter().filter_map(|(b,v)|v.map(|v|(b,v))).max_by_key(|v|v.1.0)?;if !r.1.1{return None;}Some(r.0[20..20+r.1.2].to_vec())}
 }

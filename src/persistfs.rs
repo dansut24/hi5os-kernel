@@ -14,13 +14,13 @@ impl<D:Device> Session<D>{
         let app=fs.entry(e.parent).filter(|e|e.dir&&e.owner==1).ok_or(5u32)?;
         let top=fs.entry(app.parent).filter(|e|e.dir&&e.owner==1&&e.name().eq_ignore_ascii_case("wincompat")&&e.parent==crate::hi5fs::HOME).ok_or(5u32)?;
         let _=top;
-        if fs.version()!=2||fs.readonly{return Err(5);}
+        if !matches!(fs.version(),2|3)||fs.readonly{return Err(5);}
         Ok(Self{fs,disk,root,write,source:None,handles:[None;16]})
     }
     // Shared C: is a view of the existing native user workspace.
     pub fn shared(fs:Fs,disk:D,source:u32)->R<Self>{
         let root=crate::hi5fs::HOME;
-        if fs.version()!=2||fs.readonly||!fs.entry(root).is_some_and(|e|e.dir)||
+        if !matches!(fs.version(),2|3)||fs.readonly||!fs.entry(root).is_some_and(|e|e.dir)||
             !fs.entry(source).is_some_and(|e|!e.dir&&e.owner==1&&e.parent==crate::hi5fs::DOWNLOADS){return Err(5);}
         Ok(Self{fs,disk,root,write:true,source:Some(source),handles:[None;16]})
     }
@@ -28,7 +28,7 @@ impl<D:Device> Session<D>{
     pub fn refresh(&mut self)->R<()>{
         if let Some(source)=self.source{
             let fresh=Fs::mount(&mut self.disk).map_err(io)?.ok_or(29u32)?;
-            if fresh.version()!=2||fresh.readonly||!fresh.entry(self.root).is_some_and(|e|e.dir)||
+            if !matches!(fresh.version(),2|3)||fresh.readonly||!fresh.entry(self.root).is_some_and(|e|e.dir)||
                 !fresh.entry(source).is_some_and(|e|!e.dir&&e.owner==1&&e.parent==crate::hi5fs::DOWNLOADS)||
                 self.handles.iter().flatten().any(|h|!fresh.entry(h.id).is_some_and(|e|!e.dir&&e.owner==1)){return Err(5);}
             self.fs=fresh;
