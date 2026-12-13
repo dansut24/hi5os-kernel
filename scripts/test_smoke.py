@@ -48,9 +48,29 @@ class MarkerTests(unittest.TestCase):
         # retained Build 107 boot evidence, plus Build 115 ELF gate
         # and the Build 265 worker handshake emitted by runtime::self_test.
         native = [
+            b'H5K: PE32_DISTINCT_GATES_OK',
+            b'H5K: PE32_CPL3_STDCALL_TEB_OK',
+            b'H5K: PE32_CONTAINMENT_OK',
+            b'H5K: PE32_DLL_EXPORT_TLS_OK',
+            b'H5K: PE32_RUNTIME_OK',
+            b'H5K: SHARED_REGISTRY_ABI_OK',
+            b'H5K: PE32_SPARSE_PAGES_OK',
+            b'H5K: PE32_SPARSE_EXECUTION_OK',
+            b'H5K: PE32_FILES_VM_ABI_OK',
+            b'H5K: PE32_COOPERATIVE_THREADS_OK',
+            b'H5K: PE32_CHILD_PROCESS_OK',
+            b'H5K: PE32_SYNC_OBJECTS_OK',
+            b'H5K: PE32_MSI_NATIVE_ACTION_OK',
+            b'H5K: RUNTIME2_PROCESS_THREAD_SERVICE_OK',
+            b'H5K: RUNTIME2_MAILBOX_WAIT_OK',
             b'H5K: NATIVE_ELF_MEMORY_OK',
             b'H5K: NATIVE_ELF_ABI_OK',
             b'H5K: QUICKJS_NATIVE_CPL3_OK',
+            b'H5K: QUICKJS_DEFERRED_600_JOBS_OK',
+            b'H5K: QUICKJS_DYNAMIC_10000_JOBS_OK',
+            b'H5K: QUICKJS_DYNAMIC_WATCHDOG_OK',
+            b'H5K: QUICKJS_DYNAMIC_MODULE_10000_OK',
+            b'H5K: QUICKJS_DYNAMIC_INFINITE_STOP_OK',
             b'H5K: QUICKJS_NATIVE_SESSION_OK',
             b'H5K: HI5SCRIPT_WORKER_WIRE_CPL3_OK',
             b'H5K: HI5SCRIPT_WORKER_EXEC_CPL3_OK',
@@ -65,6 +85,9 @@ class MarkerTests(unittest.TestCase):
             b'H5K: NATIVE_FILE_HANDLE_OK',
             b'H5K: NATIVE_THREAD_LIFECYCLE_OK',
             b'H5K: NATIVE_RUNTIME_OK',
+            b'H5K: HYBRID_BROWSER_CPP_TEXT_OK',
+            b'H5K: HYBRID_BROWSER_GIF_BMP_OK',
+            b'H5K: SECURITY2_SESSION_POLICY_OK',
         ]
         prefix = REQUIRED[:REQUIRED.index(b'H5K: TIMER_IRQ_OK')+1]
         suffix = REQUIRED[REQUIRED.index(b'H5K: NET_FORMAT_TEST_OK'):]
@@ -125,7 +148,7 @@ class HeapEvidenceTests(unittest.TestCase):
         self.assertEqual(validate_heap(self.evidence(0x4534,32,target=40),256)[0],32*1048576)
 
 class HighMemoryJsTests(unittest.TestCase):
-    markers=[b'H5K: WEB_CORE_HIGH_IMAGE_TEST_COUNT=0x0000000000000040',b'H5K: WEB_CORE_JS_HIGH_MEMORY_BEGIN',b'H5K: WEB_CORE_JS_TEST_ALLOC_BYTES=0x0000000002000000',b'H5K: WEB_CORE_JS_HIGH_MEMORY_OK',b'H5K: KERNEL_READY']
+    markers=[b'H5K: QUICKJS_DYNAMIC_100000_JOBS_OK',b'H5K: WEB_CORE_HIGH_IMAGE_TEST_COUNT=0x0000000000000040',b'H5K: WEB_CORE_JS_HIGH_MEMORY_BEGIN',b'H5K: WEB_CORE_JS_TEST_ALLOC_BYTES=0x0000000002000000',b'H5K: WEB_CORE_JS_HIGH_MEMORY_OK',b'H5K: KERNEL_READY']
     def test_actual_allocation_required(self):
         validate_high_memory_js(b'\n'.join(self.markers),512*1048576)
         for marker in self.markers:
