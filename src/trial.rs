@@ -7449,13 +7449,25 @@ unsafe fn copied_input_turn()->Result<(), &'static str>{
     if !copied_session_active()||H5_TRIAL_STATUS!=5{return Err("Copied guest is not suspended");}
     fs().refresh_persistent().map_err(|_|"Shared filesystem refresh failed")?;
     let calls=DIRECT_API_CALLS;let modal_messages=COPIED_MODAL_MESSAGES;let root=cpu::cr3();H5_RESUME=1;
-    let status=enter(0,300);
+    // The exact approved installer performs decompression and persistent
+    // file writes synchronously in its Install command. Slow interpreters
+    // need more guest CPU time than a normal interactive input turn.
+    // Keep a finite watchdog; never resume the destructive timer stop.
+    let budget=if DIRECT_COPIED_INSTALLER{6000}else{300};
+    if DIRECT_COPIED_INSTALLER{serial::metric("H5K: EXE26B_INSTALLER_INPUT_BUDGET=",budget);}
+    let started=platform::ticks();
+    let status=enter(0,budget);
+    if DIRECT_COPIED_INSTALLER{
+        serial::metric("H5K: EXE26B_INPUT_ELAPSED_TICKS=",platform::ticks().saturating_sub(started));
+        serial::metric("H5K: EXE26B_INPUT_REMAINING_TICKS=",H5_TRIAL_BUDGET);
+        serial::metric("H5K: EXE26B_INPUT_STOP=",status);
+    }
     let pd=ptr::addr_of!(platform::USER_PD.0).cast::<u64>();
     let safe=cpu::cr3()==root&&platform::entry_stack_guard_ok()&&(0..3).all(|i|pd.add(DIRECT_PD+i).read()==0)&&phys(DIRECT_COPIED_STACK.0,1,false).is_none();
     if DIRECT_COPIED_INSTALLER&&status==1&&safe{serial::metric("H5K: EXE26_INSTALLER_EXIT=",EXIT as u64);return Ok(());}
     if status!=5||!safe{
         serial::metric("H5K: EXE14_RESUME_STOP_STATUS=",status);
-        serial::write("H5K: EXE16E_INPUT_FAILURE|");serial::line(&copied_failure_detail());return Err("Copied guest stopped during input");
+        serial::write("H5K: EXE16E_INPUT_FAILURE|");serial::line(&copied_failure_detail());return Err(if DIRECT_COPIED_INSTALLER&&status==3&&safe{"Installer execution watchdog expired; partial files retained"}else{"Copied guest stopped during input"});
     }
     if (DIRECT_API_CALLS<=calls&&COPIED_MODAL_MESSAGES<=modal_messages&&(&*ptr::addr_of!(COPIED_FILE_REQUEST)).is_none())||(&*ptr::addr_of!(COPIED_WINDOW_SURFACE)).is_none(){return Err("Copied guest did not repaint");}
     serial::metric("H5K: EXE14_RESUMED_API_CALLS=",DIRECT_API_CALLS-calls);Ok(())

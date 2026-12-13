@@ -209,6 +209,9 @@ def main():
                         raise RuntimeError(b[-24000:].decode(errors="replace"))
                     time.sleep(.2)
                 else:raise RuntimeError(f"Only {len(written)} distinct output IDs: {b[-12000:]!r}")
+                assert b"EXE26B_INSTALLER_INPUT_BUDGET=0x0000000000001770" in b
+                assert b"EXE26B_INPUT_STOP=0x0000000000000003" not in b,"Installer watchdog expired"
+                assert b"EXE14_INPUT_ERROR|" not in b,b[-12000:].decode(errors="replace")
                 assert len(written)>64, ("Installer stopped before payload",len(written))
                 # Record the actual guest stop, then independently verify all payload bytes.
                 print(b[-24000:].decode(errors="replace"),flush=True)
