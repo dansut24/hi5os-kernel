@@ -126,13 +126,14 @@ fn number(b:&[u8],base:usize)->Option<usize>{
         if d>=base{return None;}n=n.checked_mul(base)?.checked_add(d)?;if n>MAX_BODY{return None;}}
     Some(n)
 }
-fn header(b:&[u8])->Result<Option<(usize,Frame)>,&'static str>{
+// Returns (body start, framing, connection reusable per HTTP version and Connection header).
+fn header(b:&[u8])->Result<Option<(usize,Frame,bool)>,&'static str>{
     let Some(i)=b.windows(4).position(|w|w==b"\r\n\r\n")else{if b.len()>HEADER_LIMIT{return Err("HTTP header too large");}return Ok(None);};
     if i>HEADER_LIMIT{return Err("HTTP header too large");}
     let mut lines=b[..i].split(|x|*x==10);let status=lines.next().ok_or("Missing HTTP status")?;
     let code=status_code(status).ok_or("Invalid HTTP status")?;
     if code<200||code==304{return Err("Unsupported HTTP status");}
-    if code==204{return Ok(Some((i+4,Frame::Length(0))));}
+    let mut reusable=status.starts_with(b"HTTP/1.1 ");
     let mut length=None;let mut chunk=false;
     for line in lines{
         let l=line.strip_suffix(b"\r").unwrap_or(line);
@@ -141,13 +142,17 @@ fn header(b:&[u8])->Result<Option<(usize,Frame)>,&'static str>{
         if key.eq_ignore_ascii_case(b"content-length"){if length.is_some(){return Err("Duplicate Content-Length");}length=Some(number(value,10).ok_or("Invalid length or over 4 MiB")?);}
         if key.eq_ignore_ascii_case(b"transfer-encoding"){if chunk||!value.eq_ignore_ascii_case(b"chunked"){return Err("Unsupported transfer encoding");}chunk=true;}
         if key.eq_ignore_ascii_case(b"content-encoding")&&!value.eq_ignore_ascii_case(b"identity"){return Err("Compressed response unsupported");}
+        if key.eq_ignore_ascii_case(b"connection"){for token in value.split(|x|*x==b','){let token=trim(token);if token.eq_ignore_ascii_case(b"close"){reusable=false;}else if token.eq_ignore_ascii_case(b"keep-alive"){reusable=true;}}}
     }
     if chunk&&length.is_some(){return Err("Conflicting HTTP body framing");}
-    Ok(Some((i+4,if chunk{Frame::Chunked}else if let Some(n)=length{Frame::Length(n)}else{Frame::Close})))
+    if code==204{return Ok(Some((i+4,Frame::Length(0),reusable)));}
+    let frame=if chunk{Frame::Chunked}else if let Some(n)=length{Frame::Length(n)}else{Frame::Close};
+    Ok(Some((i+4,frame,reusable&&!matches!(frame,Frame::Close))))
 }
 // Returns total decoded length only once every chunk and the final trailer line are complete.
 // This is a validation pass; the caller compacts the data only after success.
-fn chunks(b:&[u8])->Result<Option<usize>,&'static str>{
+// Returns (decoded length, bytes consumed including trailers); trailing bytes belong to the next response.
+fn chunks(b:&[u8])->Result<Option<(usize,usize)>,&'static str>{
     let mut p=0;let mut total=0;
     loop{
         let Some(e)=b[p..].windows(2).position(|w|w==b"\r\n")else{return if b.len()-p>128{Err("Chunk header too long")}else{Ok(None)};};
@@ -157,7 +162,7 @@ fn chunks(b:&[u8])->Result<Option<usize>,&'static str>{
         if size==0{
             let mut trailers=0;
             loop{let Some(e)=b[p..].windows(2).position(|w|w==b"\r\n")else{return if b.len()-p>512{Err("Chunk trailer too long")}else{Ok(None)};};
-                if e==0{if p+2!=b.len(){return Err("Unexpected trailing bytes");}return Ok(Some(total));}
+                if e==0{return Ok(Some((total,p+2)));}
                 trailers+=e+2;if trailers>512||!b[p..p+e].contains(&b':'){return Err("Invalid chunk trailer");}p+=e+2;
             }
         }
@@ -166,20 +171,29 @@ fn chunks(b:&[u8])->Result<Option<usize>,&'static str>{
         if &b[p+size..p+size+2]!=b"\r\n"{return Err("Invalid chunk terminator");}p+=size+2;
     }
 }
-pub fn complete(b:&mut[u8],used:usize,fin:bool)->Result<Option<(usize,u8)>,&'static str>{
+// Like complete(), but also reports bytes consumed and whether the connection may be
+// reused for the next request. Bytes at b[consumed..used] are the start of the next
+// response and are left untouched by body compaction. A peer FIN forbids reuse.
+pub fn complete_reuse(b:&mut[u8],used:usize,fin:bool)->Result<Option<(usize,u8,usize,bool)>,&'static str>{
     if used>b.len(){return Err("Response exceeds buffer");}
-    let Some((start,fr))=header(&b[..used])?else{return if fin{Err("Incomplete HTTP header")}else{Ok(None)};};
+    let Some((start,fr,reusable))=header(&b[..used])?else{return if fin{Err("Incomplete HTTP header")}else{Ok(None)};};
     let count=used-start;
     match fr{
-        Frame::Length(len)=>{if count>len{return Err("Unexpected trailing bytes");}if count<len{return if fin{Err("Incomplete HTTP body")}else{Ok(None)};}b.copy_within(start..used,0);Ok(Some((len,0)))},
-        Frame::Close=>{if count>MAX_BODY{return Err("Body exceeds 4 MiB");}if !fin{return Ok(None);}b.copy_within(start..used,0);Ok(Some((count,1)))},
-        Frame::Chunked=>{let Some(total)=chunks(&b[start..used])?else{return if fin{Err("Incomplete chunked body")}else{Ok(None)};};
+        Frame::Length(len)=>{if count<len{return if fin{Err("Incomplete HTTP body")}else{Ok(None)};}b.copy_within(start..start+len,0);Ok(Some((len,0,start+len,reusable&&!fin)))},
+        Frame::Close=>{if count>MAX_BODY{return Err("Body exceeds 4 MiB");}if !fin{return Ok(None);}b.copy_within(start..used,0);Ok(Some((count,1,used,false)))},
+        Frame::Chunked=>{let Some((total,consumed))=chunks(&b[start..used])?else{return if fin{Err("Incomplete chunked body")}else{Ok(None)};};
             let mut p=start;let mut dst=0;
             loop{let e=b[p..used].windows(2).position(|w|w==b"\r\n").ok_or("Invalid chunk")?;
                 let size=number(b[p..p+e].split(|x|*x==b';').next().unwrap_or(&[]),16).ok_or("Invalid chunk size")?;p+=e+2;if size==0{break;}
                 b.copy_within(p..p+size,dst);dst+=size;p+=size+2;
-            }Ok(Some((total,2)))
+            }Ok(Some((total,2,start+consumed,reusable&&!fin)))
         }
+    }
+}
+pub fn complete(b:&mut[u8],used:usize,fin:bool)->Result<Option<(usize,u8)>,&'static str>{
+    match complete_reuse(b,used,fin)?{
+        Some((len,mode,consumed,_))=>if consumed!=used{Err("Unexpected trailing bytes")}else{Ok(Some((len,mode)))},
+        None=>Ok(None),
     }
 }
 // Text-only HTML preview. No script execution, remote resources, CSS, forms or navigation.
@@ -202,6 +216,22 @@ pub fn preview(src:&[u8],out:&mut[u8])->usize{
         else if (32..127).contains(&c){out[n]=c;n+=1;}i+=1;
     }n
 }
+fn reuse_test()->bool{
+    fn check(src:&[u8],fin:bool,want:Option<(usize,u8,usize,bool)>,payload:&[u8],rest:&[u8])->bool{
+        let mut b=[0;512];b[..src.len()].copy_from_slice(src);
+        match complete_reuse(&mut b,src.len(),fin){Ok(got)=>got==want&&&b[..payload.len()]==payload&&want.map_or(true,|w|&b[w.2..src.len()]==rest),Err(_)=>false}
+    }
+    let next=b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nxy";
+    let mut joined=[0;512];let first=b"HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\nabc";
+    joined[..first.len()].copy_from_slice(first);joined[first.len()..first.len()+next.len()].copy_from_slice(next);
+    check(&joined[..first.len()+next.len()],false,Some((3,0,first.len(),true)),b"abc",next)&&
+    check(b"HTTP/1.1 200 OK\r\nContent-Length: 3\r\nConnection: close\r\n\r\nabc",false,Some((3,0,60,false)),b"abc",b"")&&
+    check(b"HTTP/1.0 200 OK\r\nContent-Length: 3\r\n\r\nabc",false,Some((3,0,41,false)),b"abc",b"")&&
+    check(b"HTTP/1.0 200 OK\r\nContent-Length: 3\r\nConnection: keep-alive\r\n\r\nabc",false,Some((3,0,65,true)),b"abc",b"")&&
+    check(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n2\r\nab\r\n0\r\nX-T: 1\r\n\r\nNEXT",false,Some((2,2,67,true)),b"ab",b"NEXT")&&
+    check(b"HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\nabc",true,Some((3,0,41,false)),b"abc",b"")&&
+    check(b"HTTP/1.1 200 OK\r\n\r\nabc",true,Some((3,1,22,false)),b"abc",b"")
+}
 pub fn self_test()->bool{
     fn test(src:&[u8],fin:bool,want:Result<Option<(usize,u8)>,&'static str>,payload:&[u8])->bool{
         let mut b=[0;512];b[..src.len()].copy_from_slice(src);let got=complete(&mut b,src.len(),fin);got==want&&(payload.is_empty()||&b[..payload.len()]==payload)
@@ -214,6 +244,7 @@ pub fn self_test()->bool{
     test(k,false,Ok(Some((3,2))),b"abc")&&test(&k[..k.len()-1],false,Ok(None),b"")&&
     test(&k[..k.len()-1],true,Err("Incomplete chunked body"),b"")&&
     test(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nContent-Length: 2\r\n\r\n",false,Err("Conflicting HTTP body framing"),b"")&&
+    reuse_test()&&
     &text[..n]==b"Hello\nA & B\n"&&{let ok=document_metadata_test()&&download_test();crate::serial::line(if ok{"H5K: HTTP_DOCUMENT_METADATA_OK"}else{"H5K: HTTP_DOCUMENT_METADATA_FAILED"});ok}
 }
 
