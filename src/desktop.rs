@@ -122,12 +122,13 @@ const CACHE_CAP:usize=1536*1024;
 const EMPTY_WEB:CachedWeb=CachedWeb{valid:false,len:0,source:crate::http::EMPTY_LINK,status:0,links:[crate::http::EMPTY_LINK;8],link_count:0,scroll:0,msg:""};
 static mut WEB_CACHE:[CachedWeb;4]=[EMPTY_WEB;4];
 static mut WEB_CACHE_BYTES:[[u8;CACHE_CAP];4]=[[0;CACHE_CAP];4];
-#[derive(Clone,Copy,PartialEq,Eq)]enum OfficeFile{Word,Sheet,Docx,Xlsx,Csv,OpenWord,OpenSheet,Slides,Pptx,SlidesPdf,Pdf,OpenSlides,OpenPdf}
+#[derive(Clone,Copy,PartialEq,Eq)]enum OfficeFile{Word,Sheet,Docx,Xlsx,Csv,OpenWord,OpenSheet,Slides,Pptx,SlidesPdf,Pdf,OpenSlides,OpenPdf,GuestOpen,GuestSave}
 impl OfficeFile{
-    fn ext(self)->&'static str{match self{Self::Word|Self::OpenWord=>".h5doc",Self::Sheet|Self::OpenSheet=>".h5sheet",Self::Docx=>".docx",Self::Xlsx=>".xlsx",Self::Csv=>".csv",Self::Slides|Self::OpenSlides=>".h5slide",Self::Pptx=>".pptx",Self::SlidesPdf|Self::Pdf|Self::OpenPdf=>".pdf"}}
+    fn ext(self)->&'static str{match self{Self::Word|Self::OpenWord=>".h5doc",Self::Sheet|Self::OpenSheet=>".h5sheet",Self::Docx=>".docx",Self::Xlsx=>".xlsx",Self::Csv=>".csv",Self::Slides|Self::OpenSlides=>".h5slide",Self::Pptx=>".pptx",Self::SlidesPdf|Self::Pdf|Self::OpenPdf=>".pdf",Self::GuestOpen|Self::GuestSave=>""}}
     fn accepts(self,name:&str)->bool{let n=name.to_ascii_lowercase();n.ends_with(self.ext())||(self==Self::OpenSheet&&(n.ends_with(".xlsx")||n.ends_with(".csv")))||(self==Self::OpenSlides&&n.ends_with(".pptx"))}
-    fn opening(self)->bool{matches!(self,Self::OpenWord|Self::OpenSheet|Self::OpenSlides|Self::OpenPdf)}
-    fn title(self)->&'static str{match self{Self::Word|Self::Sheet|Self::Slides|Self::Pdf=>"Save As",Self::Pptx=>"Export PowerPoint",Self::SlidesPdf=>"Export presentation PDF",Self::Docx=>"Export Word document",Self::Xlsx=>"Export Excel workbook",Self::Csv=>"Export CSV values",_=>"Open file"}}
+    fn opening(self)->bool{matches!(self,Self::OpenWord|Self::OpenSheet|Self::OpenSlides|Self::OpenPdf|Self::GuestOpen)}
+    fn guest(self)->bool{matches!(self,Self::GuestOpen|Self::GuestSave)}
+    fn title(self)->&'static str{match self{Self::Word|Self::Sheet|Self::Slides|Self::Pdf=>"Save As",Self::Pptx=>"Export PowerPoint",Self::SlidesPdf=>"Export presentation PDF",Self::Docx=>"Export Word document",Self::Xlsx=>"Export Excel workbook",Self::Csv=>"Export CSV values",Self::GuestSave=>"Choose file path (read-only pilot)",_=>"Open file"}}
 }
 struct OfficePicker{mode:OfficeFile,folder:u32,name:alloc::string::String,replace_name:bool,scroll:usize,selected:Option<u32>,overwrite:Option<u32>,msg:&'static str}
 struct PendingImages{next:usize,end:usize,start:u64,image_ticks:u64,next_tick:u64,status:&'static str}
@@ -1033,11 +1034,52 @@ impl Ui{
             let result=crate::trial::copied_modal_close();self.copied_input_result(result);
         }else{self.close();}
     }
+    fn copied_picker_targets(&self){
+        if let Some((r,sw,sh))=self.copied_client_rect(){
+            let [logging,browse]=crate::trial::copied_picker_targets();
+            for(target,marker)in [(logging,"H5K: EXE16E_LOGGING_POINT="),(browse,"H5K: EXE16E_BROWSE_POINT=")]{
+                if let Some((x,y))=target{serial::metric(marker,(((r.x+x*r.w/sw)as u64)<<32)|(r.y+y*r.h/sh)as u64);}
+            }
+        }
+    }
+    fn copied_picker_begin(&mut self){
+        let Some(req)=crate::trial::copied_file_request()else{return;};
+        if self.picker.is_some(){return;}
+        let status=self.picker_mount(false);
+        self.picker=Some(OfficePicker{mode:if req.save{OfficeFile::GuestSave}else{OfficeFile::GuestOpen},folder:crate::hi5fs::DOCUMENTS,name:req.name,replace_name:true,scroll:0,selected:None,overwrite:None,msg:status.err().unwrap_or(if req.save{"Choose path; persistent guest writes not yet enabled"}else{"Choose one existing file (read-only)"})});
+        self.menu=false;self.context=None;self.notifications=false;self.task_switch=false;
+        serial::line("H5K: EXE16E_HI5FS_PICKER_OPEN");
+        self.draw();
+    }
+    fn picker_cancel(&mut self){
+        let guest=self.picker.take().is_some_and(|d|d.mode.guest());
+        if guest{let result=crate::trial::copied_file_complete(None);self.copied_input_result(result);}else{self.draw();}
+    }
+    fn copied_picker_commit(&mut self,mut d:OfficePicker){
+        let result=(||->Result<alloc::string::String,&'static str>{
+            let name=d.name.trim();
+            if name.is_empty()||name.len()>64||name.contains('/')||name.contains('\\'){return Err("Enter a valid filename");}
+            let fs=self.hi5fs.as_ref().ok_or("No mounted data disk")?;
+            let home=fs.path(crate::hi5fs::HOME);let folder=fs.path(d.folder);
+            if folder!=home&&!folder.starts_with(alloc::format!("{}/",home).as_str()){return Err("Outside local workspace");}
+            let selected=fs.child(d.folder,name);
+            if selected.is_some_and(|id|!fs.entry(id).is_some_and(|e|!e.dir&&e.owner==1)){return Err("Select a user file");}
+            if d.mode.opening()&&selected.is_none(){return Err("File not found");}
+            let mut disk=self.store.hi5disk().ok_or("Data disk unavailable")?;
+            let native=crate::hi5fs::Fs::mount(&mut disk)?.ok_or("No mounted data disk")?;
+            if native.generation()!=fs.generation(){return Err("Volume changed; retry");}
+            crate::trial::copied_file_grant(native,disk,d.folder,selected,name)
+        })();
+        match result{
+            Ok(path)=>{let result=crate::trial::copied_file_complete(Some(path));self.copied_input_result(result);},
+            Err(e)=>{d.msg=e;self.picker=Some(d);self.draw();}
+        }
+    }
     fn copied_input_result(&mut self,result:Result<bool,&'static str>){
         match result{
-            Ok(true)=>{if let Some(surface)=crate::trial::take_copied_window(){self.copied_surface_update(surface);}self.draw();self.copied_list_targets();self.copied_modal_targets();self.copied_geometry_metric();serial::line("H5K: EXE14_NATIVE_REPAINT");},
+            Ok(true)=>{if let Some(surface)=crate::trial::take_copied_window(){self.copied_surface_update(surface);}self.draw();self.copied_list_targets();self.copied_modal_targets();self.copied_geometry_metric();self.copied_picker_targets();self.copied_picker_begin();serial::line("H5K: EXE14_NATIVE_REPAINT");},
             Ok(false)=>{},
-            Err(e)=>{self.fs_msg=e;serial::write("H5K: EXE14_INPUT_ERROR|");serial::line(e);self.close();}
+            Err(e)=>{self.fs_msg=e;let detail=crate::trial::copied_failure_detail();self.fs_preview=alloc::format!("{}\n{}",e,detail).into_bytes();serial::write("H5K: EXE14_INPUT_ERROR|");serial::line(e);self.close();}
         }
     }
     fn copied_window_open(&mut self,surface:crate::trial::CopiedWindowSurface){
@@ -1072,7 +1114,7 @@ impl Ui{
         }
         serial::metric("H5K: EXE14_POINTER=",((self.mx as u64)<<32)|self.my as u64);
         self.copied_list_targets();self.copied_modal_targets();self.copied_geometry_metric();
-        serial::line("H5K: EXE12_NATIVE_WINDOW_PRESENTED");
+        self.copied_picker_targets();serial::line("H5K: EXE12_NATIVE_WINDOW_PRESENTED");
     }
     fn copied_exe_action(&mut self,path:&str){
         if self.auth.stage!=0{return;}
@@ -1430,8 +1472,8 @@ impl Ui{
         }else{c.text_limit(x,y+54,"Storage is unavailable. No file has been saved.",HI5_CORAL,false,right);c.text_limit(x,y+82,"Attach the persistent Hi5OS data disk and retry.",HI5_PALE,false,right);}
         c.text_limit(x,bottom-94,"Filename",HI5_PALE,false,x+100);c.round(x+102,bottom-97,right-x-102,29,5,if d.replace_name{[24,104,108]}else{HI5_SURFACE});c.text_limit(x+108,bottom-94,&d.name,WHITE,false,right-4);
         let msg=if d.overwrite.is_some(){"File exists. Confirm Replace or cancel."}else{d.msg};c.text_limit(x,bottom-62,msg,if d.overwrite.is_some()||self.hi5fs.is_none(){HI5_CORAL}else{HI5_PALE},false,right);
-        if !d.mode.opening()&&self.hi5fs.is_some(){self.button(Rect{x,y:bottom-34,w:115,h:27},"New folder",HI5_SURFACE,HI5_PALE);}
-        if self.hi5fs.is_some(){self.button(Rect{x:right-145,y:bottom-34,w:145,h:27},if d.overwrite.is_some(){"Replace"}else if d.mode.opening(){"Open"}else{"Save"},HI5_MINT,HI5_NAVY);}
+        if !d.mode.opening()&&!d.mode.guest()&&self.hi5fs.is_some(){self.button(Rect{x,y:bottom-34,w:115,h:27},"New folder",HI5_SURFACE,HI5_PALE);}
+        if self.hi5fs.is_some(){self.button(Rect{x:right-145,y:bottom-34,w:145,h:27},if d.overwrite.is_some(){"Replace"}else if d.mode.opening(){"Open"}else if d.mode.guest(){"Choose path"}else{"Save"},HI5_MINT,HI5_NAVY);}
     }
     fn picker_folder(&mut self,id:u32){if let Some(d)=self.picker.as_mut(){if self.hi5fs.as_ref().is_some_and(|f|f.entry(id).is_some_and(|e|e.dir)&&(id==crate::hi5fs::HOME||f.path(id).starts_with(alloc::format!("{}/",f.path(crate::hi5fs::HOME)).as_str()))){d.folder=id;d.scroll=0;d.selected=None;d.overwrite=None;d.msg="Choose folder and filename | Enter: save/open";}}self.draw();}
     fn picker_choose(&mut self,id:u32){let Some(e)=self.hi5fs.as_ref().and_then(|f|f.entry(id)).copied()else{return;};if e.dir{self.picker_folder(id);}else if let Some(d)=self.picker.as_mut(){d.name=alloc::string::String::from(e.name());d.selected=Some(id);d.replace_name=true;d.overwrite=None;self.draw();}}
@@ -1443,6 +1485,7 @@ impl Ui{
     }
     fn picker_commit(&mut self){
         let Some(mut d)=self.picker.take()else{return;};
+        if d.mode.guest(){self.copied_picker_commit(d);return;}
         let result=(||->Result<(),&'static str>{
             let name=d.name.trim();if name.is_empty()||name.contains('/')||name=="."||name==".."{return Err("Enter a filename, not a path");}
             let mut name=alloc::string::String::from(name);
@@ -1467,11 +1510,11 @@ impl Ui{
             serial::line("H5K: OFFICE_FILE_DIALOG_SAVED");Ok(())
         })();
         if let Err(e)=result{d.msg=e;if e!="Confirm replacement"{d.overwrite=None;}self.picker=Some(d);serial::line("H5K: OFFICE_FILE_DIALOG_PENDING");}
-        else if !d.mode.opening(){self.notify("Office file saved to selected folder");}
+        else if !d.mode.opening()&&!d.mode.guest(){self.notify("Office file saved to selected folder");}
         self.draw();
     }
     fn picker_key(&mut self,key:u8){
-        if key==1{self.picker=None;self.draw();return;}if key==0x1c{self.picker_commit();return;}if key==0x3c&&self.picker.as_ref().is_some_and(|d|!d.mode.opening()){self.picker_mkdir();return;}
+        if key==1{self.picker_cancel();return;}if key==0x1c{self.picker_commit();return;}if key==0x3c&&self.picker.as_ref().is_some_and(|d|!d.mode.opening()&&!d.mode.guest()){self.picker_mkdir();return;}
         if key==0x0f{let id=self.picker.as_ref().and_then(|d|d.selected);if let Some(id)=id{self.picker_choose(id);}return;}
         let Some(d)=self.picker.as_mut()else{return;};
         if self.ctrl&&key==0x1e{d.replace_name=true;d.overwrite=None;}
@@ -1489,9 +1532,9 @@ impl Ui{
     }
     fn picker_click(&mut self,x:usize,y:usize){
         let r=self.picker_rect();if !r.hit(x,y){return;}let bx=r.x+14;let right=r.x+r.w-14;let bottom=r.y+r.h;
-        if x>=right-75&&y<r.y+34{self.picker=None;self.draw();return;}
+        if x>=right-75&&y<r.y+34{self.picker_cancel();return;}
         let Some(d)=self.picker.as_ref()else{return;};if self.hi5fs.is_none(){return;}
-        if y>=bottom-34&&y<bottom-7{if x>=right-145{self.picker_commit();}else if x<bx+115&&!d.mode.opening(){self.picker_mkdir();}return;}
+        if y>=bottom-34&&y<bottom-7{if x>=right-145{self.picker_commit();}else if x<bx+115&&!d.mode.opening()&&!d.mode.guest(){self.picker_mkdir();}return;}
         if y>=bottom-97&&y<bottom-68&&x>=bx+102{if let Some(d)=self.picker.as_mut(){d.replace_name=true;d.overwrite=None;}self.draw();return;}
         if y>=r.y+63&&y<r.y+90&&x>=bx{let i=(x-bx)/((r.w-36)/5);let folder=match i{0=>self.hi5fs.as_ref().and_then(|f|f.entry(d.folder)).map(|e|e.parent),1=>Some(crate::hi5fs::HOME),2=>Some(6),3=>Some(7),4=>Some(8),_=>None};if let Some(id)=folder{self.picker_folder(id);}return;}
         if y>=r.y+95&&y<r.y+95+self.picker_rows()*25&&x>=bx&&x<right{let ids=self.picker_entries(d);if let Some(&id)=ids.get(d.scroll+(y-r.y-95)/25){self.picker_choose(id);}}

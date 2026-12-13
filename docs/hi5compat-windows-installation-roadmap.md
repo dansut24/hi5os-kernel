@@ -37,3 +37,6 @@ EXE16 fully green: genuine list and dropdown selection, callbacks, relaunch and 
 EXE16B green and user manual UTM confirmed genuine launch, interactive controls, dropdowns, categories and About dialog. Visual test found rough text, tiny fixed client on resize and HD. EXE16C addresses client sizing and higher-resolution common-control rendering; CI and manual visual retest pending, then EXE17 SSH.
 
 EXE16D user correction: respect actual guest window styles, fixed dialogs do not maximize/resize; use native logical geometry and retain high resolution control raster. New tests reject forbidden shell actions and qualify modal refit. Pending CI and manual visual check, then EXE17.
+
+## Revised priority (user, 2026-12-13)
+After EXE16E file picker qualification pause PuTTY. EXE17 SSH and remaining EXE18 imports deferred, implement shared imports as required by installation. Next EXE19–24 full 7-Zip download via Hi5Browser, double-click, genuine installer and installed app. EXE16D manual showed improved fixed frames and nested Licence, Browse and Terminal category stops. EXE16E targets Browse only; Terminal remains open. Persistent writes EXE21. No change to agreed full installer short URL.

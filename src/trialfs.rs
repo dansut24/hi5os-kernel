@@ -43,14 +43,14 @@ const WATCH:Watch=Watch{handle:0,path:Path::empty(),subtree:false,filter:0,signa
 const NATIVE_BASE:u64=0x31000;
 #[derive(Clone,Copy)]struct NativeHandle{used:bool,id:u32,pos:u32,read:bool,share:u32}
 const NATIVE_HANDLE:NativeHandle=NativeHandle{used:false,id:0,pos:0,read:false,share:0};
-struct Native{fs:crate::hi5fs::Fs,disk:crate::disk::Hi5Disk,folder:u32,limit:u32,handles:[NativeHandle;16]}
+struct Native{fs:crate::hi5fs::Fs,disk:crate::disk::Hi5Disk,folder:u32,limit:u32,selected:Option<u32>,root:Path,handles:[NativeHandle;16]}
 fn docs()->Path{Path::parse(b"C:\\Documents").unwrap()}
 impl Native{
     fn entry(&self,p:Path)->Option<crate::hi5fs::Entry>{
-        if p.parent()!=docs()||p==docs(){return None;}
+        if p.parent()!=self.root||p==self.root{return None;}
         let name=core::str::from_utf8(p.name()).ok()?;
         let e=*self.fs.entry(self.fs.child(self.folder,name)?)?;
-        if e.dir||e.owner!=1||e.len>self.limit{return None;}Some(e)
+        if e.dir||e.owner!=1||e.len>self.limit||self.selected.is_some_and(|id|id!=e.id){return None;}Some(e)
     }
     fn info(&self,p:Path)->Option<Info>{let e=self.entry(p)?;let stamp=|t:u64|t.saturating_add(11644473600).saturating_mul(10000000);
         Some(Info{path:p,size:e.len,attrs:129,times:[stamp(e.created),stamp(e.modified),stamp(e.modified)]})}
@@ -69,7 +69,7 @@ impl Native{
         let size=self.fs.entry(a.id).ok_or(6u32)?.len;let n=out.len().min(size.saturating_sub(a.pos) as usize);
         if n!=0{self.fs.read_at(&mut self.disk,a.id,a.pos as u64,&mut out[..n]).map_err(|_|23u32)?;self.handles[i].pos+=n as u32;}Ok(n)
     }
-    fn handle_info(&self,h:u64)->Result<Info,u32>{let a=self.handles[self.index(h)?];let e=self.fs.entry(a.id).ok_or(6u32)?;let p=Path::parse(alloc::format!("C:\\Documents\\{}",e.name()).as_bytes()).ok_or(6u32)?;self.info(p).ok_or(6)}
+    fn handle_info(&self,h:u64)->Result<Info,u32>{let a=self.handles[self.index(h)?];let e=self.fs.entry(a.id).ok_or(6u32)?;let p=Path::parse(alloc::format!("C:\\{}\\{}",core::str::from_utf8(self.root.bytes()).map_err(|_|6u32)?,e.name()).as_bytes()).ok_or(6u32)?;self.info(p).ok_or(6)}
 }
 pub struct Fs{files:[File;FC],dirs:[Dir;DC],handles:[Handle;HC],data:[Vec<u8>;FC],watches:[Watch;16],watch_next:u64,native:Option<Native>}
 impl Fs{
@@ -89,9 +89,22 @@ impl Fs{
             if e.dir||e.owner!=1||e.len>limit||p.parent()!=docs()||!p.name().eq_ignore_ascii_case(e.name().as_bytes())||self.info(p).is_some(){return Err(5);}count+=1;
         }
         if count==0{return Err(2);}
-        self.native=Some(Native{fs,disk,folder,limit,handles:[NATIVE_HANDLE;16]});Ok(count)
+        self.native=Some(Native{fs,disk,folder,limit,selected:None,root:docs(),handles:[NATIVE_HANDLE;16]});Ok(count)
     }
-    fn native_path(&self,p:Path)->bool{self.native.is_some()&&(p==docs()||p.child(docs()))}
+    // Explicit selection only. No sibling access or persistent writes.
+    pub fn attach_selected(&mut self,fs:crate::hi5fs::Fs,disk:crate::disk::Hi5Disk,folder:u32,selected:Option<u32>)->Result<(),u32>{
+        let root=Path::parse(b"C:\\Hi5FS").ok_or(87u32)?;
+        let id=selected.unwrap_or(0);
+        if !fs.entry(folder).is_some_and(|e|e.dir&&e.owner==1){return Err(5);}
+        if id!=0&&!fs.entry(id).is_some_and(|e|e.owner==1&&!e.dir&&e.parent==folder&&e.len<=4*1024*1024){return Err(5);}
+        if let Some(n)=self.native.as_ref(){
+            return if n.root==root&&n.folder==folder&&n.selected==Some(id){Ok(())}else{Err(32)};
+        }
+        if self.info(root).is_some(){return Err(5);}
+        self.mkdir(root)?;
+        self.native=Some(Native{fs,disk,folder,limit:4*1024*1024,selected:Some(id),root,handles:[NATIVE_HANDLE;16]});Ok(())
+    }
+    fn native_path(&self,p:Path)->bool{self.native.as_ref().is_some_and(|n|p==n.root||p.child(n.root))}
     fn native_handle(h:u64)->bool{(NATIVE_BASE..NATIVE_BASE+16).contains(&h)}
     pub fn watch_handle(h:u64)->bool{(WATCH_BASE..NATIVE_BASE).contains(&h)}
     pub fn watch_open(&mut self,p:Path,subtree:bool,filter:u32)->Result<u64,u32>{
@@ -144,7 +157,7 @@ impl Fs{
     pub fn write(&mut self,h:u64,src:&[u8])->Result<usize,u32>{if Self::native_handle(h){return Err(5);}let i=self.index(h)?;let a=self.handles[i];if !a.write{return Err(5);}let end=a.pos.checked_add(src.len()).ok_or(112u32)?;
         if end>CAP||end.saturating_sub(self.files[a.file].len)>self.free_bytes()as usize{return Err(112);}let f=&mut self.files[a.file];let b=&mut self.data[a.file];if end>b.len(){b.try_reserve_exact(end-b.len()).map_err(|_|112u32)?;b.resize(end,0);}b[a.pos..end].copy_from_slice(src);let old=f.len;f.len=f.len.max(end);let p=f.path;let mask=16|if old!=f.len{8}else{0};self.handles[i].pos=end;if !src.is_empty(){self.changed(p,mask);}Ok(src.len())}
     pub fn close_all(&mut self){self.handles.fill(HANDLE);self.watches.fill(WATCH);if let Some(n)=self.native.as_mut(){n.handles.fill(NATIVE_HANDLE);}}
-    pub fn info(&self,p:Path)->Option<Info>{if self.native_path(p)&&p!=docs(){return self.native.as_ref()?.info(p);}if let Some(i)=self.file(p){let f=self.files[i];Some(Info{path:p,size:f.len as u32,attrs:f.attrs,times:f.times})}else if self.dir(p){Some(Info{path:p,size:0,attrs:16,times:[stamp();3]})}else{None}}
+    pub fn info(&self,p:Path)->Option<Info>{if self.native.as_ref().is_some_and(|n|p.child(n.root)){return self.native.as_ref()?.info(p);}if let Some(i)=self.file(p){let f=self.files[i];Some(Info{path:p,size:f.len as u32,attrs:f.attrs,times:f.times})}else if self.dir(p){Some(Info{path:p,size:0,attrs:16,times:[stamp();3]})}else{None}}
     pub fn handle_info(&self,h:u64)->Result<Info,u32>{if Self::native_handle(h){return self.native.as_ref().ok_or(6u32)?.handle_info(h);}let i=self.index(h)?;self.info(self.files[self.handles[i].file].path).ok_or(6)}
     pub fn set_times(&mut self,h:u64,t:[Option<u64>;3])->Result<(),u32>{if Self::native_handle(h){return Err(5);}let i=self.index(h)?;let a=self.handles[i];if !a.write{return Err(5);}for (j,v) in t.iter().enumerate(){if let Some(v)=v{self.files[a.file].times[j]=*v;}}let p=self.files[a.file].path;let mask=(if t[0].is_some(){0x40}else{0})|(if t[1].is_some(){0x20}else{0})|(if t[2].is_some(){0x10}else{0});self.changed(p,mask);Ok(())}
     pub fn set_attrs(&mut self,p:Path,attrs:u32)->Result<(),u32>{if self.native_path(p){return Err(5);}let i=self.file(p).ok_or(2u32)?;if attrs&!0x27!=0&&attrs!=128{return Err(87);}self.files[i].attrs=if attrs==0{128}else{attrs};self.changed(p,4);Ok(())}
@@ -180,7 +193,7 @@ impl Fs{
         self.changed(src,1);self.changed(dst,1|8|16);Ok(())
     }
     pub fn rename(&mut self,src:Path,dst:Path)->Result<(),u32>{if self.native_path(src)||self.native_path(dst){return Err(5);}let i=self.file(src).ok_or(2u32)?;if self.info(dst).is_some(){return Err(183);}if !self.dir(dst.parent()){return Err(3);}if self.handles.iter().any(|h|h.used&&h.file==i){return Err(32);}self.files[i].path=dst;self.changed(src,1);self.changed(dst,1);Ok(())}
-    pub fn entry(&self,i:usize)->Option<Info>{if i<FC{let f=self.files[i];if f.used{return self.info(f.path);}}else if i<FC+DC{let d=self.dirs[i-FC];if d.used&&d.path.len!=0{return self.info(d.path);}}else if let Some(n)=self.native.as_ref(){let e=n.fs.entries().get(i-FC-DC)?;if e.parent==n.folder{let p=Path::parse(alloc::format!("C:\\Documents\\{}",e.name()).as_bytes())?;return n.info(p);}}None}
+    pub fn entry(&self,i:usize)->Option<Info>{if i<FC{let f=self.files[i];if f.used{return self.info(f.path);}}else if i<FC+DC{let d=self.dirs[i-FC];if d.used&&d.path.len!=0{return self.info(d.path);}}else if let Some(n)=self.native.as_ref(){let e=n.fs.entries().get(i-FC-DC)?;if e.parent==n.folder{let p=Path::parse(alloc::format!("C:\\{}\\{}",core::str::from_utf8(n.root.bytes()).ok()?,e.name()).as_bytes())?;return n.info(p);}}None}
     pub fn matching(&self,pattern:&[u8],cursor:&mut usize)->Option<Info>{
         let cut=pattern.iter().rposition(|c|*c==b'\\'||*c==b'/');
         let (prefix,pat)=if let Some(i)=cut{(&pattern[..i],&pattern[i+1..])}else if pattern.len()>=2&&pattern[1]==b':'{(&pattern[..2],&pattern[2..])}else{(&b""[..],pattern)};

@@ -306,6 +306,30 @@ def main():
                 ppm=tmp/"fixed-dialog.ppm";call("screendump",{"filename":str(ppm)})
                 subprocess.run(["/usr/bin/python3","-c","from PIL import Image; import sys; Image.open(sys.argv[1]).save(sys.argv[2])",str(ppm),str(dist/"copied-exe-fixed-dialog.png")],check=True)
                 print("EXE16D_FIXED_STYLE_QUALIFIED")
+                # Real Logging Browse: native Hi5FS picker, cancellation,
+                # repeat selection and guest API return, no disk writes.
+                turn=control_click(metric(b"EXE16E_LOGGING_POINT"),metric(b"EXE16E_TREE_HWND"))
+                assert b"EXE15B_SELCHANGED_RETURNED=" in turn
+                browse=metric(b"EXE16E_BROWSE_HWND",turn)
+                point=metric(b"EXE16E_BROWSE_POINT",turn)
+                turn=control_click(point,browse)
+                assert b"EXE16E_HI5FS_PICKER_OPEN" in turn
+                ppm=tmp/"picker.ppm";call("screendump",{"filename":str(ppm)})
+                subprocess.run(["/usr/bin/python3","-c","from PIL import Image; import sys; Image.open(sys.argv[1]).save(sys.argv[2])",str(ppm),str(dist/"copied-exe-picker.png")],check=True)
+                off=log.stat().st_size
+                key("esc");wait(b"EXE16E_FILE_DIALOG_CANCELLED",30,off);wait(b"EXE14_NATIVE_REPAINT",30,off)
+                assert b"EXE13_GUEST_RELEASED" not in log.read_bytes()[off:]
+                turn=control_click(metric(b"EXE16E_BROWSE_POINT"),metric(b"EXE16E_BROWSE_HWND"))
+                assert b"EXE16E_HI5FS_PICKER_OPEN" in turn
+                off=log.stat().st_size
+                # Choose existing real file from Documents; no writes are attempted.
+                for ch in "putty.exe":key({"." :"dot"}.get(ch,ch))
+                key("ret")
+                wait(b"EXE16E_HI5FS_GRANT_READONLY",30,off)
+                wait(b"EXE16E_FILE_DIALOG_SELECTED",30,off)
+                wait(b"EXE14_NATIVE_REPAINT",30,off)
+                assert b"EXE13_GUEST_RELEASED" not in log.read_bytes()[off:]
+                print("EXE16E_PICKER_QUALIFIED")
                 p0=log.stat().st_size
                 key("esc");wait(b"EXE12_NATIVE_WINDOW_CLOSED",30,p0)
                 assert b"EXE13_GUEST_RELEASED" in log.read_bytes()[p0:]
@@ -341,8 +365,10 @@ def main():
                 new_bindings = set(re.findall(rb"COPIED_EXE_IMPORT_BOUND\|USER32.dll\|(DefDlgProc[AW])\r?\n", report))
                 assert new_bindings, "No genuine default dialog procedure import bound"
                 assert b"COPIED_EXE_IMPORT_BOUND|USER32.dll|GetDesktopWindow\n" in report.replace(b"\r\n", b"\n")
-                assert f"COPIED_EXE_BOUND_IMPORTS=0x{323+len(new_bindings):016x}".encode() in report
-                assert f"COPIED_EXE_OUTSTANDING_IMPORTS=0x{25-len(new_bindings):016x}".encode() in report
+                assert f"COPIED_EXE_BOUND_IMPORTS=0x{327+len(new_bindings):016x}".encode() in report
+                assert f"COPIED_EXE_OUTSTANDING_IMPORTS=0x{21-len(new_bindings):016x}".encode() in report
+                for name in ["GetOpenFileNameA","GetOpenFileNameW","GetSaveFileNameA","GetSaveFileNameW"]:
+                    assert ("COPIED_EXE_IMPORT_BOUND|COMDLG32.dll|"+name+"\n").encode() in report.replace(b"\r\n",b"\n")
                 assert b"EXE07_NAMED_DIALOG_FIXTURE_OK" in report
                 assert b"EXE08_DIALOG_DESKTOP_FIXTURE_OK" in report
                 assert b"EXE09_TREE_FIXTURE_OK" in report
@@ -358,7 +384,7 @@ def main():
                 assert b"COPIED_EXE_WINSOCK_FIXTURE_OK" in report
                 assert b"COPIED_EXE_WINSOCK_STARTED" in report, "Genuine application never initialized Winsock"
                 for line in report.decode(errors="replace").splitlines():
-                    if any(t in line for t in ("COPIED_EXE_PREVIEW_","COPIED_EXE_WINDOW_","COPIED_EXE_NO_VISIBLE_ROOT","DIRECT_DIALOG_","DIRECT_MESSAGE_UNSUPPORTED","DIRECT_API_REJECTED","DIRECT_API_INVALID_RETURN","DIRECT_COMMON_WINDOW_CREATED","DIRECT_EDITOR_COMPOSED_PIXELS","DIRECT_USER32_CLASS|","DIRECT_SHOW_","EXE07_","EXE08_","EXE09_","EXE10_","EXE11_","EXE12_","EXE13_","EXE14_","EXE15_","EXE15B_","EXE15C_","EXE16_","EXE16B_","EXE16C_","EXE16D_","DIRECT_MODAL_","DIRECT_COMMON_UNSUPPORTED_","DIRECT_COMMON_MESSAGE_UNSUPPORTED=","EXE02_SHARED_API_ERROR|","EXE03_SHARED_API_ERROR|","COPIED_EXE_STATUS=","COPIED_EXE_RIP=","COPIED_EXE_COMPLETED_APIS=","COPIED_EXE_FIRST_IMPORT|","COPIED_EXE_IMPORT_OUTSTANDING|")):print("EXE07_GUI:",line)
+                    if any(t in line for t in ("COPIED_EXE_PREVIEW_","COPIED_EXE_WINDOW_","COPIED_EXE_NO_VISIBLE_ROOT","DIRECT_DIALOG_","DIRECT_MESSAGE_UNSUPPORTED","DIRECT_API_REJECTED","DIRECT_API_INVALID_RETURN","DIRECT_COMMON_WINDOW_CREATED","DIRECT_EDITOR_COMPOSED_PIXELS","DIRECT_USER32_CLASS|","DIRECT_SHOW_","EXE07_","EXE08_","EXE09_","EXE10_","EXE11_","EXE12_","EXE13_","EXE14_","EXE15_","EXE15B_","EXE15C_","EXE16_","EXE16B_","EXE16C_","EXE16D_","EXE16E_","DIRECT_MODAL_","DIRECT_COMMON_UNSUPPORTED_","DIRECT_COMMON_MESSAGE_UNSUPPORTED=","EXE02_SHARED_API_ERROR|","EXE03_SHARED_API_ERROR|","COPIED_EXE_STATUS=","COPIED_EXE_RIP=","COPIED_EXE_COMPLETED_APIS=","COPIED_EXE_FIRST_IMPORT|","COPIED_EXE_IMPORT_OUTSTANDING|")):print("EXE07_GUI:",line)
                 for line in report.decode(errors="replace").splitlines():
                     if "EXE05_WINSOCK_" in line:print(line)
                 trace = report.decode(errors="replace").splitlines()
@@ -411,7 +437,7 @@ def main():
         except Exception:
             if log.exists():
                 for line in log.read_text(errors="replace").splitlines():
-                    if any(k in line for k in ("EXE16D_", "EXE16C_", "EXE16B_", "DIRECT_MODAL_", "EXE16_", "EXE15C_", "EXE15B_", "EXE15_", "EXE14_", "EXE13_", "DIRECT_TRANSLATED_CHARACTER", "DIRECT_API_REJECTED", "DIRECT_COMMON_MESSAGE_UNSUPPORTED", "EXE12_NATIVE_WINDOW_")):
+                    if any(k in line for k in ("EXE16E_", "EXE16D_", "EXE16C_", "EXE16B_", "DIRECT_MODAL_", "EXE16_", "EXE15C_", "EXE15B_", "EXE15_", "EXE14_", "EXE13_", "DIRECT_TRANSLATED_CHARACTER", "DIRECT_API_REJECTED", "DIRECT_COMMON_MESSAGE_UNSUPPORTED", "EXE12_NATIVE_WINDOW_")):
                         print("EXE14_DIAGNOSTIC:",line,flush=True)
             raise
         finally:
