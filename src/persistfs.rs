@@ -129,6 +129,12 @@ impl<D:Device> Session<D>{
         if dir&&self.fs.entries().iter().any(|c|c.parent==e.id){return Err(145);}
         self.fs.remove(&mut self.disk,e.id).map_err(io)
     }
+    pub fn move_replace(&mut self,src:Path,dst:Path,replace:bool)->R<()>{
+        self.writable()?;let e=self.locate(src)?;
+        if e.dir||e.owner!=1||e.id==self.root||self.source==Some(e.id)||self.companion==Some(e.id)||self.handles.iter().flatten().any(|h|h.id==e.id){return Err(5);}
+        let (parent,name)=self.parent(dst)?;if self.fs.child(parent,&name).is_some(){return Err(if replace{50}else{183});}
+        self.fs.relocate(&mut self.disk,e.id,parent,&name,now()).map_err(io)
+    }
     pub fn flush(&mut self,h:u64)->R<()>{self.writable()?;let(_,a)=self.handle(h)?;if !a.write{return Err(5);}
         if !self.disk.flush(){return Err(29);}self.fs.verify_file(&mut self.disk,a.id).map_err(io)
     }
@@ -137,6 +143,7 @@ impl<D:Device> Session<D>{
         let stamp=|t:u64|t.saturating_add(11644473600).saturating_mul(10000000);
         Some(crate::trialfs::Info{path:p,size:e.len,attrs:if e.dir{16}else{128},times:[stamp(e.created),stamp(e.modified),stamp(e.modified)]})
     }
+    pub fn space_bytes(&self)->(u64,u64){let total=self.fs.capacity_bytes();(total.saturating_sub(self.fs.used_blocks()as u64*512),total)}
     pub fn catalogue_len(&self)->usize{self.fs.entries().len()}
     pub fn catalogue_entry(&self,index:usize)->Option<crate::trialfs::Info>{
         let e=self.fs.entries().get(index)?;
