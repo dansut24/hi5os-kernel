@@ -273,7 +273,10 @@ def main():
                     assert marker in b,marker
                 assert b"EXE29A_CRT_ONEXIT_REGISTERED=" in b,"Genuine FM must register its CRT exit callback"
                 assert b"CHROME64_API_COMPLETED|msvcrt.dll|_onexit" in b
-                assert exe20_metric(b"EXE28_INSTALLED_APIS")>14,"Genuine FM must advance past EXE28B"
+                assert b"CHROME64_API_COMPLETED|KERNEL32.dll|GlobalMemoryStatusEx" in b
+                assert 0<exe20_metric(b"EXE29B_MEMORY_AVAILABLE")<=exe20_metric(b"EXE29B_MEMORY_TOTAL")<=1024*1024*1024
+                assert 0<exe20_metric(b"EXE29B_COMMIT_AVAILABLE")<=48*1024*1024
+                assert exe20_metric(b"EXE28_INSTALLED_APIS")>58,"Genuine FM must advance past EXE29A"
                 assert exe20_metric(b"EXE28_INSTALLED_STOP") in (1,2,5),"FM fault must be contained; no timeout or kernel fault"
                 print("EXE28_INSTALLED_ENTRY_QUALIFIED",exe20_metric(b"EXE28_INSTALLED_APIS"),"stop",exe20_metric(b"EXE28_INSTALLED_STOP"),flush=True)
                 # A contained first import fault is diagnostic, not a GUI pass.

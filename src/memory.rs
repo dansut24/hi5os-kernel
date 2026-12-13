@@ -170,3 +170,12 @@ pub fn self_test(a: &mut Allocator) -> Result<(), &'static str> {
     if reused != frames[0] || !a.release(reused) || a.available != before { return Err("REUSE_ACCOUNTING"); }
     Ok(())
 }
+
+/// Snapshot of allocatable physical RAM, including the reserved kernel heap.
+/// Called on the single kernel CPU; no concurrent frame allocator mutation.
+/// Excludes firmware, MMIO and other permanently reserved physical ranges.
+pub fn managed_bytes()->(u64,u64){
+    let (total,free)=unsafe{(ptr::addr_of!(ALLOCATOR.total).read(),ptr::addr_of!(ALLOCATOR.available).read())};
+    let heap=crate::heap::capacity() as u64;
+    (total*PAGE+heap,free*PAGE+heap.saturating_sub(crate::heap::used_bytes() as u64))
+}
