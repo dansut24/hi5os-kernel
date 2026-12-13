@@ -292,6 +292,7 @@ def main():
                 installed=b.rsplit(b"EXE28_INSTALLED_ENTRY_BEGIN",1)[-1]
                 assert b"EXE29J_COMBOEX_IMAGE_SET" in installed,"Genuine FM address-bar image association"
                 assert b"EXE29L_COMBO_CHILD_FIXTURE_OK" in b
+                assert b"EXE29P_COMBOEX_GEOMETRY_FIXTURE_OK" in b,"Closed ComboBoxEx client/window geometry"
                 assert b"EXE29L_EDIT_HWND" in installed,"Genuine FM must retrieve the real Edit child"
                 assert b"EXE29M_LISTVIEW_PAINT_FIXTURE_OK" in b,"List-view paint pixels and region regression"
                 assert b"EXE29M_LISTVIEW_PAINTED=" in installed,"Genuine FM list-view must render"
@@ -304,6 +305,17 @@ def main():
                     assert marker in installed,marker
                 assert exe20_metric(b"EXE29N_PRESENTATION_SCALE") in (1,2)
                 assert exe20_metric(b"DIRECT_EDITOR_COMPOSED_PIXELS")>0
+                # Qualify the actual final guest geometry, not a painted mock.
+                preview=installed.rsplit(b"EXE07_PREVIEW_CLASS|7-Zip::FM",1)[-1]
+                def heights(cls):
+                    found=[]
+                    for block in preview.split(b"DIRECT_EDITOR_WINDOW_CLASS|")[1:]:
+                        if block.splitlines()[0].strip()==cls and b"DIRECT_EDITOR_WINDOW_HEIGHT=" in block:
+                            found.append(int(block.split(b"DIRECT_EDITOR_WINDOW_HEIGHT=",1)[1].splitlines()[0].strip(),16))
+                    return found
+                root=heights(b"7-Zip::FM"); rebar=heights(b"ReBarWindow32"); listing=heights(b"SysListView32")
+                print("EXE29P_FM_LAYOUT",root,rebar,listing,flush=True)
+                assert root and rebar and listing and 0<rebar[0]<=80 and listing[0]>=root[0]//2,"FM address bar still crowds file list"
                 print("EXE29N_GENUINE_FM_LIVE_WINDOW_QUALIFIED",flush=True)
                 print("EXE28_INSTALLED_ENTRY_QUALIFIED",exe20_metric(b"EXE28_INSTALLED_APIS"),"stop",exe20_metric(b"EXE28_INSTALLED_STOP"),flush=True)
                 # A contained first import fault is diagnostic, not a GUI pass.

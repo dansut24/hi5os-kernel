@@ -10269,6 +10269,13 @@ unsafe fn direct_rebar_info(at:u64,wide:bool,get:bool,b:&mut DirectRebarBand)->R
     if !get&&(b.minw>16384||b.minh>16384||b.width>16384||b.height>16384){return Err(87);}
     Ok(())
 }
+// ComboBoxEx is a single-line control; its creation height can describe
+// the drop-down extent, not its closed selection field. Keep the backing
+// geometry for the child model, but expose the visible closed height.
+fn exe29p_comboex_closed_height(d:&crate::winwindow::Desktop,h:u64)->Option<i32>{
+    if !d.class_name(h).is_some_and(|n|n.eq_ignore_ascii_case(b"ComboBoxEx32"))||d.long(h,-16).is_some_and(|s|s&3==1){return None;}
+    Some(d.rect(h)?[3].clamp(0,22))
+}
 fn direct_rebar_rect(bands:&[DirectRebarBand],index:usize)->Option<[i32;4]>{
     let mut x=0i32;let mut y=0i32;let mut row=0i32;
     for (k,b) in bands.iter().enumerate(){
@@ -10346,7 +10353,21 @@ unsafe fn direct_rebar_message(i:usize,m:DirectMessage)->Option<Result<u64,u32>>
                     let d=&mut *ptr::addr_of_mut!(DIRECT_DESKTOP);
                     if b.child==m.hwnd||d.rect(b.child).is_none()||d.is_child(b.child,m.hwnd)||bands.iter().enumerate().any(|(j,v)|v.child==b.child&&(insert||j!=idx)){return Err(1400);}
                     if d.parent(b.child)!=Some(m.hwnd){d.reparent(b.child,m.hwnd).ok_or(1400u32)?;}
+                    // A band hosting a closed extended combo must not inherit
+                    // the entire dropdown extent as its minimum height.
+                    // Only normalise the inherited raw geometry, not an
+                    // explicitly larger independent band size.
+                    if let Some(closed)=exe29p_comboex_closed_height(d,b.child){
+                        let raw=d.rect(b.child).ok_or(1400u32)?[3].max(0)as u32;
+                        if raw>closed as u32&&b.minh==raw{
+                            b.minh=closed as u32;
+                            if b.height==raw{b.height=b.minh;}
+                            serial::metric("H5K: EXE29P_COMBOEX_BAND_HEIGHT=",b.minh as u64);
+                        }
+                    }
                 }
+                serial::metric("H5K: EXE29P_REBAR_BAND_MIN_HEIGHT=",b.minh as u64);
+                serial::metric("H5K: EXE29P_REBAR_BAND_REQUEST_HEIGHT=",b.height as u64);
                 if insert{bands.insert(idx,b);}else{bands[idx]=b;}
                 changed=true;
                 serial::line(if insert{"H5K: DIRECT_REBAR_BAND_INSERTED"}else{"H5K: DIRECT_REBAR_BAND_UPDATED"});1
@@ -11282,6 +11303,13 @@ unsafe fn exe29j_comboex_fixture()->bool{
             &&direct_common_message(DirectMessage{hwnd:combo,id:0x146,wparam:0,lparam:0},true)==Ok(1)
             &&direct_common_message(DirectMessage{hwnd:edit,id:0x0e,wparam:0,lparam:0},true)==Ok(6)
             &&direct_window_long(424,edit,-4,0)==Ok(DIRECT_COMMON_PROC);
+        let rect=at+192;
+        ok&=desk.rect(h).is_some_and(|r|r[3]==100)
+            &&direct_window_query(325,h,rect,0)==Ok(1)
+            &&ptr::read_unaligned(p.add(204).cast::<i32>())==22
+            &&direct_window_query(326,h,rect,0)==Ok(1)
+            &&ptr::read_unaligned(p.add(204).cast::<i32>())-ptr::read_unaligned(p.add(196).cast::<i32>())==22;
+        if ok{serial::line("H5K: EXE29P_COMBOEX_GEOMETRY_FIXTURE_OK");}
         full2_write_w(at+160,&[67,58,92])?;
         ok&=direct_common_message(DirectMessage{hwnd:edit,id:0xc,wparam:0,lparam:at+160},true)==Ok(1)
             &&direct_common_message(msg(0xe,0,0),true)==Ok(3);
@@ -17035,7 +17063,8 @@ unsafe fn direct_window_query(id:usize,x:u64,y:u64,z:u64)->Result<u64,u32>{
         323=>Ok(desk.rect(x).is_some()as u64),
         324=>Ok(desk.visible(x)as u64),
         325|326=>{
-            let r=if id==325{let r=desk.rect(x).ok_or(1400u32)?;[0,0,r[2],r[3]]}else{desk.screen_rect(x).ok_or(1400u32)?};
+            let mut r=if id==325{let r=desk.rect(x).ok_or(1400u32)?;[0,0,r[2],r[3]]}else{desk.screen_rect(x).ok_or(1400u32)?};
+            if let Some(h)=exe29p_comboex_closed_height(desk,x){r[3]=r[1].saturating_add(h);serial::metric("H5K: EXE29P_COMBOEX_RECT_HEIGHT=",h as u64);}
             let p=phys(y,16,true).ok_or(998u32)?;
             for(i,v)in r.iter().enumerate(){ptr::write_unaligned(p.add(i*4).cast::<i32>(),*v);}Ok(1)
         },
@@ -20318,8 +20347,8 @@ unsafe fn direct_editor_surface_capture_inner(fb:crate::boot::Framebuffer)->bool
         let name=d.class_name(h).unwrap_or(b"");
         if name.eq_ignore_ascii_case(b"ToolbarWindow32")||name.eq_ignore_ascii_case(b"msctls_statusbar32")||name.eq_ignore_ascii_case(b"ReBarWindow32"){
             let _=direct_bar_paint(i,DirectMessage{hwnd:h,id:0x0f,wparam:0,lparam:0});
-        }else if name.eq_ignore_ascii_case(b"ComboBox")||name.eq_ignore_ascii_case(b"ListBox"){
-            let _=exe10_list_paint(i,name.eq_ignore_ascii_case(b"ComboBox"));
+        }else if name.eq_ignore_ascii_case(b"ComboBox")||name.eq_ignore_ascii_case(b"ComboBoxEx32")||name.eq_ignore_ascii_case(b"ListBox"){
+            let _=exe10_list_paint(i,!name.eq_ignore_ascii_case(b"ListBox"));
         }else if name.eq_ignore_ascii_case(b"SysListView32"){
             let _=exe29m_list_paint(i,DirectMessage{hwnd:h,id:0x0f,wparam:0,lparam:0});
         }else if name.eq_ignore_ascii_case(b"SysTreeView32"){
@@ -20349,6 +20378,10 @@ unsafe fn direct_editor_surface_capture_inner(fb:crate::boot::Framebuffer)->bool
         if !d.visible(h)||h!=root&&!d.is_child(root,h){continue;}
         let Some(rect)=d.screen_rect(h)else{continue;};
         let mut clip=rect;let mut parent=if DIRECT_COPIED_APP&&h==root{0}else{d.parent(h).unwrap_or(0)};let mut valid=true;
+        if let Some(height)=exe29p_comboex_closed_height(d,h){
+            // Never composite the unpainted dropdown-sized backing region.
+            clip[3]=clip[3].min(clip[1].saturating_add(height));
+        }
         if d.class_name(h).is_some_and(|n|n.eq_ignore_ascii_case(b"ComboBox"))&&d.long(h,-16).is_some_and(|s|s&3!=1){
             let height=if DIRECT_COPIED_APP&&COPIED_COMBO_OPEN==h{22+copied_combo_rows(h)as i32*16}else{22};
             clip[3]=clip[3].min(clip[1].saturating_add(height));
