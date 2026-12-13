@@ -178,3 +178,7 @@ EXE29S green run 49131323032 confirmed four callback-supplied file-manager rows,
 
 ## EXE29U — actual directory activation qualification
 EXE29T2 green run 49135642040 verified 2x rendering, genuine physical row selection and returned notifications, 107/107 vendor files. EXE29U emits traditional and modern activation notifications, targets existing named fixture directories using genuine cached list data, and requires keyboard activation to produce a changed, newly callback-populated listing containing the original installer or both installed 7zFM.exe and 7z.dll. Computer/drive/parent navigation is intermediate only. Genuine framebuffer captured after each activation; no fabricated rows or archive operations claimed. CI pending.
+
+
+## EXE29U1 — column metadata on directory refresh
+EXE29U run 49136760572 preserved launch and selection, reached genuine logical-drive enumeration and stopped at LVM_GETCOLUMNW (0x105f) followed by missing _CxxThrowException. Vendor PanelItems.cpp SaveListViewInfo requests LVCF_ORDER|LVCF_WIDTH and throws on failed GetColumn. Implemented ANSI/W getters with real stored format, width, text, subitem, image and order; bounded marshalling and column insert/delete order metadata. Added regression fixture, genuine query gate and fail-fast input error detection. No exception suppression or change to final navigation requirements. Interactive column reordering and rendering by order remain outstanding. CI pending.

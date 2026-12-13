@@ -11829,7 +11829,7 @@ unsafe fn direct_common_message(m:DirectMessage,wide:bool)->Result<u64,u32>{
 // EXE29M: real list-view backing surfaces and bounded stored-item data.
 // Owner-data notifications and callback strings are not fabricated.
 #[derive(Clone,Copy)]
-struct Exe29mListColumn{width:i32,sub:usize,text:[u16;128],len:usize}
+struct Exe29mListColumn{width:i32,sub:usize,text:[u16;128],len:usize,fmt:u32,image:i32,order:usize}
 #[derive(Clone,Copy)]
 struct Exe29mListCell{sub:usize,text:[u16;128],len:usize}
 struct Exe29mListRow{cells:alloc::vec::Vec<Exe29mListCell>,image:i32,state:u32,param:u64,callback:bool,image_pending:bool}
@@ -12137,7 +12137,7 @@ unsafe fn exe29m_list_paint(i:usize,m:DirectMessage)->Result<u64,u32>{
     Ok(value)
 }
 unsafe fn exe29m_list_items(i:usize,m:DirectMessage)->Option<Result<u64,u32>>{
-    if !matches!(m.id,0x1004|0x1005|0x104b|0x1007|0x1008|0x1009|0x100c|0x1013|0x101b|0x101c|0x101d|0x101e|0x102b|0x102c|0x1032|0x104d|0x1061|0x102f|0x1074|0x102e){return None;}
+    if !matches!(m.id,0x1004|0x1005|0x104b|0x1007|0x1008|0x1009|0x100c|0x1013|0x1019|0x105f|0x101b|0x101c|0x101d|0x101e|0x102b|0x102c|0x1032|0x104d|0x1061|0x102f|0x1074|0x102e){return None;}
     let c=DIRECT_COMMON_WINDOWS[i];let d=&*ptr::addr_of!(DIRECT_DESKTOP);
     let ownerdata=d.long(c.hwnd,-16).unwrap_or(0)&0x1000!=0;
     let rows=&mut (*ptr::addr_of_mut!(EXE29M_LIST_ROWS))[i];
@@ -12199,6 +12199,31 @@ unsafe fn exe29m_list_items(i:usize,m:DirectMessage)->Option<Result<u64,u32>>{
                     }
                 }return Ok(1);
             },
+            // LVM_GETCOLUMNA/W. Read the caller's mask, preserve all
+            // unrequested fields, and return actual inserted column metadata.
+            0x1019|0x105f=>{
+                let Some(col)=cols.get(m.wparam as usize)else{return Ok(0);};
+                let p=phys(m.lparam,32,true).ok_or(998u32)?;
+                let mask=ptr::read_unaligned(p.cast::<u32>());
+                if mask&!0x3f!=0{return Err(120);}
+                let extra=if mask&0x30!=0{Some(phys(m.lparam,40,true).ok_or(998u32)?)}else{None};
+                if mask&4!=0{
+                    let at=ptr::read_unaligned(p.add(16).cast::<u64>());
+                    let cap=ptr::read_unaligned(p.add(24).cast::<i32>());
+                    if cap>0{
+                        let len=col.len.min(cap as usize-1);let step=if m.id==0x105f{2}else{1};
+                        let out=phys(at,(len+1)*step,true).ok_or(998u32)?;
+                        for k in 0..len{let ch=col.text[k];if step==2{ptr::write_unaligned(out.add(k*2).cast::<u16>(),ch);}else{*out.add(k)=direct_format_convert(ch,true,false)as u8;}}
+                        ptr::write_bytes(out.add(len*step),0,step);
+                    }
+                }
+                if mask&1!=0{ptr::write_unaligned(p.add(4).cast::<u32>(),col.fmt);}
+                if mask&2!=0{ptr::write_unaligned(p.add(8).cast::<i32>(),col.width);}
+                if mask&8!=0{ptr::write_unaligned(p.add(28).cast::<i32>(),col.sub as i32);}
+                if mask&16!=0{ptr::write_unaligned(extra.unwrap().add(32).cast::<i32>(),col.image);}
+                if mask&32!=0{ptr::write_unaligned(extra.unwrap().add(36).cast::<i32>(),col.order as i32);}
+                serial::metric("H5K: EXE29U1_COLUMN_QUERY_OK=",m.wparam);return Ok(1);
+            },
             0x101d=>return Ok(cols.get(m.wparam as usize).map_or(0,|v|v.width)as u64),
             0x101b|0x1061=>{
                 let p=phys(m.lparam,32,false).ok_or(998u32)?;
@@ -12209,10 +12234,16 @@ unsafe fn exe29m_list_items(i:usize,m:DirectMessage)->Option<Result<u64,u32>>{
                 let sub=if mask&8!=0{ptr::read_unaligned(p.add(28).cast::<i32>())}else{at};
                 if !(0..64).contains(&sub){return Ok(u32::MAX as u64);}
                 let (text,len)=if mask&4!=0{direct_common_text(ptr::read_unaligned(p.add(16).cast::<u64>()),m.id==0x1061)?}else{([0;128],0)};
-                let index=(at as usize).min(cols.len());cols.try_reserve(1).map_err(|_|8u32)?;
-                cols.insert(index,Exe29mListColumn{width,sub:sub as usize,text,len});index as u64
+                let index=(at as usize).min(cols.len());
+                let fmt=if mask&1!=0{ptr::read_unaligned(p.add(4).cast::<u32>())}else{0};
+                let extra=if mask&0x30!=0{Some(phys(m.lparam,40,false).ok_or(998u32)?)}else{None};
+                let image=if mask&16!=0{ptr::read_unaligned(extra.unwrap().add(32).cast::<i32>())}else{-1};
+                let order=if mask&32!=0{let v=ptr::read_unaligned(extra.unwrap().add(36).cast::<i32>());if v<0||v as usize>cols.len(){return Ok(u32::MAX as u64);}v as usize}else{index};
+                cols.try_reserve(1).map_err(|_|8u32)?;
+                for col in cols.iter_mut(){if col.order>=order{col.order+=1;}}
+                cols.insert(index,Exe29mListColumn{width,sub:sub as usize,text,len,fmt,image,order});index as u64
             },
-            0x101c=>{let j=m.wparam as usize;if j>=cols.len(){return Ok(0);}cols.remove(j);1},
+            0x101c=>{let j=m.wparam as usize;if j>=cols.len(){return Ok(0);}let order=cols.remove(j).order;for col in cols.iter_mut(){if col.order>order{col.order-=1;}}1},
             0x101e=>{let Some(col)=cols.get_mut(m.wparam as usize)else{return Ok(0);};let width=m.lparam as u32 as i32;if !(0..=4096).contains(&width){return Err(120);}col.width=width;1},
             0x102f=>{if ownerdata{return Err(120);}if m.wparam>4096{return Err(8);}rows.try_reserve((m.wparam as usize).saturating_sub(rows.len())).map_err(|_|8u32)?;return Ok(1);},
             0x1008=>{if ownerdata{return Err(120);}let j=m.wparam as usize;if j>=rows.len(){return Ok(0);}rows.remove(j);EXE29S_TOP[i]=EXE29S_TOP[i].min(rows.len().saturating_sub(1));1},
@@ -12332,6 +12363,24 @@ unsafe fn direct_listview_fixture()->bool{
         ok&=write32(at,14)&&write32(at+8,90)&&write64(at+16,at+128)&&write32(at+28,0)
             &&direct_common_message(msg(0x1061,0,at),true)==Ok(0)
             &&direct_common_message(msg(0x101d,0,0),true)==Ok(90);
+        // Exact vendor GetColumn order+width contract, plus bounded
+        // ANSI/W text and invalid index isolation.
+        ptr::write_bytes(p,0,64);
+        ok&=write32(at,0x22)&&write32(at+4,0x1234)
+            &&direct_common_message(msg(0x105f,0,at),true)==Ok(1)
+            &&ptr::read_unaligned(p.add(8).cast::<i32>())==90
+            &&ptr::read_unaligned(p.add(36).cast::<i32>())==0
+            &&ptr::read_unaligned(p.add(4).cast::<u32>())==0x1234
+            &&direct_common_message(msg(0x105f,1,at),true)==Ok(0)
+            &&direct_common_message(other(0x105f,0,at),true)==Ok(0)
+            &&write32(at,4)&&write64(at+16,at+160)&&write32(at+24,3)
+            &&direct_common_message(msg(0x105f,0,at),true)==Ok(1)
+            &&ptr::read_unaligned(p.add(160).cast::<u16>())==70
+            &&ptr::read_unaligned(p.add(162).cast::<u16>())==105
+            &&ptr::read_unaligned(p.add(164).cast::<u16>())==0
+            &&direct_common_message(msg(0x1019,0,at),true)==Ok(1)
+            &&core::slice::from_raw_parts(p.add(160),3)==b"Fi\0";
+        if ok{serial::line("H5K: EXE29U1_COLUMN_FIXTURE_OK");}
         ptr::write_bytes(p,0,64);
         ok&=write32(at,5)&&write64(at+24,at+128)&&write64(at+40,123)
             &&direct_common_message(msg(0x104d,0,at),true)==Ok(0)
