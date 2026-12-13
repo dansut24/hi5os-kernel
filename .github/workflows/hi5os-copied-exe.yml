@@ -1,4 +1,4 @@
-name: Hi5OS copied EXE 15 - native button activation and tree expansion
+name: Hi5OS copied EXE 15B - category selection and copied executable relaunch
 on:
   push:
     branches: ['lab/hi5compat-copied-exe']
@@ -51,7 +51,7 @@ jobs:
       - name: Publish verified PuTTY transfer and expanded data drives
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5OS-Copied-EXE15-Transfer-Media
+          name: Hi5OS-Copied-EXE15B-Transfer-Media
           path: ${{ runner.temp }}/hi5-manual/
           if-no-files-found: error
           retention-days: 14
@@ -63,20 +63,21 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5OS-Copied-EXE15-Evidence
+          name: Hi5OS-Copied-EXE15B-Evidence
           path: |
             dist/copied-exe-01.log
             dist/copied-exe-01.png
             dist/copied-exe-window.png
             dist/copied-exe-live.png
             dist/copied-exe-controls.png
+            dist/copied-exe-category.png
             dist/copied-exe-message-*.png
           if-no-files-found: warn
       - name: Publish qualified boot image for manual tests
         if: success()
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5OS-Copied-EXE15-Lab
+          name: Hi5OS-Copied-EXE15B-Lab
           path: |
             dist/hi5os-v0.3.4.img
             docs/hi5compat-copied-exe-01.md
@@ -94,6 +95,7 @@ jobs:
             docs/hi5compat-copied-exe-13.md
             docs/hi5compat-copied-exe-14.md
             docs/hi5compat-copied-exe-15.md
+            docs/hi5compat-copied-exe-15b.md
           retention-days: 14
       - name: Remove downloaded executable
         if: always()

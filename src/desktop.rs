@@ -985,6 +985,12 @@ impl Ui{
                 if let Some((x,y))=target{serial::metric(marker,(((r.x+x*r.w/sw)as u64)<<32)|(r.y+y*r.h/sh)as u64);}
             }
         }
+        if let Some((r,sw,sh))=self.copied_client_rect(){
+            let [original,other]=crate::trial::copied_category_targets();
+            for (target,marker) in [(original,"H5K: EXE15B_TEST_ORIGINAL_POINT="),(other,"H5K: EXE15B_TEST_OTHER_POINT=")]{
+                if let Some((x,y))=target{serial::metric(marker,(((r.x+x*r.w/sw)as u64)<<32)|(r.y+y*r.h/sh)as u64);}
+            }
+        }
         serial::metric("H5K: EXE14_POINTER=",((self.mx as u64)<<32)|self.my as u64);
         serial::line("H5K: EXE12_NATIVE_WINDOW_PRESENTED");
     }

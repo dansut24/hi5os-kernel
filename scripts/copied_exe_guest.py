@@ -195,9 +195,39 @@ def main():
                 assert metric(b"EXE15_TREE_EXPANDED",first)!=metric(b"EXE15_TREE_EXPANDED",second)
                 ppm=tmp/"controls.ppm";call("screendump",{"filename":str(ppm)})
                 subprocess.run(["/usr/bin/python3","-c","from PIL import Image; import sys; Image.open(sys.argv[1]).save(sys.argv[2])",str(ppm),str(dist/"copied-exe-controls.png")],check=True)
+                # Real category selection: verify both synchronous notifications
+                # and actual destruction/recreation of application controls.
+                original=metric(b"EXE15B_TEST_ORIGINAL_ITEM")
+                other=metric(b"EXE15B_TEST_OTHER_ITEM")
+                assert original!=other
+                cat=metric(b"EXE15B_TEST_CATEGORY_HWND")
+                original_point=metric(b"EXE15B_TEST_ORIGINAL_POINT")
+                other_point=metric(b"EXE15B_TEST_OTHER_POINT")
+                for target,pt in [(other,other_point),(original,original_point)]:
+                    turn=control_click(pt,cat)
+                    for name in (b"EXE15B_SELCHANGING_SENT",b"EXE15B_SELECTION_COMMITTED",b"EXE15B_SELCHANGED_SENT",b"EXE15B_SELCHANGED_RETURNED"):
+                        assert metric(name,turn)==target
+                    assert metric(b"EXE15B_CONTROLS_REMOVED",turn)>0
+                    assert metric(b"EXE15B_CONTROLS_ADDED",turn)>0
+                    if target==other:
+                        ppm=tmp/"category.ppm";call("screendump",{"filename":str(ppm)})
+                        subprocess.run(["/usr/bin/python3","-c","from PIL import Image; import sys; Image.open(sys.argv[1]).save(sys.argv[2])",str(ppm),str(dist/"copied-exe-category.png")],check=True)
                 p0=log.stat().st_size
                 key("esc");wait(b"EXE12_NATIVE_WINDOW_CLOSED",30,p0)
                 assert b"EXE13_GUEST_RELEASED" in log.read_bytes()[p0:]
+                # Reuse the same file from the restored Explorer; no import or reboot.
+                time.sleep(.4)
+                p0=log.stat().st_size
+                for ch in "runexe putty.exe":key({" ":"spc",".":"dot"}.get(ch,ch))
+                key("ret")
+                wait(b"EXE12_NATIVE_WINDOW_PRESENTED",120,p0)
+                second=log.read_bytes()[p0:]
+                assert b"COPIED_EXE_SHA256="+expected.encode() in second
+                assert b"EXE13_SESSION_RETAINED" in second
+                p0=log.stat().st_size
+                key("esc");wait(b"EXE12_NATIVE_WINDOW_CLOSED",30,p0)
+                assert b"EXE13_GUEST_RELEASED" in log.read_bytes()[p0:]
+                print("EXE15B_RELAUNCH_QUALIFIED")
                 report=log.read_bytes()
                 for marker in (b"COPIED_EXE_SHA256="+expected.encode(),b"COPIED_EXE_GENUINE_ENTRY_BEGIN",b"COPIED_EXE_CONTAINED"):
                     assert marker in report,marker
@@ -230,7 +260,7 @@ def main():
                 assert b"COPIED_EXE_WINSOCK_FIXTURE_OK" in report
                 assert b"COPIED_EXE_WINSOCK_STARTED" in report, "Genuine application never initialized Winsock"
                 for line in report.decode(errors="replace").splitlines():
-                    if any(t in line for t in ("COPIED_EXE_PREVIEW_","COPIED_EXE_WINDOW_","COPIED_EXE_NO_VISIBLE_ROOT","DIRECT_DIALOG_","DIRECT_MESSAGE_UNSUPPORTED","DIRECT_API_REJECTED","DIRECT_API_INVALID_RETURN","DIRECT_COMMON_WINDOW_CREATED","DIRECT_EDITOR_COMPOSED_PIXELS","DIRECT_USER32_CLASS|","DIRECT_SHOW_","EXE07_","EXE08_","EXE09_","EXE10_","EXE11_","EXE12_","EXE13_","EXE14_","EXE15_","DIRECT_COMMON_UNSUPPORTED_","DIRECT_COMMON_MESSAGE_UNSUPPORTED=","EXE02_SHARED_API_ERROR|","EXE03_SHARED_API_ERROR|","COPIED_EXE_STATUS=","COPIED_EXE_RIP=","COPIED_EXE_COMPLETED_APIS=","COPIED_EXE_FIRST_IMPORT|","COPIED_EXE_IMPORT_OUTSTANDING|")):print("EXE07_GUI:",line)
+                    if any(t in line for t in ("COPIED_EXE_PREVIEW_","COPIED_EXE_WINDOW_","COPIED_EXE_NO_VISIBLE_ROOT","DIRECT_DIALOG_","DIRECT_MESSAGE_UNSUPPORTED","DIRECT_API_REJECTED","DIRECT_API_INVALID_RETURN","DIRECT_COMMON_WINDOW_CREATED","DIRECT_EDITOR_COMPOSED_PIXELS","DIRECT_USER32_CLASS|","DIRECT_SHOW_","EXE07_","EXE08_","EXE09_","EXE10_","EXE11_","EXE12_","EXE13_","EXE14_","EXE15_","EXE15B_","DIRECT_COMMON_UNSUPPORTED_","DIRECT_COMMON_MESSAGE_UNSUPPORTED=","EXE02_SHARED_API_ERROR|","EXE03_SHARED_API_ERROR|","COPIED_EXE_STATUS=","COPIED_EXE_RIP=","COPIED_EXE_COMPLETED_APIS=","COPIED_EXE_FIRST_IMPORT|","COPIED_EXE_IMPORT_OUTSTANDING|")):print("EXE07_GUI:",line)
                 for line in report.decode(errors="replace").splitlines():
                     if "EXE05_WINSOCK_" in line:print(line)
                 trace = report.decode(errors="replace").splitlines()
@@ -280,7 +310,7 @@ def main():
         except Exception:
             if log.exists():
                 for line in log.read_text(errors="replace").splitlines():
-                    if any(k in line for k in ("EXE15_", "EXE14_", "EXE13_", "DIRECT_TRANSLATED_CHARACTER", "DIRECT_API_REJECTED", "DIRECT_COMMON_MESSAGE_UNSUPPORTED", "EXE12_NATIVE_WINDOW_")):
+                    if any(k in line for k in ("EXE15B_", "EXE15_", "EXE14_", "EXE13_", "DIRECT_TRANSLATED_CHARACTER", "DIRECT_API_REJECTED", "DIRECT_COMMON_MESSAGE_UNSUPPORTED", "EXE12_NATIVE_WINDOW_")):
                         print("EXE14_DIAGNOSTIC:",line,flush=True)
             raise
         finally:
