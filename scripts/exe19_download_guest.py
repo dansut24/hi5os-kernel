@@ -276,7 +276,9 @@ def main():
                 assert b"CHROME64_API_COMPLETED|KERNEL32.dll|GlobalMemoryStatusEx" in b
                 assert 0<exe20_metric(b"EXE29B_MEMORY_AVAILABLE")<=exe20_metric(b"EXE29B_MEMORY_TOTAL")<=1024*1024*1024
                 assert 0<exe20_metric(b"EXE29B_COMMIT_AVAILABLE")<=48*1024*1024
-                assert exe20_metric(b"EXE28_INSTALLED_APIS")>58,"Genuine FM must advance past EXE29A"
+                assert b"CHROME64_API_COMPLETED|USER32.dll|GetDialogBaseUnits" in b
+                assert exe20_metric(b"EXE29C_DIALOG_BASE_UNITS")==0x000c0006,"Dialog units must match template layout"
+                assert exe20_metric(b"EXE28_INSTALLED_APIS")>112,"Genuine FM must advance past EXE29B"
                 assert exe20_metric(b"EXE28_INSTALLED_STOP") in (1,2,5),"FM fault must be contained; no timeout or kernel fault"
                 print("EXE28_INSTALLED_ENTRY_QUALIFIED",exe20_metric(b"EXE28_INSTALLED_APIS"),"stop",exe20_metric(b"EXE28_INSTALLED_STOP"),flush=True)
                 # A contained first import fault is diagnostic, not a GUI pass.
