@@ -11865,7 +11865,13 @@ pub fn copied_report_target()->Option<(usize,usize)>{unsafe{
         let Some(q)=d.screen_rect(h)else{continue;};
         for y in 10..(q[3]-q[1]).min(80){
             let x=24;
-            if exe29t_row_at(h,[x,y]).is_some()&&direct_manual_hit(d,root,[q[0]+x,q[1]+y])==Some(h){
+            // A reported target must be safely inside a single row, not
+            // on a header/row boundary: desktop scaling rounds coordinates
+            // and the physical pointer can finish a few pixels off target.
+            let Some(row)=exe29t_row_at(h,[x,y])else{continue;};
+            if [-7,0,7].iter().all(|&dy|exe29t_row_at(h,[x,y+dy])==Some(row))
+                &&[-4,0,4].iter().all(|&dx|[-7,0,7].iter().all(|&dy|
+                    direct_manual_hit(d,root,[q[0]+x+dx,q[1]+y+dy])==Some(h))){
                 return Some(((q[0]+x-r[0])as usize,(q[1]+y-r[1])as usize));
             }
         }
