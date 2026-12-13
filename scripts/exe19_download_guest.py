@@ -157,8 +157,8 @@ def main():
                     found=re.findall(rb"H5K: "+name+rb"=0x([0-9a-fA-F]+)",log.read_bytes())
                     assert found,name
                     return int(found[-1],16)
-                def exe20_double_click():
-                    target=exe20_metric(b"EXE20_FILE_POINT");x,y=target>>32,target&0xffffffff
+                def exe20_double_click(marker=b"EXE20_FILE_POINT"):
+                    target=exe20_metric(marker);x,y=target>>32,target&0xffffffff
                     for _ in range(60):
                         p=exe20_metric(b"EXE20_POINTER");px,py=p>>32,p&0xffffffff
                         if abs(px-x)<=2 and abs(py-y)<=2:break
@@ -237,7 +237,31 @@ def main():
                 # Record the actual guest stop, then independently verify all payload bytes.
                 print(b[-24000:].decode(errors="replace"),flush=True)
                 call("screendump",{"filename":str(DIST/"exe26-install-progress.ppm")})
-                # Full payload qualification, not registry or application launch.
+                # Close the bounded installer preview (not a claim of vendor
+                # process exit), then open the exact file from its native folder.
+                off=log.stat().st_size
+                key("f12");wait(b"EXE13_GUEST_RELEASED",30,off)
+                key("esc");type_text("cd /users/local/7-zip");key("ret")
+                wait(b"HI5FS_DIRECTORY_OPEN",30,off)
+                # Locate the FM row via native list coordinates. At small
+                # resolutions it may be below the first visible page.
+                for _ in range(5):
+                    if b"EXE28_FM_POINT=" in log.read_bytes()[off:]:break
+                    type_text("pgdn");key("ret")
+                else:raise RuntimeError("Installed FM row not visible")
+                off=exe20_double_click(b"EXE28_FM_POINT")
+                b=wait(b"EXE20_APPROVAL_OPEN",30,off)
+                assert b"EXE20_APPROVAL_SHA256=a12710799d5cb9b3076b86dd0f92d4a503b7062bc3efac62b7f4cb8a74e05931" in b
+                call("screendump",{"filename":str(DIST/"exe28-installed-approval.ppm")})
+                key("ret");b=wait(b"COPIED_EXE_EXPLORER_RETURN",180,off)
+                print(b[-32000:].decode(errors="replace"),flush=True)
+                call("screendump",{"filename":str(DIST/"exe28-installed-attempt.ppm")})
+                for marker in (b"EXE28_INSTALLED_PAIR_VERIFIED",b"EXE28_INSTALLED_SHARED_READY",b"EXE27_REGISTRY_LOADED",b"EXE28_INSTALLED_ENTRY_BEGIN",b"COPIED_EXE_CONTAINED"):
+                    assert marker in b,marker
+                assert exe20_metric(b"EXE28_INSTALLED_APIS")>0,"Genuine FM must complete an API"
+                assert exe20_metric(b"EXE28_INSTALLED_STOP") in (1,2,5),"FM fault must be contained; no timeout or kernel fault"
+                print("EXE28_INSTALLED_ENTRY_QUALIFIED",exe20_metric(b"EXE28_INSTALLED_APIS"),"stop",exe20_metric(b"EXE28_INSTALLED_STOP"),flush=True)
+                # A contained first import fault is diagnostic, not a GUI pass.
                 call("quit")
             proc.wait(timeout=20);verify_disk(data)
         except Exception:

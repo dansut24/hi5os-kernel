@@ -1225,8 +1225,9 @@ impl Ui{
         }
         serial::line(&alloc::format!("H5K: EXE20_APPROVED_SHA256={}",a.hash));
         let installer=a.hash=="9b697f65ecc2d9b0152f5ee96d72dde522a7827690349d9307935dacf40f42ec";
+        let installed=a.hash=="a12710799d5cb9b3076b86dd0f92d4a503b7062bc3efac62b7f4cb8a74e05931";
         // Exact hash admission remains mandatory; no generic EXE execution.
-        if !installer&&a.hash!="d01fdb5aae8f112526040a39b0bfb9e27d813003178645e65f8d1cfdb2a26c87"{
+        if !installer&&!installed&&a.hash!="d01fdb5aae8f112526040a39b0bfb9e27d813003178645e65f8d1cfdb2a26c87"{
             self.fs_msg="Approved EXE - runtime not yet qualified for this file";
             serial::line("H5K: EXE20_RUNTIME_NOT_READY");self.draw();return;
         }
@@ -1234,14 +1235,14 @@ impl Ui{
         serial::line(&alloc::format!("H5K: COPIED_EXE_SHA256={}",a.hash));
         crate::trial::set_direct_display(self.c.physical.width as u32,self.c.physical.height as u32);
         crate::trial::set_direct_capture(self.c.physical);
-        let result=if installer{
+        let result=if installer||installed{
             (||->Result<alloc::string::String,&'static str>{
                 let mut disk=self.store.hi5disk().ok_or("Data disk unavailable")?;
                 let native=crate::hi5fs::Fs::mount(&mut disk)?.ok_or("Mount Hi5FS first")?;
-                crate::trial::copied_installer_attempt(&a.data,native,disk,a.id)
+                if installed{crate::trial::copied_installed_attempt(&a.data,native,disk,a.id)}else{crate::trial::copied_installer_attempt(&a.data,native,disk,a.id)}
             })()
         }else{crate::trial::copied_exe_attempt(&a.data)};
-        if installer{self.copied_shared_refresh();}
+        if installer||installed{self.copied_shared_refresh();}
         match result{
             Ok(report)=>{self.fs_preview=report.into_bytes();self.fs_msg="EXE attempt returned to Hi5Explorer";if let Some(surface)=crate::trial::take_copied_window(){self.copied_window_open(surface);}serial::line("H5K: COPIED_EXE_EXPLORER_RETURN");},
             Err(e)=>{self.fs_msg=e;self.fs_preview=alloc::format!("EXE launch refused or blocked\n{}",e).into_bytes();serial::write("H5K: COPIED_EXE_ERROR|");serial::line(e);}
@@ -1251,7 +1252,12 @@ impl Ui{
     fn exe20_click_points(&self){
         if !self.fs_preview.is_empty(){return;}
         let Some(fs)=&self.hi5fs else{return;};
-        if let Some((row,_))=self.fs_ids().iter().skip(self.fs_scroll).take(self.fs_rows()).enumerate().find(|(_,id)|fs.entry(**id).is_some_and(|e|!e.dir&&e.name().to_ascii_lowercase().ends_with(".exe"))){
+        let ids=self.fs_ids();
+        if let Some((row,_))=ids.iter().skip(self.fs_scroll).take(self.fs_rows()).enumerate().find(|(_,id)|fs.entry(**id).is_some_and(|e|!e.dir&&e.name().eq_ignore_ascii_case("7zfm.exe"))){
+            let x=self.win.x+120;let y=self.win.y+149+row*27+12;
+            serial::metric("H5K: EXE28_FM_POINT=",((x as u64)<<32)|y as u64);
+        }
+        if let Some((row,_))=ids.iter().skip(self.fs_scroll).take(self.fs_rows()).enumerate().find(|(_,id)|fs.entry(**id).is_some_and(|e|!e.dir&&e.name().to_ascii_lowercase().ends_with(".exe"))){
             let x=self.win.x+120;let y=self.win.y+149+row*27+12;
             serial::metric("H5K: EXE20_FILE_POINT=",((x as u64)<<32)|y as u64);
             serial::metric("H5K: EXE20_POINTER=",((self.mx as u64)<<32)|self.my as u64);

@@ -81,9 +81,9 @@ impl Fs{
         if self.native.is_some()||self.persistent.is_some(){return Err(32);}
         self.persistent=Some(crate::persistfs::Session::new(fs,disk,root,write)?);Ok(())
     }
-    pub fn attach_shared(&mut self,fs:crate::hi5fs::Fs,disk:crate::disk::Hi5Disk,source:u32)->Result<(),u32>{
+    pub fn attach_shared(&mut self,fs:crate::hi5fs::Fs,disk:crate::disk::Hi5Disk,source:u32,installed:bool)->Result<(),u32>{
         if self.native.is_some()||self.persistent.is_some(){return Err(32);}
-        self.persistent=Some(crate::persistfs::Session::shared(fs,disk,source)?);Ok(())
+        self.persistent=Some(crate::persistfs::Session::shared(fs,disk,source,installed)?);Ok(())
     }
     pub fn registry_load(&mut self)->Result<crate::live_registry::Hive,u32>{self.persistent.as_mut().ok_or(5u32)?.registry_load()}
     pub fn registry_save(&mut self,hive:&crate::live_registry::Hive)->Result<(),u32>{self.persistent.as_mut().ok_or(5u32)?.registry_save(hive)}
@@ -222,13 +222,14 @@ impl Fs{
         self.changed(src,1);self.changed(dst,1|8|16);Ok(())
     }
     pub fn rename(&mut self,src:Path,dst:Path)->Result<(),u32>{if self.persistent.is_some(){return Err(50);}if self.native_path(src)||self.native_path(dst){return Err(5);}let i=self.file(src).ok_or(2u32)?;if self.info(dst).is_some(){return Err(183);}if !self.dir(dst.parent()){return Err(3);}if self.handles.iter().any(|h|h.used&&h.file==i){return Err(32);}self.files[i].path=dst;self.changed(src,1);self.changed(dst,1);Ok(())}
-    pub fn entry(&self,i:usize)->Option<Info>{if self.persistent.is_some(){return None;}if i<FC{let f=self.files[i];if f.used{return self.info(f.path);}}else if i<FC+DC{let d=self.dirs[i-FC];if d.used&&d.path.len!=0{return self.info(d.path);}}else if let Some(n)=self.native.as_ref(){let e=n.fs.entries().get(i-FC-DC)?;if e.parent==n.folder{let p=Path::parse(alloc::format!("C:\\{}\\{}",core::str::from_utf8(n.root.bytes()).ok()?,e.name()).as_bytes())?;return n.info(p);}}None}
+    pub fn entry(&self,i:usize)->Option<Info>{if let Some(s)=self.persistent.as_ref(){return s.catalogue_entry(i);}if i<FC{let f=self.files[i];if f.used{return self.info(f.path);}}else if i<FC+DC{let d=self.dirs[i-FC];if d.used&&d.path.len!=0{return self.info(d.path);}}else if let Some(n)=self.native.as_ref(){let e=n.fs.entries().get(i-FC-DC)?;if e.parent==n.folder{let p=Path::parse(alloc::format!("C:\\{}\\{}",core::str::from_utf8(n.root.bytes()).ok()?,e.name()).as_bytes())?;return n.info(p);}}None}
     pub fn matching(&self,pattern:&[u8],cursor:&mut usize)->Option<Info>{
         let cut=pattern.iter().rposition(|c|*c==b'\\'||*c==b'/');
         let (prefix,pat)=if let Some(i)=cut{(&pattern[..i],&pattern[i+1..])}else if pattern.len()>=2&&pattern[1]==b':'{(&pattern[..2],&pattern[2..])}else{(&b""[..],pattern)};
         let parent=Path::parse(prefix)?;
         if pat.is_empty()||pat.iter().any(|c|!(32..127).contains(c)||b":\"<>|".contains(c)){return None;}
-        while *cursor<FC+DC+self.native.as_ref().map_or(0,|n|n.fs.entries().len()){let i=*cursor;*cursor+=1;if let Some(e)=self.entry(i){if e.path.parent()==parent&&wildcard(pat,e.path.name()){return Some(e);}}}None
+        let limit=self.persistent.as_ref().map_or_else(||FC+DC+self.native.as_ref().map_or(0,|n|n.fs.entries().len()),|s|s.catalogue_len());
+        while *cursor<limit{let i=*cursor;*cursor+=1;if let Some(e)=self.entry(i){if e.path.parent()==parent&&wildcard(pat,e.path.name()){return Some(e);}}}None
     }
     pub fn contents(&self,p:Path)->Option<&[u8]>{if self.persistent.is_some(){return None;}let i=self.file(p)?;Some(&self.data[i][..self.files[i].len])}
     pub fn put(&mut self,p:Path,b:&[u8])->bool{if self.persistent.is_some(){return false;}if b.len()>CAP||b.len().saturating_sub(self.file(p).map_or(0,|i|self.files[i].len))>self.free_bytes()as usize{return false;}let Ok((h,_))=self.open(p,0xc0000000,0,2)else{return false;};let ok=self.write(h,b)==Ok(b.len());let _=self.close(h);ok}
