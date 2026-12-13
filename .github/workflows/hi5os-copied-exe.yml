@@ -1,4 +1,4 @@
-name: Hi5OS EXE19 - native HTTPS installer downloads
+name: Hi5OS EXE19B - qualify browser launch and actual installer download
 on:
   push:
     branches: ['lab/hi5compat-copied-exe']
@@ -51,7 +51,7 @@ jobs:
       - name: Publish verified PuTTY transfer and expanded data drives
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5OS-EXE19-Transfer-Media
+          name: Hi5OS-EXE19B-Transfer-Media
           path: ${{ runner.temp }}/hi5-manual/
           if-no-files-found: error
           retention-days: 14
@@ -65,7 +65,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5OS-EXE19-Evidence
+          name: Hi5OS-EXE19B-Evidence
           path: |
             dist/copied-exe-01.log
             dist/copied-exe-01.png
@@ -78,6 +78,8 @@ jobs:
             dist/copied-exe-fixed-dialog.png
             dist/copied-exe-picker.png
             dist/exe19-download.log
+            dist/exe19-address.ppm
+            dist/exe19-failure.ppm
             dist/exe19-browser.ppm
             dist/exe19-downloads.ppm
             dist/copied-exe-message-*.png
@@ -86,7 +88,7 @@ jobs:
         if: success()
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5OS-EXE19-Lab
+          name: Hi5OS-EXE19B-Lab
           path: |
             dist/hi5os-v0.3.4.img
             docs/hi5compat-copied-exe-01.md

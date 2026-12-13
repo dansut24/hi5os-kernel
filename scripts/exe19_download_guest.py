@@ -68,7 +68,14 @@ def main():
                 call("qmp_capabilities")
                 key("f2");wait(b"GUI_FILES_OPEN");key("ctrl-h");wait(b"HI5FS_EXPLORER")
                 type_text("init");key("ret");wait(b"HI5FS_MOUNTED")
-                key("6");key("ctrl-l");type_text(URL);off=log.stat().st_size;key("ret")
+                # Explorer consumes numeric desktop shortcuts when its
+                # Hi5FS command field is active. F8 is the global browser key.
+                off=log.stat().st_size
+                key("f8");wait(b"GUI_BROWSER_OPEN",30,off)
+                key("ctrl-l");type_text(URL)
+                call("screendump",{"filename":str(DIST/"exe19-address.ppm")})
+                off=log.stat().st_size;key("ret")
+                wait(b"BROWSER_BUSY_BEGIN",30,off)
                 b=wait(b"EXE19_DOWNLOAD_PERSISTED",450,off)
                 assert b.count(b"TLS_VERIFIED")>=3 and b.count(b"HTTP_REDIRECT_FOLLOWED")>=2
                 assert b"EXE19_DOWNLOAD_NAME|"+NAME in b and b"EXE19_DOWNLOAD_SHA256="+SHA.encode() in b
@@ -80,6 +87,21 @@ def main():
                 assert b"COPIED_EXE_GENUINE_ENTRY_BEGIN" not in log.read_bytes()
                 call("quit")
             proc.wait(timeout=20);verify_disk(data)
+        except Exception:
+            # Preserve the actual desktop on failure, even before download.
+            if proc.poll() is None and qmp.exists():
+                try:
+                    with socket.socket(socket.AF_UNIX) as diagnostic:
+                        diagnostic.settimeout(5);diagnostic.connect(str(qmp))
+                        channel=diagnostic.makefile("rwb");json.loads(channel.readline())
+                        for command in ({"execute":"qmp_capabilities"},{"execute":"screendump","arguments":{"filename":str(DIST/"exe19-failure.ppm")}}):
+                            channel.write((json.dumps(command)+"\n").encode());channel.flush()
+                            while True:
+                                reply=json.loads(channel.readline())
+                                if "return" in reply or "error" in reply:break
+                except (OSError,ValueError) as e:
+                    print("EXE19 failure screenshot unavailable:",e,flush=True)
+            raise
         finally:
             if proc.poll() is None:
                 proc.terminate()
