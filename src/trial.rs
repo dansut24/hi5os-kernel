@@ -17303,6 +17303,11 @@ unsafe fn direct_window_query(id:usize,x:u64,y:u64,z:u64)->Result<u64,u32>{
                 // F10/menu activation and system keys remain separate contracts.
                 0x0100|0x0101 if z!=0x79=>{serial::metric("H5K: DIRECT_DEFAULT_KEYBOARD_MESSAGE=",y);Ok(0)},
                 0x0102|0x0103=>{serial::metric("H5K: DIRECT_DEFAULT_KEYBOARD_MESSAGE=",y);Ok(0)},
+                // WM_NOTIFY belongs to the receiving application's WNDPROC.
+                // When that procedure explicitly delegates an unhandled
+                // notification to DefWindowProc, the default result is zero.
+                // Do not inspect NMHDR or swallow notifications in SendMessage.
+                0x004e=>{serial::metric("H5K: DIRECT_DEFAULT_NOTIFY_OK=",x);Ok(0)},
                 // WM_THEMECHANGED has no default themed resources to release on the classic desktop.
                 0x031a=>Ok(0),
                 // A window timer with no TIMERPROC is application-owned.
@@ -17359,6 +17364,15 @@ unsafe fn direct_window_fixture(entry:u64)->bool{
         &&(&*ptr::addr_of!(DIRECT_DESKTOP)).rect(h)==Some([20,30,320,240])
         &&(&*ptr::addr_of!(DIRECT_DESKTOP)).visible(h);
     if ok{serial::line("H5K: DIRECT_PRIVATE_DEFAULT_FIXTURE_OK");}
+    // Default WM_NOTIFY neither interprets the control ID nor queues
+    // another notification. Invalid receiver and unrelated messages stay rejected.
+    let notify_queue=(&*ptr::addr_of!(DIRECT_MSG_QUEUE)).len();
+    ok&=direct_window_query(321,h,0x004e,u64::MAX)==Ok(0)
+        &&direct_window_query(321,0,0x004e,0)==Err(1400)
+        &&direct_window_query(321,h,0x004f,0)==Err(50)
+        &&(&*ptr::addr_of!(DIRECT_MSG_QUEUE)).len()==notify_queue
+        &&(&*ptr::addr_of!(DIRECT_DESKTOP)).rect(h)==Some([20,30,320,240]);
+    if ok{serial::line("H5K: EXE29T2_DEFAULT_NOTIFY_FIXTURE_OK");}
     // An ignored ordinary key must not create a character twice, mutate
     // the window, or claim system-menu behavior.
     let queued=(&*ptr::addr_of!(DIRECT_MSG_QUEUE)).len();
