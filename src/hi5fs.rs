@@ -285,7 +285,7 @@ pub fn self_test()->bool{
         d.fail_after=None;drop(f);
         let f=Fs::mount(&mut d)?.ok_or("V3 recovery")?;
         if f.generation()!=gen||f.read(&mut d,id)?.as_slice()!=[79]{return Err("V3 rollback");}
-        crate::serial::line("H5K: EXE25_V3_CATALOGUE_FIXTURE_OK");
+        #[cfg(not(hi5fs_host))]crate::serial::line("H5K: EXE25_V3_CATALOGUE_FIXTURE_OK");
         Ok(())
     };test().is_ok()
 }
