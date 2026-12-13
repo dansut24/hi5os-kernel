@@ -5597,6 +5597,16 @@ unsafe fn direct_window_surface(h:u64)->Result<u64,u32>{
     let r=(&*ptr::addr_of!(DIRECT_DESKTOP)).rect(h).ok_or(1400u32)?;
     if direct_window_owner(h)!=Some(DIRECT_THREAD_CURRENT){return Err(1400);}
     if r[2]<=0||r[3]<=0{return Err(87);}
+    if COPIED_PRESENT_ACTIVE{
+        let d=&*ptr::addr_of!(DIRECT_DESKTOP);
+        if d.procedure(h)==Some(DIRECT_COMMON_PROC)&&d.class_name(h).is_some_and(|n|
+            [b"Button".as_slice(),b"Static",b"Edit",b"ComboBox",b"ListBox",b"SysTreeView32"].iter().any(|v|n.eq_ignore_ascii_case(v))){
+            if let Some(bitmap)=copied_present_bitmap(h){return Ok(bitmap);}
+            if let Ok(bitmap)=direct_bitmap_create(r[2].saturating_mul(COPIED_RENDER_SCALE as i32),r[3].saturating_mul(COPIED_RENDER_SCALE as i32),32,0){
+                (&mut *ptr::addr_of_mut!(COPIED_PRESENT_BITMAPS)).push((h,bitmap));return Ok(bitmap);
+            }
+        }
+    }
     let common=(&*ptr::addr_of!(DIRECT_COMMON_WINDOWS)).iter().position(|c|c.hwnd==h);
     let old=if let Some(i)=common{DIRECT_COMMON_WINDOWS[i].paint_bitmap}
         else{(&*ptr::addr_of!(DIRECT_WINDOW_SURFACES)).iter().find(|v|v.0==h).map_or(0,|v|v.1)};
@@ -6759,7 +6769,25 @@ static mut DIRECT_WINDOW_EXTRA:[DirectWindowExtra;crate::winwindow::WINDOW_LIMIT
 static mut DIRECT_DC:crate::compat_dc::Table=crate::compat_dc::Table::new();
 static mut DIRECT_DISPLAY:(u32,u32)=(0,0);
 // Retained client pixels are independent of the physical framebuffer.
-pub struct CopiedWindowSurface{pub title:alloc::string::String,pub client:crate::compositor::Surface}
+pub struct CopiedWindowSurface{pub title:alloc::string::String,pub client:crate::compositor::Surface,pub logical_w:usize,pub logical_h:usize}
+// Presentation-only bitmaps never replace a guest's logical GDI surface.
+// A bounded 2x pass uses the existing common-control painters at higher
+// sample density, then releases every temporary GDI bitmap.
+const COPIED_RENDER_SCALE:usize=2;
+static mut COPIED_PRESENT_ACTIVE:bool=false;
+static mut COPIED_PRESENT_BITMAPS:alloc::vec::Vec<(u64,u64)>=alloc::vec::Vec::new();
+unsafe fn copied_present_bitmap(h:u64)->Option<u64>{
+    (&*ptr::addr_of!(COPIED_PRESENT_BITMAPS)).iter().find(|v|v.0==h).map(|v|v.1)
+}
+unsafe fn copied_bitmap_scale(bitmap:u64)->usize{
+    if COPIED_PRESENT_ACTIVE&&(&*ptr::addr_of!(COPIED_PRESENT_BITMAPS)).iter().any(|v|v.1==bitmap){COPIED_RENDER_SCALE}else{1}
+}
+unsafe fn copied_presentation_cleanup(){
+    COPIED_PRESENT_ACTIVE=false;
+    for (_,bitmap) in (&mut *ptr::addr_of_mut!(COPIED_PRESENT_BITMAPS)).drain(..){
+        if let Some(i)=direct_bitmap_index(bitmap){(&mut *ptr::addr_of_mut!(DIRECT_BITMAPS)).swap_remove(i);}
+    }
+}
 static mut COPIED_WINDOW_SURFACE:Option<CopiedWindowSurface>=None;
 // One pinned copied process owns the existing compatibility runtime between
 // cooperative turns. No user address-space mapping remains active in Hi5Desktop.
@@ -9926,13 +9954,14 @@ unsafe fn direct_status_text_fixture(entry:u64)->bool{
 unsafe fn direct_tab_print_fill(h:u64,r:PaintRect,color:u32)->Result<(),u32>{
     let (i,_)=direct_bitmap_dc(h)?;
     let state=full2_dc(h)?.state.clone();
+    let factor=copied_bitmap_scale((*ptr::addr_of!(DIRECT_BITMAPS))[i].h)as i32;
     let b=&mut (&mut *ptr::addr_of_mut!(DIRECT_BITMAPS))[i];
-    let left=r[0].saturating_sub(state.origin[0]).clamp(0,b.w as i32);
-    let top=r[1].saturating_sub(state.origin[1]).clamp(0,b.height as i32);
-    let right=r[2].saturating_sub(state.origin[0]).clamp(0,b.w as i32);
-    let bottom=r[3].saturating_sub(state.origin[1]).clamp(0,b.height as i32);
+    let left=r[0].saturating_sub(state.origin[0]).saturating_mul(factor).clamp(0,b.w as i32);
+    let top=r[1].saturating_sub(state.origin[1]).saturating_mul(factor).clamp(0,b.height as i32);
+    let right=r[2].saturating_sub(state.origin[0]).saturating_mul(factor).clamp(0,b.w as i32);
+    let bottom=r[3].saturating_sub(state.origin[1]).saturating_mul(factor).clamp(0,b.height as i32);
     for y in top..bottom{for x in left..right{
-        if state.clip.as_ref().is_none_or(|v|full2_contains(v,x,y)){
+        if state.clip.as_ref().is_none_or(|v|full2_contains(v,x/factor,y/factor)){
             b.pixels[y as usize*b.w+x as usize]=direct_bitmap_color(b.bpp,color);
         }
     }}
@@ -12455,6 +12484,12 @@ unsafe fn full2_surface(h:u64)->Result<PaintRect,u32>{
     }
 }
 unsafe fn full2_pixel(h:u64,p:[i32;2],color:u32)->Result<(),u32>{
+    if COPIED_PRESENT_ACTIVE{
+        let (i,_)=direct_bitmap_dc(h)?;
+        if copied_bitmap_scale((*ptr::addr_of!(DIRECT_BITMAPS))[i].h)>1{
+            return direct_tab_print_fill(h,[p[0],p[1],p[0].saturating_add(1),p[1].saturating_add(1)],color);
+        }
+    }
     let r=full2_surface(h)?;let s=&full2_dc(h)?.state;
     let x=p[0].checked_sub(s.origin[0]).ok_or(87u32)?;let y=p[1].checked_sub(s.origin[1]).ok_or(87u32)?;
     if x>=0&&y>=0&&x<r[2]&&y<r[3]&&s.clip.as_ref().is_none_or(|v|full2_contains(v,x,y)){direct_bitmap_pixel(h,x,y,Some(color))?;}Ok(())
@@ -15039,6 +15074,36 @@ unsafe fn full5_wait_messages(f:&mut Frame)->Result<Option<u64>,u32>{
 unsafe fn full5_raster(h:u64,xy:[i32;2],ch:u16,face:&DirectTextFace,advance:i32,clip:Option<PaintRect>)->Result<(),u32>{
     let (i,dc)=direct_bitmap_dc(h)?;
     let glyph=if (32..=126).contains(&ch){ch as usize-32}else{31};
+    let factor=copied_bitmap_scale((*ptr::addr_of!(DIRECT_BITMAPS))[i].h);
+    if factor>1{
+        // Use the larger build-time antialiased font atlas. Glyph advances
+        // remain in guest logical units; only raster sample density changes.
+        let atlas:&[u8]=if face.mono{include_bytes!("generated/mono-large.bin")}else{include_bytes!("generated/large.bin")};
+        let metrics:&[u8]=if face.mono{include_bytes!("generated/mono-large-metrics.bin")}else{include_bytes!("generated/large-metrics.bin")};
+        let height=(face.ascent+face.descent).max(1)as usize*factor;
+        let base=(metrics[1]as usize+metrics[2]as usize).max(1);
+        let size=(height*32).div_ceil(base).clamp(1,512);
+        let o=full2_dc(h)?.state.clone();
+        let b=&mut (*ptr::addr_of_mut!(DIRECT_BITMAPS))[i];
+        let f=factor as i64;
+        for yy in 0..size{for xx in 0..size{
+            let lx=xy[0]as i64*f+xx as i64;let ly=xy[1]as i64*f+yy as i64;
+            if clip.is_some_and(|r|lx<r[0]as i64*f||lx>=r[2]as i64*f||ly<r[1]as i64*f||ly>=r[3]as i64*f){continue;}
+            let x=lx-o.origin[0]as i64*f;let y=ly-o.origin[1]as i64*f;
+            if x<0||y<0||x>=b.w as i64||y>=b.height as i64||o.clip.as_ref().is_some_and(|r|!full2_contains(r,(x/f)as i32,(y/f)as i32)){continue;}
+            // Four subpixel samples reduce nearest-neighbour glyph aliasing.
+            let mut a=0u32;
+            for oy in [1usize,3]{for ox in [1usize,3]{
+                let sx=((xx*4+ox)*32/(size*4)).min(31);let sy=((yy*4+oy)*32/(size*4)).min(31);
+                a+=atlas[glyph*1024+sy*32+sx]as u32;
+            }}
+            a=(a+2)/4;
+            let k=y as usize*b.w+x as usize;let mut color=b.pixels[k];
+            if dc.state.mode==2&&xx<advance.max(0)as usize*factor&&yy<height{color=dc.state.background;}
+            if a!=0{let mut out=0;for shift in [0,8,16]{out|=((((dc.state.text>>shift)&255)*a+((color>>shift)&255)*(255-a)+127)/255)<<shift;}color=out;}
+            b.pixels[k]=direct_bitmap_color(b.bpp,color);
+        }}return Ok(());
+    }
     let atlas:&[u8]=if face.mono{include_bytes!("generated/mono.bin")}else{include_bytes!("generated/regular.bin")};
     let (_,metrics)=crate::ui::compat_font_atlas(face.mono);let base=(metrics[1]as u32+metrics[2]as u32).max(1);
     let height=(face.ascent+face.descent).max(1);let scale=((height as usize*32).div_ceil(base as usize)).min(512);
@@ -18580,6 +18645,12 @@ fn direct_preview_menu_label(text:&[u16])->alloc::string::String{
     out
 }
 unsafe fn direct_editor_surface_capture(fb:crate::boot::Framebuffer)->bool{
+    if !DIRECT_COPIED_APP{return direct_editor_surface_capture_inner(fb);}
+    copied_presentation_cleanup();COPIED_PRESENT_ACTIVE=true;
+    let ok=direct_editor_surface_capture_inner(fb);
+    copied_presentation_cleanup();ok
+}
+unsafe fn direct_editor_surface_capture_inner(fb:crate::boot::Framebuffer)->bool{
     let d=&*ptr::addr_of!(DIRECT_DESKTOP);
     let Some(root)=direct_manual_root(d) else{return false;};
     let Some(root_rect)=d.screen_rect(root)else{return false;};
@@ -18645,8 +18716,8 @@ unsafe fn direct_editor_surface_capture(fb:crate::boot::Framebuffer)->bool{
             clip=p;if DIRECT_COPIED_APP&&parent==root{break;}parent=d.parent(parent).unwrap_or(0);
         }
         if !valid{continue;}
-        let bitmap=(&*ptr::addr_of!(DIRECT_COMMON_WINDOWS)).iter().find(|c|c.hwnd==h).map_or_else(
-            ||(&*ptr::addr_of!(DIRECT_WINDOW_SURFACES)).iter().find(|v|v.0==h).map_or(0,|v|v.1),|c|c.paint_bitmap);
+        let bitmap=copied_present_bitmap(h).unwrap_or_else(||(&*ptr::addr_of!(DIRECT_COMMON_WINDOWS)).iter().find(|c|c.hwnd==h).map_or_else(
+            ||(&*ptr::addr_of!(DIRECT_WINDOW_SURFACES)).iter().find(|v|v.0==h).map_or(0,|v|v.1),|c|c.paint_bitmap));
         if direct_bitmap_index(bitmap).is_some(){
             if let Some(path)=direct_composition_path(d,root,h){layers.push((path,h,bitmap,clip));}
         }
@@ -18658,32 +18729,42 @@ unsafe fn direct_editor_surface_capture(fb:crate::boot::Framebuffer)->bool{
     if DIRECT_COPIED_APP{
         let width=(root_rect[2]-root_rect[0]).max(0)as usize;
         let height=(root_rect[3]-root_rect[1]).max(0)as usize;
-        let Some(mut client)=crate::compositor::Surface::new(width,height)else{return false;};
-        for y in 0..height{client.row_mut(y).fill(crate::compat_dc::system_color(15).unwrap_or(0xc0c0c0));}
-        let mut drawn=0u64;
+        let factor=COPIED_RENDER_SCALE;
+        let (rw,rh)=(width.saturating_mul(factor),height.saturating_mul(factor));
+        let Some(mut client)=crate::compositor::Surface::new(rw,rh)else{return false;};
+        for y in 0..rh{client.row_mut(y).fill(crate::compat_dc::system_color(15).unwrap_or(0xc0c0c0));}
+        let mut drawn=0u64;let mut detailed=0u64;
         for (_,h,bitmap,clip) in layers{
             let Some(r)=d.screen_rect(h)else{continue;};
             let Some(i)=direct_bitmap_index(bitmap)else{continue;};
-            let b=&(*ptr::addr_of!(DIRECT_BITMAPS))[i];
+            let b=&(*ptr::addr_of!(DIRECT_BITMAPS))[i];let bf=copied_bitmap_scale(bitmap);
+            if bf==factor{detailed+=1;}
             let exclusions=direct_tab_page_exclusions(d,h);
             for y in clip[1]..clip[3]{
                 let dy=y as i64-root_rect[1]as i64;let sy=y as i64-r[1]as i64;
-                if dy<0||dy>=height as i64||sy<0||sy>=b.height as i64{continue;}
-                let row=client.row_mut(dy as usize);
-                for x in clip[0]..clip[2]{
-                    let dx=x as i64-root_rect[0]as i64;let sx=x as i64-r[0]as i64;
-                    if dx<0||dx>=width as i64||sx<0||sx>=b.w as i64{continue;}
-                    if exclusions.iter().any(|q|x>=q[0]&&x<q[2]&&y>=q[1]&&y<q[3]){continue;}
-                    row[dx as usize]=b.pixels[sy as usize*b.w+sx as usize];drawn+=1;
+                if dy<0||dy>=height as i64||sy<0||sy as usize*bf>=b.height{continue;}
+                for yy in 0..factor{
+                    let row=client.row_mut(dy as usize*factor+yy);
+                    let src_y=sy as usize*bf+yy*bf/factor;
+                    for x in clip[0]..clip[2]{
+                        let dx=x as i64-root_rect[0]as i64;let sx=x as i64-r[0]as i64;
+                        if dx<0||dx>=width as i64||sx<0||sx as usize*bf>=b.w{continue;}
+                        if exclusions.iter().any(|q|x>=q[0]&&x<q[2]&&y>=q[1]&&y<q[3]){continue;}
+                        for xx in 0..factor{row[dx as usize*factor+xx]=b.pixels[src_y*b.w+sx as usize*bf+xx*bf/factor];}
+                        drawn+=1;
+                    }
                 }
             }
         }
+        serial::metric("H5K: EXE16C_RENDER_WIDTH=",rw as u64);
+        serial::metric("H5K: EXE16C_RENDER_HEIGHT=",rh as u64);
+        serial::metric("H5K: EXE16C_HIGHRES_CONTROLS=",detailed);
         let title=(&*ptr::addr_of!(DIRECT_COMMON_WINDOWS)).iter().find(|v|v.hwnd==root)
             .map(|v|alloc::string::String::from_utf16_lossy(&v.text[..v.len.min(v.text.len())]))
             .or_else(||(&*ptr::addr_of!(DIRECT_CAPTIONS)).iter().find(|v|v.hwnd==root).map(|v|alloc::string::String::from_utf16_lossy(&v.text[..v.len.min(v.text.len())])))
             .unwrap_or_default();
         if title.is_empty()||drawn==0{return false;}
-        *ptr::addr_of_mut!(COPIED_WINDOW_SURFACE)=Some(CopiedWindowSurface{title,client});
+        *ptr::addr_of_mut!(COPIED_WINDOW_SURFACE)=Some(CopiedWindowSurface{title,client,logical_w:width,logical_h:height});
         serial::metric("H5K: EXE12_CLIENT_WIDTH=",width as u64);
         serial::metric("H5K: EXE12_CLIENT_HEIGHT=",height as u64);
         serial::metric("H5K: DIRECT_EDITOR_COMPOSED_PIXELS=",drawn);

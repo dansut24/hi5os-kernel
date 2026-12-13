@@ -12,6 +12,24 @@ impl Surface{
     pub fn new(w:usize,h:usize)->Option<Self>{let n=w.checked_mul(h)?;if n==0||n>2048*1536{return None;}let mut pixels=Vec::new();pixels.try_reserve_exact(n).ok()?;pixels.resize(n,0);Some(Self{w,h,pixels})}
     pub fn row(&self,y:usize)->&[u32]{&self.pixels[y*self.w..(y+1)*self.w]}
     pub fn row_mut(&mut self,y:usize)->&mut[u32]{&mut self.pixels[y*self.w..(y+1)*self.w]}
+    /// Center-aligned bilinear sampling. Exactly averages a 2x2 block when
+    /// the source is a 2x supersampled client at 100% presentation.
+    pub fn filtered_pixel(&self,x:usize,y:usize,w:usize,h:usize)->u32{
+        if w==0||h==0||x>=w||y>=h{return 0;}
+        if w==self.w&&h==self.h{return self.row(y)[x];}
+        let coord=|p:usize,src:usize,dst:usize|((p.saturating_mul(2).saturating_add(1)).saturating_mul(src).saturating_mul(128)/dst).saturating_sub(128).min((src-1)*256);
+        let sx=coord(x,self.w,w);let sy=coord(y,self.h,h);
+        let (x0,y0)=(sx/256,sy/256);let (x1,y1)=((x0+1).min(self.w-1),(y0+1).min(self.h-1));
+        let (fx,fy)=(sx as u32&255,sy as u32&255);
+        let a=self.row(y0)[x0];let b=self.row(y0)[x1];let c=self.row(y1)[x0];let d=self.row(y1)[x1];
+        if a==b&&a==c&&a==d{return a;}
+        let mut out=0u32;
+        for shift in [0,8,16]{
+            let top=((a>>shift)&255)*(256-fx)+((b>>shift)&255)*fx;
+            let bottom=((c>>shift)&255)*(256-fx)+((d>>shift)&255)*fx;
+            out|=((top*(256-fy)+bottom*fy+32768)>>16)<<shift;
+        }out
+    }
 }
 pub fn inside_round(x:usize,y:usize,w:usize,h:usize,r:usize)->bool{
     if x>=w||y>=h{return false;}let r=r.min(w/2).min(h/2);
@@ -33,5 +51,6 @@ pub fn self_test()->bool{
     if a.union(b)!= (Area{x:10,y:10,w:120,h:60})||a.shadow().clipped(60,50)!=(Area{x:10,y:20,w:50,h:30})||inside_round(0,0,80,50,14)||!inside_round(40,0,80,50,14)||inside_round(80,0,80,50,14){return false;}
     if span(0,80,50,14)!=(14,66)||span(25,80,50,14)!=(0,80){return false;}
     let Some(mut s)=Surface::new(4,3)else{return false;};s.row_mut(2)[3]=0x123456;
-    s.row(2)[3]==0x123456&&s.row(0)[0]==0&&Surface::new(usize::MAX,2).is_none()&&Surface::new(0,3).is_none()
+    let Some(mut sample)=Surface::new(2,2)else{return false;};sample.row_mut(0)[0]=0xffffff;
+    s.row(2)[3]==0x123456&&s.row(0)[0]==0&&sample.filtered_pixel(0,0,1,1)==0x404040&&Surface::new(usize::MAX,2).is_none()&&Surface::new(0,3).is_none()
 }

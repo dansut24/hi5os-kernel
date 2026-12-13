@@ -56,7 +56,7 @@ fn interpolate_rect(a:Rect,b:Rect,n:usize)->Rect{
 }
 const LEFT:u8=1;const RIGHT:u8=2;const TOP:u8=4;const BOTTOM:u8=8;
 fn office_app(a:App)->bool{matches!(a,App::Office|App::Word|App::Sheet|App::Slides|App::Pdf)}
-fn copied_client_fit(sw:usize,sh:usize,aw:usize,ah:usize)->(usize,usize){if sw==0||sh==0||aw==0||ah==0{return (0,0);}let w=sw.min(aw).min(ah.saturating_mul(sw)/sh).max(1);let h=(sh.saturating_mul(w)/sw).max(1).min(ah);(w,h)}
+fn copied_client_fit(sw:usize,sh:usize,aw:usize,ah:usize)->(usize,usize){if sw==0||sh==0||aw==0||ah==0{return (0,0);}let w=aw.min(ah.saturating_mul(sw)/sh).max(1);let h=(sh.saturating_mul(w)/sw).max(1).min(ah);(w,h)}
 fn office_default(w:usize,h:usize)->Rect{let mw=560.min(w.saturating_sub(24));let mh=365.min(h.saturating_sub(12));let ww=(w*75/100).max(mw).min(w.saturating_sub(24));let hh=(h*80/100).max(mh).min(h.saturating_sub(12));Rect{x:(w-ww)/2,y:(h-hh)/2,w:ww,h:hh}}
 fn minimum(w:usize,h:usize)->(usize,usize){(560.min(w.saturating_sub(108)),365.min(h.saturating_sub(12)))}
 fn resize_rect(s:Resize,x:usize,y:usize,w:usize,h:usize)->Rect{
@@ -75,7 +75,7 @@ fn snap_rect(w:usize,h:usize,side:u8)->Option<Rect>{
 }
 pub fn window_refinement_test()->bool{
     let s=Resize{old:Rect{x:100,y:90,w:560,h:365},x:659,y:454,edges:RIGHT|BOTTOM};
-    copied_client_fit(480,360,800,600)==(480,360)&&copied_client_fit(480,360,240,400)==(240,180)&&copied_client_fit(480,360,800,180)==(240,180)&&office_default(1920,966)==(Rect{x:240,y:97,w:1440,h:772})&&office_default(640,420).w==560&&resize_rect(s,800,550,1024,654)==(Rect{x:100,y:90,w:701,h:461})
+    copied_client_fit(480,360,800,600)==(800,600)&&copied_client_fit(450,378,1892,936)==(1114,935)&&copied_client_fit(480,360,240,400)==(240,180)&&copied_client_fit(480,360,800,180)==(240,180)&&office_default(1920,966)==(Rect{x:240,y:97,w:1440,h:772})&&office_default(640,420).w==560&&resize_rect(s,800,550,1024,654)==(Rect{x:100,y:90,w:701,h:461})
     &&resize_rect(s,300,300,1024,654)==s.old
     &&interpolate_rect(s.old,Rect{x:0,y:0,w:40,h:30},12)==(Rect{x:0,y:0,w:40,h:30})&&snap_rect(1024,654,1).is_none()
     &&snap_rect(1280,606,2).is_some_and(|r|r.x+r.w==1274&&r.w>=560)
@@ -161,7 +161,7 @@ impl Ui{
     fn bar_y(&self)->usize{dock_top(self.c.fb.height)}
     fn full_window(&self)->Rect{Rect{x:6,y:6,w:self.c.fb.width.saturating_sub(12),h:self.bar_y().saturating_sub(12)}}
     fn save_display(&mut self){if let Some(i)=crate::display::MODES.iter().position(|m|m.0==self.c.physical.width&&m.1==self.c.physical.height){if self.store.save_display(i,self.c.scale){serial::line("H5K: DISPLAY_SETTINGS_SAVED");}}}
-    fn reflow(&mut self){let fb=self.c.fb;self.mx=self.mx.min(fb.width-1);self.my=self.my.min(fb.height-1);self.saved_valid=false;self.drag=None;self.motion=None;self.resize=None;self.outline=None;self.context=None;self.notifications=false;self.task_switch=false;self.drag_layer=None;self.drag_target=None;let w=if crate::boot::vmware(){900}else{560}.min(fb.width.saturating_sub(108));let h=if crate::boot::vmware(){640}else{365}.min(dock_top(fb.height).saturating_sub(12));let legacy=Rect{x:(fb.width-w)/2+20,y:(dock_top(fb.height).saturating_sub(h))/2,w,h};let office=office_default(fb.width,self.bar_y());self.restore=if fb.width>=1600||self.app.is_some_and(office_app){office}else{legacy};self.win=if self.maximized{self.full_window()}else{self.restore};let full=self.full_window();for slot in self.background.iter_mut().flatten(){slot.restore=if fb.width>=1600||office_app(slot.app){office}else{legacy};slot.win=if slot.maximized{full}else{slot.restore};}}
+    fn reflow(&mut self){let fb=self.c.fb;self.mx=self.mx.min(fb.width-1);self.my=self.my.min(fb.height-1);self.saved_valid=false;self.drag=None;self.motion=None;self.resize=None;self.outline=None;self.context=None;self.notifications=false;self.task_switch=false;self.drag_layer=None;self.drag_target=None;let w=if crate::boot::vmware(){900}else{560}.min(fb.width.saturating_sub(108));let h=if crate::boot::vmware(){640}else{365}.min(dock_top(fb.height).saturating_sub(12));let legacy=Rect{x:(fb.width-w)/2+20,y:(dock_top(fb.height).saturating_sub(h))/2,w,h};let office=office_default(fb.width,self.bar_y());let copied=self.copied_preferred_window();self.restore=if self.app==Some(App::WinCopied){copied.unwrap_or(legacy)}else if fb.width>=1600||self.app.is_some_and(office_app){office}else{legacy};self.win=if self.maximized{self.full_window()}else{self.restore};let full=self.full_window();for slot in self.background.iter_mut().flatten(){slot.restore=if slot.app==App::WinCopied{copied.unwrap_or(legacy)}else if fb.width>=1600||office_app(slot.app){office}else{legacy};slot.win=if slot.maximized{full}else{slot.restore};}}
     fn apply_display(&mut self,i:usize){
         if self.mode_preview.is_some(){return;}
         self.cursor_hide();let previous=self.c.physical;let scale=self.c.scale;
@@ -946,10 +946,28 @@ impl Ui{
         self.fs_msg=match result{Ok(v)=>v,Err(e)=>{serial::line("H5K: COMPAT10_REJECTED");serial::line(e);e}};
     }
     fn copied_client_rect(&self)->Option<(Rect,usize,usize)>{
-        let s=&self.copied_window.as_ref()?.client;let r=self.win;
-        let aw=r.w.saturating_sub(16);let ah=r.h.saturating_sub(58);let (w,h)=copied_client_fit(s.w,s.h,aw,ah);
+        let s=self.copied_window.as_ref()?;let r=self.win;
+        let aw=r.w.saturating_sub(16);let ah=r.h.saturating_sub(58);let (w,h)=copied_client_fit(s.logical_w,s.logical_h,aw,ah);
         if w==0||h==0{return None;}
-        Some((Rect{x:r.x+8+(aw-w)/2,y:r.y+49+(ah-h)/2,w,h},s.w,s.h))
+        Some((Rect{x:r.x+8+(aw-w)/2,y:r.y+49+(ah-h)/2,w,h},s.logical_w,s.logical_h))
+    }
+    fn copied_geometry_metric(&self){
+        if let Some((r,sw,sh))=self.copied_client_rect(){
+            serial::metric("H5K: EXE16C_CLIENT_SIZE=",((r.w as u64)<<32)|r.h as u64);
+            serial::metric("H5K: EXE16C_LOGICAL_SIZE=",((sw as u64)<<32)|sh as u64);
+            serial::metric("H5K: EXE16C_FRAME_POS=",((self.win.x as u64)<<32)|self.win.y as u64);
+            serial::metric("H5K: EXE16C_FRAME_SIZE=",((self.win.w as u64)<<32)|self.win.h as u64);
+        }
+    }
+    fn copied_preferred_window(&self)->Option<Rect>{
+        let s=self.copied_window.as_ref()?;
+        // On HD desktops use a larger initial presentation, without changing
+        // the actual fixed-size guest dialog or its input coordinates.
+        let zoom=if self.c.fb.width>=1600{2}else{1};
+        let (cw,ch)=copied_client_fit(s.logical_w,s.logical_h,s.logical_w.saturating_mul(zoom).min(self.c.fb.width.saturating_sub(36)),s.logical_h.saturating_mul(zoom).min(self.bar_y().saturating_sub(78)));
+        let w=(cw+16).max(320).min(self.c.fb.width.saturating_sub(20));
+        let h=(ch+58).max(220).min(self.bar_y().saturating_sub(20));
+        Some(Rect{x:(self.c.fb.width-w)/2,y:(self.bar_y()-h)/2,w,h})
     }
     fn copied_list_targets(&self){
         if let Some((r,sw,sh))=self.copied_client_rect(){
@@ -978,10 +996,7 @@ impl Ui{
         self.copied_window=Some(surface);
         let _=self.take_window(App::WinCopied);
         if self.app!=Some(App::WinCopied){self.park_window();}
-        let s=&self.copied_window.as_ref().unwrap().client;
-        let w=(s.w+16).max(320).min(self.c.fb.width.saturating_sub(20));
-        let h=(s.h+58).max(220).min(self.bar_y().saturating_sub(20));
-        self.win=Rect{x:(self.c.fb.width-w)/2,y:(self.bar_y()-h)/2,w,h};
+        self.win=self.copied_preferred_window().unwrap_or(self.restore);
         self.restore=self.win;self.maximized=false;self.minimized=false;
         self.app=Some(App::WinCopied);self.menu=false;self.context=None;self.task_switch=false;
         self.damage=None;self.draw();
@@ -1008,7 +1023,7 @@ impl Ui{
             }
         }
         serial::metric("H5K: EXE14_POINTER=",((self.mx as u64)<<32)|self.my as u64);
-        self.copied_list_targets();self.copied_modal_targets();
+        self.copied_list_targets();self.copied_modal_targets();self.copied_geometry_metric();
         serial::line("H5K: EXE12_NATIVE_WINDOW_PRESENTED");
     }
     fn copied_exe_action(&mut self,path:&str){
@@ -1115,7 +1130,7 @@ impl Ui{
         match a{
             App::Native(i)=>self.native_draw(i as usize,q),
             App::WinLive=>{crate::trial::live_draw(c,x,y,right.saturating_sub(x),(r.y+r.h).saturating_sub(y+8));},
-            App::WinCopied=>{if let Some(v)=&self.copied_window{let s=&v.client;let aw=r.w.saturating_sub(16);let ah=r.h.saturating_sub(58);if aw>0&&ah>0{let (w,h)=copied_client_fit(s.w,s.h,aw,ah);let ox=r.x+8+(aw-w)/2;let oy=r.y+49+(ah-h)/2;for dy in 0..h{let row=s.row(dy*s.h/h);for dx in 0..w{let p=row[dx*s.w/w];c.pixel(ox+dx,oy+dy,[p as u8,(p>>8)as u8,(p>>16)as u8]);}}}}},
+            App::WinCopied=>{if let Some(v)=&self.copied_window{let s=&v.client;if let Some((rect,_,_))=self.copied_client_rect(){for dy in 0..rect.h{for dx in 0..rect.w{let p=s.filtered_pixel(dx,dy,rect.w,rect.h);c.pixel(rect.x+dx,rect.y+dy,[p as u8,(p>>8)as u8,(p>>16)as u8]);}}}}},
             App::WinDemo=>{
                 c.title(x,y,"Compiled Windows PE GUI fixture",q.ink);
                 c.text_limit(x,y+38,"USER32/GDI32 calls through Hi5Compat",q.muted,false,right);
@@ -1815,7 +1830,7 @@ impl Ui{
             }
         }
     }
-    fn maximize(&mut self){if self.maximized{self.win=self.restore;}else{self.restore=self.win;self.win=Rect{x:6,y:6,w:self.c.fb.width.saturating_sub(12),h:self.bar_y().saturating_sub(12)};}self.maximized=!self.maximized;serial::line(if self.maximized{"H5K: GUI_MAXIMIZED"}else{"H5K: GUI_RESTORED"});self.draw();}
+    fn maximize(&mut self){if self.maximized{self.win=self.restore;}else{self.restore=self.win;self.win=Rect{x:6,y:6,w:self.c.fb.width.saturating_sub(12),h:self.bar_y().saturating_sub(12)};}self.maximized=!self.maximized;serial::line(if self.maximized{"H5K: GUI_MAXIMIZED"}else{"H5K: GUI_RESTORED"});self.draw();if self.app==Some(App::WinCopied){self.copied_geometry_metric();self.copied_list_targets();self.copied_modal_targets();}}
     fn load_workspace(&mut self){if !self.term.workspace{let b=unsafe{&mut *ptr::addr_of_mut!(WORK_BUFFER)};if let Some(n)=self.store.load_workspace(b){let _=crate::trial::workspace_load(&b[..n]);}else{crate::trial::workspace_ready();}self.term.workspace=true;}}
     fn save_workspace(&mut self)->bool{let b=unsafe{&mut *ptr::addr_of_mut!(WORK_BUFFER)};if let Some(n)=crate::trial::workspace_pack(b){self.store.save_workspace(&b[..n])}else{false}}
     fn rmm_key(&mut self,key:u8){
@@ -2537,7 +2552,7 @@ impl Ui{
         for y in r.y..=bottom{pixel(r.x,y);pixel(right,y);}
     }
     fn resize_preview(&mut self){if let Some(s)=self.resize{let r=resize_rect(s,self.mx,self.my,self.c.fb.width,self.bar_y());if self.outline!=Some(r){if let Some(old)=self.outline.take(){self.outline_pixels(old,true);}self.outline_pixels(r,false);self.outline=Some(r);}}}
-    fn finish_resize(&mut self,commit:bool){if let Some(s)=self.resize.take(){self.cursor_hide();if let Some(r)=self.outline.take(){self.outline_pixels(r,true);}if commit{self.win=resize_rect(s,self.mx,self.my,self.c.fb.width,self.bar_y());self.restore=self.win;serial::metric("H5K: GUI_WINDOW_WIDTH=",self.win.w as u64);serial::metric("H5K: GUI_WINDOW_HEIGHT=",self.win.h as u64);serial::line("H5K: GUI_WINDOW_RESIZED");}self.draw();}}
+    fn finish_resize(&mut self,commit:bool){if let Some(s)=self.resize.take(){self.cursor_hide();if let Some(r)=self.outline.take(){self.outline_pixels(r,true);}if commit{self.win=resize_rect(s,self.mx,self.my,self.c.fb.width,self.bar_y());self.restore=self.win;serial::metric("H5K: GUI_WINDOW_WIDTH=",self.win.w as u64);serial::metric("H5K: GUI_WINDOW_HEIGHT=",self.win.h as u64);serial::line("H5K: GUI_WINDOW_RESIZED");}self.draw();if self.app==Some(App::WinCopied){self.copied_geometry_metric();self.copied_list_targets();self.copied_modal_targets();}}}
     fn snap(&mut self,side:u8){if self.app.is_none()||self.minimized||self.app==Some(App::WinLive){return;}if let Some(r)=snap_rect(self.c.fb.width,self.bar_y(),side){if !self.maximized{self.restore=self.win;}self.win=r;self.maximized=side==0;serial::metric("H5K: GUI_SNAP_SIDE=",side as u64);serial::line("H5K: GUI_WINDOW_SNAPPED");self.notify("Window layout changed");self.draw();}else{self.notify("Display too narrow for side-by-side windows");self.draw();}}
     fn notify(&mut self,msg:&'static str){if self.notices[0]==Some(msg){return;}for i in (1..6).rev(){self.notices[i]=self.notices[i-1];}self.notices[0]=Some(msg);}
     fn notification_rect(&self)->Rect{let w=340.min(self.c.fb.width-20);Rect{x:self.c.fb.width-w-10,y:53,w,h:(self.bar_y()-63).min(286)}}

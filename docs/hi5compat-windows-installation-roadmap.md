@@ -33,3 +33,5 @@ EXE15C compiled and the runtime proved both category switches, two genuine launc
 EXE15D fully green: transfer SHA-256 matched, category switching and relaunch qualified. EXE16 starts list/dropdown selection and retains all prior tests.
 
 EXE16 fully green: genuine list and dropdown selection, callbacks, relaunch and transfer digest passed. EXE16B adds actual modal dialog suspension and About/Close qualification. Pending CI.
+
+EXE16B green and user manual UTM confirmed genuine launch, interactive controls, dropdowns, categories and About dialog. Visual test found rough text, tiny fixed client on resize and HD. EXE16C addresses client sizing and higher-resolution common-control rendering; CI and manual visual retest pending, then EXE17 SSH.

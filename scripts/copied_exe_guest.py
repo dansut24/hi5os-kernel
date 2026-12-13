@@ -254,6 +254,39 @@ def main():
                 assert b"EXE13_GUEST_RELEASED" not in turn
                 assert b"EXE16B_TEST_ABOUT_POINT=" in turn
                 print("EXE16B_REAL_MODAL_QUALIFIED")
+                # Qualify high-resolution common-control rasterization and
+                # enlarged client geometry after a real native maximize.
+                logical_w=metric(b"EXE12_CLIENT_WIDTH",turn);logical_h=metric(b"EXE12_CLIENT_HEIGHT",turn)
+                assert metric(b"EXE16C_RENDER_WIDTH",turn)==logical_w*2
+                assert metric(b"EXE16C_RENDER_HEIGHT",turn)==logical_h*2
+                assert metric(b"EXE16C_HIGHRES_CONTROLS",turn)>=20
+                orig_size=metric(b"EXE16C_CLIENT_SIZE")
+                def title_maximize(marker):
+                    pos=metric(b"EXE16C_FRAME_POS");size=metric(b"EXE16C_FRAME_SIZE")
+                    tx=(pos>>32)+(size>>32)-55;ty=(pos&0xffffffff)+22
+                    control_move((tx<<32)|ty)
+                    off=log.stat().st_size
+                    call("human-monitor-command",{"command-line":"mouse_button 1"})
+                    call("human-monitor-command",{"command-line":"mouse_button 0"})
+                    wait(marker,30,off)
+                    wait(b"EXE16C_CLIENT_SIZE",30,off)
+                    return log.read_bytes()[off:]
+                turn=title_maximize(b"GUI_MAXIMIZED")
+                enlarged=metric(b"EXE16C_CLIENT_SIZE",turn)
+                assert enlarged>>32>orig_size>>32 and enlarged&0xffffffff>orig_size&0xffffffff
+                assert metric(b"EXE16C_LOGICAL_SIZE",turn)==(logical_w<<32)|logical_h
+                ppm=tmp/"maximized.ppm";call("screendump",{"filename":str(ppm)})
+                subprocess.run(["/usr/bin/python3","-c","from PIL import Image; import sys; Image.open(sys.argv[1]).save(sys.argv[2])",str(ppm),str(dist/"copied-exe-maximized.png")],check=True)
+                # Reopen and dismiss About using the transformed coordinates
+                # at enlarged size, proving real hit testing still matches.
+                about=metric(b"EXE16B_TEST_ABOUT_HWND")
+                turn=control_click(metric(b"EXE16B_TEST_ABOUT_POINT"),about)
+                assert metric(b"EXE16B_MODAL_SUSPENDED",turn)>0
+                turn=control_click(metric(b"EXE16B_TEST_CLOSE_POINT",turn),metric(b"EXE16B_TEST_CLOSE_HWND",turn))
+                assert b"EXE16B_MODAL_ENDED=" in turn
+                turn=title_maximize(b"GUI_RESTORED")
+                assert metric(b"EXE16C_CLIENT_SIZE",turn)==orig_size
+                print("EXE16C_SCALED_INPUT_QUALIFIED")
                 p0=log.stat().st_size
                 key("esc");wait(b"EXE12_NATIVE_WINDOW_CLOSED",30,p0)
                 assert b"EXE13_GUEST_RELEASED" in log.read_bytes()[p0:]
@@ -306,7 +339,7 @@ def main():
                 assert b"COPIED_EXE_WINSOCK_FIXTURE_OK" in report
                 assert b"COPIED_EXE_WINSOCK_STARTED" in report, "Genuine application never initialized Winsock"
                 for line in report.decode(errors="replace").splitlines():
-                    if any(t in line for t in ("COPIED_EXE_PREVIEW_","COPIED_EXE_WINDOW_","COPIED_EXE_NO_VISIBLE_ROOT","DIRECT_DIALOG_","DIRECT_MESSAGE_UNSUPPORTED","DIRECT_API_REJECTED","DIRECT_API_INVALID_RETURN","DIRECT_COMMON_WINDOW_CREATED","DIRECT_EDITOR_COMPOSED_PIXELS","DIRECT_USER32_CLASS|","DIRECT_SHOW_","EXE07_","EXE08_","EXE09_","EXE10_","EXE11_","EXE12_","EXE13_","EXE14_","EXE15_","EXE15B_","EXE15C_","EXE16_","EXE16B_","DIRECT_MODAL_","DIRECT_COMMON_UNSUPPORTED_","DIRECT_COMMON_MESSAGE_UNSUPPORTED=","EXE02_SHARED_API_ERROR|","EXE03_SHARED_API_ERROR|","COPIED_EXE_STATUS=","COPIED_EXE_RIP=","COPIED_EXE_COMPLETED_APIS=","COPIED_EXE_FIRST_IMPORT|","COPIED_EXE_IMPORT_OUTSTANDING|")):print("EXE07_GUI:",line)
+                    if any(t in line for t in ("COPIED_EXE_PREVIEW_","COPIED_EXE_WINDOW_","COPIED_EXE_NO_VISIBLE_ROOT","DIRECT_DIALOG_","DIRECT_MESSAGE_UNSUPPORTED","DIRECT_API_REJECTED","DIRECT_API_INVALID_RETURN","DIRECT_COMMON_WINDOW_CREATED","DIRECT_EDITOR_COMPOSED_PIXELS","DIRECT_USER32_CLASS|","DIRECT_SHOW_","EXE07_","EXE08_","EXE09_","EXE10_","EXE11_","EXE12_","EXE13_","EXE14_","EXE15_","EXE15B_","EXE15C_","EXE16_","EXE16B_","EXE16C_","DIRECT_MODAL_","DIRECT_COMMON_UNSUPPORTED_","DIRECT_COMMON_MESSAGE_UNSUPPORTED=","EXE02_SHARED_API_ERROR|","EXE03_SHARED_API_ERROR|","COPIED_EXE_STATUS=","COPIED_EXE_RIP=","COPIED_EXE_COMPLETED_APIS=","COPIED_EXE_FIRST_IMPORT|","COPIED_EXE_IMPORT_OUTSTANDING|")):print("EXE07_GUI:",line)
                 for line in report.decode(errors="replace").splitlines():
                     if "EXE05_WINSOCK_" in line:print(line)
                 trace = report.decode(errors="replace").splitlines()
@@ -359,7 +392,7 @@ def main():
         except Exception:
             if log.exists():
                 for line in log.read_text(errors="replace").splitlines():
-                    if any(k in line for k in ("EXE16B_", "DIRECT_MODAL_", "EXE16_", "EXE15C_", "EXE15B_", "EXE15_", "EXE14_", "EXE13_", "DIRECT_TRANSLATED_CHARACTER", "DIRECT_API_REJECTED", "DIRECT_COMMON_MESSAGE_UNSUPPORTED", "EXE12_NATIVE_WINDOW_")):
+                    if any(k in line for k in ("EXE16C_", "EXE16B_", "DIRECT_MODAL_", "EXE16_", "EXE15C_", "EXE15B_", "EXE15_", "EXE14_", "EXE13_", "DIRECT_TRANSLATED_CHARACTER", "DIRECT_API_REJECTED", "DIRECT_COMMON_MESSAGE_UNSUPPORTED", "EXE12_NATIVE_WINDOW_")):
                         print("EXE14_DIAGNOSTIC:",line,flush=True)
             raise
         finally:
