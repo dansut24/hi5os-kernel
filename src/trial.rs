@@ -472,6 +472,35 @@ unsafe fn shared_reg_call(f:&Frame,name:&str)->u32{
     let result=crate::live_registry::call(s,&RegistryMem64,op,wide,8,&a);
     if op==1{serial::metric("H5K: REG64_CREATE_RESULT=",result as u64);}result
 }
+// Independent x64 PE fixture, never the vendor installer. The existing
+// shared file dispatch is exercised through genuine guest imports.
+pub fn persistent_file_probe64(fs:crate::hi5fs::Fs,disk:crate::disk::Hi5Disk,root:u32,write:bool)->Result<(),&'static str>{unsafe{
+    const WRITE:&[u8]=include_bytes!("../target/hi5-fixture/exe21-write.exe");
+    const READ:&[u8]=include_bytes!("../target/hi5-fixture/exe21-read.exe");
+    if !supported()||LIVE||DIRECT_ACTIVE||NATIVE_EDITOR_ACTIVE{return Err("Persistent x64 runtime unavailable");}
+    reset();
+    let result=(||->Result<(),&'static str>{
+        let exe=if write{WRITE}else{READ};
+        let image=&mut *ptr::addr_of_mut!(IMAGE.0);
+        let r=relocate::map_at(exe,image,&mut *ptr::addr_of_mut!(SEEN),Some(BASE))?;
+        IMAGE_SIZE=r.size;let mut ok=true;
+        let report=imports::inspect_slots(exe,|dll,symbol,slot|{
+            let imports::Symbol::Name(name)=symbol else{ok=false;return;};
+            if !dll.eq_ignore_ascii_case("kernel32.dll")||!matches!(name,"ExitProcess"|"GetLastError"|"CreateFileW"|"ReadFile"|"WriteFile"|"CloseHandle"|"GetFileSize"|"SetFilePointer"|"SetEndOfFile"|"FlushFileBuffers"|"GetFileAttributesW"|"CreateDirectoryW"|"DeleteFileW"){ok=false;return;}
+            let at=slot as usize;if at%8!=0||at.checked_add(8).is_none_or(|v|v>r.size){ok=false;return;}
+            let Some(addr)=original_import(dll,symbol)else{ok=false;return;};
+            image[at..at+8].copy_from_slice(&addr.to_le_bytes());
+        })?;
+        if !ok||report.delayed||report.functions==0||!map_fixture_pages(exe,0,r.size){return Err("Persistent x64 fixture binding");}
+        self::fs().attach_persistent(fs,disk,root,write).map_err(|_|"Persistent x64 workspace rejected")?;
+        let status=enter(BASE+crate::pegraph::entry(exe).ok_or("Persistent x64 entry")? as u64,500);
+        serial::metric("H5K: EXE21_X64_STATUS=",status);serial::metric("H5K: EXE21_X64_EXIT=",EXIT as u64);
+        if status!=1||EXIT!=73||!self::fs().persistent_closed(){return Err("Persistent x64 guest failed");}
+        Ok(())
+    })();reset();
+    if result.is_ok(){serial::line(if write{"H5K: EXE21_X64_WRITE_OK"}else{"H5K: EXE21_X64_READ_OK"});}
+    result
+}}
 pub fn shared_registry_probe(hive:crate::live_registry::Hive)->Result<crate::live_registry::Hive,&'static str>{unsafe{
     const EXE:&[u8]=include_bytes!("../target/hi5-fixture/registry64-read.exe");
     if !supported()||LIVE{return Err("Registry64 runtime unavailable");}reset();
@@ -2418,7 +2447,7 @@ unsafe fn capture(v:u64,n:usize)->bool{
         111=>{if let Some(n)=bstr_len(x){f.rax=n as u64;}else{abort_import(id);}},
         112=>f.rax=variant_clear(x)as u64,
         113=>f.rax=variant_copy(x,y)as u64,
-        114=>{if fs().handle_info(x).is_ok(){f.rax=1;}else{LAST=6;}}, // private RAM flush is immediate
+        114=>{let r=fs().flush(x);bool_result(f,r);},
         115=>{if z==0{LAST=87;return;}match fs().seek(x,y as i64,w as u32){Ok(v)=>{if write64(z,v as u64){f.rax=1;}else{LAST=87;}},Err(e)=>LAST=e}},
         116=>{if write32(y,fs().size(x).unwrap_or(0)){if fs().size(x).is_ok()&&write32(y+4,0){f.rax=1;}else{LAST=6;}}else{LAST=87;}},
         117=>{let r=path(x).ok_or(123u32).and_then(|p|fs().info(p).ok_or(2u32));match r{Ok(e)=>{if y!=0{LAST=87;return;}let Some(p)=phys(z,36,true)else{LAST=87;return;};ptr::write_bytes(p,0,36);ptr::write_unaligned(p.cast::<u32>(),e.attrs);for j in 0..3{ptr::write_unaligned(p.add(4+j*8).cast::<u64>(),e.times[j]);}ptr::write_unaligned(p.add(32).cast::<u32>(),e.size);f.rax=1;},Err(e)=>LAST=e}},
@@ -17904,7 +17933,7 @@ unsafe fn direct_dispatch(f:&mut Frame){
         81=>{match fs().size(x){Ok(n)=>{if write64(f.rdx,n as u64){f.rax=1;}else{direct_set_error(998);}},Err(e)=>direct_set_error(e)}true},
         82=>{if f.r8==0||phys(f.r8,8,true).is_some(){match fs().seek(x,f.rdx as i64,f.r9 as u32){Ok(n)=>{if f.r8!=0{write64(f.r8,n as u64);}f.rax=1;},Err(e)=>direct_set_error(e)}}else{direct_set_error(998);}true},
         83=>{match fs().truncate(x){Ok(())=>f.rax=1,Err(e)=>direct_set_error(e)}true},
-        84=>{if fs().handle_info(x).is_ok(){f.rax=1;}else{direct_set_error(6);}true},
+        84=>{match fs().flush(x){Ok(())=>f.rax=1,Err(e)=>direct_set_error(e)}true},
         85=>{match file_info(x,f.rdx){Ok(())=>f.rax=1,Err(e)=>direct_set_error(e)}true},
         86|87=>{f.rax=u32::MAX as u64;match direct_path(x,id==86).ok_or(123u32).and_then(|p|fs().attrs(p)){Ok(v)=>f.rax=v as u64,Err(e)=>direct_set_error(e)}true},
         88..=90=>{let r=direct_path(x,true).ok_or(123u32).and_then(|p|match id{88 if f.rdx==0=>fs().mkdir(p),88=>Err(87),89=>fs().rmdir(p),_=>fs().delete(p)});match r{Ok(())=>f.rax=1,Err(e)=>direct_set_error(e)}true},

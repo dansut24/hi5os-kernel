@@ -103,5 +103,21 @@ impl<D:Device> Session<D>{
     pub fn flush(&mut self,h:u64)->R<()>{self.writable()?;let(_,a)=self.handle(h)?;if !a.write{return Err(5);}
         if !self.disk.flush(){return Err(29);}self.fs.verify_file(&mut self.disk,a.id).map_err(io)
     }
+    pub fn info(&self,p:Path)->Option<crate::trialfs::Info>{
+        let e=self.locate(p).ok()?;
+        let stamp=|t:u64|t.saturating_add(11644473600).saturating_mul(10000000);
+        Some(crate::trialfs::Info{path:p,size:e.len,attrs:if e.dir{16}else{128},times:[stamp(e.created),stamp(e.modified),stamp(e.modified)]})
+    }
+    pub fn handle_info(&self,h:u64)->R<crate::trialfs::Info>{
+        let(_,a)=self.handle(h)?;let mut id=a.id;let mut names=Vec::new();
+        for _ in 0..12{
+            if id==self.root{
+                names.reverse();let p=Path::parse(names.join("\\").as_bytes()).ok_or(6u32)?;
+                return self.info(p).ok_or(6);
+            }
+            let e=self.fs.entry(id).ok_or(6u32)?;names.push(e.name());id=e.parent;
+        }Err(6)
+    }
+    pub fn close_all(&mut self){self.handles.fill(None);}
     pub fn closed(&self)->bool{self.handles.iter().all(Option::is_none)}
 }

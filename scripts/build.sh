@@ -138,6 +138,13 @@ for mode in write read; do
 done
 clang --target=x86_64-pc-windows-msvc -ffreestanding -fno-stack-protector -fno-builtin -O1 -DH5_WIDE -c fixtures/registry-probe.c -o target/hi5-fixture/registry64-read.obj
 lld-link /entry:hi5_entry /subsystem:console /nodefaultlib /dynamicbase /base:0x140000000 /machine:x64 /timestamp:0 /out:target/hi5-fixture/registry64-read.exe target/hi5-fixture/registry64-read.obj target/hi5-fixture/registry-kernel64.lib target/hi5-fixture/advapi32-x64.lib
+lld-link /lib /def:fixtures/exe21-kernel64.def /machine:x64 /out:target/hi5-fixture/exe21-kernel64.lib
+for mode in write read; do
+    flags=()
+    if [ "$mode" = read ]; then flags+=(-DREAD_ONLY); fi
+    clang --target=x86_64-pc-windows-msvc -ffreestanding -fno-stack-protector -fno-builtin -O1 "${flags[@]}" -c fixtures/exe21-persist.c -o "target/hi5-fixture/exe21-$mode.obj"
+    lld-link /entry:hi5_entry /subsystem:console /nodefaultlib /dynamicbase /base:0x140000000 /machine:x64 /timestamp:0 "/out:target/hi5-fixture/exe21-$mode.exe" "target/hi5-fixture/exe21-$mode.obj" target/hi5-fixture/exe21-kernel64.lib
+done
 clang --target=x86_64-pc-windows-msvc -c fixtures/hello.s -o target/hi5-fixture/hello.obj
 lld-link /lib /def:fixtures/kernel32.def /machine:x64 /out:target/hi5-fixture/kernel32.lib
 lld-link /entry:hi5_entry /subsystem:console /nodefaultlib /fixed /base:0x100000000 /filealign:512 /timestamp:0 /out:target/hi5-fixture/hello.exe target/hi5-fixture/hello.obj target/hi5-fixture/kernel32.lib

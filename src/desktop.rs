@@ -602,6 +602,28 @@ impl Ui{
         })();
         self.fs_msg=match result{Ok(v)=>v,Err(e)=>{serial::write("H5K: LIVE_REGISTRY_REJECTED|");serial::line(e);e}};
     }
+    fn exe21_persist_action(&mut self,arg:&str){
+        if self.auth.stage!=0{return;}
+        if arg=="write"&&!self.admin_action(){return;}
+        let result=(||->Result<&'static str,&'static str>{
+            if !matches!(arg,"write"|"read"){return Err("Use exe21persist write/read");}
+            let user=self.auth.account.as_ref().map_or("Local",|a|a.username());
+            let disk=self.store.hi5disk().ok_or("Data disk unavailable")?;
+            let fs=self.hi5fs.as_ref().ok_or("Mount Hi5FS first")?;
+            if !fs.entry(crate::hi5fs::HOME).is_some_and(|e|e.name()==user){return Err("Wrong workspace");}
+            let top=fs.child(crate::hi5fs::HOME,"WinCompat").ok_or("Run wininit fileprobe first")?;
+            let app=fs.child(top,"fileprobe").ok_or("Run wininit fileprobe first")?;
+            let root=fs.child(app,"drive-c").ok_or("Private C drive missing")?;
+            let fs=self.hi5fs.take().ok_or("Mount Hi5FS first")?;
+            let result=crate::trial::persistent_file_probe64(fs,disk,root,arg=="write");
+            let mut disk=self.store.hi5disk().ok_or("Remount data disk")?;
+            self.hi5fs=crate::hi5fs::Fs::mount(&mut disk)?;
+            if self.hi5fs.is_none(){return Err("Persistent x64 remount failed");}
+            self.fs_cwd=crate::hi5fs::HOME;self.fs_selected=None;self.file_clip=None;
+            result?;serial::line("H5K: EXE21_REMOUNT_OK");Ok("Persistent x64 file diagnostic passed")
+        })();
+        self.fs_msg=match result{Ok(v)=>v,Err(e)=>{serial::write("H5K: EXE21_ERROR|");serial::line(e);e}};
+    }
     fn pe32_persist_action(&mut self,arg:&str){
         if self.auth.stage!=0{return;}
         if arg=="write"&&!self.admin_action(){return;}
@@ -1235,6 +1257,7 @@ impl Ui{
         if cmd=="pe32plan"{self.pe32_plan_action(arg);return;}
         if cmd=="pe32nativefile"{self.pe32_native_file_action();return;}
         if cmd=="pe32diskprobe"{self.pe32_disk_probe_action(arg);return;}
+        if cmd=="exe21persist"{self.exe21_persist_action(arg);return;}
         if cmd=="pe32persist"{self.pe32_persist_action(arg);return;}
         if cmd=="chromeinstall"{self.chrome_install_action(arg);return;}
         if matches!(cmd,"msiplan"|"msiprepare"|"msiactions"|"msiregprobe"){self.wc56_action(cmd,arg);return;}
