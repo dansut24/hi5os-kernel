@@ -1,4 +1,4 @@
-name: Hi5OS copied EXE 15C - restore launching Explorer and qualify relaunch
+name: Hi5OS copied EXE 15D - qualify category switching, relaunch and transfer integrity
 on:
   push:
     branches: ['lab/hi5compat-copied-exe']
@@ -51,7 +51,7 @@ jobs:
       - name: Publish verified PuTTY transfer and expanded data drives
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5OS-Copied-EXE15C-Transfer-Media
+          name: Hi5OS-Copied-EXE15D-Transfer-Media
           path: ${{ runner.temp }}/hi5-manual/
           if-no-files-found: error
           retention-days: 14
@@ -63,7 +63,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5OS-Copied-EXE15C-Evidence
+          name: Hi5OS-Copied-EXE15D-Evidence
           path: |
             dist/copied-exe-01.log
             dist/copied-exe-01.png
@@ -77,7 +77,7 @@ jobs:
         if: success()
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5OS-Copied-EXE15C-Lab
+          name: Hi5OS-Copied-EXE15D-Lab
           path: |
             dist/hi5os-v0.3.4.img
             docs/hi5compat-copied-exe-01.md

@@ -7,3 +7,7 @@ Manual test target once green: use qualified EXE15B Lab image and existing trans
 ## EXE15C correction
 
 EXE15B runtime passed both real category switches (23 removed/21 added; 21 removed/23 added) and released the guest. The failed relaunch never reached executable admission: close() emitted GUI_HOME, and subsequent QMP key input toggled desktop appearance instead of reaching the Explorer command field. EXE15C restores the existing non-minimized parked Explorer window after closing copied applications, preserving folder and filesystem state, clears stale command input, and emits EXE15C_EXPLORER_RESTORED with CWD. The test waits for actual restored focus after each close before relaunch/qualification. No category checks were relaxed. Pending compilation and runtime.
+
+## EXE15D correction
+
+EXE15C compiled and the runtime proved both category switches, two genuine launches from the same Hi5FS file, two guest releases, and Explorer restoration in Documents after each close. The only observed failing assertion was the final transfer integrity comparison. In scripts/copied_exe_guest.py, the original transfer SHA-256 bytes had been overwritten by the integer original category handle. EXE15D separates transfer_digest_before/after and original_category and prints both actual full-disk digests. No test is removed or relaxed; the published original image digest check remains. No Rust code change. Disk integrity is not yet qualified by EXE15C because its comparison was invalid. CI pending.

@@ -27,7 +27,7 @@ def main():
             with transfer.open("wb") as f:f.truncate(64*1024*1024)
             subprocess.run(["mkfs.fat","-F","32","-s","1","-n","HI5TRANSFER",str(transfer)],check=True)
             subprocess.run(["mcopy","-i",str(transfer),str(source),"::PUTTY.EXE"],check=True)
-        original=hashlib.sha256(transfer.read_bytes()).digest()
+        transfer_digest_before=hashlib.sha256(transfer.read_bytes()).digest()
         shutil.copyfile(var,variables);qmp=tmp/"qmp.sock"
         proc=subprocess.Popen(["qemu-system-x86_64","-machine","q35,accel=tcg","-cpu","qemu64,+rdrand","-m","512","-smp","1",
             "-drive",f"if=pflash,format=raw,readonly=on,file={code}","-drive",f"if=pflash,format=raw,file={variables}",
@@ -197,13 +197,13 @@ def main():
                 subprocess.run(["/usr/bin/python3","-c","from PIL import Image; import sys; Image.open(sys.argv[1]).save(sys.argv[2])",str(ppm),str(dist/"copied-exe-controls.png")],check=True)
                 # Real category selection: verify both synchronous notifications
                 # and actual destruction/recreation of application controls.
-                original=metric(b"EXE15B_TEST_ORIGINAL_ITEM")
+                original_category=metric(b"EXE15B_TEST_ORIGINAL_ITEM")
                 other=metric(b"EXE15B_TEST_OTHER_ITEM")
-                assert original!=other
+                assert original_category!=other
                 cat=metric(b"EXE15B_TEST_CATEGORY_HWND")
                 original_point=metric(b"EXE15B_TEST_ORIGINAL_POINT")
                 other_point=metric(b"EXE15B_TEST_OTHER_POINT")
-                for target,pt in [(other,other_point),(original,original_point)]:
+                for target,pt in [(other,other_point),(original_category,original_point)]:
                     turn=control_click(pt,cat)
                     for name in (b"EXE15B_SELCHANGING_SENT",b"EXE15B_SELECTION_COMMITTED",b"EXE15B_SELCHANGED_SENT",b"EXE15B_SELCHANGED_RETURNED"):
                         assert metric(name,turn)==target
@@ -288,7 +288,10 @@ def main():
                 # Stop the VM before checking the full disk, so no later writes can race verification.
                 call("quit")
                 proc.wait(timeout=20)
-                assert hashlib.sha256(transfer.read_bytes()).digest()==original,"Guest modified transfer media"
+                transfer_digest_after=hashlib.sha256(transfer.read_bytes()).digest()
+                print("EXE15D_TRANSFER_SHA256_BEFORE:",transfer_digest_before.hex(),flush=True)
+                print("EXE15D_TRANSFER_SHA256_AFTER:",transfer_digest_after.hex(),flush=True)
+                assert transfer_digest_after==transfer_digest_before,"Guest modified transfer media"
                 if len(sys.argv)>2:
                     assert hashlib.sha256(published.read_bytes()).digest()==published_digest,"Published transfer media changed"
                 print("COPIED_EXE_TRANSFER_UNCHANGED: full disk digest verified")

@@ -25,3 +25,7 @@ No Chromium or server-rendered application substitute. No app-specific simulated
 - Verified redirect on 2026-12-13: `https://github.com/ip7z/7zip/releases/download/26.06/7z2606-x64.exe`
 - Target: 7-Zip 26.06 full Windows x64 EXE installer (not portable, not MSI).
 - EXE19/24 must support this HTTPS redirect chain, use the final installer filename in Hi5FS Downloads, and keep the normal download and executable approval checks. The short URL is a manual test convenience, not a trusted executable identity or an allowlist bypass.
+
+## EXE15D correction
+
+EXE15C compiled and the runtime proved both category switches, two genuine launches from the same Hi5FS file, two guest releases, and Explorer restoration in Documents after each close. The only observed failing assertion was the final transfer integrity comparison. In scripts/copied_exe_guest.py, the original transfer SHA-256 bytes had been overwritten by the integer original category handle. EXE15D separates transfer_digest_before/after and original_category and prints both actual full-disk digests. No test is removed or relaxed; the published original image digest check remains. No Rust code change. Disk integrity is not yet qualified by EXE15C because its comparison was invalid. CI pending.
