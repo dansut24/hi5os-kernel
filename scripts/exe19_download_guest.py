@@ -284,7 +284,9 @@ def main():
                 assert b"EXE29E_SHARED_BATCH_FIXTURE_OK" in b
                 assert b"CHROME64_API_COMPLETED|ADVAPI32.dll|LookupPrivilegeValueW" in b
                 assert exe20_metric(b"EXE29E_PRIVILEGE_LOOKUP_RESULT")==1
-                assert exe20_metric(b"EXE28_INSTALLED_APIS")>136,"Genuine FM must advance past EXE29D"
+                assert b"EXE29F_SHELL_INFO_FIXTURE_OK" in b
+                assert b"CHROME64_API_COMPLETED|SHELL32.dll|SHGetFileInfoW" in b
+                assert exe20_metric(b"EXE28_INSTALLED_APIS")>302,"Genuine FM must advance past EXE29E"
                 assert exe20_metric(b"EXE28_INSTALLED_STOP") in (1,2,5),"FM fault must be contained; no timeout or kernel fault"
                 print("EXE28_INSTALLED_ENTRY_QUALIFIED",exe20_metric(b"EXE28_INSTALLED_APIS"),"stop",exe20_metric(b"EXE28_INSTALLED_STOP"),flush=True)
                 # A contained first import fault is diagnostic, not a GUI pass.
