@@ -370,6 +370,7 @@ def main():
                 assert b"EXE29V2_WAIT_ANY_FIXTURE_OK" in b
                 assert b"EXE29V3_INSTALLED_CODEC_MAPPED" in b
                 assert b"EXE29V4_DLLONEXIT_FIXTURE_OK" in b
+                assert b"EXE29V5_CODEC_HELPERS_FIXTURE_OK" in b
                 # Publish the actual installed DLL inventory even if its
                 # subsequent initialization or archive operation stops.
                 for line in b.splitlines():
@@ -461,6 +462,7 @@ def main():
                 assert b"EXE29V2_WORKER_EXIT=" in opened
                 assert b"COPIED_EXE_MESSAGE_PENDING" not in opened,"Genuine 7-Zip displayed an error/progress modal; inspect evidence"
                 assert b"EXE29V4_DLLONEXIT_REGISTERED" in opened,"Real DLL callback registration not reached"
+                assert b"EXE29V5_BINARY_BSTR_ALLOCATED" in opened,"Real binary automation string allocation not reached"
                 assert b"EXE29V3_CODEC_DLLMAIN_OK" in opened,"Genuine installed codec initialization not reached"
                 assert b"EXE29V3_CODEC_EXPORT|" in opened,"No genuine installed DLL export resolved"
                 assert b"EXE29T_LIST_NOTICE_RETURNED" in opened and b"EXE29S_DISPINFO_RETURNED" in opened
