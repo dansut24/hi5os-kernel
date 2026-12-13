@@ -1,12 +1,37 @@
 #!/usr/bin/env python3
 """Direct HTTPS download through Hi5Browser; no transfer media or host proxy."""
-import hashlib,json,pathlib,shutil,socket,struct,subprocess,sys,tempfile,time,zlib
+import contextlib,hashlib,json,os,pathlib,shutil,socket,struct,subprocess,sys,tempfile,time,zlib
+from PIL import Image
 from smoke import ROOT,firmware,validate
 URL="https://tinyurl.com/455jy6x2"
 NAME=b"7z2606-x64.exe"
 SHA="9b697f65ecc2d9b0152f5ee96d72dde522a7827690349d9307935dacf40f42ec"
 SIZE=1659704
 DIST=ROOT/"dist"
+VISUAL=DIST/"visual-evidence"
+def capture_frame(call,filename,stage):
+    """Unmodified QEMU guest framebuffer, with lossless PNG and provenance."""
+    ppm=DIST/filename
+    ppm.unlink(missing_ok=True)
+    call("screendump",{"filename":str(ppm)})
+    VISUAL.mkdir(parents=True,exist_ok=True)
+    png=VISUAL/(ppm.stem+".png")
+    png.unlink(missing_ok=True)
+    with Image.open(ppm) as raw:
+        raw.load()
+        assert raw.width>0 and raw.height>0,"Invalid guest framebuffer"
+        width,height=raw.size
+        raw.convert("RGB").save(png,format="PNG")
+    with Image.open(png) as decoded:
+        decoded.load()
+        assert decoded.size==(width,height)
+    entry={"file":png.name,"stage":stage,"source":"QEMU QMP screendump, whole guest framebuffer",
+           "width":width,"height":height,"sha256":hashlib.sha256(png.read_bytes()).hexdigest(),
+           "commit":os.environ.get("GITHUB_SHA","local"),"run":os.environ.get("GITHUB_RUN_ID","local")}
+    with (VISUAL/"captures.jsonl").open("a",encoding="utf-8") as manifest:
+        manifest.write(json.dumps(entry)+"\n")
+    print("REAL_GUEST_FRAME_CAPTURED",png.name,width,height,stage,flush=True)
+    return png
 def verify_disk(data):
     with data.open("rb") as file:
         def read(lba,n):
@@ -98,6 +123,9 @@ def verify_disk(data):
 def main():
     code,var=firmware()
     log=DIST/"exe19-download.log";log.unlink(missing_ok=True)
+    VISUAL.mkdir(parents=True,exist_ok=True)
+    for previous in VISUAL.glob("*.png"):previous.unlink()
+    (VISUAL/"captures.jsonl").unlink(missing_ok=True)
     with tempfile.TemporaryDirectory(prefix="hi5-exe19-") as td:
         t=pathlib.Path(td);data=t/"data.img";vars=t/"vars.fd";qmp=t/"qmp.sock"
         subprocess.run([sys.executable,str(ROOT/"scripts/data_image.py"),str(data),"--large","--catalogue-v3"],check=True)
@@ -120,8 +148,10 @@ def main():
             validate(boot)
             assert b"EXE25_V3_CATALOGUE_FIXTURE_OK" in log.read_bytes()
             assert b"EXE27_HKCR_FIXTURE_OK" in log.read_bytes()
-            with socket.socket(socket.AF_UNIX) as sock:
-                sock.settimeout(20);sock.connect(str(qmp));stream=sock.makefile("rwb");json.loads(stream.readline())
+            with contextlib.ExitStack() as connections:
+                sock=connections.enter_context(socket.socket(socket.AF_UNIX))
+                sock.settimeout(20);sock.connect(str(qmp))
+                stream=connections.enter_context(sock.makefile("rwb"));json.loads(stream.readline())
                 def call(name,args=None):
                     stream.write((json.dumps({"execute":name,**({"arguments":args} if args else {})})+"\n").encode());stream.flush()
                     while True:
@@ -140,7 +170,7 @@ def main():
                 off=log.stat().st_size
                 key("f8");wait(b"GUI_BROWSER_OPEN",30,off)
                 key("ctrl-l");type_text(URL)
-                call("screendump",{"filename":str(DIST/"exe19-address.ppm")})
+                capture_frame(call,"exe19-address.ppm","browser-address")
                 off=log.stat().st_size;key("ret")
                 wait(b"BROWSER_BUSY_BEGIN",30,off)
                 b=wait(b"EXE19_DOWNLOAD_PERSISTED",450,off)
@@ -148,9 +178,9 @@ def main():
                 assert b"EXE19_DOWNLOAD_NAME|"+NAME in b and b"EXE19_DOWNLOAD_SHA256="+SHA.encode() in b
                 assert b"HTTP_DOWNLOAD_BYTES=0x%016x"%SIZE in b
                 wait(b"BROWSER_BUSY_END",30,off)
-                call("screendump",{"filename":str(DIST/"exe19-browser.ppm")})
+                capture_frame(call,"exe19-browser.ppm","download-completed")
                 off=log.stat().st_size;key("ctrl-d");wait(b"EXE19_DOWNLOADS_OPEN",30,off)
-                call("screendump",{"filename":str(DIST/"exe19-downloads.ppm")})
+                capture_frame(call,"exe19-downloads.ppm","downloaded-file")
                 assert b"COPIED_EXE_GENUINE_ENTRY_BEGIN" not in log.read_bytes()
                 def exe20_metric(name):
                     import re
@@ -175,7 +205,7 @@ def main():
                 b=wait(b"EXE20_APPROVAL_OPEN",30,off)
                 assert b"EXE20_SINGLE_CLICK" in b and b"EXE20_DOUBLE_CLICK" in b
                 assert b"EXE20_PE64_VALIDATED" in b and b"EXE20_APPROVAL_SHA256="+SHA.encode() in b
-                call("screendump",{"filename":str(DIST/"exe20-approval.ppm")})
+                capture_frame(call,"exe20-approval.ppm","installer-approval")
                 key("esc");wait(b"EXE20_APPROVAL_CANCELLED",30,off)
                 assert b"COPIED_EXE_GENUINE_ENTRY_BEGIN" not in log.read_bytes()
                 off=exe20_double_click();wait(b"EXE20_APPROVAL_OPEN",30,off)
@@ -195,7 +225,7 @@ def main():
                 print(b[-24000:].decode(errors="replace"),flush=True)
                 window=b"EXE22_INSTALLER_WINDOW_CAPTURED" in b
                 screenshot="exe22-installer-window.ppm" if window else "exe22-installer-startup-stop.ppm"
-                call("screendump",{"filename":str(DIST/screenshot)})
+                capture_frame(call,screenshot,"installer-window" if window else "installer-startup-stop")
                 assert b"EXE23_PROGRESS_FIXTURE_OK" in b
                 assert calls>24, ("Installer must advance beyond EXE23A",calls)
                 assert b"EXE22_CRT_DATA_READY" in b and b"EXE22_CRT_APP_TYPE=" in b
@@ -220,7 +250,7 @@ def main():
                     b=log.read_bytes()[off:]
                     written=set(re.findall(rb"EXE24_SHARED_WRITE_ID=0x([0-9a-fA-F]+)",b))
                     if b"EXE26_MODAL_SUSPENDED" in b:
-                        call("screendump",{"filename":str(DIST/"exe26-modal.ppm")})
+                        capture_frame(call,"exe26-modal.ppm","installer-modal")
                         raise RuntimeError("Installer presented a genuine modal; no automatic Ignore: "+b[-12000:].decode(errors="replace"))
                     last_write=b.rfind(b"EXE24_SHARED_WRITE_BYTES=")
                     if b"EXE26_INSTALLER_EXIT=" in b or b"EXE14_INPUT_ERROR|" in b or (last_write>=0 and b.rfind(b"EXE14_RESUMED_API_CALLS=")>last_write):break
@@ -236,7 +266,7 @@ def main():
                 assert len(written)>64, ("Installer stopped before payload",len(written))
                 # Record the actual guest stop, then independently verify all payload bytes.
                 print(b[-24000:].decode(errors="replace"),flush=True)
-                call("screendump",{"filename":str(DIST/"exe26-install-progress.ppm")})
+                capture_frame(call,"exe26-install-progress.ppm","installation-progress")
                 # Close the bounded installer preview (not a claim of vendor
                 # process exit), then open the exact file from its native folder.
                 off=log.stat().st_size
@@ -259,16 +289,24 @@ def main():
                     if current<=previous:break
                     previous=current
                 if b"EXE28_FM_POINT=" not in log.read_bytes()[page_off:]:
-                    call("screendump",{"filename":str(DIST/"exe19-failure.ppm")})
+                    capture_frame(call,"exe19-failure.ppm","file-manager-row-not-visible")
                     print(log.read_bytes()[off:][-16000:].decode(errors="replace"),flush=True)
                     raise RuntimeError("Installed FM row not visible after native paging")
                 off=exe20_double_click(b"EXE28_FM_POINT")
                 b=wait(b"EXE20_APPROVAL_OPEN",30,off)
                 assert b"EXE20_APPROVAL_SHA256=a12710799d5cb9b3076b86dd0f92d4a503b7062bc3efac62b7f4cb8a74e05931" in b
-                call("screendump",{"filename":str(DIST/"exe28-installed-approval.ppm")})
+                capture_frame(call,"exe28-installed-approval.ppm","file-manager-approval")
                 key("ret");b=wait(b"COPIED_EXE_EXPLORER_RETURN",180,off)
                 print(b[-32000:].decode(errors="replace"),flush=True)
-                call("screendump",{"filename":str(DIST/"exe28-installed-attempt.ppm")})
+                # Capture before any qualification assertion can fail. The
+                # native-window marker precedes Explorer return; no synthetic
+                # picture or host application is used.
+                installed_preview=b.rsplit(b"EXE28_INSTALLED_ENTRY_BEGIN",1)[-1]
+                live=b"EXE12_NATIVE_WINDOW_PRESENTED" in installed_preview and b"EXE13_SESSION_RETAINED" in installed_preview
+                capture_frame(call,"exe28-installed-attempt.ppm","file-manager-launch-attempt")
+                if live:
+                    time.sleep(.5)
+                    capture_frame(call,"7zip-file-manager-live.ppm","genuine-retained-native-file-manager")
                 for marker in (b"EXE28_INSTALLED_PAIR_VERIFIED",b"EXE28_INSTALLED_SHARED_READY",b"EXE27_REGISTRY_LOADED",b"EXE28_INSTALLED_ENTRY_BEGIN",b"COPIED_EXE_CONTAINED"):
                     assert marker in b,marker
                 assert b"EXE29A_CRT_ONEXIT_REGISTERED=" in b,"Genuine FM must register its CRT exit callback"
@@ -316,6 +354,7 @@ def main():
                 root=heights(b"7-Zip::FM"); rebar=heights(b"ReBarWindow32"); listing=heights(b"SysListView32")
                 print("EXE29P_FM_LAYOUT",root,rebar,listing,flush=True)
                 assert root and rebar and listing and 0<rebar[0]<=80 and listing[0]>=root[0]//2,"FM address bar still crowds file list"
+                assert (VISUAL/"7zip-file-manager-live.png").is_file(),"Qualified live File Manager must have a real framebuffer screenshot"
                 print("EXE29N_GENUINE_FM_LIVE_WINDOW_QUALIFIED",flush=True)
                 print("EXE28_INSTALLED_ENTRY_QUALIFIED",exe20_metric(b"EXE28_INSTALLED_APIS"),"stop",exe20_metric(b"EXE28_INSTALLED_STOP"),flush=True)
                 # A contained first import fault is diagnostic, not a GUI pass.
@@ -325,15 +364,19 @@ def main():
             # Preserve the actual desktop on failure, even before download.
             if proc.poll() is None and qmp.exists():
                 try:
-                    with socket.socket(socket.AF_UNIX) as diagnostic:
-                        diagnostic.settimeout(5);diagnostic.connect(str(qmp))
-                        channel=diagnostic.makefile("rwb");json.loads(channel.readline())
-                        for command in ({"execute":"qmp_capabilities"},{"execute":"screendump","arguments":{"filename":str(DIST/"exe19-failure.ppm")}}):
-                            channel.write((json.dumps(command)+"\n").encode());channel.flush()
+                    with contextlib.ExitStack() as connections:
+                        diagnostic=connections.enter_context(socket.socket(socket.AF_UNIX))
+                        diagnostic.settimeout(10);diagnostic.connect(str(qmp))
+                        channel=connections.enter_context(diagnostic.makefile("rwb"));json.loads(channel.readline())
+                        def diagnostic_call(name,args=None):
+                            channel.write((json.dumps({"execute":name,**({"arguments":args} if args else {})})+"\n").encode());channel.flush()
                             while True:
                                 reply=json.loads(channel.readline())
-                                if "return" in reply or "error" in reply:break
-                except (OSError,ValueError) as e:
+                                if "error" in reply:raise RuntimeError(reply["error"])
+                                if "return" in reply:return reply["return"]
+                        diagnostic_call("qmp_capabilities")
+                        capture_frame(diagnostic_call,"exe19-failure.ppm","last-frame-after-failure")
+                except (OSError,ValueError,RuntimeError,AssertionError) as e:
                     print("EXE19 failure screenshot unavailable:",e,flush=True)
             raise
         finally:

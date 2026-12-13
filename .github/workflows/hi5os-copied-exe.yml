@@ -1,4 +1,4 @@
-name: Hi5OS EXE29P - closed ComboBoxEx geometry and FM layout
+name: Hi5OS EXE29Q - real guest visual evidence and FM layout
 on:
   push:
     branches: ['lab/hi5compat-copied-exe']
@@ -51,7 +51,7 @@ jobs:
       - name: Publish verified PuTTY transfer and expanded data drives
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5OS-EXE29P-Transfer-Media
+          name: Hi5OS-EXE29Q-Transfer-Media
           path: ${{ runner.temp }}/hi5-manual/
           if-no-files-found: error
           retention-days: 14
@@ -67,7 +67,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5OS-EXE29P-Evidence
+          name: Hi5OS-EXE29Q-Evidence
           path: |
             dist/copied-exe-01.log
             dist/copied-exe-01.png
@@ -96,11 +96,41 @@ jobs:
             dist/exe20-putty-approval.ppm
             dist/copied-exe-message-*.png
           if-no-files-found: warn
+      - name: Publish real guest screenshots independently of qualification
+        id: visual
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Hi5OS-EXE29Q-Screenshots
+          path: |
+            dist/visual-evidence/
+            dist/copied-exe-*.png
+          if-no-files-found: warn
+          retention-days: 30
+      - name: Summarise visual evidence
+        if: always()
+        env:
+          VISUAL_URL: ${{ steps.visual.outputs.artifact-url }}
+        run: |
+          {
+            echo '### Real guest screenshots'
+            if [ -n "$VISUAL_URL" ]; then
+              echo "[Download PNG screenshots and capture manifest]($VISUAL_URL)"
+            else
+              echo 'No screenshot artifact was produced; see the failing step.'
+            fi
+            if [ -f dist/visual-evidence/7zip-file-manager-live.png ]; then
+              echo '- Genuine retained 7-Zip File Manager: captured'
+            else
+              echo '- Genuine retained 7-Zip File Manager: not captured'
+            fi
+            echo '- Screenshots are QEMU framebuffer captures, not generated UI previews.'
+          } >> "$GITHUB_STEP_SUMMARY"
       - name: Publish qualified boot image for manual tests
         if: success()
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5OS-EXE29P-Lab
+          name: Hi5OS-EXE29Q-Lab
           path: |
             dist/hi5os-v0.3.4.img
             docs/hi5compat-copied-exe-01.md
