@@ -133,7 +133,7 @@ impl OfficeFile{
 struct OfficePicker{mode:OfficeFile,folder:u32,name:alloc::string::String,replace_name:bool,scroll:usize,selected:Option<u32>,overwrite:Option<u32>,msg:&'static str}
 struct PendingImages{next:usize,end:usize,start:u64,image_ticks:u64,next_tick:u64,status:&'static str}
 struct PendingBrowserJs{work:crate::webpage::PendingJs,start:u64,fetch_ticks:u64,fetch_count:u64}
-struct Exe20Approval{path:alloc::string::String,data:alloc::vec::Vec<u8>,hash:alloc::string::String}
+struct Exe20Approval{id:u32,path:alloc::string::String,data:alloc::vec::Vec<u8>,hash:alloc::string::String}
 struct Ui{exe20_approval:Option<Exe20Approval>,exe20_last_click:Option<(u32,u64)>,copied_window:Option<crate::trial::CopiedWindowSurface>,pending_js:Option<PendingBrowserJs>,deferred_graphics:Option<(usize,u64,u64)>,pending_images:Option<PendingImages>,native:[NativeState;16],menu_page:usize,menu_category:usize,pins:[Option<App>;6],pin_target:Option<App>,ribbon_hover:Option<(App,usize)>,office_menu:Option<u8>,native_tick:u64,picker:Option<OfficePicker>,office_zoom:[usize;4],ribbon_tab:[usize;4],slides:crate::office_pages::Pages,pdf:crate::office_pages::Pages,slides_native:Option<u32>,pdf_native:Option<u32>,slides_title:bool,pdf_title:bool,slides_present:bool,pages_msg:&'static str,rmm:crate::rmm_agent::Agent,power_menu:bool,power_pending:Option<crate::power::Action>,power_msg:&'static str,sheet_changed:bool,sheet_native:Option<u32>,update_info:Option<(crate::update_format::Payload,Option<crate::update_format::State>)>,update_hash:[u8;64],update_len:usize,update_msg:&'static str,update_rollback_pending:bool,runtime:crate::runtime::Runtime,rt_selected:Option<u32>,rt_scroll:usize,rt_msg:&'static str,rt_refresh:u64,hi5fs:Option<crate::hi5fs::Fs>,fs_view:bool,fs_cwd:u32,fs_selected:Option<u32>,fs_scroll:usize,fs_line:[u8;192],fs_len:usize,fs_msg:&'static str,fs_preview:alloc::vec::Vec<u8>,fs_confirm:Option<u32>,file_clip:Option<(u32,bool)>,word_native:Option<u32>,word_find:bool,word_query:[u8;64],word_query_len:usize,motion:Option<Motion>,explorer_grid:bool,file_search:[u8;32],file_search_len:usize,file_search_focus:bool,resize:Option<Resize>,outline:Option<Rect>,context:Option<(Rect,bool)>,image_context:Option<crate::http::Link>,notifications:bool,notices:[Option<&'static str>;6],task_switch:bool,alt:bool,alt_apps:[Option<App>;12],alt_index:usize,drag_layer:Option<crate::compositor::DragLayer>,drag_target:Option<(usize,usize)>,mode_preview:Option<(usize,usize,u64)>,net_status:&'static str,net_auto_done:bool,damage:Option<Rect>,alternate_wall:bool,settings_tab:usize,hardware:crate::hardware::Inventory,hardware_scroll:usize,hardware_capacity:Option<u64>,explorer_tab:usize,search:[u8;32],search_len:usize,search_focus:bool,shell_notice:Option<&'static str>,last_minute:u64,word_clip:alloc::vec::Vec<(u8,u8)>,word:crate::office::Word,word_slot:usize,word_loaded:bool,word_msg:&'static str,word_scroll:usize,auth:Auth,auto_graphics:bool,auto_script:bool,script_nav_depth:u8,browser_settings:bool,browser_diagnostics:bool,tabs:[crate::http::Link;4],tab_count:usize,tab_index:usize,page:&'static mut crate::webpage::Page,live_js:[Option<crate::webpage::LivePage>;4],hi5script:[Option<crate::webpage::IsolatedDemo>;4],live_used:[u64;4],live_clock:u64,history:[crate::http::Link;16],history_len:usize,history_pos:usize,history_replay:bool,web_status:u16,web_links:[crate::http::Link;8],web_link_count:usize,web_scroll:usize,web_text:bool,background:[Option<WindowSlot>;11],display_msg:&'static str,package_installed:bool,store_msg:&'static str,c:Canvas,app:Option<App>,minimized:bool,menu:bool,dark:bool,ram:u64,nics:u32,files:Files,tasks:Tasks,mx:usize,my:usize,mouse:bool,saved:[u32;256],saved_valid:bool,win:Rect,restore:Rect,maximized:bool,drag:Option<(usize,usize)>,term:Terminal,sheet:crate::sheet::Sheet,sheet_result:i64,sheet_cell:usize,sheet_edit:[u8;crate::sheet::INPUT],sheet_len:usize,sheet_msg:&'static str,pe_report:crate::imports::Report,rebase:crate::relocate::Report,store:Store,note:[u8;CAP],note_len:usize,dirty:bool,save_status:u8,ctrl:bool,file:usize,cache:[FileSlot;FILE_COUNT],nic:Option<Nic>,url:[u8;crate::http::URL_CAP],url_len:usize,web:&'static mut [u8;MAX_RESPONSE],source:[u8;crate::http::URL_CAP],source_len:usize,web_len:usize,web_photo:Option<Hi5Image>,web_ok:bool,web_msg:&'static str}
 // Single-CPU cooperative input pump. Only called from the desktop or its
 // synchronous browser work, never from interrupt context. No nested UI actions.
@@ -1174,7 +1174,7 @@ impl Ui{
             let hash=crate::update_sha::digest(&data).iter().map(|b|alloc::format!("{:02x}",b)).collect::<alloc::vec::Vec<_>>().join("");
             serial::line("H5K: EXE20_PE64_VALIDATED");
             serial::line(&alloc::format!("H5K: EXE20_APPROVAL_SHA256={}",hash));
-            Ok(Exe20Approval{path:fs.path(id),data,hash})
+            Ok(Exe20Approval{id,path:fs.path(id),data,hash})
         })();
         match result{
             Ok(pending)=>{self.exe20_approval=Some(pending);self.fs_msg="Awaiting explicit execution approval";serial::line("H5K: EXE20_APPROVAL_OPEN");},
@@ -1201,9 +1201,9 @@ impl Ui{
             self.fs_msg="Execution cancelled";serial::line("H5K: EXE20_APPROVAL_CANCELLED");self.draw();return;
         }
         serial::line(&alloc::format!("H5K: EXE20_APPROVED_SHA256={}",a.hash));
-        // Preserve the qualified PuTTY runtime pin. EXE21/22 will extend
-        // persistence and genuine installer execution, not bypass containment.
-        if a.hash!="d01fdb5aae8f112526040a39b0bfb9e27d813003178645e65f8d1cfdb2a26c87"{
+        let installer=a.hash=="9b697f65ecc2d9b0152f5ee96d72dde522a7827690349d9307935dacf40f42ec";
+        // Exact hash admission remains mandatory; no generic EXE execution.
+        if !installer&&a.hash!="d01fdb5aae8f112526040a39b0bfb9e27d813003178645e65f8d1cfdb2a26c87"{
             self.fs_msg="Approved EXE - runtime not yet qualified for this file";
             serial::line("H5K: EXE20_RUNTIME_NOT_READY");self.draw();return;
         }
@@ -1211,7 +1211,14 @@ impl Ui{
         serial::line(&alloc::format!("H5K: COPIED_EXE_SHA256={}",a.hash));
         crate::trial::set_direct_display(self.c.physical.width as u32,self.c.physical.height as u32);
         crate::trial::set_direct_capture(self.c.physical);
-        match crate::trial::copied_exe_attempt(&a.data){
+        let result=if installer{
+            (||->Result<alloc::string::String,&'static str>{
+                let mut disk=self.store.hi5disk().ok_or("Data disk unavailable")?;
+                let native=crate::hi5fs::Fs::mount(&mut disk)?.ok_or("Mount Hi5FS first")?;
+                crate::trial::copied_installer_attempt(&a.data,native,disk,a.id)
+            })()
+        }else{crate::trial::copied_exe_attempt(&a.data)};
+        match result{
             Ok(report)=>{self.fs_preview=report.into_bytes();self.fs_msg="EXE attempt returned to Hi5Explorer";if let Some(surface)=crate::trial::take_copied_window(){self.copied_window_open(surface);}serial::line("H5K: COPIED_EXE_EXPLORER_RETURN");},
             Err(e)=>{self.fs_msg=e;self.fs_preview=alloc::format!("EXE launch refused or blocked\n{}",e).into_bytes();serial::write("H5K: COPIED_EXE_ERROR|");serial::line(e);}
         }

@@ -24,6 +24,9 @@ static mut DIRECT_SOURCE:(*const u8,usize)=(ptr::null(),0);
 // The copied-EXE laboratory admission is intentionally restricted to a
 // publisher-pinned standalone binary while the common runtime is qualified.
 static mut DIRECT_COPIED_APP:bool=false;
+static mut DIRECT_COPIED_INSTALLER:bool=false;
+const COPIED_INSTALLER_PIN:[u8;32]=[0x9b,0x69,0x7f,0x65,0xec,0xc2,0xd9,0xb0,0x15,0x2f,0x5e,0xe9,0x6d,0x72,0xdd,0xe5,0x22,0xa7,0x82,0x76,0x90,0x34,0x9d,0x93,0x07,0x93,0x5d,0xac,0xf4,0x0f,0x42,0xec];
+fn copied_module_path()->&'static [u8]{unsafe{if DIRECT_COPIED_INSTALLER{b"C:\\Hi5FS\\7z2606-x64.exe"}else{b"C:\\putty.exe"}}}
 // Private primary stack: reserved guard address and exclusive top.
 static mut DIRECT_COPIED_STACK:(u64,u64)=(0,0);
 const COPIED_EXE_PIN:[u8;32]=[0xd0,0x1f,0xdb,0x5a,0xae,0x8f,0x11,0x25,0x26,0x04,0x0a,0x39,0xb0,0xbf,0xb9,0xe2,0x7d,0x81,0x30,0x03,0x17,0x86,0x45,0xe6,0x5f,0x8d,0x1c,0xfd,0xb2,0xa2,0x6c,0x87];
@@ -3485,7 +3488,7 @@ fn direct_module_name(s:&[u8])->u64{
     }
     if [b"ws2_32.dll".as_slice(),b"ws2_32",b"wsock32.dll",b"wsock32"].iter().any(|n|s.eq_ignore_ascii_case(n)){return EXE05_WINSOCK_HANDLE;}
     let companion=unsafe{DIRECT_COMPANION_PROBE};
-    if unsafe{DIRECT_COPIED_APP}&&(s.eq_ignore_ascii_case(b"putty.exe")||s.eq_ignore_ascii_case(b"C:\\putty.exe")){return DIRECT_BASE;}
+    if unsafe{DIRECT_COPIED_APP}{let p=copied_module_path();let leaf=p.rsplit(|&c|c==b'\\').next().unwrap_or(p);if s.eq_ignore_ascii_case(leaf)||s.eq_ignore_ascii_case(p){return DIRECT_BASE;}}
     if unsafe{NATIVE_EDITOR_ACTIVE}&&s.eq_ignore_ascii_case(b"notepad++.exe"){return DIRECT_BASE;}
     if unsafe{DIRECT_CORE_ATTACHED}&&(s.eq_ignore_ascii_case(b"chrome.dll")||s.eq_ignore_ascii_case(b"C:\\chrome.dll")||s.eq_ignore_ascii_case(b"chrome")){DIRECT_CORE_BASE}
     else if unsafe{DIRECT_SHARED_ATTACHED}&&s.eq_ignore_ascii_case(b"chrome_elf.dll"){DIRECT_SHARED_BASE}
@@ -4124,7 +4127,7 @@ unsafe fn direct_module_path(h:u64)->Option<&'static [u8]>{
     if h==EXE05_WINSOCK_HANDLE{return Some(b"C:\\Windows\\System32\\ws2_32.dll");}
     if h==DIRECT_CORE_BASE&&DIRECT_CORE_ATTACHED{return Some(b"C:\\chrome.dll");}
     if h==DIRECT_SHARED_BASE&&DIRECT_SHARED_ATTACHED{return Some(b"C:\\chrome_elf.dll");}
-    if (h==0||h==DIRECT_BASE)&&DIRECT_COPIED_APP{return Some(b"C:\\putty.exe");}
+    if (h==0||h==DIRECT_BASE)&&DIRECT_COPIED_APP{return Some(copied_module_path());}
     if h==0||h==DIRECT_BASE{return Some(if NATIVE_EDITOR_ACTIVE{b"C:\\notepad++.exe"}else if DIRECT_COMPANION_PROBE{b"C:\\chrome_elf.dll"}else{b"C:\\chrome.exe"});}
     match h{DIRECT_KERNEL32_HANDLE=>Some(b"C:\\Windows\\System32\\kernel32.dll"),DIRECT_KERNELBASE_HANDLE=>Some(b"C:\\Windows\\System32\\kernelbase.dll"),DIRECT_BCRYPT_HANDLE=>Some(b"C:\\Windows\\System32\\bcryptprimitives.dll"),DIRECT_ADVAPI_HANDLE=>Some(b"C:\\Windows\\System32\\advapi32.dll"),DIRECT_NTDLL_HANDLE=>Some(b"C:\\Windows\\System32\\ntdll.dll"),DIRECT_WINMM_HANDLE=>Some(b"C:\\Windows\\System32\\winmm.dll"),DIRECT_VERSION_HANDLE=>Some(b"C:\\Windows\\System32\\version.dll"),DIRECT_GDI_HANDLE=>Some(b"C:\\Windows\\System32\\gdi32.dll"),DIRECT_SHLWAPI_HANDLE=>Some(b"C:\\Windows\\System32\\shlwapi.dll"),DIRECT_USER32_HANDLE=>Some(b"C:\\Windows\\System32\\user32.dll"),DIRECT_SHELL32_HANDLE=>Some(b"C:\\Windows\\System32\\shell32.dll"),DIRECT_OLE32_HANDLE=>Some(b"C:\\Windows\\System32\\ole32.dll"),DIRECT_CNG_HANDLE=>Some(b"C:\\Windows\\System32\\bcrypt.dll"),DIRECT_DWM_HANDLE=>Some(b"C:\\Windows\\System32\\dwmapi.dll"),DIRECT_WINTRUST_HANDLE=>Some(b"C:\\Windows\\System32\\wintrust.dll"),DIRECT_COMCTL_HANDLE=>Some(b"C:\\Windows\\System32\\comctl32.dll"),DIRECT_UXTHEME_HANDLE=>Some(b"C:\\Windows\\System32\\uxtheme.dll"),FULL4_IMM_HANDLE=>Some(b"C:\\Windows\\System32\\imm32.dll"),FULL4_MSIMG_HANDLE=>Some(b"C:\\Windows\\System32\\msimg32.dll"),FULL4_DBGHELP_HANDLE=>Some(b"C:\\Windows\\System32\\dbghelp.dll"),FULL5_SENS_HANDLE=>Some(b"C:\\Windows\\System32\\sensapi.dll"),FULL5_WININET_HANDLE=>Some(b"C:\\Windows\\System32\\wininet.dll"),FULL5_OLEAUT_HANDLE=>Some(b"C:\\Windows\\System32\\oleaut32.dll"),_=>None}
 }
@@ -6915,7 +6918,7 @@ pub fn copied_failure_detail()->alloc::string::String{unsafe{
 static mut COPIED_SESSION:Option<CopiedSession>=None;
 pub fn copied_session_active()->bool{unsafe{(&*ptr::addr_of!(COPIED_SESSION)).is_some()}}
 unsafe fn copied_release(raw:*mut u8,layout:alloc::alloc::Layout,previous_source:(*const u8,usize)){
-    DIRECT_ACTIVE=false;DIRECT_ATTACH_ACTIVE=false;DIRECT_COPIED_APP=false;DIRECT_COPIED_STACK=(0,0);DIRECT_SOURCE=previous_source;DIRECT_BACKING=(ptr::null_mut(),0);
+    DIRECT_ACTIVE=false;DIRECT_ATTACH_ACTIVE=false;DIRECT_COPIED_APP=false;DIRECT_COPIED_INSTALLER=false;DIRECT_COPIED_STACK=(0,0);DIRECT_SOURCE=previous_source;DIRECT_BACKING=(ptr::null_mut(),0);
     ptr::write_bytes(ptr::addr_of_mut!(DIRECT_PT).cast::<u64>(),0,2560);
     ptr::write_bytes(raw,0,layout.size());alloc::alloc::dealloc(raw,layout);
     direct_vm_reset();direct_loader_reset();reset();
@@ -19581,11 +19584,24 @@ pub fn direct_launcher_probe()->bool{unsafe{
 
 // Copied-file launch diagnostic. Source bytes are supplied by Hi5FS after
 // its integrity check; no UEFI payload, bundled substitute or host execution.
-pub fn copied_exe_attempt(file:&[u8])->Result<alloc::string::String,&'static str>{unsafe{
+pub fn copied_exe_attempt(file:&[u8])->Result<alloc::string::String,&'static str>{
+    copied_exe_attempt_inner(file,None)
+}
+// Explicit approval only: mount exactly the verified downloaded installer
+// read-only. All installer-created files and registry changes are disposable
+// during this startup qualification; do not claim a completed installation.
+pub fn copied_installer_attempt(file:&[u8],native:crate::hi5fs::Fs,mut disk:crate::disk::Hi5Disk,id:u32)->Result<alloc::string::String,&'static str>{
+    let e=native.entry(id).ok_or("Installer source missing")?;
+    if e.dir||e.owner!=1||e.parent!=crate::hi5fs::DOWNLOADS||!e.name().eq_ignore_ascii_case("7z2606-x64.exe")||file.len()!=1659704||crate::update_sha::digest(file)!=COPIED_INSTALLER_PIN{return Err("Installer source not qualified");}
+    if native.read(&mut disk,id)?.as_slice()!=file{return Err("Installer source differs from approved snapshot");}
+    copied_exe_attempt_inner(file,Some((native,disk,id)))
+}
+fn copied_exe_attempt_inner(file:&[u8],source:Option<(crate::hi5fs::Fs,crate::disk::Hi5Disk,u32)>)->Result<alloc::string::String,&'static str>{unsafe{
+    let installer=source.is_some();
     if DIRECT_ACTIVE||LIVE||NATIVE_EDITOR_ACTIVE{return Err("Another compatibility guest is active");}
     let _=(&mut *ptr::addr_of_mut!(COPIED_WINDOW_SURFACE)).take();
     if file.is_empty()||file.len()>4*1024*1024||!supported(){return Err("Copied EXE size or CPU unsupported");}
-    if crate::update_sha::digest(file)!=COPIED_EXE_PIN{return Err("Only publisher-verified PuTTY 0.85 x64 is admitted in EXE01");}
+    if crate::update_sha::digest(file)!=if installer{COPIED_INSTALLER_PIN}else{COPIED_EXE_PIN}{return Err("Copied EXE is not in the exact-hash runtime allowlist");}
     // Resource APIs retain a pointer to the original verified PE bytes.
     let owned=file.to_vec();
     let file=owned.as_slice();
@@ -19638,15 +19654,26 @@ pub fn copied_exe_attempt(file:&[u8])->Result<alloc::string::String,&'static str
         ptr::write_unaligned(d.add(0x1210).cast::<u64>(),DIRECT_BASE);
         ptr::write_unaligned(d.add(0x1230).cast::<u64>(),DIRECT_HEAP_HANDLE);
         ptr::write_bytes(d.add(0x1400),0,512);
-        for(i,c)in "putty.exe".encode_utf16().enumerate(){ptr::write_unaligned(d.add(0x1400+i*2).cast::<u16>(),c);}
-        ptr::write_unaligned(d.add(0x1370).cast::<u16>(),18);
-        ptr::write_unaligned(d.add(0x1372).cast::<u16>(),20);
-        ptr::copy_nonoverlapping(b"putty.exe\0".as_ptr(),d.add(0x1500),10);
+        DIRECT_COPIED_INSTALLER=installer;
+        let cmd=if installer{copied_module_path()}else{b"putty.exe".as_slice()};
+        ptr::write_bytes(d.add(0x1500),0,128);
+        for(i,&c)in cmd.iter().enumerate(){ptr::write_unaligned(d.add(0x1400+i*2).cast::<u16>(),c as u16);}
+        ptr::write_unaligned(d.add(0x1370).cast::<u16>(),(cmd.len()*2)as u16);
+        ptr::write_unaligned(d.add(0x1372).cast::<u16>(),(cmd.len()*2+2)as u16);
+        ptr::copy_nonoverlapping(cmd.as_ptr(),d.add(0x1500),cmd.len());
         ptr::write_unaligned(d.add(0x608).cast::<u64>(),0);
         ARGC=1;
         direct_make_stubs(d);
         DIRECT_SOURCE=(file.as_ptr(),file.len());DIRECT_BACKING=(raw,plan.size as usize);DIRECT_ACTIVE=true;DIRECT_COPIED_APP=true;DIRECT_API_CALLS=0;
         if !direct_shell_seed(){return Err("Copied EXE private shell folders");}
+        if let Some((native,disk,id))=source{
+            fs().attach_selected(native,disk,crate::hi5fs::DOWNLOADS,Some(id)).map_err(|_|"Installer read-only source attachment failed")?;
+            let path=crate::trialfs::Path::parse(copied_module_path()).ok_or("Installer source path")?;
+            let (h,_)=fs().open(path,0x80000000,1,3).map_err(|_|"Installer source open failed")?;
+            let mut head=[0u8;64];let readback=fs().size(h)==Ok(file.len()as u32)&&fs().read(h,&mut head)==Ok(64)&&head.as_slice()==&file[..64];
+            if fs().close(h).is_err()||!readback||fs().open(path,0x40000000,1,3).is_ok(){return Err("Installer source read-only verification failed");}
+            serial::line("H5K: EXE22_SOURCE_READONLY_OK");
+        }
         let pe=u32at(file,60).ok_or("Copied EXE PE offset")? as usize;
         let stack_at=pe.checked_add(24+72).ok_or("Copied EXE stack header")?;
         let reserve=u64::from_le_bytes(file.get(stack_at..stack_at+8).ok_or("Copied EXE stack reserve")?.try_into().unwrap());
@@ -19677,6 +19704,7 @@ pub fn copied_exe_attempt(file:&[u8])->Result<alloc::string::String,&'static str
             phase="entry";H5_TRIAL_RIP=0;H5_TRIAL_FAULT=0;
             H5_TRIAL_FAULT_SP=0;H5_TRIAL_FAULT_ERROR=0;
             serial::line("H5K: COPIED_EXE_GENUINE_ENTRY_BEGIN");
+            if installer{serial::line("H5K: EXE22_INSTALLER_ENTRY_BEGIN");}
             status=enter(DIRECT_BASE+plan.entry as u64,300);
         }
         let rip=H5_TRIAL_RIP;let fault=H5_TRIAL_FAULT;
@@ -19696,7 +19724,11 @@ pub fn copied_exe_attempt(file:&[u8])->Result<alloc::string::String,&'static str
             serial::write("H5K: COPIED_EXE_FIRST_IMPORT|");serial::write(dll);serial::write("|");serial::line(name);
             alloc::format!("Blocked: {}!{}",dll,name)
         }else if status==1{alloc::format!("Process exit code: {}",EXIT)}else if status==5{alloc::format!("Guest suspended at GetMessage; Tab navigation available")}else{alloc::format!("Stop status: {} / RIP {:x}",status,rip)};
-        Ok(alloc::format!("PuTTY x64 - copied executable attempt\nPhase: {}\nImports bound: {}/{}\nAPI calls: {}\n{}\nReturned to Hi5OS; bounded live input pilot",phase,bound,symbols.len(),DIRECT_API_CALLS,detail))
+        if installer{
+            serial::line(if status==5&&(&*ptr::addr_of!(COPIED_WINDOW_SURFACE)).is_some(){"H5K: EXE22_INSTALLER_WINDOW_CAPTURED"}else{"H5K: EXE22_INSTALLER_STARTUP_STOP"});
+            serial::write("H5K: EXE22_INSTALLER_DETAIL|");serial::line(&detail);
+        }
+        Ok(alloc::format!("{} - copied executable attempt\nPhase: {}\nImports bound: {}/{}\nAPI calls: {}\n{}\nReturned to Hi5OS; bounded live input pilot",if installer{"7-Zip installer x64 (disposable startup)"}else{"PuTTY x64"},phase,bound,symbols.len(),DIRECT_API_CALLS,detail))
     })();
     if result.is_ok()&&H5_TRIAL_STATUS==5&&(&*ptr::addr_of!(COPIED_WINDOW_SURFACE)).is_some(){
         *ptr::addr_of_mut!(COPIED_SESSION)=Some(CopiedSession{source:owned,previous_source,layout,symbols});

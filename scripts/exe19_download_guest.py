@@ -112,10 +112,25 @@ def main():
                 key("esc");wait(b"EXE20_APPROVAL_CANCELLED",30,off)
                 assert b"COPIED_EXE_GENUINE_ENTRY_BEGIN" not in log.read_bytes()
                 off=exe20_double_click();wait(b"EXE20_APPROVAL_OPEN",30,off)
-                key("ret");b=wait(b"EXE20_RUNTIME_NOT_READY",30,off)
+                key("ret");b=wait(b"COPIED_EXE_EXPLORER_RETURN",180,off)
                 assert b"EXE20_APPROVED_SHA256="+SHA.encode() in b
-                assert b"COPIED_EXE_GENUINE_ENTRY_BEGIN" not in log.read_bytes()
-                call("screendump",{"filename":str(DIST/"exe20-installer-gated.ppm")})
+                assert b"EXE22_SOURCE_READONLY_OK" in b and b"EXE22_INSTALLER_ENTRY_BEGIN" in b
+                assert b"COPIED_EXE_CONTAINED" in b
+                assert b"EXE22_INSTALLER_WINDOW_CAPTURED" in b or b"EXE22_INSTALLER_STARTUP_STOP" in b
+                status=exe20_metric(b"COPIED_EXE_STATUS")
+                calls=exe20_metric(b"COPIED_EXE_COMPLETED_APIS")
+                assert status in (1,2,5), ("Unexpected installer stop",status)
+                assert calls>0 or b"COPIED_EXE_FIRST_IMPORT|" in b, "No genuine installer API evidence"
+                if b"EXE22_INSTALLER_WINDOW_CAPTURED" in b:
+                    assert status==5 and b"EXE12_NATIVE_WINDOW_W=" in b
+                    screenshot="exe22-installer-window.ppm"
+                else:
+                    screenshot="exe22-installer-startup-stop.ppm"
+                call("screendump",{"filename":str(DIST/screenshot)})
+                print("EXE22_ENTRY_QUALIFIED", "status",status,"calls",calls,flush=True)
+                for line in b.splitlines():
+                    if any(m in line for m in (b"COPIED_EXE_FIRST_IMPORT|",b"EXE22_INSTALLER_DETAIL|",b"COPIED_EXE_FAULT_RVA=",b"EXE22_INSTALLER_WINDOW_CAPTURED")):
+                        print(line.decode(errors="replace"),flush=True)
                 call("quit")
             proc.wait(timeout=20);verify_disk(data)
         except Exception:
