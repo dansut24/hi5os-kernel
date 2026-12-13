@@ -85,6 +85,15 @@ static mut DIRECT_SHARED_PT:[platform::Table;2]=[const{platform::Table([0;512])}
 static mut DIRECT_SHARED_BACKING:(*mut u8,usize)=(ptr::null_mut(),0);
 static mut DIRECT_SHARED_ACTIVE:bool=false;
 static mut DIRECT_SHARED_ATTACHED:bool=false;
+// Exact installed companion bytes, not a bundled substitute. Pre-map before
+// guest entry so the existing shared page-table restoration stays intact.
+static mut EXE29V3_CODEC_SOURCE:alloc::vec::Vec<u8>=alloc::vec::Vec::new();
+static mut EXE29V3_CODEC_SYMBOLS:alloc::vec::Vec<(alloc::string::String,alloc::string::String)>=alloc::vec::Vec::new();
+static mut EXE29V3_CODEC_ENTRY:u64=0;
+static mut EXE29V3_CODEC_PENDING:bool=false;
+static mut EXE29V3_CODEC_REFS:u32=0;
+static mut EXE29V3_CODEC_PINNED:bool=false;
+const EXE29V3_CODEC_TRAPS:u64=DIRECT_TRAPS+4096*16;
 const DIRECT_CORE_PD:usize=64;
 const DIRECT_CORE_BASE:u64=BASE+DIRECT_CORE_PD as u64*0x200000;
 const DIRECT_CORE_PDS:usize=154;
@@ -3583,6 +3592,80 @@ unsafe fn direct_heap_realloc(v:u64,n:u64,flags:u32)->u64{
 // Built-in native module namespace. An opaque handle denotes only the
 // implemented Kernel32 facade; it is not a mapped Windows DLL image.
 // Other modules, API-set contracts and arbitrary paths fail explicitly.
+fn exe29v3_codec_name(s:&[u8])->bool{
+    s.eq_ignore_ascii_case(b"7z.dll")||s.eq_ignore_ascii_case(b"C:\\7-zip\\7z.dll")
+}
+unsafe fn exe29v3_codec_handle(h:u64)->bool{
+    DIRECT_COPIED_INSTALLED&&h==DIRECT_SHARED_BASE&&DIRECT_SHARED_ATTACHED&&(EXE29V3_CODEC_REFS!=0||EXE29V3_CODEC_PINNED)
+}
+unsafe fn exe29v3_shared_source()->(*const u8,usize){
+    if DIRECT_COPIED_INSTALLED{let b=&*ptr::addr_of!(EXE29V3_CODEC_SOURCE);(b.as_ptr(),b.len())}else{DIRECT_ELF_SOURCE}
+}
+unsafe fn exe29v3_codec_prepare(bytes:alloc::vec::Vec<u8>)->Result<(),&'static str>{
+    if !DIRECT_COPIED_INSTALLED||DIRECT_SHARED_ACTIVE||bytes.is_empty()||crate::update_sha::digest(&bytes)!=*COPIED_CODEC_PIN{return Err("Installed codec source not qualified");}
+    let read=|off:u64,out:&mut[u8]|->Result<(),&'static str>{
+        let at=usize::try_from(off).map_err(|_|"Codec offset")?;
+        let end=at.checked_add(out.len()).ok_or("Codec range")?;
+        out.copy_from_slice(bytes.get(at..end).ok_or("Codec range")?);Ok(())
+    };
+    let plan=crate::pe64_pages::Plan::open(bytes.len()as u64,read)?;
+    // Static TLS for additional copied modules is not yet qualified.
+    if !plan.dll||plan.size==0||plan.size>4*1024*1024||plan.dirs[14]!=(0,0)||plan.dirs[9]!=(0,0){return Err("Installed codec PE geometry or TLS unsupported");}
+    let mut names=alloc::vec::Vec::new();let mut slots=alloc::vec::Vec::new();let mut invalid=false;let mut bound=0u64;
+    let mut add=|dll:&str,s:imports::Symbol<'_>,rva:u32|{
+        if rva%8!=0||!plan.sections.iter().any(|sec|sec.flags&0x40000000!=0&&sec.flags&0x20000000==0&&rva>=sec.rva&&rva.checked_add(8).is_some_and(|e|e<=sec.rva+sec.raw)){invalid=true;return;}
+        let name=match s{imports::Symbol::Name(v)=>alloc::string::String::from(v),imports::Symbol::Ordinal(v)=>alloc::format!("#{}",v)};
+        let target=copied_crt_data(dll,&name).or_else(||direct_api(dll,&name).map(|id|DIRECT_STUB+id as u64*16));
+        let value=if let Some(v)=target{bound+=1;v}else{EXE29V3_CODEC_TRAPS+names.len()as u64*16};
+        serial::write(if target.is_some(){"H5K: EXE29V3_CODEC_IMPORT_BOUND|"}else{"H5K: EXE29V3_CODEC_IMPORT_OUTSTANDING|"});
+        serial::write(dll);serial::write("|");serial::line(&name);
+        names.push((alloc::string::String::from(dll),name));slots.push(crate::pe64_pages::Patch{rva,value});
+    };
+    let normal=imports::inspect_slots(&bytes,&mut add)?.functions;
+    let delay=imports::delay_slots(&bytes,&mut add)?;
+    if invalid||names.len()>4096||normal as usize+delay as usize!=names.len(){return Err("Installed codec import geometry");}
+    slots.sort_unstable_by_key(|p|p.rva);
+    let mut rel=plan.relocations(DIRECT_SHARED_BASE,read)?;
+    rel.retain(|p|slots.binary_search_by_key(&p.rva,|s|s.rva).is_err());
+    let patches=plan.merge_patches(rel,&slots)?;
+    let layout=alloc::alloc::Layout::from_size_align(plan.size as usize,4096).map_err(|_|"Codec allocation layout")?;
+    let raw=alloc::alloc::alloc_zeroed(layout);if raw.is_null(){return Err("Codec backing allocation");}
+    ptr::write_bytes(ptr::addr_of_mut!(DIRECT_SHARED_PT).cast::<u64>(),0,1024);
+    let mapped=(||->Result<u64,&'static str>{
+        if raw as u64+plan.size as u64>1<<32{return Err("Codec physical range");}
+        let mut mapped=0u64;
+        for rva in (0..plan.size).step_by(4096){
+            if plan.access(rva).is_err(){continue;}
+            let p=raw.add(rva as usize);
+            if !cpu::writable_identity(p as u64){return Err("Codec backing page");}
+            let access=plan.relocated_page(rva,&mut *p.cast::<[u8;4096]>(),&patches,read)?;
+            let flags=match access{crate::pe64_pages::Access::Read=>5|NX,crate::pe64_pages::Access::ReadWrite=>7|NX,crate::pe64_pages::Access::ReadExecute=>5};
+            ptr::addr_of_mut!(DIRECT_SHARED_PT).cast::<u64>().add(rva as usize/4096).write(p as u64|flags);
+            mapped+=1;
+        }
+        for p in &slots{if ptr::read_unaligned(raw.add(p.rva as usize).cast::<u64>())!=p.value{return Err("Codec IAT verification");}}
+        if plan.entry!=0&&plan.access(plan.entry&!4095)?!=crate::pe64_pages::Access::ReadExecute{return Err("Codec entry not executable");}
+        Ok(mapped)
+    })();
+    let mapped=match mapped{Ok(n)=>n,Err(e)=>{ptr::write_bytes(ptr::addr_of_mut!(DIRECT_SHARED_PT).cast::<u64>(),0,1024);alloc::alloc::dealloc(raw,layout);return Err(e);}};
+    EXE29V3_CODEC_ENTRY=if plan.entry==0{0}else{DIRECT_SHARED_BASE+plan.entry as u64};
+    DIRECT_SHARED_BACKING=(raw,plan.size as usize);DIRECT_SHARED_ACTIVE=true;DIRECT_SHARED_ATTACHED=false;
+    EXE29V3_CODEC_SOURCE=bytes;EXE29V3_CODEC_SYMBOLS=names;
+    serial::metric("H5K: EXE29V3_CODEC_MAPPED_PAGES=",mapped);
+    serial::metric("H5K: EXE29V3_CODEC_BOUND_IMPORTS=",bound);
+    serial::metric("H5K: EXE29V3_CODEC_OUTSTANDING_IMPORTS=",EXE29V3_CODEC_SYMBOLS.len()as u64-bound);
+    serial::line("H5K: EXE29V3_INSTALLED_CODEC_MAPPED");Ok(())
+}
+unsafe fn exe29v3_codec_release(){
+    if DIRECT_COPIED_INSTALLED&&DIRECT_SHARED_ACTIVE{
+        let(raw,size)=DIRECT_SHARED_BACKING;
+        DIRECT_SHARED_ACTIVE=false;DIRECT_SHARED_ATTACHED=false;DIRECT_SHARED_BACKING=(ptr::null_mut(),0);
+        ptr::write_bytes(ptr::addr_of_mut!(DIRECT_SHARED_PT).cast::<u64>(),0,1024);
+        if !raw.is_null(){if let Ok(layout)=alloc::alloc::Layout::from_size_align(size,4096){ptr::write_bytes(raw,0,size);alloc::alloc::dealloc(raw,layout);}}
+    }
+    EXE29V3_CODEC_SOURCE=alloc::vec::Vec::new();EXE29V3_CODEC_SYMBOLS=alloc::vec::Vec::new();
+    EXE29V3_CODEC_ENTRY=0;EXE29V3_CODEC_PENDING=false;EXE29V3_CODEC_REFS=0;EXE29V3_CODEC_PINNED=false;
+}
 fn direct_module_name(s:&[u8])->u64{
     // Only the exact guest System32 namespace may refer to built-in DLLs by path.
     let prefix=b"C:\\Windows\\System32\\";
@@ -3595,6 +3678,7 @@ fn direct_module_name(s:&[u8])->u64{
     if [b"ws2_32.dll".as_slice(),b"ws2_32",b"wsock32.dll",b"wsock32"].iter().any(|n|s.eq_ignore_ascii_case(n)){return EXE05_WINSOCK_HANDLE;}
     let companion=unsafe{DIRECT_COMPANION_PROBE};
     if unsafe{DIRECT_COPIED_APP}{let p=copied_module_path();let leaf=p.rsplit(|&c|c==b'\\').next().unwrap_or(p);if s.eq_ignore_ascii_case(leaf)||s.eq_ignore_ascii_case(p){return direct_image_base();}}
+    if unsafe{DIRECT_COPIED_INSTALLED}&&exe29v3_codec_name(s){return if unsafe{exe29v3_codec_handle(DIRECT_SHARED_BASE)}{DIRECT_SHARED_BASE}else{0};}
     if unsafe{NATIVE_EDITOR_ACTIVE}&&s.eq_ignore_ascii_case(b"notepad++.exe"){return direct_image_base();}
     if unsafe{DIRECT_CORE_ATTACHED}&&(s.eq_ignore_ascii_case(b"chrome.dll")||s.eq_ignore_ascii_case(b"C:\\chrome.dll")||s.eq_ignore_ascii_case(b"chrome")){DIRECT_CORE_BASE}
     else if unsafe{DIRECT_SHARED_ATTACHED}&&s.eq_ignore_ascii_case(b"chrome_elf.dll"){DIRECT_SHARED_BASE}
@@ -3670,6 +3754,28 @@ unsafe fn direct_ref(h:u64,pin:bool)->bool{
     };
     let Some(next)=(*r).checked_add(1)else{return false;};*r=next;if pin{*p=true;}true
 }
+unsafe fn exe29v3_library_api(id:usize,f:&mut Frame,v:u64,wide:bool,file:u64,flags:u32)->Result<Option<u64>,u32>{
+    let mut b=[0u8;260];
+    if !DIRECT_COPIED_INSTALLED||!read_ascii(v,wide,&mut b).is_some_and(|n|exe29v3_codec_name(&b[..n])){
+        return Ok(Some(direct_library(v,wide,file,flags)));
+    }
+    if file!=0||flags&!0x1e00!=0{return Err(87);}
+    DIRECT_LOAD_REQUESTS+=1;
+    serial::line("H5K: EXE29V3_CODEC_LOAD_REQUEST");
+    if !DIRECT_SHARED_ACTIVE||EXE29V3_CODEC_PENDING{return Err(1114);}
+    if DIRECT_SHARED_ATTACHED||EXE29V3_CODEC_ENTRY==0{
+        DIRECT_SHARED_ATTACHED=true;
+        EXE29V3_CODEC_REFS=EXE29V3_CODEC_REFS.checked_add(1).ok_or(8u32)?;
+        DIRECT_LOAD_SUCCESSES+=1;return Ok(Some(DIRECT_SHARED_BASE));
+    }
+    // Run the real DllMain on the requesting guest thread, using the
+    // existing checked return trampoline (no nested kernel enter()).
+    EXE29V3_CODEC_PENDING=true;
+    let r=full3_callback_begin(f,id,EXE29V3_CODEC_ENTRY,[DIRECT_SHARED_BASE,1,0,0],[0;64],1,0);
+    if r.is_err(){EXE29V3_CODEC_PENDING=false;}
+    if r.is_ok(){serial::line("H5K: EXE29V3_CODEC_DLLMAIN_ENTER");}
+    r
+}
 unsafe fn direct_library(v:u64,wide:bool,file:u64,flags:u32)->u64{
     DIRECT_LOAD_REQUESTS+=1;
     serial::metric("H5K: CHROME64_DLL_FLAGS=",flags as u64);
@@ -3690,6 +3796,13 @@ unsafe fn direct_library(v:u64,wide:bool,file:u64,flags:u32)->u64{
     DIRECT_LOAD_SUCCESSES+=1;h
 }
 unsafe fn direct_free_library(h:u64)->bool{
+    if DIRECT_COPIED_INSTALLED&&h==DIRECT_SHARED_BASE{
+        if !exe29v3_codec_handle(h){direct_set_error(6);return false;}
+        // Retain initialized backing until process teardown, even at zero
+        // references; full DLL_PROCESS_DETACH/reload remains a later stage.
+        if !EXE29V3_CODEC_PINNED{EXE29V3_CODEC_REFS-=1;}
+        return true;
+    }
     if h==EXE05_WINSOCK_HANDLE{if EXE05_WINSOCK_PIN{return true;}if EXE05_WINSOCK_REFS==0{direct_set_error(6);return false;}EXE05_WINSOCK_REFS-=1;return true;}
     if h==DIRECT_CORE_BASE&&DIRECT_CORE_ATTACHED{
         // Keep the initialised core mapped for the lifetime of this bounded
@@ -3730,6 +3843,7 @@ unsafe fn direct_free_library(h:u64)->bool{
     if *r>1{*r-=1;true}else if p{true}else{direct_set_error(6);false}
 }
 unsafe fn direct_proc(h:u64,v:u64)->u64{
+    if DIRECT_COPIED_INSTALLED&&h==DIRECT_SHARED_BASE&&!exe29v3_codec_handle(h){direct_set_error(6);return 0;}
     if direct_facade(h).is_none()&&h!=direct_image_base()&&!(h==DIRECT_SHARED_BASE&&DIRECT_SHARED_ATTACHED)&&!(h==DIRECT_CORE_BASE&&DIRECT_CORE_ATTACHED){direct_set_error(6);return 0;}
     let mut b=[0u8;256];
     let by_ord=v!=0&&v<=65535;
@@ -3738,12 +3852,12 @@ unsafe fn direct_proc(h:u64,v:u64)->u64{
         let Ok(name)=core::str::from_utf8(&b[..n])else{direct_set_error(127);return 0;};name
     };
     serial::write("H5K: CHROME64_DYNAMIC_REQUEST|");
-    serial::write(direct_facade(h).unwrap_or(if h==DIRECT_CORE_BASE{"chrome.dll"}else if DIRECT_COMPANION_PROBE||h==DIRECT_SHARED_BASE{"chrome_elf.dll"}else{"chrome.exe"}));serial::write("|");
+    serial::write(direct_facade(h).unwrap_or(if h==DIRECT_CORE_BASE{"chrome.dll"}else if DIRECT_COPIED_INSTALLED&&h==DIRECT_SHARED_BASE{"7z.dll"}else if DIRECT_COMPANION_PROBE||h==DIRECT_SHARED_BASE{"chrome_elf.dll"}else{"chrome.exe"}));serial::write("|");
     if by_ord{serial::metric("ordinal=",v);}else{serial::line(name);}
     let resolved=if let Some(dll)=direct_facade(h){
         if by_ord{if h==FULL5_OLEAUT_HANDLE&&v==149{Some(DIRECT_STUB+1055*16)}else if h==DIRECT_COMCTL_HANDLE&&v==345{Some(DIRECT_STUB+837*16)}else if h==DIRECT_COMCTL_HANDLE&&(410..=413).contains(&v){Some(DIRECT_STUB+(438+v-410)*16)}else if h==DIRECT_COMCTL_HANDLE&&v==17{Some(DIRECT_STUB+523*16)}else if h==DIRECT_COMCTL_HANDLE&&v==381{Some(DIRECT_STUB+534*16)}else if h==DIRECT_COMCTL_HANDLE&&v==380{Some(DIRECT_STUB+535*16)}else{None}}else{direct_api(dll,name).map(|i|DIRECT_STUB+i as u64*16)}
     }else{
-        let (src,n)=if h==DIRECT_CORE_BASE{DIRECT_CORE_SOURCE}else if DIRECT_COMPANION_PROBE||h==DIRECT_SHARED_BASE{DIRECT_ELF_SOURCE}else if NATIVE_EDITOR_ACTIVE{NATIVE_EDITOR_SOURCE}else{DIRECT_SOURCE};
+        let (src,n)=if h==DIRECT_CORE_BASE{DIRECT_CORE_SOURCE}else if h==DIRECT_SHARED_BASE{exe29v3_shared_source()}else if DIRECT_COMPANION_PROBE{DIRECT_ELF_SOURCE}else if NATIVE_EDITOR_ACTIVE{NATIVE_EDITOR_SOURCE}else{DIRECT_SOURCE};
         if src.is_null(){None}else{
             let bytes=core::slice::from_raw_parts(src,n);
             let read=|off:u64,out:&mut[u8]|->Result<(),&'static str>{
@@ -3758,6 +3872,9 @@ unsafe fn direct_proc(h:u64,v:u64)->u64{
         }
     };
     if let Some(address)=resolved{
+        if DIRECT_COPIED_INSTALLED&&h==DIRECT_SHARED_BASE{
+            serial::write("H5K: EXE29V3_CODEC_EXPORT|");serial::line(name);
+        }
         if h==DIRECT_CORE_BASE&&!by_ord&&name=="ChromeMain"{
             DIRECT_CORE_MAIN_RESOLVED=address;
             serial::metric("H5K: CHROME64_CORE_REAL_CHROMEMAIN_EXPORT=",address-DIRECT_CORE_BASE);
@@ -3782,6 +3899,9 @@ unsafe fn direct_module_ex(flags:u32,v:u64,out:u64,wide:bool)->bool{
     }else if h==DIRECT_CORE_BASE&&flags&2==0{
         let Some(next)=DIRECT_CORE_REFS.checked_add(1)else{direct_set_error(8);return false;};
         DIRECT_CORE_REFS=next;if flags&1!=0{DIRECT_CORE_PIN=true;}
+    }else if exe29v3_codec_handle(h)&&flags&2==0{
+        let Some(n)=EXE29V3_CODEC_REFS.checked_add(1)else{direct_set_error(8);return false;};
+        EXE29V3_CODEC_REFS=n;if flags&1!=0{EXE29V3_CODEC_PINNED=true;}
     }else if (h==direct_image_base()||h==DIRECT_SHARED_BASE)&&flags&2==0{direct_set_error(50);return false;}
     write64(out,h)
 }
@@ -4452,7 +4572,9 @@ unsafe fn direct_string(dst:u64,cap:u64,value:&[u8],wide:bool,module:bool)->u64{
 unsafe fn direct_module_path(h:u64)->Option<&'static [u8]>{
     if h==EXE05_WINSOCK_HANDLE{return Some(b"C:\\Windows\\System32\\ws2_32.dll");}
     if h==DIRECT_CORE_BASE&&DIRECT_CORE_ATTACHED{return Some(b"C:\\chrome.dll");}
-    if h==DIRECT_SHARED_BASE&&DIRECT_SHARED_ATTACHED{return Some(b"C:\\chrome_elf.dll");}
+    if h==DIRECT_SHARED_BASE&&DIRECT_SHARED_ATTACHED{
+        return Some(if DIRECT_COPIED_INSTALLED{b"C:\\7-zip\\7z.dll".as_slice()}else{b"C:\\chrome_elf.dll".as_slice()});
+    }
     if (h==0||h==direct_image_base())&&DIRECT_COPIED_APP{return Some(copied_module_path());}
     if h==0||h==direct_image_base(){return Some(if NATIVE_EDITOR_ACTIVE{b"C:\\notepad++.exe"}else if DIRECT_COMPANION_PROBE{b"C:\\chrome_elf.dll"}else{b"C:\\chrome.exe"});}
     match h{DIRECT_KERNEL32_HANDLE=>Some(b"C:\\Windows\\System32\\kernel32.dll"),DIRECT_KERNELBASE_HANDLE=>Some(b"C:\\Windows\\System32\\kernelbase.dll"),DIRECT_BCRYPT_HANDLE=>Some(b"C:\\Windows\\System32\\bcryptprimitives.dll"),DIRECT_ADVAPI_HANDLE=>Some(b"C:\\Windows\\System32\\advapi32.dll"),DIRECT_NTDLL_HANDLE=>Some(b"C:\\Windows\\System32\\ntdll.dll"),DIRECT_WINMM_HANDLE=>Some(b"C:\\Windows\\System32\\winmm.dll"),DIRECT_VERSION_HANDLE=>Some(b"C:\\Windows\\System32\\version.dll"),DIRECT_GDI_HANDLE=>Some(b"C:\\Windows\\System32\\gdi32.dll"),DIRECT_SHLWAPI_HANDLE=>Some(b"C:\\Windows\\System32\\shlwapi.dll"),DIRECT_USER32_HANDLE=>Some(b"C:\\Windows\\System32\\user32.dll"),DIRECT_SHELL32_HANDLE=>Some(b"C:\\Windows\\System32\\shell32.dll"),DIRECT_OLE32_HANDLE=>Some(b"C:\\Windows\\System32\\ole32.dll"),DIRECT_CNG_HANDLE=>Some(b"C:\\Windows\\System32\\bcrypt.dll"),DIRECT_DWM_HANDLE=>Some(b"C:\\Windows\\System32\\dwmapi.dll"),DIRECT_WINTRUST_HANDLE=>Some(b"C:\\Windows\\System32\\wintrust.dll"),DIRECT_COMCTL_HANDLE=>Some(b"C:\\Windows\\System32\\comctl32.dll"),DIRECT_UXTHEME_HANDLE=>Some(b"C:\\Windows\\System32\\uxtheme.dll"),FULL4_IMM_HANDLE=>Some(b"C:\\Windows\\System32\\imm32.dll"),FULL4_MSIMG_HANDLE=>Some(b"C:\\Windows\\System32\\msimg32.dll"),FULL4_DBGHELP_HANDLE=>Some(b"C:\\Windows\\System32\\dbghelp.dll"),FULL5_SENS_HANDLE=>Some(b"C:\\Windows\\System32\\sensapi.dll"),FULL5_WININET_HANDLE=>Some(b"C:\\Windows\\System32\\wininet.dll"),FULL5_OLEAUT_HANDLE=>Some(b"C:\\Windows\\System32\\oleaut32.dll"),EXE29J_MPR_HANDLE=>Some(b"C:\\Windows\\System32\\mpr.dll"),EXE29J_COMDLG_HANDLE=>Some(b"C:\\Windows\\System32\\comdlg32.dll"),_=>None}
@@ -5846,7 +5968,7 @@ unsafe fn direct_lookup_function(pc:u64,out:u64,history:u64)->u64{
     if history!=0&&phys(history,216,true).is_none(){direct_set_error(998);return 0;}
     let _=write64(out,0);
     let Some((base,size))=direct_module_containing(pc)else{return 0;};
-    let (src,n)=if base==DIRECT_CORE_BASE{DIRECT_CORE_SOURCE}else if base==DIRECT_SHARED_BASE||DIRECT_COMPANION_PROBE{DIRECT_ELF_SOURCE}else if NATIVE_EDITOR_ACTIVE{NATIVE_EDITOR_SOURCE}else{DIRECT_SOURCE};
+    let (src,n)=if base==DIRECT_CORE_BASE{DIRECT_CORE_SOURCE}else if base==DIRECT_SHARED_BASE{exe29v3_shared_source()}else if DIRECT_COMPANION_PROBE{DIRECT_ELF_SOURCE}else if NATIVE_EDITOR_ACTIVE{NATIVE_EDITOR_SOURCE}else{DIRECT_SOURCE};
     if src.is_null(){return 0;}
     let bytes=core::slice::from_raw_parts(src,n);
     let read=|off:u64,out:&mut[u8]|->Result<(),&'static str>{
@@ -6797,7 +6919,7 @@ unsafe fn direct_shlwapi_fixture()->bool{
 }
 unsafe fn direct_unwind_record(pc:u64)->Option<(u64,usize,Option<(u32,u32,u32)>)>{
     let (base,size)=direct_module_containing(pc)?;
-    let (src,n)=if base==DIRECT_CORE_BASE{DIRECT_CORE_SOURCE}else if base==DIRECT_SHARED_BASE||DIRECT_COMPANION_PROBE{DIRECT_ELF_SOURCE}else if NATIVE_EDITOR_ACTIVE{NATIVE_EDITOR_SOURCE}else{DIRECT_SOURCE};
+    let (src,n)=if base==DIRECT_CORE_BASE{DIRECT_CORE_SOURCE}else if base==DIRECT_SHARED_BASE{exe29v3_shared_source()}else if DIRECT_COMPANION_PROBE{DIRECT_ELF_SOURCE}else if NATIVE_EDITOR_ACTIVE{NATIVE_EDITOR_SOURCE}else{DIRECT_SOURCE};
     if src.is_null(){return None;}
     let bytes=core::slice::from_raw_parts(src,n);
     let read=|off:u64,out:&mut[u8]|->Result<(),&'static str>{
@@ -7333,7 +7455,9 @@ pub fn copied_file_grant(native:crate::hi5fs::Fs,disk:crate::disk::Hi5Disk,folde
 }}
 pub fn copied_failure_detail()->alloc::string::String{unsafe{
     let rip=H5_TRIAL_RIP;let fault=H5_TRIAL_FAULT;
-    let api=if rip==fault&&rip>=DIRECT_TRAPS&&(rip-DIRECT_TRAPS)%16==0{
+    let api=if rip==fault&&rip>=EXE29V3_CODEC_TRAPS&&(rip-EXE29V3_CODEC_TRAPS)%16==0{
+        (&*ptr::addr_of!(EXE29V3_CODEC_SYMBOLS)).get(((rip-EXE29V3_CODEC_TRAPS)/16)as usize).map(|s|alloc::format!("Missing installed codec import: {}!{}",s.0,s.1))
+    }else if rip==fault&&rip>=DIRECT_TRAPS&&(rip-DIRECT_TRAPS)%16==0{
         (&*ptr::addr_of!(COPIED_SESSION)).as_ref().and_then(|s|s.symbols.get(((rip-DIRECT_TRAPS)/16)as usize)).map(|s|alloc::format!("Missing import: {}!{}",s.0,s.1))
     }else{None};
     api.unwrap_or_else(||alloc::format!("Last API: {} | stop {} | RIP {:x} | fault {:x}",DIRECT_NAMES.get(COPIED_LAST_INPUT_API).copied().unwrap_or("unknown"),H5_TRIAL_STATUS,rip,fault))
@@ -7389,6 +7513,7 @@ unsafe fn copied_installer_message(id:usize,f:&mut Frame)->Result<Option<u64>,u3
     serial::line("H5K: EXE26_MODAL_SUSPENDED");serial::line("H5K: COPIED_EXE_MESSAGE_PENDING");Ok(None)
 }
 unsafe fn copied_release(raw:*mut u8,layout:alloc::alloc::Layout,previous_source:(*const u8,usize)){
+    exe29v3_codec_release();
     DIRECT_ACTIVE=false;DIRECT_ATTACH_ACTIVE=false;DIRECT_COPIED_APP=false;DIRECT_COPIED_INSTALLER=false;DIRECT_COPIED_INSTALLED=false;DIRECT_IMAGE_BASE=DIRECT_DEFAULT_BASE;DIRECT_COPIED_STACK=(0,0);DIRECT_SOURCE=previous_source;DIRECT_BACKING=(ptr::null_mut(),0);
     ptr::write_bytes(ptr::addr_of_mut!(DIRECT_PT).cast::<u64>(),0,2560);
     ptr::write_bytes(raw,0,layout.size());alloc::alloc::dealloc(raw,layout);
@@ -14475,6 +14600,14 @@ unsafe fn full3_callback_return(f:&mut Frame)->bool{
         c.proc=proc;c.args=[data,0,0,0];return full3_callback_deliver(f);
     }
     let c=t.pop().unwrap();f.rsp=c.sp;f.rip=c.rip;
+    if EXE29V3_CODEC_PENDING&&matches!(c.id,45..=48)&&c.proc==EXE29V3_CODEC_ENTRY{
+        EXE29V3_CODEC_PENDING=false;
+        if result as u32!=0{
+            DIRECT_SHARED_ATTACHED=true;EXE29V3_CODEC_REFS=1;DIRECT_LOAD_SUCCESSES+=1;
+            f.rax=DIRECT_SHARED_BASE;serial::line("H5K: EXE29V3_CODEC_DLLMAIN_OK");
+        }else{f.rax=0;direct_set_error(1114);serial::line("H5K: EXE29V3_CODEC_DLLMAIN_FAILED");}
+        DIRECT_API_CALLS+=1;return true;
+    }
     f.rax=match c.id{860=>192,737|833=>1,738|739=>(result!=0)as u64,742=>{if c.out!=0&&!write64(c.out,result){return false;}1},743=>1,_=>result};
     DIRECT_API_CALLS+=1;serial::write("H5K: DIRECT_FULL3_CALLBACK_RETURNED|");serial::line(DIRECT_NAMES[c.id]);true
 }
@@ -19899,8 +20032,10 @@ unsafe fn direct_dispatch(f:&mut Frame){
         40|41=>{f.rax=direct_module(x,id==41);true},
         42|43=>{if let Some(p)=phys(x,104,true){ptr::write_bytes(p,0,104);ptr::write_unaligned(p.cast::<u32>(),104);true}else{false}},
         44=>{f.rax=0;true}, // one emulated diagnostic CPU
-        45|46=>{f.rax=direct_library(x,id==45,f.rdx,f.r8 as u32);true},
-        47|48=>{f.rax=direct_library(x,id==47,0,0);true},
+        45..=48=>{
+            let(file,flags)=if id<=46{(f.rdx,f.r8 as u32)}else{(0,0)};
+            match exe29v3_library_api(id,f,x,id==45||id==47,file,flags){Ok(Some(v))=>f.rax=v,Ok(None)=>return,Err(e)=>{f.rax=0;direct_set_error(e);}}true
+        },
         49=>{f.rax=direct_proc(x,f.rdx);true},
         50=>{f.rax=direct_free_library(x)as u64;true},
         51|52=>{f.rax=direct_module_ex(x as u32,f.rdx,f.r8,id==51)as u64;true},
@@ -21601,7 +21736,7 @@ pub fn direct_launcher_probe()->bool{unsafe{
 // Copied-file launch diagnostic. Source bytes are supplied by Hi5FS after
 // its integrity check; no UEFI payload, bundled substitute or host execution.
 pub fn copied_exe_attempt(file:&[u8])->Result<alloc::string::String,&'static str>{
-    copied_exe_attempt_inner(file,None,false)
+    copied_exe_attempt_inner(file,None,false,None)
 }
 // Explicit approval only: mount exactly the verified downloaded installer
 // read-only. All installer-created files and registry changes are disposable
@@ -21610,7 +21745,7 @@ pub fn copied_installer_attempt(file:&[u8],native:crate::hi5fs::Fs,mut disk:crat
     let e=native.entry(id).ok_or("Installer source missing")?;
     if e.dir||e.owner!=1||e.parent!=crate::hi5fs::DOWNLOADS||!e.name().eq_ignore_ascii_case("7z2606-x64.exe")||file.len()!=1659704||crate::update_sha::digest(file)!=COPIED_INSTALLER_PIN{return Err("Installer source not qualified");}
     if native.read(&mut disk,id)?.as_slice()!=file{return Err("Installer source differs from approved snapshot");}
-    copied_exe_attempt_inner(file,Some((native,disk,id)),false)
+    copied_exe_attempt_inner(file,Some((native,disk,id)),false,None)
 }
 pub fn copied_installed_attempt(file:&[u8],native:crate::hi5fs::Fs,mut disk:crate::disk::Hi5Disk,id:u32)->Result<alloc::string::String,&'static str>{
     let folder=native.child(crate::hi5fs::HOME,"7-zip").ok_or("Installed folder missing")?;
@@ -21629,9 +21764,9 @@ pub fn copied_installed_attempt(file:&[u8],native:crate::hi5fs::Fs,mut disk:crat
     if !plan.dll||plan.dirs[14]!=(0,0){return Err("Companion is not a native x64 DLL");}
     serial::metric("H5K: EXE28_INSTALLED_DLL_BYTES=",bytes.len()as u64);
     serial::line("H5K: EXE28_INSTALLED_PAIR_VERIFIED");
-    copied_exe_attempt_inner(file,Some((native,disk,id)),true)
+    copied_exe_attempt_inner(file,Some((native,disk,id)),true,Some(bytes))
 }
-fn copied_exe_attempt_inner(file:&[u8],source:Option<(crate::hi5fs::Fs,crate::disk::Hi5Disk,u32)>,installed:bool)->Result<alloc::string::String,&'static str>{unsafe{
+fn copied_exe_attempt_inner(file:&[u8],source:Option<(crate::hi5fs::Fs,crate::disk::Hi5Disk,u32)>,installed:bool,codec:Option<alloc::vec::Vec<u8>>)->Result<alloc::string::String,&'static str>{unsafe{
     let installer=source.is_some()&&!installed;
     if DIRECT_ACTIVE||LIVE||NATIVE_EDITOR_ACTIVE{return Err("Another compatibility guest is active");}
     let _=(&mut *ptr::addr_of_mut!(COPIED_WINDOW_SURFACE)).take();
@@ -21798,6 +21933,7 @@ fn copied_exe_attempt_inner(file:&[u8],source:Option<(crate::hi5fs::Fs,crate::di
         let callbacks=direct_static_tls(&plan)?;
         if installed{
             if !exe29v2_wait_fixture()||!direct_threads_start(){return Err("Copied EXE worker initialization");}
+            exe29v3_codec_prepare(codec.ok_or("Verified installed codec missing")?)?;
         }
         serial::metric("H5K: COPIED_EXE_MAPPED_PAGES=",mapped);
         serial::metric("H5K: COPIED_EXE_BOUND_IMPORTS=",bound as u64);

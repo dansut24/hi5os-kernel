@@ -368,6 +368,7 @@ def main():
                 assert b"EXE29S_LIST_CALLBACK_FIXTURE_OK" in b
                 assert b"EXE29U1_COLUMN_FIXTURE_OK" in b
                 assert b"EXE29V2_WAIT_ANY_FIXTURE_OK" in b
+                assert b"EXE29V3_INSTALLED_CODEC_MAPPED" in b
                 for marker in (b"EXE29S_CALLBACK_ITEM_INSERTED=",b"EXE29S_DISPINFO_REQUEST_ROW=",b"EXE29S_DISPINFO_RETURNED",b"EXE29S_GUEST_CELL_TEXT_LENGTH=",b"EXE29S_REAL_LIST_ROWS_PAINTED="):
                     assert marker in installed,("Genuine vendor-provided list content",marker)
                 assert exe20_metric(b"EXE29S_REAL_LIST_ROWS_PAINTED")>0
@@ -452,6 +453,9 @@ def main():
                 assert b"EXE29T_ACTIVATE_ROW=0x%016x"%row in opened
                 assert b"EXE29V2_CRT_THREAD_HANDLE=" in opened and b"DIRECT_THREAD_GUEST_EXECUTED" in opened
                 assert b"EXE29V2_WORKER_EXIT=" in opened
+                assert b"COPIED_EXE_MESSAGE_PENDING" not in opened,"Genuine 7-Zip displayed an error/progress modal; inspect evidence"
+                assert b"EXE29V3_CODEC_DLLMAIN_OK" in opened,"Genuine installed codec initialization not reached"
+                assert b"EXE29V3_CODEC_EXPORT|" in opened,"No genuine installed DLL export resolved"
                 assert b"EXE29T_LIST_NOTICE_RETURNED" in opened and b"EXE29S_DISPINFO_RETURNED" in opened
                 assert b"EXE14_INPUT_ERROR|" not in opened
                 mask=exe20_metric(b"EXE29U_LIST_FIXTURE_MASK")
