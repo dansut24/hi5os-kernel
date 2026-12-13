@@ -2650,7 +2650,7 @@ impl Ui{
         if self.alt&&key==0x0f{self.cycle_task();return;}
         if self.ctrl&&self.term.shift&&key==1{self.select(App::TaskManager);return;}
         if self.ctrl&&self.alt&&key==0x16{self.update_open();return;}
-        if self.ctrl&&self.alt&&key==0x1f{self.security_open();return;}
+        if self.ctrl&&self.alt&&key==0x1f&&self.app!=Some(App::Word){self.security_open();return;}
         if self.ctrl&&self.alt&&key==0x23{self.hardware_open();return;}
         if self.app==Some(App::System)&&self.settings_tab==6&&!self.menu&&!self.minimized&&!self.ctrl&&!self.alt&&key==0x13{self.hardware_refresh();return;}
         if self.ctrl&&self.alt&&key==0x14{self.toggle_tasks();return;}

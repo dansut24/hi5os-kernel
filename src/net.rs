@@ -345,7 +345,6 @@ impl Nic{
                 if let Some((len,mode,consumed,reusable))=crate::http::complete_reuse(response,*used,fin)?{
                     serial::line(match mode{0=>"H5K: HTTP_LENGTH_OK",1=>"H5K: HTTP_CLOSE_OK",_=>"H5K: HTTP_CHUNKED_OK"});
                     serial::metric("H5K: HTTP_DOWNLOAD_BYTES=",len as u64);
-                    if status==200{serial::line("H5K: HTTP_DOWNLOAD_OK");}else{serial::line("H5K: HTTP_ERROR_PAGE");}
                     return Ok(Outcome::Done(len,status,meta,consumed,reusable));
                 }
                 if fin{return Err("Incomplete HTTP body");}
@@ -355,6 +354,9 @@ impl Nic{
             Ok(Outcome::Done(len,status,meta,consumed,reusable))=>{
                 if reusable&&used-consumed<=B{park_conn(&mut stream,host,port,secure,&response[consumed..used]);}
                 else{stream.finish();}
+                // Completion marker after close/park, as before M2a: callers
+                // (and the network harness) act on it immediately.
+                if status==200{serial::line("H5K: HTTP_DOWNLOAD_OK");}else{serial::line("H5K: HTTP_ERROR_PAGE");}
                 Ok(Ok((len,status,meta)))
             },
             Ok(Outcome::Redirect(next,n))=>{stream.finish();Ok(Err((next,n)))},
