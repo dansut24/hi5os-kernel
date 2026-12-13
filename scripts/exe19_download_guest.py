@@ -163,7 +163,7 @@ def main():
                 b=log.read_bytes() if log.exists() else b""
                 if marker in b[prior:]:return b[prior:]
                 if proc.poll() is not None:raise RuntimeError(f"QEMU exited ({proc.returncode}) before {marker!r}: {b[-4000:]!r}")
-                if any(x in b[prior:] for x in (b"H5K: PANIC",b"H5K: FAIL ",b"H5K: EXE19_DOWNLOAD_ERROR|",b"H5K: HTTP_DOWNLOAD_FAILED",b"H5K: COPIED_EXE_ERROR|",b"H5K: EXE14_INPUT_ERROR|",b"H5K: TRANSFER_ERROR|")):raise RuntimeError(b[-4000:].decode(errors="replace"))
+                if any(x in b[prior:] for x in (b"H5K: PANIC",b"H5K: FAIL ",b"H5K: EXE19_DOWNLOAD_ERROR|",b"H5K: HTTP_DOWNLOAD_FAILED",b"H5K: COPIED_EXE_ERROR|",b"H5K: EXE14_INPUT_ERROR|",b"H5K: TRANSFER_ERROR|")):raise RuntimeError(b[-16000:].decode(errors="replace"))
                 time.sleep(.15)
             raise RuntimeError(f"Missing {marker!r}: {b[-4000:]!r}")
         try:
@@ -367,6 +367,7 @@ def main():
                 assert b"EXE29M_LISTVIEW_PAINTED=" in installed,"Genuine FM list-view must render"
                 assert b"EXE29S_LIST_CALLBACK_FIXTURE_OK" in b
                 assert b"EXE29U1_COLUMN_FIXTURE_OK" in b
+                assert b"EXE29V2_WAIT_ANY_FIXTURE_OK" in b
                 for marker in (b"EXE29S_CALLBACK_ITEM_INSERTED=",b"EXE29S_DISPINFO_REQUEST_ROW=",b"EXE29S_DISPINFO_RETURNED",b"EXE29S_GUEST_CELL_TEXT_LENGTH=",b"EXE29S_REAL_LIST_ROWS_PAINTED="):
                     assert marker in installed,("Genuine vendor-provided list content",marker)
                 assert exe20_metric(b"EXE29S_REAL_LIST_ROWS_PAINTED")>0
@@ -449,6 +450,8 @@ def main():
                 opened=wait(b"EXE14_NATIVE_REPAINT",90,off)
                 print(opened[-18000:].decode(errors="replace"),flush=True)
                 assert b"EXE29T_ACTIVATE_ROW=0x%016x"%row in opened
+                assert b"EXE29V2_CRT_THREAD_HANDLE=" in opened and b"DIRECT_THREAD_GUEST_EXECUTED" in opened
+                assert b"EXE29V2_WORKER_EXIT=" in opened
                 assert b"EXE29T_LIST_NOTICE_RETURNED" in opened and b"EXE29S_DISPINFO_RETURNED" in opened
                 assert b"EXE14_INPUT_ERROR|" not in opened
                 mask=exe20_metric(b"EXE29U_LIST_FIXTURE_MASK")

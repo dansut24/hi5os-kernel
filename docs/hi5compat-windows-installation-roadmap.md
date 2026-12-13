@@ -190,3 +190,7 @@ EXE29U1 green run 49137783113 verified genuine Computer -> C:\\ -> C:\\7-zip nav
 
 ## EXE29V1 — transfer drive startup correction
 EXE29V run 49138727881 compiled and passed PuTTY and cold-boot persistence tests, but QEMU refused the extra IDE disk with readonly=on before the ZIP VM booted. Use a temporary snapshot overlay for the transfer drive and verify its source SHA-256 after the guest exits. Preserve all ZIP acceptance gates, report premature QEMU exit explicitly. No ZIP functionality was reached in EXE29V; CI pending.
+
+
+## EXE29V2 — CRT worker thread execution
+EXE29V1 run 49139391874 successfully imported 00probe.zip into native Hi5FS, launched genuine 7-Zip (828 startup APIs), completed all three real navigation stages and reached archive activation. First unsupported import: msvcrt.dll!_beginthreadex. EXE29V2 binds _beginthreadex/_endthreadex to the existing guarded independent-stack/TEB scheduler for installed copied applications, adds blocking wait-any for valid objects, and parks/restores the main message callback chain across explicit waits while refusing switches in other callback families or held critical sections. Adds wait-any consumption fixture and requires actual worker execution/exit for ZIP qualification; expands failure log. No fake archive results. Thread scheduling remains cooperative and bounded; complete CRT TLS lifecycle, cross-thread synchronous SendMessage, general wait-all and DLL loading are not qualified. CI pending.
