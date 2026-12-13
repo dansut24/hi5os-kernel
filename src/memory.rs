@@ -57,6 +57,22 @@ impl Allocator {
         }
         None
     }
+    /// Exact low image aperture: only conventional, currently free frames.
+    /// Exclude it permanently from both allocation and release before heap init.
+    pub fn reserve_fixed_window(&mut self,base:u64,pages:usize)->bool{
+        if base%PAGE!=0||pages==0{return false;}
+        let Some(end)=base.checked_add((pages as u64).saturating_mul(PAGE))else{return false;};
+        if end>LIMIT||pages as u64>self.available{return false;}
+        let first=(base/PAGE)as usize;
+        if !(first..first+pages).all(|n|{
+            let bit=1u64<<(n%64);
+            self.free[n/64]&bit!=0&&self.managed[n/64]&bit!=0&&cpu::writable_identity(n as u64*PAGE)
+        }){return false;}
+        for n in first..first+pages{
+            let mask=!(1u64<<(n%64));self.free[n/64]&=mask;self.managed[n/64]&=mask;
+        }
+        self.available-=pages as u64;self.total-=pages as u64;true
+    }
     // Reserve a contiguous 16 MiB low window, separate from all kernel frames.
     // Keep the entire window within one 1 GiB PDPT slot for safe restoration.
     pub fn reserve_x86_window(&mut self)->Option<u64>{

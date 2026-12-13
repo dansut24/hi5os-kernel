@@ -36,6 +36,7 @@ pub fn on_stack(info:BootInfo)->! {
     serial::metric("H5K: CPUID_MAX=",leaf.eax as u64);
     let ram=allocator.total/256;
     if let Err(e)=platform::init(&info){fail(&mut screen,e);}
+    crate::trial::reserve_fixed_installer_window(allocator);
     crate::x86_trial::reserve(allocator);
     crate::pe32_sparse::select(&info);
     if !crate::heap::init(allocator){fail(&mut screen,"HEAP_RESERVE");}

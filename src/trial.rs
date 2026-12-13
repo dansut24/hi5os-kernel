@@ -21,17 +21,32 @@ const DIRECT_DEFAULT_BASE:u64=BASE+DIRECT_PD as u64*0x200000;
 // Single foreground guest. A fixed PE may occupy an unused high shadow
 // address; the permanent supervisor identity map is never replaced.
 const FIXED_IMAGE_MIN:u64=5*1024*1024*1024;
+const FIXED_LOW_BASE:u64=0x00400000;
+const FIXED_LOW_BYTES:u64=0x200000;
+static mut FIXED_LOW_RESERVED:bool=false;
+static mut DIRECT_LOW_PD:platform::Table=platform::Table([0;512]);
+pub fn reserve_fixed_installer_window(a:&mut crate::memory::Allocator){
+    // Boot-only: no heap or compatibility allocations have occurred yet.
+    let ok=a.reserve_fixed_window(FIXED_LOW_BASE,(FIXED_LOW_BYTES/4096)as usize);
+    unsafe{FIXED_LOW_RESERVED=ok;}
+    serial::line(if ok{"H5K: EXE22_LOW_WINDOW_RESERVED"}else{"H5K: EXE22_LOW_WINDOW_UNAVAILABLE"});
+}
 static mut DIRECT_IMAGE_BASE:u64=DIRECT_DEFAULT_BASE;
 fn direct_image_base()->u64{unsafe{DIRECT_IMAGE_BASE}}
 fn copied_load_base(plan:&crate::pe64_pages::Plan,installer:bool)->Result<u64,&'static str>{
     if !installer||plan.dirs[5]!=(0,0){return Ok(DIRECT_DEFAULT_BASE);}
     let end=plan.base.checked_add(plan.size as u64).ok_or("Fixed PE image overflow")?;
+    if plan.base==FIXED_LOW_BASE{
+        if unsafe{FIXED_LOW_RESERVED}&&end<=FIXED_LOW_BASE+FIXED_LOW_BYTES{return Ok(plan.base);}
+        return Err("Fixed low PE aperture unavailable or image too large");
+    }
     if plan.base==DIRECT_DEFAULT_BASE||plan.base>=FIXED_IMAGE_MIN&&end<=DIRECT_HIGH_END{Ok(plan.base)}
     else{Err("Fixed PE preferred address overlaps reserved or supervisor aperture")}
 }
 unsafe fn direct_image_pte(rva:u64,create:bool)->Option<*mut u64>{
     if rva>=5*0x200000||rva%4096!=0{return None;}
-    if direct_image_base()==DIRECT_DEFAULT_BASE{
+    if direct_image_base()==FIXED_LOW_BASE&&rva>=FIXED_LOW_BYTES{return None;}
+    if direct_image_base()==DIRECT_DEFAULT_BASE||direct_image_base()==FIXED_LOW_BASE{
         Some(ptr::addr_of_mut!(DIRECT_PT).cast::<u64>().add((rva/4096)as usize))
     }else{direct_high_pte(direct_image_base().checked_add(rva)?,create)}
 }
@@ -3260,6 +3275,7 @@ unsafe fn direct_high_reset(){
     ptr::write_bytes(ptr::addr_of_mut!(DIRECT_HIGH_PT).cast::<u64>(),0,DIRECT_HIGH_TABLES*512);
     ptr::write_bytes(ptr::addr_of_mut!(DIRECT_HIGH_ROOT.0).cast::<u64>(),0,512);
     ptr::write_bytes(ptr::addr_of_mut!(DIRECT_HIGH_PDPT.0).cast::<u64>(),0,512);
+    ptr::write_bytes(ptr::addr_of_mut!(DIRECT_LOW_PD.0).cast::<u64>(),0,512);
     DIRECT_HIGH_RESERVES=0;DIRECT_HIGH_COMMITS=0;DIRECT_VM_MAX_REQUEST=0;DIRECT_VM_FAILURES=0;
 }
 unsafe fn direct_high_root()->Option<u64>{
@@ -3275,6 +3291,23 @@ unsafe fn direct_high_root()->Option<u64>{
     let original=(p&0x000ffffffffff000)as *const u64;
     if (5..512).any(|i|original.add(i).read()!=0){return None;}
     for i in 0..5{pdpt.add(i).write(original.add(i).read());}
+    if direct_image_base()==FIXED_LOW_BASE{
+        // Clone the first identity directory in the shadow root only.
+        // All other low branches remain supervisor-only, including guard.
+        if !FIXED_LOW_RESERVED||DIRECT_BACKING.1==0||DIRECT_BACKING.1 as u64>FIXED_LOW_BYTES{return None;}
+        let entry=original.read();
+        if entry&7!=3||entry&128!=0{return None;}
+        let src=(entry&0x000ffffffffff000)as *const u64;
+        let dst=ptr::addr_of_mut!(DIRECT_LOW_PD.0).cast::<u64>();
+        let image=ptr::addr_of!(DIRECT_PT)as u64;
+        if !cpu::writable_identity(dst as u64)||!cpu::writable_identity(image){return None;}
+        let ix=(FIXED_LOW_BASE>>21)as usize;
+        if (src.add(ix).read()&0x000f_ffff_ffe0_0087)!=(FIXED_LOW_BASE|0x83){return None;}
+        for i in 0..512{dst.add(i).write(src.add(i).read()&!4);}
+        dst.add(ix).write(image|7);
+        pdpt.write(dst as u64|7);
+        serial::line("H5K: EXE22_LOW_SHADOW_READY");
+    }
     root.write(pdpt as u64|7);Some(root as u64)
 }
 unsafe fn direct_vm_pte(v:u64)->Option<*mut u64>{
@@ -19678,6 +19711,22 @@ fn copied_exe_attempt_inner(file:&[u8],source:Option<(crate::hi5fs::Fs,crate::di
         }
         for p in &slots{if ptr::read_unaligned(raw.add(p.rva as usize).cast::<u64>())!=p.value{return Err("Copied EXE IAT verification");}}
         if plan.dirs[5]==(0,0)&&load_base==plan.base{serial::line("H5K: EXE22_FIXED_IMAGE_MAPPED");}
+        if load_base==FIXED_LOW_BASE{
+            // Independently check every present image PTE points only to
+            // our new backing, and that no PTE outside the image is present.
+            for i in 0..512{
+                let e=ptr::addr_of!(DIRECT_PT).cast::<u64>().add(i).read();
+                let expected=if i*4096<plan.size as usize{plan.access((i*4096)as u32).ok()}else{None};
+                let want=match expected{
+                    Some(crate::pe64_pages::Access::Read)=>raw.add(i*4096)as u64|5|NX,
+                    Some(crate::pe64_pages::Access::ReadWrite)=>raw.add(i*4096)as u64|7|NX,
+                    Some(crate::pe64_pages::Access::ReadExecute)=>raw.add(i*4096)as u64|5,
+                    None=>0,
+                };
+                if e!=want{return Err("Fixed low PE PTE validation");}
+            }
+            serial::line("H5K: EXE22_LOW_PTES_VERIFIED");
+        }
         let d=ptr::addr_of_mut!(DATA.0).cast::<u8>();
         ptr::write_unaligned(d.add(0x1210).cast::<u64>(),direct_image_base());
         ptr::write_unaligned(d.add(0x1230).cast::<u64>(),DIRECT_HEAP_HANDLE);

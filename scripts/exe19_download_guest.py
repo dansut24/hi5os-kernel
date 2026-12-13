@@ -116,7 +116,9 @@ def main():
                 assert b"EXE20_APPROVED_SHA256="+SHA.encode() in b
                 assert b"EXE22_SOURCE_READONLY_OK" in b and b"EXE22_INSTALLER_ENTRY_BEGIN" in b
                 assert b"EXE22_FIXED_IMAGE_MAPPED" in b
-                assert exe20_metric(b"COPIED_EXE_PREFERRED_BASE")==exe20_metric(b"COPIED_EXE_LOAD_BASE")
+                assert b"EXE22_LOW_WINDOW_RESERVED" in log.read_bytes()
+                assert b"EXE22_LOW_PTES_VERIFIED" in b and b"EXE22_LOW_SHADOW_READY" in b
+                assert exe20_metric(b"COPIED_EXE_PREFERRED_BASE")==exe20_metric(b"COPIED_EXE_LOAD_BASE")==0x400000
                 assert b"COPIED_EXE_CONTAINED" in b
                 assert b"EXE22_INSTALLER_WINDOW_CAPTURED" in b or b"EXE22_INSTALLER_STARTUP_STOP" in b
                 status=exe20_metric(b"COPIED_EXE_STATUS")

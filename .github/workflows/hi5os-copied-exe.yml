@@ -1,4 +1,4 @@
-name: Hi5OS EXE22B - fixed-address genuine installer entry
+name: Hi5OS EXE22C - reserved low-address installer entry
 on:
   push:
     branches: ['lab/hi5compat-copied-exe']
@@ -51,7 +51,7 @@ jobs:
       - name: Publish verified PuTTY transfer and expanded data drives
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5OS-EXE22B-Transfer-Media
+          name: Hi5OS-EXE22C-Transfer-Media
           path: ${{ runner.temp }}/hi5-manual/
           if-no-files-found: error
           retention-days: 14
@@ -59,15 +59,15 @@ jobs:
         run: bash scripts/build.sh
       - name: Copy executable and double-click to approve and run genuine PuTTY
         run: python3 scripts/copied_exe_guest.py "$RUNNER_TEMP/PUTTY.EXE" "$RUNNER_TEMP/hi5-manual/hi5-putty-transfer.img"
-      - name: Download genuine 7-Zip, approve and qualify actual installer entry (not installation)
-        run: python3 scripts/exe19_download_guest.py
       - name: Qualify persistent x64 files and shared registry across cold boot
         run: python3 scripts/exe21_persist_guest.py
+      - name: Download genuine 7-Zip, approve and qualify actual installer entry (not installation)
+        run: python3 scripts/exe19_download_guest.py
       - name: Publish copied EXE diagnostics
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5OS-EXE22B-Evidence
+          name: Hi5OS-EXE22C-Evidence
           path: |
             dist/copied-exe-01.log
             dist/copied-exe-01.png
@@ -96,7 +96,7 @@ jobs:
         if: success()
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5OS-EXE22B-Lab
+          name: Hi5OS-EXE22C-Lab
           path: |
             dist/hi5os-v0.3.4.img
             docs/hi5compat-copied-exe-01.md
