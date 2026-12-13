@@ -48,7 +48,7 @@ def main():
             while time.monotonic()<deadline:
                 b=log.read_bytes() if log.exists() else b""
                 if marker in b[prior:]:return b[prior:]
-                if proc.poll() is not None or any(x in b[prior:] for x in (b"H5K: PANIC",b"H5K: FAIL ",b"H5K: EXE19_DOWNLOAD_ERROR|",b"H5K: HTTP_DOWNLOAD_FAILED")):raise RuntimeError(b[-4000:].decode(errors="replace"))
+                if proc.poll() is not None or any(x in b[prior:] for x in (b"H5K: PANIC",b"H5K: FAIL ",b"H5K: EXE19_DOWNLOAD_ERROR|",b"H5K: HTTP_DOWNLOAD_FAILED",b"H5K: COPIED_EXE_ERROR|")):raise RuntimeError(b[-4000:].decode(errors="replace"))
                 time.sleep(.15)
             raise RuntimeError(f"Missing {marker!r}: {b[-4000:]!r}")
         try:
@@ -115,6 +115,8 @@ def main():
                 key("ret");b=wait(b"COPIED_EXE_EXPLORER_RETURN",180,off)
                 assert b"EXE20_APPROVED_SHA256="+SHA.encode() in b
                 assert b"EXE22_SOURCE_READONLY_OK" in b and b"EXE22_INSTALLER_ENTRY_BEGIN" in b
+                assert b"EXE22_FIXED_IMAGE_MAPPED" in b
+                assert exe20_metric(b"COPIED_EXE_PREFERRED_BASE")==exe20_metric(b"COPIED_EXE_LOAD_BASE")
                 assert b"COPIED_EXE_CONTAINED" in b
                 assert b"EXE22_INSTALLER_WINDOW_CAPTURED" in b or b"EXE22_INSTALLER_STARTUP_STOP" in b
                 status=exe20_metric(b"COPIED_EXE_STATUS")
@@ -129,7 +131,7 @@ def main():
                 call("screendump",{"filename":str(DIST/screenshot)})
                 print("EXE22_ENTRY_QUALIFIED", "status",status,"calls",calls,flush=True)
                 for line in b.splitlines():
-                    if any(m in line for m in (b"COPIED_EXE_FIRST_IMPORT|",b"EXE22_INSTALLER_DETAIL|",b"COPIED_EXE_FAULT_RVA=",b"EXE22_INSTALLER_WINDOW_CAPTURED")):
+                    if any(m in line for m in (b"COPIED_EXE_FIRST_IMPORT|",b"EXE22_INSTALLER_DETAIL|",b"COPIED_EXE_FAULT_RVA=",b"EXE22_INSTALLER_WINDOW_CAPTURED",b"COPIED_EXE_PREFERRED_BASE=",b"COPIED_EXE_LOAD_BASE=",b"COPIED_EXE_RELOCATION_SIZE=")):
                         print(line.decode(errors="replace"),flush=True)
                 call("quit")
             proc.wait(timeout=20);verify_disk(data)

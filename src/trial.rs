@@ -17,7 +17,24 @@ const NX:u64=1<<63;
 // No large physical image allocation; only explicitly staged pages are mapped.
 const PE64_LARGE_PD:usize=32;
 const DIRECT_PD:usize=40;
-const DIRECT_BASE:u64=BASE+DIRECT_PD as u64*0x200000;
+const DIRECT_DEFAULT_BASE:u64=BASE+DIRECT_PD as u64*0x200000;
+// Single foreground guest. A fixed PE may occupy an unused high shadow
+// address; the permanent supervisor identity map is never replaced.
+const FIXED_IMAGE_MIN:u64=5*1024*1024*1024;
+static mut DIRECT_IMAGE_BASE:u64=DIRECT_DEFAULT_BASE;
+fn direct_image_base()->u64{unsafe{DIRECT_IMAGE_BASE}}
+fn copied_load_base(plan:&crate::pe64_pages::Plan,installer:bool)->Result<u64,&'static str>{
+    if !installer||plan.dirs[5]!=(0,0){return Ok(DIRECT_DEFAULT_BASE);}
+    let end=plan.base.checked_add(plan.size as u64).ok_or("Fixed PE image overflow")?;
+    if plan.base==DIRECT_DEFAULT_BASE||plan.base>=FIXED_IMAGE_MIN&&end<=DIRECT_HIGH_END{Ok(plan.base)}
+    else{Err("Fixed PE preferred address overlaps reserved or supervisor aperture")}
+}
+unsafe fn direct_image_pte(rva:u64,create:bool)->Option<*mut u64>{
+    if rva>=5*0x200000||rva%4096!=0{return None;}
+    if direct_image_base()==DIRECT_DEFAULT_BASE{
+        Some(ptr::addr_of_mut!(DIRECT_PT).cast::<u64>().add((rva/4096)as usize))
+    }else{direct_high_pte(direct_image_base().checked_add(rva)?,create)}
+}
 const DIRECT_TRAPS:u64=BASE+0x3e000000;
 const DIRECT_PIN:[u8;32]=[0x7f,0x26,0xa3,0x70,0x51,0xac,0x79,0x8b,0xbe,0x82,0xb8,0x70,0xf1,0xeb,0x77,0x43,0x63,0x4a,0xe7,0x99,0x02,0xc6,0x35,0xf3,0x02,0x35,0xc9,0x64,0x51,0xb2,0x03,0xd4];
 static mut DIRECT_SOURCE:(*const u8,usize)=(ptr::null(),0);
@@ -844,7 +861,8 @@ fn u32at(b:&[u8],p:usize)->Option<u32>{Some(u32::from_le_bytes(b.get(p..p.checke
 fn u16at(b:&[u8],p:usize)->Option<u16>{Some(u16::from_le_bytes(b.get(p..p.checked_add(2)?)?.try_into().ok()?))}
 unsafe fn phys(v:u64,n:usize,write:bool)->Option<*mut u8>{
     let end=v.checked_add(n as u64)?;if n==0{return None;}
-    if DIRECT_ACTIVE&&v>=DIRECT_HIGH_MIN&&end<=DIRECT_HIGH_END{return direct_high_phys(v,n,write);}
+    // Main-image addresses are resolved against the actual staged backing, not the high heap pool.
+    if DIRECT_ACTIVE&&v>=DIRECT_HIGH_MIN&&end<=DIRECT_HIGH_END&&!(v>=direct_image_base()&&end<=direct_image_base()+DIRECT_BACKING.1 as u64){return direct_high_phys(v,n,write);}
     if DIRECT_ACTIVE&&DIRECT_CORE_ACTIVE{
         let (raw,size)=DIRECT_CORE_BACKING;
         if !raw.is_null()&&v>=DIRECT_CORE_BASE&&end<=DIRECT_CORE_BASE+size as u64{
@@ -869,10 +887,10 @@ unsafe fn phys(v:u64,n:usize,write:bool)->Option<*mut u8>{
     }
     if DIRECT_ACTIVE{
         let (raw,size)=DIRECT_BACKING;
-        if !raw.is_null()&&v>=DIRECT_BASE&&end<=DIRECT_BASE+size as u64{
-            let start=(v-DIRECT_BASE)as usize;let last=(end-DIRECT_BASE-1)as usize;
+        if !raw.is_null()&&v>=direct_image_base()&&end<=direct_image_base()+size as u64{
+            let start=(v-direct_image_base())as usize;let last=(end-direct_image_base()-1)as usize;
             for i in start/4096..=last/4096{
-                let e=ptr::addr_of!(DIRECT_PT).cast::<u64>().add(i).read();
+                let e=direct_image_pte(i as u64*4096,false)?.read();
                 if e&5!=5||write&&e&2==0{return None;}
             }
             return Some(raw.add(start));
@@ -2626,7 +2644,7 @@ unsafe fn enter(ip:u64,budget:u64)->u64{
     let shared=direct&&DIRECT_SHARED_ACTIVE;
     let shared_old=[pd.add(DIRECT_SHARED_PD).read(),pd.add(DIRECT_SHARED_PD+1).read()];
     if shared&&(shared_old!=[0;2]||!(0..2).all(|i|cpu::writable_identity(ptr::addr_of!(DIRECT_SHARED_PT)as u64+i*4096))){return 9;}
-    let direct_count=if NATIVE_EDITOR_ACTIVE{5}else{3};
+    let direct_count=if direct_image_base()!=DIRECT_DEFAULT_BASE{0}else if NATIVE_EDITOR_ACTIVE{5}else{3};
     let mut direct_old=[0u64;5];for i in 0..direct_count{direct_old[i]=pd.add(DIRECT_PD+i).read();}
     if direct&&(large||direct_old.iter().any(|&v|v!=0)||NATIVE_EDITOR_ACTIVE&&shared||!(0..direct_count).all(|i|cpu::writable_identity(ptr::addr_of!(DIRECT_PT)as u64+i as u64*4096))||pd.add(496).read()!=0){return 9;}
     if large&&(large_old!=[0,0]||!(0..2).all(|i|cpu::writable_identity(ptr::addr_of!(PE64_LARGE_PT)as u64+i*4096))){return 9;}
@@ -3095,8 +3113,8 @@ unsafe fn direct_callback_valid(v:u64)->bool{
         let e=ptr::addr_of!(DIRECT_SHARED_PT).cast::<u64>().add(((v-DIRECT_SHARED_BASE)/4096)as usize).read();
         return e&5==5&&e&NX==0;
     }
-    if v<DIRECT_BASE||v-DIRECT_BASE>=DIRECT_BACKING.1 as u64{return false;}
-    let e=ptr::addr_of!(DIRECT_PT).cast::<u64>().add(((v-DIRECT_BASE)/4096)as usize).read();
+    if v<direct_image_base()||v-direct_image_base()>=DIRECT_BACKING.1 as u64{return false;}
+    let Some(p)=direct_image_pte((v-direct_image_base())&!4095,false)else{return false;};let e=p.read();
     e&5==5&&e&NX==0
 }
 unsafe fn direct_storage(fls:bool,op:u8,x:u64,value:u64)->Option<u64>{
@@ -3170,7 +3188,7 @@ unsafe fn direct_high_next(table:*mut u64,i:usize,create:bool)->Option<*mut u64>
     p.write(pte as u64|7);Some(pte)
 }
 unsafe fn direct_high_pte(v:u64,create:bool)->Option<*mut u64>{
-    if !(DIRECT_HIGH_MIN..DIRECT_HIGH_END).contains(&v){return None;}
+    if !(FIXED_IMAGE_MIN..DIRECT_HIGH_END).contains(&v){return None;}
     let l4=((v>>39)&511)as usize;let l3=((v>>30)&511)as usize;let l2=((v>>21)&511)as usize;
     let pdpt=if l4==0{ptr::addr_of_mut!(DIRECT_HIGH_PDPT.0).cast::<u64>()}
     else{direct_high_next(ptr::addr_of_mut!(DIRECT_HIGH_ROOT.0).cast::<u64>(),l4,create)?};
@@ -3262,8 +3280,8 @@ unsafe fn direct_high_root()->Option<u64>{
 unsafe fn direct_vm_pte(v:u64)->Option<*mut u64>{
     if v>=DIRECT_VM_BASE&&v<HEAP_END{
         Some(ptr::addr_of_mut!(HEAP_PT).cast::<u64>().add(((v-HEAP)/4096)as usize))
-    }else if v>=DIRECT_BASE&&v-DIRECT_BASE<DIRECT_BACKING.1 as u64{
-        Some(ptr::addr_of_mut!(DIRECT_PT).cast::<u64>().add(((v-DIRECT_BASE)/4096)as usize))
+    }else if v>=direct_image_base()&&v-direct_image_base()<DIRECT_BACKING.1 as u64{
+        direct_image_pte((v-direct_image_base())&!4095,false)
     }else if DIRECT_SHARED_ACTIVE&&v>=DIRECT_SHARED_BASE&&v-DIRECT_SHARED_BASE<DIRECT_SHARED_BACKING.1 as u64{
         Some(ptr::addr_of_mut!(DIRECT_SHARED_PT).cast::<u64>().add(((v-DIRECT_SHARED_BASE)/4096)as usize))
     }else if DIRECT_CORE_ACTIVE&&v>=DIRECT_CORE_BASE&&v-DIRECT_CORE_BASE<DIRECT_CORE_BACKING.1 as u64{
@@ -3291,7 +3309,7 @@ unsafe fn direct_protect(v:u64,n:u64,prot:u32,out:u64)->bool{
     let Some((start,end))=direct_page_span(v,n)else{direct_set_error(87);return false;};
     let Some(outp)=phys(out,4,true)else{direct_set_error(998);return false;};
     if end-start>32*1024*1024{direct_set_error(87);return false;}
-    let image=start>=DIRECT_BASE&&end<=DIRECT_BASE+DIRECT_BACKING.1 as u64||
+    let image=start>=direct_image_base()&&end<=direct_image_base()+DIRECT_BACKING.1 as u64||
         DIRECT_SHARED_ACTIVE&&start>=DIRECT_SHARED_BASE&&end<=DIRECT_SHARED_BASE+DIRECT_SHARED_BACKING.1 as u64||
         DIRECT_CORE_ACTIVE&&start>=DIRECT_CORE_BASE&&end<=DIRECT_CORE_BASE+DIRECT_CORE_BACKING.1 as u64;
     if !image&&direct_region(start,end).is_none(){direct_set_error(487);return false;}
@@ -3320,7 +3338,7 @@ unsafe fn direct_virtual_alloc(v:u64,n:u64,kind:u32,prot:u32)->u64{
         let Some(slot)=table.iter().position(|r|r.base==0)else{direct_set_error(8);return 0;};
         let fits=|at:u64,end:u64|{
             let valid=at>=DIRECT_VM_BASE&&end<=HEAP_END||at>=DIRECT_HIGH_MIN&&end<=DIRECT_HIGH_END;
-            valid&&end>at&&table.iter().all(|r|r.base==0||end<=r.base||at>=r.base+r.pages as u64*4096)
+            valid&&end>at&&(DIRECT_BACKING.1==0||end<=direct_image_base()||at>=direct_image_base()+DIRECT_BACKING.1 as u64)&&table.iter().all(|r|r.base==0||end<=r.base||at>=r.base+r.pages as u64*4096)
         };
         let (at,end)=if v!=0{
             let at=v&!0xffff;
@@ -3341,6 +3359,9 @@ unsafe fn direct_virtual_alloc(v:u64,n:u64,kind:u32,prot:u32)->u64{
                     let Some(end)=candidate.checked_add(rounded)else{break;};
                     if candidate<DIRECT_HIGH_MIN||end>DIRECT_HIGH_END{break;}
                     if fits(candidate,end){found=Some((candidate,end));break;}
+                    if DIRECT_BACKING.1!=0&&end>direct_image_base()&&candidate<direct_image_base()+DIRECT_BACKING.1 as u64{
+                        candidate=if top_down{match direct_image_base().checked_sub(rounded){Some(v)=>v&!65535,None=>break}}else{(direct_image_base()+DIRECT_BACKING.1 as u64+65535)&!65535};continue;
+                    }
                     let overlap=table.iter().filter(|r|r.base!=0&&end>r.base&&candidate<r.base+r.pages as u64*4096);
                     if top_down{
                         let Some(b)=overlap.map(|r|r.base).min()else{break;};
@@ -3403,8 +3424,8 @@ unsafe fn direct_virtual_query(v:u64,out:u64,n:u64)->u64{
     if n<48{direct_set_error(87);return 0;}
     let Some(p)=phys(out,48,true)else{direct_set_error(998);return 0;};
     let page=v&!4095;
-    let (base,limit,alloc,ap,typ)=if page>=DIRECT_BASE&&page<DIRECT_BASE+DIRECT_BACKING.1 as u64{
-        (DIRECT_BASE,DIRECT_BASE+DIRECT_BACKING.1 as u64,DIRECT_BASE,0x20u32,0x1000000u32)
+    let (base,limit,alloc,ap,typ)=if page>=direct_image_base()&&page<direct_image_base()+DIRECT_BACKING.1 as u64{
+        (direct_image_base(),direct_image_base()+DIRECT_BACKING.1 as u64,direct_image_base(),0x20u32,0x1000000u32)
     }else if DIRECT_SHARED_ACTIVE&&page>=DIRECT_SHARED_BASE&&page<DIRECT_SHARED_BASE+DIRECT_SHARED_BACKING.1 as u64{
         (DIRECT_SHARED_BASE,DIRECT_SHARED_BASE+DIRECT_SHARED_BACKING.1 as u64,DIRECT_SHARED_BASE,0x20u32,0x1000000u32)
     }else if DIRECT_CORE_ACTIVE&&page>=DIRECT_CORE_BASE&&page<DIRECT_CORE_BASE+DIRECT_CORE_BACKING.1 as u64{
@@ -3488,11 +3509,11 @@ fn direct_module_name(s:&[u8])->u64{
     }
     if [b"ws2_32.dll".as_slice(),b"ws2_32",b"wsock32.dll",b"wsock32"].iter().any(|n|s.eq_ignore_ascii_case(n)){return EXE05_WINSOCK_HANDLE;}
     let companion=unsafe{DIRECT_COMPANION_PROBE};
-    if unsafe{DIRECT_COPIED_APP}{let p=copied_module_path();let leaf=p.rsplit(|&c|c==b'\\').next().unwrap_or(p);if s.eq_ignore_ascii_case(leaf)||s.eq_ignore_ascii_case(p){return DIRECT_BASE;}}
-    if unsafe{NATIVE_EDITOR_ACTIVE}&&s.eq_ignore_ascii_case(b"notepad++.exe"){return DIRECT_BASE;}
+    if unsafe{DIRECT_COPIED_APP}{let p=copied_module_path();let leaf=p.rsplit(|&c|c==b'\\').next().unwrap_or(p);if s.eq_ignore_ascii_case(leaf)||s.eq_ignore_ascii_case(p){return direct_image_base();}}
+    if unsafe{NATIVE_EDITOR_ACTIVE}&&s.eq_ignore_ascii_case(b"notepad++.exe"){return direct_image_base();}
     if unsafe{DIRECT_CORE_ATTACHED}&&(s.eq_ignore_ascii_case(b"chrome.dll")||s.eq_ignore_ascii_case(b"C:\\chrome.dll")||s.eq_ignore_ascii_case(b"chrome")){DIRECT_CORE_BASE}
     else if unsafe{DIRECT_SHARED_ATTACHED}&&s.eq_ignore_ascii_case(b"chrome_elf.dll"){DIRECT_SHARED_BASE}
-    else if s.eq_ignore_ascii_case(b"chrome.exe")&&!companion||s.eq_ignore_ascii_case(b"chrome_elf.dll")&&companion{DIRECT_BASE}
+    else if s.eq_ignore_ascii_case(b"chrome.exe")&&!companion||s.eq_ignore_ascii_case(b"chrome_elf.dll")&&companion{direct_image_base()}
     else if s.eq_ignore_ascii_case(b"kernel32.dll")||s.eq_ignore_ascii_case(b"kernel32"){DIRECT_KERNEL32_HANDLE}
     else if s.eq_ignore_ascii_case(b"kernelbase.dll")||s.eq_ignore_ascii_case(b"kernelbase")||s.eq_ignore_ascii_case(b"api-ms-win-core-fibers-l1-1-2")||s.eq_ignore_ascii_case(b"api-ms-win-core-fibers-l1-1-2.dll"){DIRECT_KERNELBASE_HANDLE}
     else if s.eq_ignore_ascii_case(b"bcryptprimitives.dll")||s.eq_ignore_ascii_case(b"bcryptprimitives"){DIRECT_BCRYPT_HANDLE}
@@ -3520,7 +3541,7 @@ fn direct_module_name(s:&[u8])->u64{
     else{0}
 }
 unsafe fn direct_module(v:u64,wide:bool)->u64{
-    if v==0{return DIRECT_BASE;}
+    if v==0{return direct_image_base();}
     let mut b=[0u8;260];if let Some(n)=read_ascii(v,wide,&mut b){
         let h=direct_module_name(&b[..n]);if h!=0{return h;}
     }
@@ -3618,7 +3639,7 @@ unsafe fn direct_free_library(h:u64)->bool{
     if *r>1{*r-=1;true}else if p{true}else{direct_set_error(6);false}
 }
 unsafe fn direct_proc(h:u64,v:u64)->u64{
-    if direct_facade(h).is_none()&&h!=DIRECT_BASE&&!(h==DIRECT_SHARED_BASE&&DIRECT_SHARED_ATTACHED)&&!(h==DIRECT_CORE_BASE&&DIRECT_CORE_ATTACHED){direct_set_error(6);return 0;}
+    if direct_facade(h).is_none()&&h!=direct_image_base()&&!(h==DIRECT_SHARED_BASE&&DIRECT_SHARED_ATTACHED)&&!(h==DIRECT_CORE_BASE&&DIRECT_CORE_ATTACHED){direct_set_error(6);return 0;}
     let mut b=[0u8;256];
     let by_ord=v!=0&&v<=65535;
     let name=if by_ord{""}else{
@@ -3660,7 +3681,7 @@ unsafe fn direct_module_ex(flags:u32,v:u64,out:u64,wide:bool)->bool{
     let h=if flags&4!=0{
         if DIRECT_CORE_ATTACHED&&v>=DIRECT_CORE_BASE&&v-DIRECT_CORE_BASE<DIRECT_CORE_BACKING.1 as u64&&direct_callback_valid(v){DIRECT_CORE_BASE}
         else if DIRECT_SHARED_ATTACHED&&v>=DIRECT_SHARED_BASE&&v-DIRECT_SHARED_BASE<DIRECT_SHARED_BACKING.1 as u64&&direct_callback_valid(v){DIRECT_SHARED_BASE}
-        else if direct_callback_valid(v)&&v>=DIRECT_BASE&&v-DIRECT_BASE<DIRECT_BACKING.1 as u64{DIRECT_BASE}
+        else if direct_callback_valid(v)&&v>=direct_image_base()&&v-direct_image_base()<DIRECT_BACKING.1 as u64{direct_image_base()}
         else if v>=DIRECT_STUB&&v<DIRECT_STUB+DIRECT_NAMES.len()as u64*16{match (v-DIRECT_STUB)/16{53=>DIRECT_BCRYPT_HANDLE,172..=193|248..=259|405..=413|524..=525=>DIRECT_ADVAPI_HANDLE,194..=204=>DIRECT_NTDLL_HANDLE,207..=210=>DIRECT_WINMM_HANDLE,226..=234=>DIRECT_VERSION_HANDLE,268..=273=>DIRECT_GDI_HANDLE,278..=288=>DIRECT_SHLWAPI_HANDLE,296..=301|320..=341|370..=371=>DIRECT_USER32_HANDLE,302..=311|504..=511|520..=521|538..=539|577..=587|685..=686=>DIRECT_GDI_HANDLE,347..=355|358=>DIRECT_SHELL32_HANDLE,356..=357|474..=479|496..=497=>DIRECT_OLE32_HANDLE,382..=389=>DIRECT_CNG_HANDLE,390..=393=>DIRECT_DWM_HANDLE,394..=396=>DIRECT_SHLWAPI_HANDLE,398..=404|416..=437|442..=473|480..=495|512..=515|536..=537|547..=576|588..=628|636..=675=>DIRECT_USER32_HANDLE,414..=415=>DIRECT_WINTRUST_HANDLE,438..=441|522..=523|526..=535|629..=635=>DIRECT_COMCTL_HANDLE,498..=503|687=>DIRECT_UXTHEME_HANDLE,688..=706=>DIRECT_USER32_HANDLE,707..=727=>DIRECT_GDI_HANDLE,734..=736=>DIRECT_SHLWAPI_HANDLE,737..=760=>DIRECT_USER32_HANDLE,777..=782=>DIRECT_GDI_HANDLE,783..=784=>DIRECT_OLE32_HANDLE,785=>DIRECT_ADVAPI_HANDLE,786|814..=821=>DIRECT_COMCTL_HANDLE,787..=798=>DIRECT_UXTHEME_HANDLE,799..=807=>FULL4_IMM_HANDLE,808..=813=>DIRECT_ADVAPI_HANDLE,822..=824=>DIRECT_SHELL32_HANDLE,825=>FULL4_MSIMG_HANDLE,826=>FULL4_DBGHELP_HANDLE,834..=836|873..=894=>DIRECT_USER32_HANDLE,837=>DIRECT_COMCTL_HANDLE,838=>DIRECT_SHLWAPI_HANDLE,839..=846=>DIRECT_SHELL32_HANDLE,855..=856=>FULL5_SENS_HANDLE,857=>FULL5_WININET_HANDLE,895..=902=>DIRECT_GDI_HANDLE,905..=906=>DIRECT_ADVAPI_HANDLE,907..=910=>DIRECT_OLE32_HANDLE,911..=912=>FULL5_OLEAUT_HANDLE,_=>DIRECT_KERNEL32_HANDLE}}
         else{0}
     }else{direct_module(v,wide)};
@@ -3670,7 +3691,7 @@ unsafe fn direct_module_ex(flags:u32,v:u64,out:u64,wide:bool)->bool{
     }else if h==DIRECT_CORE_BASE&&flags&2==0{
         let Some(next)=DIRECT_CORE_REFS.checked_add(1)else{direct_set_error(8);return false;};
         DIRECT_CORE_REFS=next;if flags&1!=0{DIRECT_CORE_PIN=true;}
-    }else if (h==DIRECT_BASE||h==DIRECT_SHARED_BASE)&&flags&2==0{direct_set_error(50);return false;}
+    }else if (h==direct_image_base()||h==DIRECT_SHARED_BASE)&&flags&2==0{direct_set_error(50);return false;}
     write64(out,h)
 }
 unsafe fn direct_loader_reset(){
@@ -3702,7 +3723,7 @@ unsafe fn direct_loader_fixture()->bool{
     ptr::copy_nonoverlapping(b"kernel32.dll\0".as_ptr(),p,13);
     ptr::copy_nonoverlapping(b"GetProcessHeap\0".as_ptr(),p.add(64),15);
     for(i,c)in "kernel32.dll".encode_utf16().enumerate(){ptr::write_unaligned(p.add(128+i*2).cast::<u16>(),c);}
-    let mut ok=direct_module(a,false)==DIRECT_KERNEL32_HANDLE&&direct_module(0,true)==DIRECT_BASE;
+    let mut ok=direct_module(a,false)==DIRECT_KERNEL32_HANDLE&&direct_module(0,true)==direct_image_base();
     ok&=direct_library(w,true,0,0x800)==DIRECT_KERNEL32_HANDLE&&DIRECT_KERNEL32_REFS==2;
     ok&=direct_proc(DIRECT_KERNEL32_HANDLE,b)==DIRECT_STUB+33*16;
     ok&=direct_free_library(DIRECT_KERNEL32_HANDLE)&&DIRECT_KERNEL32_REFS==1;
@@ -4127,8 +4148,8 @@ unsafe fn direct_module_path(h:u64)->Option<&'static [u8]>{
     if h==EXE05_WINSOCK_HANDLE{return Some(b"C:\\Windows\\System32\\ws2_32.dll");}
     if h==DIRECT_CORE_BASE&&DIRECT_CORE_ATTACHED{return Some(b"C:\\chrome.dll");}
     if h==DIRECT_SHARED_BASE&&DIRECT_SHARED_ATTACHED{return Some(b"C:\\chrome_elf.dll");}
-    if (h==0||h==DIRECT_BASE)&&DIRECT_COPIED_APP{return Some(copied_module_path());}
-    if h==0||h==DIRECT_BASE{return Some(if NATIVE_EDITOR_ACTIVE{b"C:\\notepad++.exe"}else if DIRECT_COMPANION_PROBE{b"C:\\chrome_elf.dll"}else{b"C:\\chrome.exe"});}
+    if (h==0||h==direct_image_base())&&DIRECT_COPIED_APP{return Some(copied_module_path());}
+    if h==0||h==direct_image_base(){return Some(if NATIVE_EDITOR_ACTIVE{b"C:\\notepad++.exe"}else if DIRECT_COMPANION_PROBE{b"C:\\chrome_elf.dll"}else{b"C:\\chrome.exe"});}
     match h{DIRECT_KERNEL32_HANDLE=>Some(b"C:\\Windows\\System32\\kernel32.dll"),DIRECT_KERNELBASE_HANDLE=>Some(b"C:\\Windows\\System32\\kernelbase.dll"),DIRECT_BCRYPT_HANDLE=>Some(b"C:\\Windows\\System32\\bcryptprimitives.dll"),DIRECT_ADVAPI_HANDLE=>Some(b"C:\\Windows\\System32\\advapi32.dll"),DIRECT_NTDLL_HANDLE=>Some(b"C:\\Windows\\System32\\ntdll.dll"),DIRECT_WINMM_HANDLE=>Some(b"C:\\Windows\\System32\\winmm.dll"),DIRECT_VERSION_HANDLE=>Some(b"C:\\Windows\\System32\\version.dll"),DIRECT_GDI_HANDLE=>Some(b"C:\\Windows\\System32\\gdi32.dll"),DIRECT_SHLWAPI_HANDLE=>Some(b"C:\\Windows\\System32\\shlwapi.dll"),DIRECT_USER32_HANDLE=>Some(b"C:\\Windows\\System32\\user32.dll"),DIRECT_SHELL32_HANDLE=>Some(b"C:\\Windows\\System32\\shell32.dll"),DIRECT_OLE32_HANDLE=>Some(b"C:\\Windows\\System32\\ole32.dll"),DIRECT_CNG_HANDLE=>Some(b"C:\\Windows\\System32\\bcrypt.dll"),DIRECT_DWM_HANDLE=>Some(b"C:\\Windows\\System32\\dwmapi.dll"),DIRECT_WINTRUST_HANDLE=>Some(b"C:\\Windows\\System32\\wintrust.dll"),DIRECT_COMCTL_HANDLE=>Some(b"C:\\Windows\\System32\\comctl32.dll"),DIRECT_UXTHEME_HANDLE=>Some(b"C:\\Windows\\System32\\uxtheme.dll"),FULL4_IMM_HANDLE=>Some(b"C:\\Windows\\System32\\imm32.dll"),FULL4_MSIMG_HANDLE=>Some(b"C:\\Windows\\System32\\msimg32.dll"),FULL4_DBGHELP_HANDLE=>Some(b"C:\\Windows\\System32\\dbghelp.dll"),FULL5_SENS_HANDLE=>Some(b"C:\\Windows\\System32\\sensapi.dll"),FULL5_WININET_HANDLE=>Some(b"C:\\Windows\\System32\\wininet.dll"),FULL5_OLEAUT_HANDLE=>Some(b"C:\\Windows\\System32\\oleaut32.dll"),_=>None}
 }
 unsafe fn direct_system_info(out:u64)->bool{
@@ -5476,7 +5497,7 @@ unsafe fn direct_duplicate_handle(source_process:u64,source:u64,target_process:u
     DIRECT_DUPLICATE_OK+=1;Ok(1)
 }
 unsafe fn direct_module_containing(pc:u64)->Option<(u64,usize)>{
-    for (active,base,size) in [(true,DIRECT_BASE,DIRECT_BACKING.1),(DIRECT_SHARED_ACTIVE,DIRECT_SHARED_BASE,DIRECT_SHARED_BACKING.1),(DIRECT_CORE_ACTIVE,DIRECT_CORE_BASE,DIRECT_CORE_BACKING.1)]{
+    for (active,base,size) in [(true,direct_image_base(),DIRECT_BACKING.1),(DIRECT_SHARED_ACTIVE,DIRECT_SHARED_BASE,DIRECT_SHARED_BACKING.1),(DIRECT_CORE_ACTIVE,DIRECT_CORE_BASE,DIRECT_CORE_BACKING.1)]{
         if active&&size!=0&&pc>=base&&pc-base<size as u64&&phys(pc,1,false).is_some(){return Some((base,size));}
     }None
 }
@@ -5520,7 +5541,7 @@ unsafe fn direct_lookup_function(pc:u64,out:u64,history:u64)->u64{
 }
 unsafe fn direct_module_fixture(entry:u64)->bool{
     let out=STACK+0x1f00;
-    let mut ok=direct_pc_to_file_header(entry,out)==DIRECT_BASE&&phys(out,8,false).is_some_and(|p|ptr::read_unaligned(p.cast::<u64>())==DIRECT_BASE);
+    let mut ok=direct_pc_to_file_header(entry,out)==direct_image_base()&&phys(out,8,false).is_some_and(|p|ptr::read_unaligned(p.cast::<u64>())==direct_image_base());
     ok&=direct_pc_to_file_header(u64::MAX,out)==0&&phys(out,8,false).is_some_and(|p|ptr::read_unaligned(p.cast::<u64>())==0);
     ok&=direct_pc_to_file_header(entry,1)==0;
     let rf=direct_lookup_function(entry,out,0);
@@ -6918,7 +6939,7 @@ pub fn copied_failure_detail()->alloc::string::String{unsafe{
 static mut COPIED_SESSION:Option<CopiedSession>=None;
 pub fn copied_session_active()->bool{unsafe{(&*ptr::addr_of!(COPIED_SESSION)).is_some()}}
 unsafe fn copied_release(raw:*mut u8,layout:alloc::alloc::Layout,previous_source:(*const u8,usize)){
-    DIRECT_ACTIVE=false;DIRECT_ATTACH_ACTIVE=false;DIRECT_COPIED_APP=false;DIRECT_COPIED_INSTALLER=false;DIRECT_COPIED_STACK=(0,0);DIRECT_SOURCE=previous_source;DIRECT_BACKING=(ptr::null_mut(),0);
+    DIRECT_ACTIVE=false;DIRECT_ATTACH_ACTIVE=false;DIRECT_COPIED_APP=false;DIRECT_COPIED_INSTALLER=false;DIRECT_IMAGE_BASE=DIRECT_DEFAULT_BASE;DIRECT_COPIED_STACK=(0,0);DIRECT_SOURCE=previous_source;DIRECT_BACKING=(ptr::null_mut(),0);
     ptr::write_bytes(ptr::addr_of_mut!(DIRECT_PT).cast::<u64>(),0,2560);
     ptr::write_bytes(raw,0,layout.size());alloc::alloc::dealloc(raw,layout);
     direct_vm_reset();direct_loader_reset();reset();
@@ -8245,11 +8266,11 @@ fn direct_find_resource_bytes(b:&[u8],kind:&DirectResourceKey,name:&DirectResour
     Ok((rva,len))
 }
 unsafe fn direct_pe_resource_api(id:usize,x:u64,y:u64,z:u64,w:u64)->Result<u64,u32>{
-    let module=if x==0{DIRECT_BASE}else{x};
+    let module=if x==0{direct_image_base()}else{x};
     let table=&mut *ptr::addr_of_mut!(DIRECT_PE_RESOURCES);
     match id{
         540|541|546=>{
-            let(raw,size)=if module==DIRECT_BASE{DIRECT_BACKING}else if module==DIRECT_CORE_BASE&&DIRECT_CORE_ATTACHED{DIRECT_CORE_BACKING}else if module==DIRECT_SHARED_BASE&&DIRECT_SHARED_ATTACHED{DIRECT_SHARED_BACKING}else{return Err(6);};
+            let(raw,size)=if module==direct_image_base(){DIRECT_BACKING}else if module==DIRECT_CORE_BASE&&DIRECT_CORE_ATTACHED{DIRECT_CORE_BACKING}else if module==DIRECT_SHARED_BASE&&DIRECT_SHARED_ATTACHED{DIRECT_SHARED_BACKING}else{return Err(6);};
             if raw.is_null()||size==0{return Err(6);}
             let wide=id!=541;
             let (kind,name)=if id==546{(direct_resource_key(y,wide)?,direct_resource_key(z,wide)?)}else{(direct_resource_key(z,wide)?,direct_resource_key(y,wide)?)};
@@ -8286,7 +8307,7 @@ unsafe fn direct_pe_resource_fixture()->bool{
     let at=STACK+0x2e00;let Some(p)=phys(at,32,true)else{return false;};ptr::write_bytes(p,0,32);
     for(i,c)in "#1500".encode_utf16().enumerate(){ptr::write_unaligned(p.add(i*2).cast::<u16>(),c);}
     let Ok(h)=direct_pe_resource_api(540,0,1500,4,0)else{return false;};
-    let mut ok=direct_pe_resource_api(540,DIRECT_BASE,at,4,0)==Ok(h)
+    let mut ok=direct_pe_resource_api(540,direct_image_base(),at,4,0)==Ok(h)
         &&direct_pe_resource_api(541,0,1500,4,0)==Ok(h)
         &&direct_pe_resource_api(546,0,4,1500,0)==Ok(h)
         &&direct_pe_resource_api(544,0,h,0,0)==Ok(len as u64)
@@ -8295,10 +8316,10 @@ unsafe fn direct_pe_resource_fixture()->bool{
         &&direct_pe_resource_api(540,0,0xffff,4,0)==Err(1814)
         &&direct_pe_resource_api(542,123,h,0,0)==Err(6);
     if let Ok(data)=direct_pe_resource_api(542,0,h,0,0){
-        ok&=direct_pe_resource_api(543,data,0,0,0)==Ok(DIRECT_BASE+rva as u64)
-            &&phys(DIRECT_BASE+rva as u64,len,false).is_some_and(|v|core::slice::from_raw_parts(v,len)==&b[rva..rva+len])
+        ok&=direct_pe_resource_api(543,data,0,0,0)==Ok(direct_image_base()+rva as u64)
+            &&phys(direct_image_base()+rva as u64,len,false).is_some_and(|v|core::slice::from_raw_parts(v,len)==&b[rva..rva+len])
             &&direct_pe_resource_api(545,data,0,0,0)==Ok(0)
-            &&direct_pe_resource_api(543,data,0,0,0)==Ok(DIRECT_BASE+rva as u64);
+            &&direct_pe_resource_api(543,data,0,0,0)==Ok(direct_image_base()+rva as u64);
     }else{ok=false;}
     ok&=direct_api("KERNEL32.dll","FindResourceW")==Some(540)&&direct_api("USER32.dll","FindResourceW").is_none();
     DIRECT_PE_RESOURCES=[EMPTY_PE_RESOURCE;128];ptr::write_bytes(p,0,32);ok
@@ -8339,7 +8360,7 @@ unsafe fn direct_gui_load(module:u64,id:u16,kind:u16,w:u32,h:u32,shared:bool)->R
         if !supported{return Err(1814);}
         (id,0,0,32,32)
     }else{
-        let(raw,size)=if module==DIRECT_BASE{DIRECT_BACKING}else if module==DIRECT_CORE_BASE&&DIRECT_CORE_ATTACHED{DIRECT_CORE_BACKING}else if module==DIRECT_SHARED_BASE&&DIRECT_SHARED_ATTACHED{DIRECT_SHARED_BACKING}else{return Err(6);};
+        let(raw,size)=if module==direct_image_base(){DIRECT_BACKING}else if module==DIRECT_CORE_BASE&&DIRECT_CORE_ATTACHED{DIRECT_CORE_BACKING}else if module==DIRECT_SHARED_BASE&&DIRECT_SHARED_ATTACHED{DIRECT_SHARED_BACKING}else{return Err(6);};
         if raw.is_null()||size==0{return Err(6);}
         let b=core::slice::from_raw_parts(raw,size);
         direct_group_image(b,kind,id,if w==0{32}else{w},if h==0{32}else{h}).ok_or(1814u32)?
@@ -8368,7 +8389,7 @@ static mut DIRECT_ICON_RESAMPLED:u64=0;
 unsafe fn direct_icon_scaled(module:u64,id:u16,w:u32,h:u32)->Result<u64,u32>{
     if w==0||h==0||w>256||h>256{return Err(87);}
     if module==0{return Err(50);} // no actual system icon pixels yet
-    let(raw,size)=if module==DIRECT_BASE{DIRECT_BACKING}else if module==DIRECT_CORE_BASE&&DIRECT_CORE_ATTACHED{DIRECT_CORE_BACKING}else if module==DIRECT_SHARED_BASE&&DIRECT_SHARED_ATTACHED{DIRECT_SHARED_BACKING}else{return Err(6);};
+    let(raw,size)=if module==direct_image_base(){DIRECT_BACKING}else if module==DIRECT_CORE_BASE&&DIRECT_CORE_ATTACHED{DIRECT_CORE_BACKING}else if module==DIRECT_SHARED_BASE&&DIRECT_SHARED_ATTACHED{DIRECT_SHARED_BACKING}else{return Err(6);};
     if raw.is_null()||size==0{return Err(6);}
     let b=core::slice::from_raw_parts(raw,size);
     let (child,offset,len,iw,ih)=direct_group_image_ranked(b,14,id,w,h,true).ok_or(1814u32)?;
@@ -8403,14 +8424,14 @@ unsafe fn direct_icon_scale_fixture()->bool{
     let(raw,size)=DIRECT_BACKING;if raw.is_null(){return false;}
     let b=core::slice::from_raw_parts(raw,size);
     let Some((id,(_,_,_,w,h)))=(1..=4096u16).find_map(|id|direct_group_image_ranked(b,14,id,32,32,true).map(|v|(id,v)))else{return false;};
-    ok&=direct_icon_scale_api(534,DIRECT_BASE,id as u64,w as u64,h as u64,at)==0;
+    ok&=direct_icon_scale_api(534,direct_image_base(),id as u64,w as u64,h as u64,at)==0;
     let icon=phys(at,8,false).map(|p|ptr::read_unaligned(p.cast::<u64>())).unwrap_or(0);
     ok&=icon!=0&&(&*ptr::addr_of!(DIRECT_GUI_RESOURCES)).iter().any(|r|r.handle==icon&&r.w==w&&r.h==h&&r.len>0)
         &&direct_gui_destroy(icon,14)==Ok(1);
-    ok&=direct_icon_scale_api(534,DIRECT_BASE,id as u64,0,16,at)==0x80070057
+    ok&=direct_icon_scale_api(534,direct_image_base(),id as u64,0,16,at)==0x80070057
         &&phys(at,8,false).is_some_and(|p|ptr::read_unaligned(p.cast::<u64>())==0)
-        &&direct_icon_scale_api(535,DIRECT_BASE,id as u64,2,0,at)==0x80070057
-        &&direct_icon_scale_api(534,DIRECT_BASE,id as u64,w as u64,h as u64,0)==0x80004003
+        &&direct_icon_scale_api(535,direct_image_base(),id as u64,2,0,at)==0x80070057
+        &&direct_icon_scale_api(534,direct_image_base(),id as u64,w as u64,h as u64,0)==0x80004003
         &&direct_api("COMCTL32.dll","#381")==Some(534)&&direct_api("COMCTL32.dll","LoadIconWithScaleDown")==Some(534)
         &&direct_api("COMCTL32.dll","#380")==Some(535)&&direct_api("USER32.dll","#381").is_none();
     // Exercise genuine resource scaling whenever a supported DIB is present.
@@ -8428,8 +8449,8 @@ unsafe fn direct_icon_scale_fixture()->bool{
 // Real resource-backed bitmap and string loading. Decode supported
 // uncompressed DIBs into bounded GDI bitmap storage, never fake a handle.
 unsafe fn direct_resource_module(module:u64)->Result<(u64,&'static[u8]),u32>{
-    let module=if module==0{DIRECT_BASE}else{module};
-    let(raw,size)=if module==DIRECT_BASE{DIRECT_BACKING}else if module==DIRECT_CORE_BASE&&DIRECT_CORE_ATTACHED{DIRECT_CORE_BACKING}else if module==DIRECT_SHARED_BASE&&DIRECT_SHARED_ATTACHED{DIRECT_SHARED_BACKING}else{return Err(6);};
+    let module=if module==0{direct_image_base()}else{module};
+    let(raw,size)=if module==direct_image_base(){DIRECT_BACKING}else if module==DIRECT_CORE_BASE&&DIRECT_CORE_ATTACHED{DIRECT_CORE_BACKING}else if module==DIRECT_SHARED_BASE&&DIRECT_SHARED_ATTACHED{DIRECT_SHARED_BACKING}else{return Err(6);};
     if raw.is_null()||size==0{return Err(6);}
     Ok((module,core::slice::from_raw_parts(raw,size)))
 }
@@ -8529,14 +8550,14 @@ unsafe fn direct_resource_family_fixture()->bool{
     let Ok(bitmap)=direct_bitmap_from_dib(&dib,0,0,0)else{return false;};
     let mut ok=direct_bitmap_index(bitmap).is_some_and(|i|(*ptr::addr_of!(DIRECT_BITMAPS))[i].pixels==[0x030201,0x060504])
         &&direct_gdi_call(271,bitmap,0,0)==Ok(1)&&direct_bitmap_from_dib(&dib[..40],0,0,0)==Err(13);
-    let(_,b)=match direct_resource_module(DIRECT_BASE){Ok(v)=>v,Err(_)=>return false,};
+    let(_,b)=match direct_resource_module(direct_image_base()){Ok(v)=>v,Err(_)=>return false,};
     if let Some(id)=(1..=4096u16).find(|&id|image_resource(b,2,id).and_then(|(o,n)|b.get(o..o+n)).and_then(crate::wincontrols::dib_size).is_some()){
-        let mut f=Frame{rcx:DIRECT_BASE,rdx:id as u64,..EMPTY_THREAD_FRAME};
+        let mut f=Frame{rcx:direct_image_base(),rdx:id as u64,..EMPTY_THREAD_FRAME};
         for api in [636,637]{if let Ok(h)=direct_resource_family_api(api,&f){ok&=direct_gdi_call(271,h,0,0)==Ok(1);}else{ok=false;}}
         f.rdx=0;
     }
     if let Some(id)=(1..=4096u32).find(|&id|direct_find_resource_bytes(b,&DirectResourceKey::Id(6),&DirectResourceKey::Id((id/16+1)as u16),None).ok().is_some()){
-        ok&=direct_load_string(DIRECT_BASE,id,at,32,true).is_ok()&&direct_load_string(DIRECT_BASE,id,at,32,false).is_ok();
+        ok&=direct_load_string(direct_image_base(),id,at,32,true).is_ok()&&direct_load_string(direct_image_base(),id,at,32,false).is_ok();
     }
     for (api,ch,expected) in [(640,65,97),(641,65,97),(642,97,65),(643,97,65),(644,49,1),(645,49,1),(646,65,1),(647,49,0),(648,97,1),(649,65,0),(650,65,1),(651,97,0)]{
         ok&=direct_char_api(api,ch)==Ok(expected);
@@ -8574,9 +8595,9 @@ unsafe fn direct_gui_resource_fixture()->bool{
     // Find an actual numeric RT_GROUP_ICON in the mapped vendor PE.
     let first=(1..=4096u16).find(|&i|direct_group_image(b,14,i,32,32).is_some());
     let Some(id)=first else{return false;};
-    let Ok(h)=direct_gui_load(DIRECT_BASE,id,14,0,0,false)else{return false;};
+    let Ok(h)=direct_gui_load(direct_image_base(),id,14,0,0,false)else{return false;};
     let row=(&*ptr::addr_of!(DIRECT_GUI_RESOURCES)).iter().find(|r|r.handle==h).copied();
-    ok&=row.is_some_and(|r|r.len>0&&r.offset>0&&r.w>0&&r.h>0&&r.module==DIRECT_BASE)
+    ok&=row.is_some_and(|r|r.len>0&&r.offset>0&&r.w>0&&r.h>0&&r.module==direct_image_base())
         &&direct_gui_destroy(h,14)==Ok(1)&&direct_gui_destroy(h,14)==Err(6)
         &&direct_api("USER32.dll","LoadIconW")==Some(416)&&direct_api("KERNEL32.dll","LoadIconW").is_none();
     DIRECT_GUI_RESOURCES=[DIRECT_EMPTY_GUI_RESOURCE;128];ok
@@ -8588,7 +8609,7 @@ static mut DIRECT_CLASS_MENU_IDS:[u16;crate::winwindow::CLASS_LIMIT]=[0;crate::w
 static mut DIRECT_MENU_CALLS:u64=0;
 static mut DIRECT_MENU_LOADS:u64=0;
 unsafe fn direct_menu_load(module:u64,id:u16)->Result<u64,u32>{
-    let(raw,size)=if module==DIRECT_BASE||module==0{DIRECT_BACKING}else if module==DIRECT_CORE_BASE&&DIRECT_CORE_ATTACHED{DIRECT_CORE_BACKING}else if module==DIRECT_SHARED_BASE&&DIRECT_SHARED_ATTACHED{DIRECT_SHARED_BACKING}else{return Err(6);};
+    let(raw,size)=if module==direct_image_base()||module==0{DIRECT_BACKING}else if module==DIRECT_CORE_BASE&&DIRECT_CORE_ATTACHED{DIRECT_CORE_BACKING}else if module==DIRECT_SHARED_BASE&&DIRECT_SHARED_ATTACHED{DIRECT_SHARED_BACKING}else{return Err(6);};
     if raw.is_null()||size==0{return Err(6);}
     let b=core::slice::from_raw_parts(raw,size);
     serial::metric("H5K: DIRECT_MENU_RESOURCE_REQUEST=",id as u64);
@@ -8961,7 +8982,7 @@ unsafe fn direct_accel_create(at:u64,count:u64,wide:bool)->Result<u64,u32>{
 }
 unsafe fn direct_accel_load(module:u64,name:u64,wide:bool)->Result<u64,u32>{
     let id=direct_resource_id(name,wide)?;
-    let(raw,size)=if module==DIRECT_BASE||module==0{DIRECT_BACKING}else if module==DIRECT_CORE_BASE&&DIRECT_CORE_ATTACHED{DIRECT_CORE_BACKING}else if module==DIRECT_SHARED_BASE&&DIRECT_SHARED_ATTACHED{DIRECT_SHARED_BACKING}else{return Err(6);};
+    let(raw,size)=if module==direct_image_base()||module==0{DIRECT_BACKING}else if module==DIRECT_CORE_BASE&&DIRECT_CORE_ATTACHED{DIRECT_CORE_BACKING}else if module==DIRECT_SHARED_BASE&&DIRECT_SHARED_ATTACHED{DIRECT_SHARED_BACKING}else{return Err(6);};
     if raw.is_null()||size==0{return Err(6);}
     let b=core::slice::from_raw_parts(raw,size);
     let(off,len)=image_resource(b,9,id).ok_or(1814u32)?;
@@ -9033,7 +9054,7 @@ unsafe fn direct_accel_fixture(entry:u64)->bool{
     ok&=direct_accel_api(623,&f)==Ok(2)&&*p.add(16)==9&&ptr::read_unaligned(p.add(20).cast::<u16>())==42;
     ok&=direct_accel_api(622,&f)==Ok(2)&&ptr::read_unaligned(p.add(24).cast::<u16>())==98;
     f.rcx=other;ok&=direct_accel_api(624,&f)==Ok(1)&&direct_accel_api(624,&f)==Err(6);
-    f.rcx=DIRECT_BASE;f.rdx=0xffff;
+    f.rcx=direct_image_base();f.rdx=0xffff;
     ok&=direct_accel_api(625,&f).is_err()&&direct_accel_api(626,&f).is_err();
     let d=&mut *ptr::addr_of_mut!(DIRECT_DESKTOP);
     let Some(atom)=d.register(b"Hi5AccelFixture",entry)else{return false;};
@@ -9181,7 +9202,7 @@ unsafe fn direct_menu_fixture(entry:u64)->bool{
     // Pinned Notepad++ IDR_M30_MENU (1500), verified in the upstream resource definitions.
     let id=1500u16;
     if image_resource(bytes,4,id).is_none(){serial::line("H5K: DIRECT_MENU_MAIN_RESOURCE_MISSING");return false;}
-    let menu=match direct_menu_load(DIRECT_BASE,id){Ok(h)=>h,Err(e)=>{serial::metric("H5K: DIRECT_MENU_FIXTURE_LOAD_ERROR=",e as u64);return false;}};
+    let menu=match direct_menu_load(direct_image_base(),id){Ok(h)=>h,Err(e)=>{serial::metric("H5K: DIRECT_MENU_FIXTURE_LOAD_ERROR=",e as u64);return false;}};
     ok&=direct_menu_set(h,menu)==Ok(1)&&direct_menu_api(442,&f)==Ok(menu);
     f.rcx=menu;ok&=direct_menu_api(445,&f).is_ok_and(|n|n>=13)&&direct_menu_api(450,&f)==Err(1401);
     // File and Language must be actual nonempty submenus of the vendor menu.
@@ -9304,7 +9325,7 @@ unsafe fn direct_image_icon(list:u64,index:i32,icon:u64)->Result<u64,u32>{
     }
     // The system icon facade has no bytes yet. Do not insert empty placeholders.
     if r.module==0||r.len==0{return Err(50);}
-    let(raw,size)=if r.module==DIRECT_BASE{DIRECT_BACKING}else if r.module==DIRECT_CORE_BASE&&DIRECT_CORE_ATTACHED{DIRECT_CORE_BACKING}else if r.module==DIRECT_SHARED_BASE&&DIRECT_SHARED_ATTACHED{DIRECT_SHARED_BACKING}else{return Err(6);};
+    let(raw,size)=if r.module==direct_image_base(){DIRECT_BACKING}else if r.module==DIRECT_CORE_BASE&&DIRECT_CORE_ATTACHED{DIRECT_CORE_BACKING}else if r.module==DIRECT_SHARED_BASE&&DIRECT_SHARED_ATTACHED{DIRECT_SHARED_BACKING}else{return Err(6);};
     if raw.is_null(){return Err(6);}
     let end=r.offset.checked_add(r.len).ok_or(13u32)?;
     let data=core::slice::from_raw_parts(raw,size).get(r.offset..end).ok_or(13u32)?;
@@ -9426,7 +9447,7 @@ unsafe fn direct_image_list_fixture(entry:u64)->bool{
     let(raw,size)=DIRECT_BACKING;if raw.is_null(){return false;}
     let data=core::slice::from_raw_parts(raw,size);
     let Some(icon_id)=(1..=4096u16).find(|&i|direct_group_image(data,14,i,32,32).is_some())else{return false;};
-    let Ok(icon)=direct_gui_load(DIRECT_BASE,icon_id,14,0,0,false)else{return false;};
+    let Ok(icon)=direct_gui_load(direct_image_base(),icon_id,14,0,0,false)else{return false;};
     ok&=direct_image_list(528,list,u32::MAX as u64,icon,0,0)==Ok(0)
         &&direct_image_list(528,list,u32::MAX as u64,icon,0,0)==Ok(1)
         &&direct_image_list(528,list,0,icon,0,0)==Ok(0)
@@ -11129,7 +11150,7 @@ unsafe fn direct_register_class_encoding(at:u64,ex:bool,wide:bool)->Result<u64,u
     let wnd=ptr::read_unaligned(p.add(20).cast::<i32>());
     if cls<0||wnd<0||cls>4096||wnd>4096{return Err(87);}
     let module=read64(24);
-    if module!=DIRECT_BASE{return Err(87);}
+    if module!=direct_image_base(){return Err(87);}
     let menu_id=if read64(56)==0{0}else{direct_resource_id(read64(56),wide)?};
     let mut name=[0u8;65];
     let n=read_ascii(read64(64),wide,&mut name).ok_or(87u32)?;
@@ -11219,7 +11240,7 @@ unsafe fn direct_user_fixture(entry:u64)->bool{
     let Some(p)=phys(at,160,true)else{return false;};
     ptr::write_bytes(p,0,160);
     for(i,c)in "Hi5FixtureClass".encode_utf16().enumerate(){ptr::write_unaligned(p.add(96+i*2).cast::<u16>(),c);}
-    ok&=write32(at,80)&&write64(at+8,entry)&&write64(at+24,DIRECT_BASE)&&write64(at+64,name)
+    ok&=write32(at,80)&&write64(at+8,entry)&&write64(at+24,direct_image_base())&&write64(at+64,name)
         &&direct_user_call(301,at,0)==Ok(1)&&direct_user_call(301,at,0)==Err(1410)
         &&(&*ptr::addr_of!(DIRECT_DESKTOP)).class_proc(1)==Some(entry);
     ptr::write_bytes(p,0,160);
@@ -11584,8 +11605,8 @@ unsafe fn direct_window_begin_encoding(f:&mut Frame,rect:[i32;4],class:u64,title
         (&*ptr::addr_of!(DIRECT_DESKTOP)).atom(&name[..n]).ok_or(1407u32)?
     };
     let proc=(&*ptr::addr_of!(DIRECT_DESKTOP)).class_proc(atom).ok_or(1407u32)?;
-    if proc==DIRECT_COMMON_PROC{if instance!=0&&instance!=DIRECT_BASE&&instance!=DIRECT_COMCTL_HANDLE{return Err(87);}f.rax=direct_common_create_encoding(atom,rect,title,style,ex,parent,menu,wide)?;DIRECT_API_CALLS+=1;return Ok(());}
-    if instance!=DIRECT_BASE||proc==0||!direct_callback_valid(proc){return Err(87);}
+    if proc==DIRECT_COMMON_PROC{if instance!=0&&instance!=direct_image_base()&&instance!=DIRECT_COMCTL_HANDLE{return Err(87);}f.rax=direct_common_create_encoding(atom,rect,title,style,ex,parent,menu,wide)?;DIRECT_API_CALLS+=1;return Ok(());}
+    if instance!=direct_image_base()||proc==0||!direct_callback_valid(proc){return Err(87);}
     let (bottom,top)=direct_thread_bounds();
     let sp=f.rsp.checked_sub(184).map(|v|(v&!15)-8).ok_or(998u32)?;
     if sp<bottom||sp.checked_add(184).is_none_or(|v|v>top)||phys(sp,184,true).is_none(){return Err(998);}
@@ -11686,7 +11707,7 @@ unsafe fn direct_dialog_template(at:u64)->Result<DirectDialogSpec,u32>{
     Err(50)
 }
 unsafe fn direct_dialog_begin(f:&mut Frame,id:usize,module:u64,template:u64,parent:u64,proc:u64,param:u64)->Result<(),u32>{
-    if module!=0&&module!=DIRECT_BASE{return Err(6);}
+    if module!=0&&module!=direct_image_base(){return Err(6);}
     if proc==0||!direct_callback_valid(proc)||DIRECT_CREATE_DEPTH>=8{return Err(87);}
     if parent!=0&&direct_window_owner(parent)!=Some(DIRECT_THREAD_CURRENT){return Err(1400);}
     let modal=matches!(id,876|889|943);
@@ -11774,7 +11795,7 @@ unsafe fn exe07_dialog_fixture(entry:u64)->bool{
     ptr::copy_nonoverlapping(name.as_ptr(),p.add(128),name.len());
     ptr::write_unaligned(p.add(8).cast::<u64>(),DIRECT_STUB+1007*16);
     ptr::write_unaligned(p.add(20).cast::<u32>(),38);
-    ptr::write_unaligned(p.add(24).cast::<u64>(),DIRECT_BASE);
+    ptr::write_unaligned(p.add(24).cast::<u64>(),direct_image_base());
     ptr::write_unaligned(p.add(64).cast::<u64>(),at+128);
     let mut b=alloc::vec::Vec::new();
     b.extend_from_slice(&0u32.to_le_bytes());b.extend_from_slice(&0u32.to_le_bytes());
@@ -11786,7 +11807,7 @@ unsafe fn exe07_dialog_fixture(entry:u64)->bool{
     let mut f=Frame{rip:entry,rsp:top-40,cs:0x23,..EMPTY_THREAD_FRAME};
     let mut ok=direct_parse_dialog(&b).is_some_and(|v|&v.class[..v.class_len]==name)
         &&direct_register_class_encoding(at,false,false).is_ok()
-        &&direct_dialog_begin(&mut f,547,DIRECT_BASE,at+256,0,entry,0).is_ok();
+        &&direct_dialog_begin(&mut f,547,direct_image_base(),at+256,0,entry,0).is_ok();
     if ok{
         let h=f.rcx;let sp=f.rsp;f.rsp=sp+8;
         ok&=direct_window_return(&mut f,0)&&f.rax==h&&direct_window_query(324,h,0,0)==Ok(0)
@@ -11828,7 +11849,7 @@ unsafe fn direct_dialog_fixture(entry:u64)->bool{
     let Some(p)=phys(at,b.len(),true)else{return false;};ptr::copy_nonoverlapping(b.as_ptr(),p,b.len());
     let saved=DIRECT_API_CALLS;let mut f=Frame{rip:entry,rsp:TOP-40,..EMPTY_THREAD_FRAME};
     let mut ok=direct_parse_dialog(&b).is_some()&&direct_parse_dialog(&b[..b.len()-1]).is_none()
-        &&direct_dialog_begin(&mut f,547,DIRECT_BASE,at,0,entry,0x1234).is_ok();
+        &&direct_dialog_begin(&mut f,547,direct_image_base(),at,0,entry,0x1234).is_ok();
     let h=f.rcx;let sp=f.rsp;
     ok&=f.rdx==0x110&&f.r9==0x1234&&f.rip==entry&&DIRECT_CREATE_DEPTH==1;
     let child=(&*ptr::addr_of!(DIRECT_DESKTOP)).dialog_item(h,77).unwrap_or(0);
@@ -11843,7 +11864,7 @@ unsafe fn direct_dialog_fixture(entry:u64)->bool{
     let Some(slot)=(&*ptr::addr_of!(DIRECT_WINDOW_OWNERS)).iter().position(|v|v.0==0)else{return false;};
     DIRECT_WINDOW_OWNERS[slot]=(owner,DIRECT_THREAD_CURRENT);d.configure(owner,0x10000000,0,0);d.set_focus(owner);
     f=Frame{rip:entry,rsp:TOP-40,cs:0x23,..EMPTY_THREAD_FRAME};
-    ok&=direct_dialog_begin(&mut f,876,DIRECT_BASE,at,owner,entry,0x1234).is_ok();
+    ok&=direct_dialog_begin(&mut f,876,direct_image_base(),at,owner,entry,0x1234).is_ok();
     let h=f.rcx;let sp=f.rsp;
     ok&=d.enabled(owner)==Some(false)&&f.rdx==0x110&&full92_end_dialog(owner,1)==Err(1400);
     ok&=direct_message_post(DIRECT_THREAD_CURRENT,DirectMessage{hwnd:h,id:0x111,wparam:77,lparam:0}).is_ok();
@@ -11853,7 +11874,7 @@ unsafe fn direct_dialog_fixture(entry:u64)->bool{
         &&DIRECT_CREATE_DEPTH==0&&d.rect(h).is_none()&&d.enabled(owner)==Some(true)&&d.focus()==owner;
     // EndDialog during WM_INITDIALOG also returns without showing a window.
     f=Frame{rip:entry,rsp:TOP-40,cs:0x23,..EMPTY_THREAD_FRAME};
-    ok&=direct_dialog_begin(&mut f,876,DIRECT_BASE,at,owner,entry,0).is_ok();
+    ok&=direct_dialog_begin(&mut f,876,direct_image_base(),at,owner,entry,0).is_ok();
     let h=f.rcx;let sp=f.rsp;ok&=full92_end_dialog(h,0)==Ok(1);
     f.rsp=sp+8;ok&=direct_window_return(&mut f,0)&&f.rax==0&&d.rect(h).is_none()&&d.enabled(owner)==Some(true);
     ok&=direct_dialog_begin(&mut f,889,u64::MAX,1,owner,entry,0)==Err(6);
@@ -11923,7 +11944,7 @@ unsafe fn direct_window_long(id:usize,h:u64,index:i32,value:u64)->Result<u64,u32
     if !matches!(index,-4|-6|-8|-12|-16|-20|-21){return Err(1413);}
     if !wide_ptr&&matches!(index,-4|-6|-8|-12|-21){return Err(1413);}
     if !set{
-        let v=match index{-6=>DIRECT_BASE,-8=>desk.parent(h).ok_or(1400u32)?,_=>desk.long(h,index).ok_or(1413u32)?};
+        let v=match index{-6=>direct_image_base(),-8=>desk.parent(h).ok_or(1400u32)?,_=>desk.long(h,index).ok_or(1413u32)?};
         if index==-4&&v==DIRECT_COMMON_PROC{return Err(50);}
         return Ok(if wide_ptr{v}else{v as u32 as u64});
     }
@@ -14906,7 +14927,7 @@ unsafe fn full5_scroll_window(h:u64,dx:i32,dy:i32,scroll:u64,clip:u64)->Result<u
     direct_paint_api(487,h,0,1)
 }
 unsafe fn full5_unregister_class(name:u64,module:u64)->Result<u64,u32>{
-    if module!=DIRECT_BASE{return Err(6);}
+    if module!=direct_image_base(){return Err(6);}
     let d=&mut *ptr::addr_of_mut!(DIRECT_DESKTOP);
     let atom=if name>0&&name<=0xffff{name as u16}else{let mut buf=[0u8;65];let n=read_ascii(name,true,&mut buf).ok_or(87u32)?;d.atom(&buf[..n]).ok_or(1411u32)?};
     let proc=d.class_proc(atom).ok_or(1411u32)?;
@@ -15377,7 +15398,7 @@ unsafe fn full5_edge(f:&Frame)->Result<u64,u32>{
 unsafe fn full5_icon_data(h:u64)->Result<crate::wincontrols::OwnedImage,u32>{
     let r=(&*ptr::addr_of!(DIRECT_GUI_RESOURCES)).iter().find(|r|r.handle==h&&h!=0&&r.kind==14).copied().ok_or(6u32)?;
     let bytes=if let Some((_,b))=(&*ptr::addr_of!(DIRECT_SCALED_ICONS)).iter().find(|(id,_)|*id==h){b.clone()}else{
-        let (raw,size)=if r.module==DIRECT_BASE{DIRECT_BACKING}else if r.module==DIRECT_CORE_BASE&&DIRECT_CORE_ATTACHED{DIRECT_CORE_BACKING}else if r.module==DIRECT_SHARED_BASE&&DIRECT_SHARED_ATTACHED{DIRECT_SHARED_BACKING}else{return Err(50);};
+        let (raw,size)=if r.module==direct_image_base(){DIRECT_BACKING}else if r.module==DIRECT_CORE_BASE&&DIRECT_CORE_ATTACHED{DIRECT_CORE_BACKING}else if r.module==DIRECT_SHARED_BASE&&DIRECT_SHARED_ATTACHED{DIRECT_SHARED_BACKING}else{return Err(50);};
         if raw.is_null(){return Err(6);}core::slice::from_raw_parts(raw,size).get(r.offset..r.offset.checked_add(r.len).ok_or(13u32)?).ok_or(13u32)?.to_vec()
     };
     Ok(crate::wincontrols::OwnedImage{w:r.w,h:r.h,bytes})
@@ -15637,9 +15658,9 @@ unsafe fn direct_full5_fixture(entry:u64)->bool{
     // Additional import fixtures, with real state and raster checks.
     let Some(temp_atom)=d.register(b"Hi5ClassRemove",entry)else{return false;};
     let Some(temp)=d.create_sync(temp_atom,0,[0,0,1,1])else{return false;};
-    ok&=full5_unregister_class(temp_atom as u64,DIRECT_BASE)==Err(1412)&&d.discard_tree(temp)
-        &&full5_unregister_class(temp_atom as u64,DIRECT_BASE)==Ok(1)&&d.atom(b"Hi5ClassRemove").is_none()
-        &&full5_unregister_class(temp_atom as u64,DIRECT_BASE)==Err(1411);
+    ok&=full5_unregister_class(temp_atom as u64,direct_image_base())==Err(1412)&&d.discard_tree(temp)
+        &&full5_unregister_class(temp_atom as u64,direct_image_base())==Ok(1)&&d.atom(b"Hi5ClassRemove").is_none()
+        &&full5_unregister_class(temp_atom as u64,direct_image_base())==Err(1411);
     let Ok(scroll_bitmap)=direct_window_surface(b1)else{return false;};
     let Some(bi)=direct_bitmap_index(scroll_bitmap)else{return false;};
     (*ptr::addr_of_mut!(DIRECT_BITMAPS))[bi].pixels[0]=0x123456;
@@ -15920,7 +15941,7 @@ unsafe fn direct_window_fixture(entry:u64)->bool{
     let name=b"Hi5WindowFixture";let desk=&mut *ptr::addr_of_mut!(DIRECT_DESKTOP);
     let Some(atom)=desk.register(name,entry)else{return false;};
     let mut f=Frame{rip:entry,rsp:TOP-40,..EMPTY_THREAD_FRAME};
-    if direct_window_begin(&mut f,[20,30,320,240],atom as u64,0,0,0,0,0,DIRECT_BASE,123).is_err(){return false;}
+    if direct_window_begin(&mut f,[20,30,320,240],atom as u64,0,0,0,0,0,direct_image_base(),123).is_err(){return false;}
     let h=f.rcx;let sp=f.rsp;let at=f.r9;
     let mut ok=f.rdx==0x81&&phys(at,8,false).is_some_and(|p|ptr::read_unaligned(p.cast::<u64>())==123);
     DIRECT_WINDOW_FIXTURE=true;f.rsp=sp+8;ok&=direct_window_return(&mut f,1)&&f.rdx==1&&f.rsp==sp;
@@ -15956,13 +15977,13 @@ unsafe fn direct_window_fixture(entry:u64)->bool{
     // Second creation mirrors applications that start with a zero-sized
     // hidden top-level window and size it only after WM_CREATE.
     let mut z=Frame{rip:entry,rsp:TOP-40,..EMPTY_THREAD_FRAME};
-    ok&=direct_window_begin(&mut z,[0,0,0,0],atom as u64,0,0,0,0,0,DIRECT_BASE,0x123456789abcdef0).is_ok();
+    ok&=direct_window_begin(&mut z,[0,0,0,0],atom as u64,0,0,0,0,0,direct_image_base(),0x123456789abcdef0).is_ok();
     let zh=z.rcx;let zs=z.rsp;
     ok&=z.rdx==0x81&&(&*ptr::addr_of!(DIRECT_DESKTOP)).rect(zh)==Some([0,0,0,0])
         &&direct_window_long(426,zh,-21,0x123456789abcdef0)==Ok(0)
         &&direct_window_long(424,zh,-21,0)==Ok(0x123456789abcdef0)
         &&direct_window_long(428,zh,-21,0)==Err(1413)
-        &&direct_window_long(424,zh,-6,0)==Ok(DIRECT_BASE)
+        &&direct_window_long(424,zh,-6,0)==Ok(direct_image_base())
         &&direct_window_long(426,zh,-4,1)==Err(87)
         &&direct_window_long(424,0,-21,0)==Err(1400);
     // A real nested child creation, with the parent callback still active.
@@ -15970,7 +15991,7 @@ unsafe fn direct_window_fixture(entry:u64)->bool{
     // stack location before running the genuine child callback return.
     DIRECT_CLASS_INFO[atom as usize-1][20..24].copy_from_slice(&8u32.to_le_bytes());
     let mut child=Frame{rip:entry,rsp:zs-40,..EMPTY_THREAD_FRAME};
-    ok&=direct_window_begin(&mut child,[0,0,100,100],atom as u64,0,0x40000000,0,zh,9,DIRECT_BASE,0).is_ok();
+    ok&=direct_window_begin(&mut child,[0,0,100,100],atom as u64,0,0x40000000,0,zh,9,direct_image_base(),0).is_ok();
     let ch=child.rcx;let cs=child.rsp;
     ok&=direct_window_long(424,ch,0,0)==Ok(0)&&direct_window_long(426,ch,0,0x123456789abcdef0)==Ok(0)
         &&direct_window_long(424,ch,0,0)==Ok(0x123456789abcdef0)&&direct_window_long(424,ch,1,0)==Err(1413)
@@ -16468,7 +16489,7 @@ unsafe fn direct_hook_select(before:u64)->Option<DirectHook>{
 unsafe fn direct_hook_register(kind:i32,proc:u64,module:u64,tid:u32)->Result<u64,u32>{
     if kind!=4{return Err(1428);}
     if tid==0||tid as usize!=DIRECT_THREAD_CURRENT+1{return Err(1444);}
-    if module!=0&&module!=DIRECT_BASE{return Err(6);}
+    if module!=0&&module!=direct_image_base(){return Err(6);}
     if !direct_callback_valid(proc){return Err(87);}
     let slot=(&mut *ptr::addr_of_mut!(DIRECT_HOOKS)).iter_mut().find(|h|h.handle==0).ok_or(8u32)?;
     let h=0x57000000u64.checked_add(DIRECT_HOOK_NEXT).ok_or(8u32)?;
@@ -16539,7 +16560,7 @@ unsafe fn direct_hook_fixture(entry:u64)->bool{
     let Some(h)=d.create_sync(a,0,[0,0,50,50])else{return false;};
     DIRECT_WINDOW_OWNERS[0]=(h,DIRECT_THREAD_CURRENT);
     let tid=DIRECT_THREAD_CURRENT as u32+1;
-    let Ok(first)=direct_hook_register(4,entry,DIRECT_BASE,tid)else{return false;};
+    let Ok(first)=direct_hook_register(4,entry,direct_image_base(),tid)else{return false;};
     let Ok(second)=direct_hook_register(4,entry,0,tid)else{return false;};
     let m=DirectMessage{hwnd:h,id:0x7f4,wparam:123,lparam:456};
     let saved=DIRECT_API_CALLS;let mut f=Frame{rip:entry,rsp:TOP-40,cs:0x23,..EMPTY_THREAD_FRAME};
@@ -18227,7 +18248,7 @@ unsafe fn direct_dispatch(f:&mut Frame){
 // Initialize the genuine static TLS template in the isolated single-thread
 // address space. Validate all callback addresses against guest RX pages.
 unsafe fn direct_static_tls(plan:&crate::pe64_pages::Plan)->Result<alloc::vec::Vec<u64>,&'static str>{
-    direct_static_tls_at(plan,DIRECT_BASE,0)
+    direct_static_tls_at(plan,direct_image_base(),0)
 }
 unsafe fn direct_static_tls_at(plan:&crate::pe64_pages::Plan,base:u64,slot:u32)->Result<alloc::vec::Vec<u64>,&'static str>{
     if slot>2{return Err("Direct TLS slot");}
@@ -18265,7 +18286,7 @@ unsafe fn direct_static_tls_at(plan:&crate::pe64_pages::Plan,base:u64,slot:u32)-
     serial::metric("H5K: CHROME64_STATIC_TLS_CALLBACKS=",list.len()as u64);
     serial::line("H5K: CHROME64_STATIC_TLS_TEMPLATE_OK");Ok(list)
 }
-unsafe fn direct_attach_call(target:u64)->u64{direct_attach_at(DIRECT_BASE,target)}
+unsafe fn direct_attach_call(target:u64)->u64{direct_attach_at(direct_image_base(),target)}
 unsafe fn direct_attach_at(base:u64,target:u64)->u64{
     // Windows x64 process attach: (image base, DLL_PROCESS_ATTACH, NULL).
     // Execute from a guest RX trampoline, not from kernel mode.
@@ -18279,10 +18300,10 @@ unsafe fn direct_attach_at(base:u64,target:u64)->u64{
     DIRECT_ATTACH_ACTIVE=false;status
 }
 unsafe fn direct_native_fault(raw:*mut u8,size:u32,rip:u64,fault:u64){
-    serial::metric("H5K: CHROME64_NATIVE_FAULT_RVA=",rip-DIRECT_BASE);
+    serial::metric("H5K: CHROME64_NATIVE_FAULT_RVA=",rip-direct_image_base());
     serial::metric("H5K: CHROME64_NATIVE_FAULT_ADDRESS=",fault);
-    if rip>=DIRECT_BASE&&rip-DIRECT_BASE+16<=size as u64{
-        let p=raw.add((rip-DIRECT_BASE)as usize);
+    if rip>=direct_image_base()&&rip-direct_image_base()+16<=size as u64{
+        let p=raw.add((rip-direct_image_base())as usize);
         serial::metric("H5K: CHROME64_NATIVE_FAULT_BYTES_LO=",ptr::read_unaligned(p.cast::<u64>()));
         serial::metric("H5K: CHROME64_NATIVE_FAULT_BYTES_HI=",ptr::read_unaligned(p.add(8).cast::<u64>()));
     }
@@ -18302,7 +18323,7 @@ unsafe fn direct_elf_stage()->Result<(),&'static str>{
     };
     let plan=crate::pe64_pages::Plan::open(n as u64,read)?;
     if !plan.dll||plan.size!=3137536{return Err("Direct companion geometry");}
-    let base=DIRECT_BASE;
+    let base=direct_image_base();
     let mut names:alloc::vec::Vec<(alloc::string::String,alloc::string::String)>=alloc::vec::Vec::new();
     let mut slots=alloc::vec::Vec::new();let mut count=0usize;let mut bound=0usize;let mut invalid=false;
     let mut add=|dll:&str,s:imports::Symbol<'_>,rva:u32|{
@@ -18491,7 +18512,7 @@ unsafe fn direct_core_probe(elf:&crate::pe64_pages::Plan,elf_file:&[u8],launch:i
         DIRECT_CORE_BACKING=(raw,plan.size as usize);DIRECT_CORE_ACTIVE=true;
         let d=ptr::addr_of_mut!(DATA.0).cast::<u8>();
         // Actual CPL3 reads of all three genuine PE signatures in one root.
-        let mut code=alloc::vec![0x48u8,0xb8];code.extend_from_slice(&DIRECT_BASE.to_le_bytes());
+        let mut code=alloc::vec![0x48u8,0xb8];code.extend_from_slice(&direct_image_base().to_le_bytes());
         code.extend_from_slice(&[0x0f,0xb7,0x08,0x48,0xb8]);code.extend_from_slice(&DIRECT_SHARED_BASE.to_le_bytes());
         code.extend_from_slice(&[0x0f,0xb7,0x10,0x01,0xd1,0x48,0xb8]);code.extend_from_slice(&DIRECT_CORE_BASE.to_le_bytes());
         code.extend_from_slice(&[0x0f,0xb7,0x00,0x01,0xc8,0xc3]);
@@ -18627,7 +18648,7 @@ unsafe fn direct_shared_probe(
         }
         for p in &slots{if ptr::read_unaligned(raw.add(p.rva as usize).cast::<u64>())!=p.value{return Err("Shared companion IAT");}}
         let d=ptr::addr_of_mut!(DATA.0).cast::<u8>();
-        ptr::write_unaligned(d.add(0x1210).cast::<u64>(),DIRECT_BASE);
+        ptr::write_unaligned(d.add(0x1210).cast::<u64>(),direct_image_base());
         ptr::write_unaligned(d.add(0x1230).cast::<u64>(),DIRECT_HEAP_HANDLE);
         ptr::write_bytes(d.add(0x1400),0,512);
         for(i,c)in "chrome.exe".encode_utf16().enumerate(){ptr::write_unaligned(d.add(0x1400+i*2).cast::<u16>(),c);}
@@ -18638,7 +18659,7 @@ unsafe fn direct_shared_probe(
         DIRECT_ACTIVE=true;DIRECT_SHARED_ACTIVE=true;DIRECT_SHARED_ATTACHED=false;DIRECT_COMPANION_PROBE=false;
         DIRECT_API_CALLS=0;DIRECT_TIME_CALLS=0;DIRECT_LOCK_INITS=0;DIRECT_LOCK_PEAK=0;DIRECT_PROTECT_OK=0;
         // A real CPL3 read of both genuine PE signatures in one address space.
-        let mut code=alloc::vec![0x48u8,0xb8];code.extend_from_slice(&DIRECT_BASE.to_le_bytes());
+        let mut code=alloc::vec![0x48u8,0xb8];code.extend_from_slice(&direct_image_base().to_le_bytes());
         code.extend_from_slice(&[0x0f,0xb7,0x08,0x48,0xb8]);code.extend_from_slice(&DIRECT_SHARED_BASE.to_le_bytes());
         code.extend_from_slice(&[0x0f,0xb7,0x00,0xc1,0xe1,0x10,0x09,0xc8,0xc3]);
         ptr::copy_nonoverlapping(code.as_ptr(),d.add(0x3700),code.len());
@@ -18646,7 +18667,7 @@ unsafe fn direct_shared_probe(
         if test!=1||EXIT!=0x5a4d5a4d||cpu::cr3()!=root{return Err("Shared dual-image CPL3 read");}
         serial::metric("H5K: CHROME64_SHARED_COMPANION_PAGES=",mapped);
         serial::line("H5K: CHROME64_SHARED_CPL3_BOTH_IMAGES_OK");
-        let exe_callbacks=direct_static_tls_at(launcher,DIRECT_BASE,0)?;
+        let exe_callbacks=direct_static_tls_at(launcher,direct_image_base(),0)?;
         let elf_callbacks=direct_static_tls_at(&elf,DIRECT_SHARED_BASE,1)?;
         let vec=AUX+0x40000;
         if !phys(vec,16,false).is_some_and(|p|ptr::read_unaligned(p.cast::<u64>())==AUX+0x41000&&ptr::read_unaligned(p.add(8).cast::<u64>())==AUX+0x42000){return Err("Shared TLS vector");}
@@ -18680,13 +18701,13 @@ unsafe fn direct_shared_probe(
                 serial::metric("H5K: CHROME64_SHARED_LOCAL_IAT_BOUND=",bound);
                 phase="launcher TLS";
                 let mut done=0u64;
-                for target in exe_callbacks{status=direct_attach_at(DIRECT_BASE,target);if status!=1{break;}done+=1;}
+                for target in exe_callbacks{status=direct_attach_at(direct_image_base(),target);if status!=1{break;}done+=1;}
                 serial::metric("H5K: CHROME64_SHARED_LAUNCHER_TLS_COMPLETED=",done);
                 if status==1{
                     phase="launcher entry";
                     serial::line("H5K: CHROME64_SHARED_LAUNCHER_ENTRY_ATTEMPT");
                     let outcome=direct_core_probe(&elf,file,||{
-                        H5_TRIAL_RIP=0;H5_TRIAL_FAULT=0;enter(DIRECT_BASE+launcher.entry as u64,100)
+                        H5_TRIAL_RIP=0;H5_TRIAL_FAULT=0;enter(direct_image_base()+launcher.entry as u64,100)
                     })?;
                     status=outcome.0;core_stop=outcome.1;
                 }
@@ -18716,7 +18737,7 @@ unsafe fn direct_shared_probe(
         let t=DIRECT_TRAPS+512*16;
         let elf_trap=rip==fault&&rip>=t&&rip<t+names.len()as u64*16&&(rip-t)%16==0;
         let exe_trap=rip==fault&&rip>=DIRECT_TRAPS&&rip<DIRECT_TRAPS+symbols.len()as u64*16&&(rip-DIRECT_TRAPS)%16==0;
-        let native=rip>=DIRECT_BASE&&rip<DIRECT_BASE+launcher.size as u64||rip>=DIRECT_SHARED_BASE&&rip<DIRECT_SHARED_BASE+elf.size as u64;
+        let native=rip>=direct_image_base()&&rip<direct_image_base()+launcher.size as u64||rip>=DIRECT_SHARED_BASE&&rip<DIRECT_SHARED_BASE+elf.size as u64;
         if status==2&&elf_trap{let (dll,name)=&names[((rip-t)/16)as usize];serial::write("H5K: CHROME64_SHARED_FIRST_IMPORT|");serial::write(dll);serial::write("|");serial::line(name);}
         else if status==2&&exe_trap{let (dll,name,_)=&symbols[((rip-DIRECT_TRAPS)/16)as usize];serial::write("H5K: CHROME64_SHARED_FIRST_IMPORT|");serial::write(dll);serial::write("|");serial::line(name);}
         else if status==2&&native{serial::metric("H5K: CHROME64_SHARED_NATIVE_RIP=",rip);serial::metric("H5K: CHROME64_SHARED_NATIVE_FAULT=",fault);}
@@ -19107,7 +19128,7 @@ unsafe fn native_editor_probe()->bool{
             slots.push(crate::pe64_pages::Patch{rva:*rva,value});
         }
         slots.sort_unstable_by_key(|p|p.rva);
-        let mut reloc=plan.relocations(DIRECT_BASE,read)?;
+        let mut reloc=plan.relocations(direct_image_base(),read)?;
         reloc.retain(|p|slots.binary_search_by_key(&p.rva,|s|s.rva).is_err());
         let patches=plan.merge_patches(reloc,&slots)?;
         let layout=alloc::alloc::Layout::from_size_align(plan.size as usize,4096).map_err(|_|"Editor layout")?;
@@ -19127,7 +19148,7 @@ unsafe fn native_editor_probe()->bool{
             }
             for p in &slots{if ptr::read_unaligned(raw.add(p.rva as usize).cast::<u64>())!=p.value{return Err("Editor IAT verification");}}
             let d=ptr::addr_of_mut!(DATA.0).cast::<u8>();
-            ptr::write_unaligned(d.add(0x1210).cast::<u64>(),DIRECT_BASE);
+            ptr::write_unaligned(d.add(0x1210).cast::<u64>(),direct_image_base());
             ptr::write_unaligned(d.add(0x1230).cast::<u64>(),DIRECT_HEAP_HANDLE);
             ptr::write_bytes(d.add(0x1400),0,512);
             for(i,c)in "notepad++.exe".encode_utf16().enumerate(){ptr::write_unaligned(d.add(0x1400+i*2).cast::<u16>(),c);}
@@ -19147,12 +19168,12 @@ unsafe fn native_editor_probe()->bool{
             serial::metric("H5K: NOTEPADPP_WINDOW_CAPACITY=",crate::winwindow::WINDOW_LIMIT as u64);
             serial::metric("H5K: NOTEPADPP_TLS_CALLBACKS=",callbacks.len()as u64);
             let root=cpu::cr3();let mut status=1u64;let mut phase="tls";
-            for target in callbacks{status=direct_attach_at(DIRECT_BASE,target);if status!=1{break;}}
+            for target in callbacks{status=direct_attach_at(direct_image_base(),target);if status!=1{break;}}
             if status==1{
                 phase="entry";H5_TRIAL_RIP=0;H5_TRIAL_FAULT=0;
                 if !direct_capacity_fixture(){return Err("Editor 4096 API capacity fixture");}
                 serial::line("H5K: NOTEPADPP_API_CAPACITY_FIXTURE_OK");
-                if !direct_module_fixture(DIRECT_BASE+plan.entry as u64){return Err("Editor module lookup fixture");}
+                if !direct_module_fixture(direct_image_base()+plan.entry as u64){return Err("Editor module lookup fixture");}
                 serial::line("H5K: NOTEPADPP_MODULE_LOOKUP_FIXTURE_OK");
                 if !direct_gdi_fixture(){return Err("Editor GDI object fixture");}
                 serial::line("H5K: NOTEPADPP_GDI_OBJECT_FIXTURE_OK");
@@ -19160,49 +19181,49 @@ unsafe fn native_editor_probe()->bool{
                 serial::line("H5K: NOTEPADPP_FONT_FIXTURE_OK");
                 if !direct_text_fixture(){return Err("Editor GDI text metrics fixture");}
                 serial::line("H5K: NOTEPADPP_TEXT_FIXTURE_OK");
-                if !direct_font_enum_fixture(DIRECT_BASE+plan.entry as u64){return Err("Editor font enumeration fixture");}
+                if !direct_font_enum_fixture(direct_image_base()+plan.entry as u64){return Err("Editor font enumeration fixture");}
                 serial::line("H5K: NOTEPADPP_FONT_ENUM_FIXTURE_OK");
                 if !direct_shlwapi_fixture(){return Err("Editor path fixture");}
                 serial::line("H5K: NOTEPADPP_PATH_FAMILY_FIXTURE_OK");
-                if !direct_user_fixture(DIRECT_BASE+plan.entry as u64){return Err("Editor DC/class fixture");}
+                if !direct_user_fixture(direct_image_base()+plan.entry as u64){return Err("Editor DC/class fixture");}
                 serial::line("H5K: NOTEPADPP_USER32_DC_FIXTURE_OK");
                 if !direct_lstr_fixture(){return Err("Editor lstr fixture");}
                 serial::line("H5K: NOTEPADPP_LSTR_FIXTURE_OK");
                 if !direct_format_fixture(){return Err("Editor USER32 formatter fixture");}
                 serial::line("H5K: NOTEPADPP_FORMAT_FIXTURE_OK");
-                if !direct_window_fixture(DIRECT_BASE+plan.entry as u64){return Err("Editor window state fixture");}
+                if !direct_window_fixture(direct_image_base()+plan.entry as u64){return Err("Editor window state fixture");}
                 serial::line("H5K: NOTEPADPP_WINDOW_STATE_FIXTURE_OK");
-                if !direct_prop_fixture(DIRECT_BASE+plan.entry as u64){return Err("Editor named window property fixture");}
+                if !direct_prop_fixture(direct_image_base()+plan.entry as u64){return Err("Editor named window property fixture");}
                 serial::line("H5K: NOTEPADPP_WINDOW_PROP_FIXTURE_OK");
                 let saved_calls=DIRECT_API_CALLS;
-                if !direct_subclass_fixture(DIRECT_BASE+plan.entry as u64){return Err("Editor common-control subclass fixture");}
+                if !direct_subclass_fixture(direct_image_base()+plan.entry as u64){return Err("Editor common-control subclass fixture");}
                 DIRECT_API_CALLS=saved_calls;
                 serial::line("H5K: NOTEPADPP_SUBCLASS_FIXTURE_OK");
-                if !direct_common_fixture(DIRECT_BASE+plan.entry as u64){return Err("Editor common control initialization fixture");}
+                if !direct_common_fixture(direct_image_base()+plan.entry as u64){return Err("Editor common control initialization fixture");}
                 serial::line("H5K: NOTEPADPP_COMMON_FIXTURE_OK");
-                if !direct_image_list_fixture(DIRECT_BASE+plan.entry as u64){return Err("Editor image list fixture");}
+                if !direct_image_list_fixture(direct_image_base()+plan.entry as u64){return Err("Editor image list fixture");}
                 serial::line("H5K: NOTEPADPP_IMAGE_LIST_FIXTURE_OK");
                 if !direct_icon_scale_fixture(){return Err("Editor icon scale fixture");}
                 serial::line("H5K: NOTEPADPP_ICON_SCALE_FIXTURE_OK");
                 if !direct_reg_get_fixture(){return Err("Editor registry get-value fixture");}
                 serial::line("H5K: NOTEPADPP_REG_GET_FIXTURE_OK");
-                if !direct_menu_fixture(DIRECT_BASE+plan.entry as u64){return Err("Editor PE menu fixture");}
+                if !direct_menu_fixture(direct_image_base()+plan.entry as u64){return Err("Editor PE menu fixture");}
                 serial::line("H5K: NOTEPADPP_MENU_FIXTURE_OK");
                 if !direct_clip_fixture(){return Err("Editor clipboard format fixture");}
                 serial::line("H5K: NOTEPADPP_CLIP_FORMAT_FIXTURE_OK");
-                if !direct_caret_fixture(DIRECT_BASE+plan.entry as u64){return Err("Editor caret state fixture");}
+                if !direct_caret_fixture(direct_image_base()+plan.entry as u64){return Err("Editor caret state fixture");}
                 serial::line("H5K: NOTEPADPP_CARET_FIXTURE_OK");
                 if !direct_ole_fixture(){return Err("Editor OLE apartment fixture");}
                 serial::line("H5K: NOTEPADPP_OLE_FIXTURE_OK");
-                if !direct_drop_fixture(DIRECT_BASE+plan.entry as u64){return Err("Editor OLE drop admission fixture");}
+                if !direct_drop_fixture(direct_image_base()+plan.entry as u64){return Err("Editor OLE drop admission fixture");}
                 serial::line("H5K: NOTEPADPP_DROP_FIXTURE_OK");
-                if !direct_theme_fixture(DIRECT_BASE+plan.entry as u64){return Err("Editor UxTheme fixture");}
+                if !direct_theme_fixture(direct_image_base()+plan.entry as u64){return Err("Editor UxTheme fixture");}
                 serial::line("H5K: NOTEPADPP_THEME_FIXTURE_OK");
-                if !direct_hierarchy_fixture(DIRECT_BASE+plan.entry as u64){return Err("Editor window hierarchy fixture");}
+                if !direct_hierarchy_fixture(direct_image_base()+plan.entry as u64){return Err("Editor window hierarchy fixture");}
                 serial::line("H5K: NOTEPADPP_HIERARCHY_FIXTURE_OK");
-                if !direct_pos_fixture(DIRECT_BASE+plan.entry as u64){return Err("Editor window positioning fixture");}
+                if !direct_pos_fixture(direct_image_base()+plan.entry as u64){return Err("Editor window positioning fixture");}
                 serial::line("H5K: NOTEPADPP_POS_FIXTURE_OK");
-                if !direct_paint_fixture(DIRECT_BASE+plan.entry as u64){return Err("Editor paint lifecycle fixture");}
+                if !direct_paint_fixture(direct_image_base()+plan.entry as u64){return Err("Editor paint lifecycle fixture");}
                 serial::line("H5K: NOTEPADPP_PAINT_FIXTURE_OK");
                 if !direct_spi_fixture(){return Err("Editor system parameters fixture");}
                 serial::line("H5K: NOTEPADPP_SPI_FIXTURE_OK");
@@ -19222,15 +19243,15 @@ unsafe fn native_editor_probe()->bool{
                 serial::line("H5K: NOTEPADPP_CALENDAR_FORMAT_FIXTURE_OK");
                 if !direct_heap_growth_fixture(){return Err("Editor scalable heap fixture");}
                 serial::line("H5K: NOTEPADPP_HEAP_GROWTH_FIXTURE_OK");
-                if !direct_exception_fixture(DIRECT_BASE+plan.entry as u64){return Err("Editor exception record fixture");}
+                if !direct_exception_fixture(direct_image_base()+plan.entry as u64){return Err("Editor exception record fixture");}
                 serial::line("H5K: NOTEPADPP_EXCEPTION_FIXTURE_OK");
                 if !direct_cng_fixture(){return Err("Editor BCrypt digest fixture");}
                 serial::line("H5K: NOTEPADPP_CNG_FIXTURE_OK");
-                if !direct_dwm_fixture(DIRECT_BASE+plan.entry as u64){return Err("Editor DWM appearance fixture");}
+                if !direct_dwm_fixture(direct_image_base()+plan.entry as u64){return Err("Editor DWM appearance fixture");}
                 serial::line("H5K: NOTEPADPP_DWM_FIXTURE_OK");
                 if !direct_color_fixture(){return Err("Editor RGB/HLS conversion fixture");}
                 serial::line("H5K: NOTEPADPP_COLOR_FIXTURE_OK");
-                if !direct_display_fixture(DIRECT_BASE+plan.entry as u64){return Err("Editor display scaling fixture");}
+                if !direct_display_fixture(direct_image_base()+plan.entry as u64){return Err("Editor display scaling fixture");}
                 serial::line("H5K: NOTEPADPP_DISPLAY_FIXTURE_OK");
                 if !direct_token_fixture(){return Err("Editor restricted security token fixture");}
                 serial::line("H5K: NOTEPADPP_SECURITY_TOKEN_FIXTURE_OK");
@@ -19240,11 +19261,11 @@ unsafe fn native_editor_probe()->bool{
                 serial::line("H5K: NOTEPADPP_GUI_RESOURCE_FIXTURE_OK");
                 if !direct_pe_resource_fixture(){return Err("Editor general PE resource fixture");}
                 serial::line("H5K: NOTEPADPP_PE_RESOURCE_FIXTURE_OK");
-                if !direct_dialog_fixture(DIRECT_BASE+plan.entry as u64){return Err("Editor modeless dialog fixture");}
+                if !direct_dialog_fixture(direct_image_base()+plan.entry as u64){return Err("Editor modeless dialog fixture");}
                 serial::line("H5K: NOTEPADPP_DIALOG_TEMPLATE_FIXTURE_OK");
-                if !direct_window_family_fixture(DIRECT_BASE+plan.entry as u64){return Err("Editor window API family fixture");}
+                if !direct_window_family_fixture(direct_image_base()+plan.entry as u64){return Err("Editor window API family fixture");}
                 serial::line("H5K: NOTEPADPP_WINDOW_FAMILY_FIXTURE_OK");
-                if !direct_hook_fixture(DIRECT_BASE+plan.entry as u64){return Err("Editor thread-local window hook fixture");}
+                if !direct_hook_fixture(direct_image_base()+plan.entry as u64){return Err("Editor thread-local window hook fixture");}
                 serial::line("H5K: NOTEPADPP_HOOK_FIXTURE_OK");
                 if !direct_bitmap_fixture(){return Err("Editor bitmap pixel surface fixture");}
                 serial::line("H5K: NOTEPADPP_BITMAP_FIXTURE_OK");
@@ -19252,37 +19273,37 @@ unsafe fn native_editor_probe()->bool{
                 serial::line("H5K: NOTEPADPP_MENU_ITEM_FIXTURE_OK");
                 if !direct_menu_mutate_fixture(){return Err("Editor dynamic menu mutation fixture");}
                 serial::line("H5K: NOTEPADPP_MENU_MUTATE_FIXTURE_OK");
-                if !direct_menu_redraw_fixture(DIRECT_BASE+plan.entry as u64){return Err("Editor menu redraw callback fixture");}
+                if !direct_menu_redraw_fixture(direct_image_base()+plan.entry as u64){return Err("Editor menu redraw callback fixture");}
                 serial::line("H5K: NOTEPADPP_MENU_REDRAW_FIXTURE_OK");
                 if !direct_keyboard_fixture(){return Err("Editor keyboard layout and state fixture");}
                 serial::line("H5K: NOTEPADPP_KEYBOARD_FIXTURE_OK");
-                if !direct_accel_fixture(DIRECT_BASE+plan.entry as u64){return Err("Editor accelerator table fixture");}
+                if !direct_accel_fixture(direct_image_base()+plan.entry as u64){return Err("Editor accelerator table fixture");}
                 serial::line("H5K: NOTEPADPP_ACCEL_FIXTURE_OK");
                 if !direct_image_extended_fixture(){return Err("Editor extended image list fixture");}
                 serial::line("H5K: NOTEPADPP_IMAGE_EXTENDED_FIXTURE_OK");
-                if !direct_toolbar_fixture(DIRECT_BASE+plan.entry as u64){return Err("Editor toolbar state and tooltip fixture");}
+                if !direct_toolbar_fixture(direct_image_base()+plan.entry as u64){return Err("Editor toolbar state and tooltip fixture");}
                 serial::line("H5K: NOTEPADPP_TOOLBAR_FIXTURE_OK");
                 if !direct_resource_family_fixture(){return Err("Editor resource and character family fixture");}
                 serial::line("H5K: NOTEPADPP_RESOURCE_FAMILY_FIXTURE_OK");
-                if !direct_window_capacity_fixture(DIRECT_BASE+plan.entry as u64){return Err("Editor window capacity fixture");}
+                if !direct_window_capacity_fixture(direct_image_base()+plan.entry as u64){return Err("Editor window capacity fixture");}
                 serial::line("H5K: NOTEPADPP_WINDOW_CAPACITY_FIXTURE_OK");
-                if !direct_full_import_fixture(DIRECT_BASE+plan.entry as u64){return Err("Editor full import window and allocation fixture");}
+                if !direct_full_import_fixture(direct_image_base()+plan.entry as u64){return Err("Editor full import window and allocation fixture");}
                 serial::line("H5K: NOTEPADPP_FULL_IMPORT_1_FIXTURE_OK");
-                if !direct_rebar_fixture(DIRECT_BASE+plan.entry as u64){return Err("Editor rebar image list fixture");}
+                if !direct_rebar_fixture(direct_image_base()+plan.entry as u64){return Err("Editor rebar image list fixture");}
                 serial::line("H5K: NOTEPADPP_REBAR_FIXTURE_OK");
-                if !direct_rebar_band_fixture(DIRECT_BASE+plan.entry as u64){return Err("Editor rebar band fixture");}
+                if !direct_rebar_band_fixture(direct_image_base()+plan.entry as u64){return Err("Editor rebar band fixture");}
                 serial::line("H5K: NOTEPADPP_REBAR_BAND_FIXTURE_OK");
-                if !direct_full2_fixture(DIRECT_BASE+plan.entry as u64){return Err("Editor full import batch 2 fixture");}
+                if !direct_full2_fixture(direct_image_base()+plan.entry as u64){return Err("Editor full import batch 2 fixture");}
                 serial::line("H5K: NOTEPADPP_FULL_IMPORT_2_FIXTURE_OK");
-                if !direct_full3_fixture(DIRECT_BASE+plan.entry as u64){return Err("Editor full import batch 3 fixture");}
+                if !direct_full3_fixture(direct_image_base()+plan.entry as u64){return Err("Editor full import batch 3 fixture");}
                 serial::line("H5K: NOTEPADPP_FULL_IMPORT_3_FIXTURE_OK");
-                if !direct_full4_fixture(DIRECT_BASE+plan.entry as u64){return Err("Editor full import batch 4 fixture");}
+                if !direct_full4_fixture(direct_image_base()+plan.entry as u64){return Err("Editor full import batch 4 fixture");}
                 serial::line("H5K: NOTEPADPP_FULL_IMPORT_4_FIXTURE_OK");
-                if !direct_button_fixture(DIRECT_BASE+plan.entry as u64){return Err("Editor button preferred size fixture");}
+                if !direct_button_fixture(direct_image_base()+plan.entry as u64){return Err("Editor button preferred size fixture");}
                 serial::line("H5K: NOTEPADPP_BUTTON_FIXTURE_OK");
-                if !direct_status_text_fixture(DIRECT_BASE+plan.entry as u64){return Err("Editor status text fixture");}
+                if !direct_status_text_fixture(direct_image_base()+plan.entry as u64){return Err("Editor status text fixture");}
                 serial::line("H5K: NOTEPADPP_STATUS_TEXT_FIXTURE_OK");
-                if !direct_full5_fixture(DIRECT_BASE+plan.entry as u64){return Err("Editor full import batch 5 fixture");}
+                if !direct_full5_fixture(direct_image_base()+plan.entry as u64){return Err("Editor full import batch 5 fixture");}
                 serial::line("H5K: NOTEPADPP_FULL_IMPORT_5_FIXTURE_OK");
                 if !direct_threads_start(){return Err("Editor thread initialization");}
                 // Full startup parses substantial XML and runs real C++.
@@ -19291,7 +19312,7 @@ unsafe fn native_editor_probe()->bool{
                 serial::line("H5K: NOTEPADPP_GENUINE_ENTRY_BEGIN");
                 serial::metric("H5K: NOTEPADPP_ENTRY_BUDGET_TICKS=",EDITOR_BOOT_TICKS);
                 let start=platform::ticks();
-                status=enter(DIRECT_BASE+plan.entry as u64,EDITOR_BOOT_TICKS);
+                status=enter(direct_image_base()+plan.entry as u64,EDITOR_BOOT_TICKS);
                 serial::metric("H5K: NOTEPADPP_ENTRY_ELAPSED_TICKS=",platform::ticks().saturating_sub(start));
                 if status==3{serial::line("H5K: NOTEPADPP_ENTRY_WATCHDOG_EXPIRED");}
             }
@@ -19382,7 +19403,7 @@ unsafe fn native_editor_probe()->bool{
             serial::metric("H5K: NOTEPADPP_MESSAGE_EMPTY_WAIT=",DIRECT_MSG_EMPTY_WAIT);
             serial::metric("H5K: NOTEPADPP_MESSAGE_REAL_WAKES=",DIRECT_MSG_WAKE);
             let trap=rip>=DIRECT_TRAPS&&rip<DIRECT_TRAPS+symbols.len()as u64*16&&rip==fault&&(rip-DIRECT_TRAPS)%16==0;
-            let native=rip>=DIRECT_BASE&&rip<DIRECT_BASE+plan.size as u64;
+            let native=rip>=direct_image_base()&&rip<direct_image_base()+plan.size as u64;
             if status==2&&trap{
                 let i=((rip-DIRECT_TRAPS)/16)as usize;
                 serial::write("H5K: NOTEPADPP_FIRST_IMPORT|");serial::write(&symbols[i].0);serial::write("|");serial::line(&symbols[i].1);
@@ -19438,7 +19459,7 @@ pub fn direct_launcher_probe()->bool{unsafe{
             slots.push(crate::pe64_pages::Patch{rva:*slot,value});
         }
         slots.sort_unstable_by_key(|p|p.rva);
-        let mut reloc=plan.relocations(DIRECT_BASE,read)?;
+        let mut reloc=plan.relocations(direct_image_base(),read)?;
         let nr=reloc.len();
         // Eager binding replaces exact relocated delay-IAT words. Any partial
         // overlap is still rejected by merge_patches.
@@ -19466,7 +19487,7 @@ pub fn direct_launcher_probe()->bool{unsafe{
             Ok(mapped)=>{
                 reset();
                 let d=ptr::addr_of_mut!(DATA.0).cast::<u8>();
-                ptr::write_unaligned(d.add(0x1210).cast::<u64>(),DIRECT_BASE);
+                ptr::write_unaligned(d.add(0x1210).cast::<u64>(),direct_image_base());
                 ptr::write_bytes(d.add(0x1400),0,512);
                 for(i,c)in "chrome.exe".encode_utf16().enumerate(){ptr::write_unaligned(d.add(0x1400+i*2).cast::<u16>(),c);}
                 ptr::write_unaligned(d.add(0x1370).cast::<u16>(),20);ptr::write_unaligned(d.add(0x1372).cast::<u16>(),22);
@@ -19479,7 +19500,7 @@ pub fn direct_launcher_probe()->bool{unsafe{
                 DIRECT_BACKING=(raw,plan.size as usize);DIRECT_API_CALLS=0;DIRECT_TIME_CALLS=0;
                 if !direct_lock_fixture(){DIRECT_BACKING=(ptr::null_mut(),0);return Err("Direct lock model fixture");}
                 serial::line("H5K: CHROME64_CRITICAL_FIXTURE_OK");
-                let entry=DIRECT_BASE+plan.entry as u64;
+                let entry=direct_image_base()+plan.entry as u64;
                 if !direct_storage_fixture(entry){DIRECT_BACKING=(ptr::null_mut(),0);return Err("Direct FLS/TLS model fixture");}
                 serial::line("H5K: CHROME64_STORAGE_FIXTURE_OK");
                 ptr::write_bytes(ptr::addr_of_mut!(HEAP_DATA.0).cast::<u8>(),0,HEAP_BYTES);
@@ -19563,7 +19584,7 @@ pub fn direct_launcher_probe()->bool{unsafe{
                 serial::metric("H5K: CHROME64_RIP=",rip);
                 serial::metric("H5K: CHROME64_FAULT=",fault);
                 let trap=rip>=DIRECT_TRAPS&&rip<DIRECT_TRAPS+symbols.len()as u64*16&&rip==fault&&(rip-DIRECT_TRAPS)%16==0;
-                let native=rip>=DIRECT_BASE&&rip<DIRECT_BASE+plan.size as u64;
+                let native=rip>=direct_image_base()&&rip<direct_image_base()+plan.size as u64;
                 if status==2&&trap{
                     let i=((rip-DIRECT_TRAPS)/16)as usize;
                     serial::write("H5K: CHROME64_FIRST_IMPORT|");serial::write(&symbols[i].0);serial::write("|");serial::line(&symbols[i].1);
@@ -19612,6 +19633,10 @@ fn copied_exe_attempt_inner(file:&[u8],source:Option<(crate::hi5fs::Fs,crate::di
     };
     let plan=crate::pe64_pages::Plan::open(file.len()as u64,read)?;
     if plan.dll||plan.size>6*1024*1024||plan.dirs[14]!=(0,0){return Err("Only standalone native x64 EXE images <=6 MiB are supported");}
+    serial::metric("H5K: COPIED_EXE_PREFERRED_BASE=",plan.base);
+    serial::metric("H5K: COPIED_EXE_RELOCATION_SIZE=",plan.dirs[5].1 as u64);
+    let load_base=copied_load_base(&plan,installer)?;
+    serial::metric("H5K: COPIED_EXE_LOAD_BASE=",load_base);
     let mut symbols=alloc::vec::Vec::new();
     let mut add=|dll:&str,s:imports::Symbol<'_>,rva:u32|{
         let name=match s{imports::Symbol::Name(v)=>alloc::string::String::from(v),imports::Symbol::Ordinal(v)=>alloc::format!("#{}",v)};
@@ -19629,7 +19654,7 @@ fn copied_exe_attempt_inner(file:&[u8],source:Option<(crate::hi5fs::Fs,crate::di
         serial::write(dll);serial::write("|");serial::line(name);
     }
     slots.sort_unstable_by_key(|p|p.rva);
-    let mut reloc=plan.relocations(DIRECT_BASE,read)?;
+    let mut reloc=plan.relocations(load_base,read)?;
     reloc.retain(|p|slots.binary_search_by_key(&p.rva,|s|s.rva).is_err());
     let patches=plan.merge_patches(reloc,&slots)?;
     let layout=alloc::alloc::Layout::from_size_align(plan.size as usize,4096).map_err(|_|"Copied EXE allocation layout")?;
@@ -19637,7 +19662,7 @@ fn copied_exe_attempt_inner(file:&[u8],source:Option<(crate::hi5fs::Fs,crate::di
     let previous_source=DIRECT_SOURCE;
     let result=(||->Result<alloc::string::String,&'static str>{
         if raw as u64+plan.size as u64>1<<32{return Err("Copied EXE physical range");}
-        reset();direct_vm_reset();direct_loader_reset();
+        reset();direct_vm_reset();direct_loader_reset();DIRECT_IMAGE_BASE=load_base;
         ptr::write_bytes(ptr::addr_of_mut!(HEAP_DATA.0).cast::<u8>(),0,HEAP_BYTES);
         ptr::write_bytes(ptr::addr_of_mut!(DIRECT_PT).cast::<u64>(),0,2560);
         let mut mapped=0u64;
@@ -19647,11 +19672,14 @@ fn copied_exe_attempt_inner(file:&[u8],source:Option<(crate::hi5fs::Fs,crate::di
             if !cpu::writable_identity(p as u64){return Err("Copied EXE backing access");}
             let access=plan.relocated_page(rva,&mut *p.cast::<[u8;4096]>(),&patches,read)?;
             let flags=match access{crate::pe64_pages::Access::Read=>5|NX,crate::pe64_pages::Access::ReadWrite=>7|NX,crate::pe64_pages::Access::ReadExecute=>5};
-            ptr::addr_of_mut!(DIRECT_PT).cast::<u64>().add(rva as usize/4096).write(p as u64|flags);mapped+=1;
+            let pte=direct_image_pte(rva as u64,true).ok_or("Copied EXE preferred image page table")?;
+            if pte.read()!=0{return Err("Copied EXE image page collision");}
+            pte.write(p as u64|flags);mapped+=1;
         }
         for p in &slots{if ptr::read_unaligned(raw.add(p.rva as usize).cast::<u64>())!=p.value{return Err("Copied EXE IAT verification");}}
+        if plan.dirs[5]==(0,0)&&load_base==plan.base{serial::line("H5K: EXE22_FIXED_IMAGE_MAPPED");}
         let d=ptr::addr_of_mut!(DATA.0).cast::<u8>();
-        ptr::write_unaligned(d.add(0x1210).cast::<u64>(),DIRECT_BASE);
+        ptr::write_unaligned(d.add(0x1210).cast::<u64>(),direct_image_base());
         ptr::write_unaligned(d.add(0x1230).cast::<u64>(),DIRECT_HEAP_HANDLE);
         ptr::write_bytes(d.add(0x1400),0,512);
         DIRECT_COPIED_INSTALLER=installer;
@@ -19688,7 +19716,7 @@ fn copied_exe_attempt_inner(file:&[u8],source:Option<(crate::hi5fs::Fs,crate::di
         if !write64(ENV+8,top)||!write64(ENV+16,bottom)||phys(guard,1,false).is_some()||phys(bottom,bytes as usize,true).is_none(){return Err("Copied EXE stack guard or TEB");}
         for page in (bottom..top).step_by(4096){let p=direct_vm_pte(page).ok_or("Copied EXE stack PTE")?;if p.read()&(7|NX)!=(7|NX){return Err("Copied EXE stack protection");}}
         serial::metric("H5K: COPIED_EXE_STACK_BYTES=",bytes);serial::metric("H5K: COPIED_EXE_STACK_BOTTOM=",bottom);serial::metric("H5K: COPIED_EXE_STACK_TOP=",top);serial::line("H5K: COPIED_EXE_STACK_GUARD_NX_OK");
-        if !exe07_dialog_fixture(DIRECT_BASE+plan.entry as u64){return Err("Named dialog fixture failed");}
+        if !exe07_dialog_fixture(direct_image_base()+plan.entry as u64){return Err("Named dialog fixture failed");}
         if !exe09_tree_fixture(){return Err("TreeView fixture failed");}
         if !exe10_list_fixture(){return Err("ComboBox/ListBox fixture failed");}
         if !exe11_focus_fixture(){return Err("Control focus fixture failed");}
@@ -19699,13 +19727,13 @@ fn copied_exe_attempt_inner(file:&[u8],source:Option<(crate::hi5fs::Fs,crate::di
         serial::metric("H5K: COPIED_EXE_BOUND_IMPORTS=",bound as u64);
         serial::metric("H5K: COPIED_EXE_OUTSTANDING_IMPORTS=",(symbols.len()-bound)as u64);
         let root=cpu::cr3();let mut status=1u64;let mut phase="TLS";
-        for target in callbacks{status=direct_attach_at(DIRECT_BASE,target);if status!=1{break;}}
+        for target in callbacks{status=direct_attach_at(direct_image_base(),target);if status!=1{break;}}
         if status==1{
             phase="entry";H5_TRIAL_RIP=0;H5_TRIAL_FAULT=0;
             H5_TRIAL_FAULT_SP=0;H5_TRIAL_FAULT_ERROR=0;
             serial::line("H5K: COPIED_EXE_GENUINE_ENTRY_BEGIN");
             if installer{serial::line("H5K: EXE22_INSTALLER_ENTRY_BEGIN");}
-            status=enter(DIRECT_BASE+plan.entry as u64,300);
+            status=enter(direct_image_base()+plan.entry as u64,300);
         }
         let rip=H5_TRIAL_RIP;let fault=H5_TRIAL_FAULT;
         serial::metric("H5K: COPIED_EXE_STATUS=",status);serial::metric("H5K: COPIED_EXE_EXIT_CODE=",EXIT as u64);
@@ -19713,7 +19741,7 @@ fn copied_exe_attempt_inner(file:&[u8],source:Option<(crate::hi5fs::Fs,crate::di
         serial::metric("H5K: COPIED_EXE_RIP=",rip);
         serial::metric("H5K: COPIED_EXE_FAULT=",fault);
         serial::metric("H5K: COPIED_EXE_FAULT_SP=",H5_TRIAL_FAULT_SP);serial::metric("H5K: COPIED_EXE_FAULT_ERROR=",H5_TRIAL_FAULT_ERROR);
-        if status==2&&rip>=DIRECT_BASE&&rip-DIRECT_BASE+16<=plan.size as u64{direct_native_fault(raw,plan.size,rip,fault);serial::metric("H5K: COPIED_EXE_FAULT_RVA=",rip-DIRECT_BASE);}
+        if status==2&&rip>=direct_image_base()&&rip-direct_image_base()+16<=plan.size as u64{direct_native_fault(raw,plan.size,rip,fault);serial::metric("H5K: COPIED_EXE_FAULT_RVA=",rip-direct_image_base());}
         if phys(DIRECT_COPIED_STACK.0,1,false).is_some(){return Err("Copied EXE stack guard changed");}
         let pd=ptr::addr_of!(platform::USER_PD.0).cast::<u64>();
         if !platform::entry_stack_guard_ok()||cpu::cr3()!=root||!(0..3).all(|i|pd.add(DIRECT_PD+i).read()==0){return Err("Copied EXE mapping/stack restoration");}
