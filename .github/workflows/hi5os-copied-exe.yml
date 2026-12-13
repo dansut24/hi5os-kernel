@@ -1,4 +1,4 @@
-name: Hi5OS copied EXE 15B - category selection and copied executable relaunch
+name: Hi5OS copied EXE 15C - restore launching Explorer and qualify relaunch
 on:
   push:
     branches: ['lab/hi5compat-copied-exe']
@@ -51,7 +51,7 @@ jobs:
       - name: Publish verified PuTTY transfer and expanded data drives
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5OS-Copied-EXE15B-Transfer-Media
+          name: Hi5OS-Copied-EXE15C-Transfer-Media
           path: ${{ runner.temp }}/hi5-manual/
           if-no-files-found: error
           retention-days: 14
@@ -63,7 +63,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5OS-Copied-EXE15B-Evidence
+          name: Hi5OS-Copied-EXE15C-Evidence
           path: |
             dist/copied-exe-01.log
             dist/copied-exe-01.png
@@ -77,7 +77,7 @@ jobs:
         if: success()
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5OS-Copied-EXE15B-Lab
+          name: Hi5OS-Copied-EXE15C-Lab
           path: |
             dist/hi5os-v0.3.4.img
             docs/hi5compat-copied-exe-01.md
@@ -96,6 +96,7 @@ jobs:
             docs/hi5compat-copied-exe-14.md
             docs/hi5compat-copied-exe-15.md
             docs/hi5compat-copied-exe-15b.md
+            docs/hi5compat-windows-installation-roadmap.md
           retention-days: 14
       - name: Remove downloaded executable
         if: always()

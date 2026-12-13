@@ -1,0 +1,20 @@
+# Agreed Hi5Compat Windows application lifecycle roadmap
+
+Approved 2026-12-13. Keep this milestone order; suffix builds may be used to fix failures or qualify incremental changes. Green CI is necessary but not equivalent to full manual application qualification.
+
+| Build | Objective | Acceptance gate |
+|---|---|---|
+| EXE15B–17 | Complete PuTTY functionality | Category switching, remaining controls, dialogs, manual testing and genuine SSH connection. |
+| EXE18 | Complete remaining shared imports | Implement and qualify the remaining 24 PuTTY imports (324/348 bound at EXE15). No fake success stubs; explicit bounded semantics and tests. |
+| EXE19 | Hi5Browser download manager | Direct HTTPS binary downloads into Hi5FS Downloads, progress, cancellation, integrity, safe filenames and failure cleanup; retain proprietary browser. |
+| EXE20 | Hi5Explorer executable launching | Double-click EXEs, validate PE architecture, request execution approval; preserve containment; no runexe command required. |
+| EXE21 | Persistent Windows filesystem | Virtual C: drive, Program Files, AppData, Temp and persistent registry, scoped to authorized guest paths and transactional writes. |
+| EXE22 | Genuine 7-Zip installer | Execute original installer and interact with actual Windows controls; qualify its imports and filesystem/registry effects. |
+| EXE23 | Installed application lifecycle | Launch installed 7-Zip, register shortcuts, persist settings and uninstall using genuine application lifecycle. |
+| EXE24 | Full manual installation test | Download via typed URL in Hi5Browser, double-click from Downloads, install, launch, create and extract archive, uninstall inside Hi5OS without commands or transfer media. |
+
+## Current checkpoint
+EXE15 green. EXE15B compiled and all prior interaction regressions passed. Both category-selection callbacks returned: first switch removed 23 HWNDs and added 21; return removed 21 and added 23. Close released the guest, but shell returned home and test typed runexe without focused Explorer; no second launch occurred. EXE15C restores the actual parked non-minimized Explorer after copied-app close and waits for the explicit native focus marker before relaunch; all previous checks retained. Await CI.
+
+## Scope
+No Chromium or server-rendered application substitute. No app-specific simulated setup. Genuine EXE installation and application execution with isolation and explicit user approval. Full manual test before treating a milestone as complete. EXE19–24 need not fit exactly one build each.

@@ -1783,7 +1783,21 @@ impl Ui{
     }
     fn new_file(&mut self){self.files.write(b"New Hi5OS note");self.cache_current();if self.store.attached(){self.store.save(true,b"New Hi5OS note");}self.dirty=false;self.save_status=0;serial::line("H5K: GUI_FILE_CREATED");self.draw();}
     fn delete_file(&mut self){self.files.remove();self.cache_current();if self.store.attached(){self.store.save(false,&[]);}self.dirty=false;self.note_len=0;self.save_status=0;serial::line("H5K: GUI_FILE_DELETED");self.draw();}
-    fn close(&mut self){if self.app==Some(App::WinCopied){crate::trial::copied_session_close();self.copied_window=None;serial::line("H5K: EXE12_NATIVE_WINDOW_CLOSED");}self.pin_target=None;if self.app==Some(App::Browser){self.clear_browser_scripts();}self.rmm.cancel_input();let animate=self.app.is_some()&&!self.minimized&&self.app!=Some(App::WinLive);let old=self.win;self.file_search_focus=false;self.context=None;self.notifications=false;self.task_switch=false;if self.app==Some(App::WinLive){crate::trial::live_close();}self.app=None;self.minimized=false;self.menu=false;self.search_focus=false;self.search_len=0;self.shell_notice=None;self.drag=None;serial::line("H5K: GUI_HOME");self.draw();if animate{self.animate_window(old,false);}}
+    fn close(&mut self){
+        // Restore the parked launching Explorer window after the copied
+        // guest is released. Do not manufacture a new Explorer or remount
+        // the filesystem: preserve the actual native window and folder.
+        let restore_explorer=self.app==Some(App::WinCopied)&&self.background.iter().flatten().any(|s|s.app==App::Files&&!s.minimized);
+        if self.app==Some(App::WinCopied){crate::trial::copied_session_close();self.copied_window=None;serial::line("H5K: EXE12_NATIVE_WINDOW_CLOSED");}self.pin_target=None;if self.app==Some(App::Browser){self.clear_browser_scripts();}self.rmm.cancel_input();let animate=self.app.is_some()&&!self.minimized&&self.app!=Some(App::WinLive);let old=self.win;self.file_search_focus=false;self.context=None;self.notifications=false;self.task_switch=false;if self.app==Some(App::WinLive){crate::trial::live_close();}self.app=None;self.minimized=false;self.menu=false;self.search_focus=false;self.search_len=0;self.shell_notice=None;self.drag=None;serial::line("H5K: GUI_HOME");self.draw();if animate{self.animate_window(old,false);}
+        if restore_explorer{
+            self.select(App::Files);
+            if self.app==Some(App::Files)&&self.fs_view{
+                self.fs_len=0;self.fs_confirm=None;
+                serial::metric("H5K: EXE15C_EXPLORER_CWD=",self.fs_cwd as u64);
+                serial::line("H5K: EXE15C_EXPLORER_RESTORED");
+            }
+        }
+    }
     fn maximize(&mut self){if self.maximized{self.win=self.restore;}else{self.restore=self.win;self.win=Rect{x:6,y:6,w:self.c.fb.width.saturating_sub(12),h:self.bar_y().saturating_sub(12)};}self.maximized=!self.maximized;serial::line(if self.maximized{"H5K: GUI_MAXIMIZED"}else{"H5K: GUI_RESTORED"});self.draw();}
     fn load_workspace(&mut self){if !self.term.workspace{let b=unsafe{&mut *ptr::addr_of_mut!(WORK_BUFFER)};if let Some(n)=self.store.load_workspace(b){let _=crate::trial::workspace_load(&b[..n]);}else{crate::trial::workspace_ready();}self.term.workspace=true;}}
     fn save_workspace(&mut self)->bool{let b=unsafe{&mut *ptr::addr_of_mut!(WORK_BUFFER)};if let Some(n)=crate::trial::workspace_pack(b){self.store.save_workspace(&b[..n])}else{false}}
