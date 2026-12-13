@@ -300,7 +300,7 @@ def main():
                 assert exe20_metric(b"EXE28_INSTALLED_STOP") in (1,2,5),"FM fault must be contained; no timeout or kernel fault"
                 assert b"EXE29N_REBAR_HEIGHT_FIXTURE_OK" in b,"Fixed/variable rebar height fixture"
                 assert exe20_metric(b"EXE28_INSTALLED_STOP")==5,"Genuine FM must yield a live session"
-                for marker in (b"EXE07_PREVIEW_CLASS|7-Zip::FM",b"COPIED_EXE_WINDOW_PREVIEW_READY",b"EXE13_GUEST_SUSPENDED",b"EXE13_SESSION_RETAINED",b"EXE12_OFFSCREEN_CLIENT_READY"):
+                for marker in (b"EXE07_PREVIEW_CLASS|7-Zip::FM",b"COPIED_EXE_WINDOW_PREVIEW_READY",b"EXE13_GUEST_SUSPENDED",b"EXE13_SESSION_RETAINED",b"EXE12_OFFSCREEN_CLIENT_READY",b"EXE12_NATIVE_WINDOW_PRESENTED",b"EXE12_EXPLORER_RETAINED"):
                     assert marker in installed,marker
                 assert exe20_metric(b"EXE29N_PRESENTATION_SCALE") in (1,2)
                 assert exe20_metric(b"DIRECT_EDITOR_COMPOSED_PIXELS")>0

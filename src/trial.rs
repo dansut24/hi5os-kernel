@@ -10395,6 +10395,16 @@ unsafe fn direct_rebar_fixture(entry:u64)->bool{
     ok&=(&mut *ptr::addr_of_mut!(DIRECT_DESKTOP)).discard_tree(parent);
     direct_prune_window_owners();direct_user_reset();ptr::write_bytes(p,0,32);direct_set_error(0);ok
 }
+// Pure shared geometry regression: run in both native-editor and copied-EXE
+// qualification paths. No guest windows or scratch memory are modified.
+fn exe29n_rebar_height_fixture()->bool{
+    let fixed=DirectRebarBand{minh:24,height:620,width:100,..EMPTY_REBAR_BAND};
+    let variable=DirectRebarBand{style:0x40,minh:24,height:53,maxh:48,integral:8,width:100,..EMPTY_REBAR_BAND};
+    let ok=direct_rebar_rect(&[fixed],0)==Some([0,0,100,24])
+        &&direct_rebar_rect(&[variable],0)==Some([0,0,100,48]);
+    if ok{serial::line("H5K: EXE29N_REBAR_HEIGHT_FIXTURE_OK");}
+    ok
+}
 unsafe fn direct_rebar_band_fixture(entry:u64)->bool{
     let at=STACK+0x2e00;let Some(p)=phys(at,256,true)else{return false;};ptr::write_bytes(p,0,256);
     if direct_common_init(0x404)!=Ok(1){return false;}
@@ -10416,11 +10426,8 @@ unsafe fn direct_rebar_band_fixture(entry:u64)->bool{
     ok&=send(0x402,0,0)==Ok(1)&&send(0x40c,0,0)==Ok(1)&&send(0x402,9,0)==Ok(0);
     ok&=(&*ptr::addr_of!(DIRECT_DESKTOP)).rect(h).is_some_and(|r|r[3]==24)
         &&send(0x0f,0,0)==Ok(0)&&direct_window_surface(h).is_ok();
-    let fixed=DirectRebarBand{minh:24,height:620,width:100,..EMPTY_REBAR_BAND};
-    let variable=DirectRebarBand{style:0x40,minh:24,height:53,maxh:48,integral:8,width:100,..EMPTY_REBAR_BAND};
-    ok&=direct_rebar_rect(&[fixed],0)==Some([0,0,100,24])
-        &&direct_rebar_rect(&[variable],0)==Some([0,0,100,48]);
-    if ok{serial::line("H5K: EXE29N_REBAR_HEIGHT_FIXTURE_OK");serial::line("H5K: DIRECT_REBAR_AUTOSIZE_PAINT_FIXTURE_OK");}
+    ok&=exe29n_rebar_height_fixture();
+    if ok{serial::line("H5K: DIRECT_REBAR_AUTOSIZE_PAINT_FIXTURE_OK");}
     ok&=(&mut *ptr::addr_of_mut!(DIRECT_DESKTOP)).discard_tree(parent);
     direct_prune_window_owners();ok&=(&*ptr::addr_of!(DIRECT_REBAR_BANDS)).iter().all(|v|v.is_empty());
     direct_user_reset();ptr::write_bytes(p,0,256);direct_set_error(0);ok
@@ -21233,6 +21240,7 @@ fn copied_exe_attempt_inner(file:&[u8],source:Option<(crate::hi5fs::Fs,crate::di
         if !direct_shell_info_fixture(){return Err("Shared shell info/date fixture failed");}
         serial::line("H5K: EXE29F_SHELL_INFO_FIXTURE_OK");
         if !direct_listview_fixture(){return Err("Shared list-view fixture failed");}
+        if !exe29n_rebar_height_fixture(){return Err("Shared rebar height fixture failed");}
         if !direct_create_toolbar_fixture(){return Err("Shared toolbar creation fixture failed");}
         if !exe29j_fixture(){return Err("Shared bulk API fixture failed");}
         if !exe29j_comboex_fixture(){return Err("Shared ComboBoxEx fixture failed");}
