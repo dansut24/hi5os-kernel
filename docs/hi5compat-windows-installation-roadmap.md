@@ -18,3 +18,10 @@ EXE15 green. EXE15B compiled and all prior interaction regressions passed. Both 
 
 ## Scope
 No Chromium or server-rendered application substitute. No app-specific simulated setup. Genuine EXE installation and application execution with isolation and explicit user approval. Full manual test before treating a milestone as complete. EXE19–24 need not fit exactly one build each.
+
+## Agreed 7-Zip installer download
+
+- Manual URL to type in Hi5Browser: `https://tinyurl.com/455jy6x2`
+- Verified redirect on 2026-12-13: `https://github.com/ip7z/7zip/releases/download/26.06/7z2606-x64.exe`
+- Target: 7-Zip 26.06 full Windows x64 EXE installer (not portable, not MSI).
+- EXE19/24 must support this HTTPS redirect chain, use the final installer filename in Hi5FS Downloads, and keep the normal download and executable approval checks. The short URL is a manual test convenience, not a trusted executable identity or an allowlist bypass.
