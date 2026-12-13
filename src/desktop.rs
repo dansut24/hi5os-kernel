@@ -56,6 +56,19 @@ fn interpolate_rect(a:Rect,b:Rect,n:usize)->Rect{
 }
 const LEFT:u8=1;const RIGHT:u8=2;const TOP:u8=4;const BOTTOM:u8=8;
 fn office_app(a:App)->bool{matches!(a,App::Office|App::Word|App::Sheet|App::Slides|App::Pdf)}
+// Window capabilities are style-driven, never executable-name-driven.
+// WS_THICKFRAME, WS_SYSMENU, WS_MINIMIZEBOX and WS_MAXIMIZEBOX.
+#[derive(Clone,Copy)]
+struct GuestWindowPolicy{resize:bool,minimize:bool,maximize:bool,close:bool}
+impl GuestWindowPolicy{
+    fn from_style(style:u32)->Self{
+        let system=style&0x00080000!=0;
+        Self{resize:style&0x00040000!=0,minimize:system&&style&0x00020000!=0,maximize:system&&style&0x00010000!=0,close:system}
+    }
+    fn native()->Self{Self{resize:true,minimize:true,maximize:true,close:true}}
+    fn snap(self)->bool{self.resize&&self.maximize}
+    fn mask(self)->u64{self.resize as u64|((self.minimize as u64)<<1)|((self.maximize as u64)<<2)|((self.close as u64)<<3)}
+}
 fn copied_client_fit(sw:usize,sh:usize,aw:usize,ah:usize)->(usize,usize){if sw==0||sh==0||aw==0||ah==0{return (0,0);}let w=aw.min(ah.saturating_mul(sw)/sh).max(1);let h=(sh.saturating_mul(w)/sw).max(1).min(ah);(w,h)}
 fn office_default(w:usize,h:usize)->Rect{let mw=560.min(w.saturating_sub(24));let mh=365.min(h.saturating_sub(12));let ww=(w*75/100).max(mw).min(w.saturating_sub(24));let hh=(h*80/100).max(mh).min(h.saturating_sub(12));Rect{x:(w-ww)/2,y:(h-hh)/2,w:ww,h:hh}}
 fn minimum(w:usize,h:usize)->(usize,usize){(560.min(w.saturating_sub(108)),365.min(h.saturating_sub(12)))}
@@ -75,7 +88,12 @@ fn snap_rect(w:usize,h:usize,side:u8)->Option<Rect>{
 }
 pub fn window_refinement_test()->bool{
     let s=Resize{old:Rect{x:100,y:90,w:560,h:365},x:659,y:454,edges:RIGHT|BOTTOM};
-    copied_client_fit(480,360,800,600)==(800,600)&&copied_client_fit(450,378,1892,936)==(1114,935)&&copied_client_fit(480,360,240,400)==(240,180)&&copied_client_fit(480,360,800,180)==(240,180)&&office_default(1920,966)==(Rect{x:240,y:97,w:1440,h:772})&&office_default(640,420).w==560&&resize_rect(s,800,550,1024,654)==(Rect{x:100,y:90,w:701,h:461})
+    GuestWindowPolicy::from_style(0x80c80080).mask()==8
+    &&GuestWindowPolicy::from_style(0x00cf0000).mask()==15
+    &&GuestWindowPolicy::from_style(0x00ca0000).mask()==10
+    &&!GuestWindowPolicy::from_style(0x80c80080).snap()
+    &&GuestWindowPolicy::from_style(0x00cf0000).snap()
+    &&copied_client_fit(480,360,800,600)==(800,600)&&copied_client_fit(450,378,1892,936)==(1114,935)&&copied_client_fit(480,360,240,400)==(240,180)&&copied_client_fit(480,360,800,180)==(240,180)&&office_default(1920,966)==(Rect{x:240,y:97,w:1440,h:772})&&office_default(640,420).w==560&&resize_rect(s,800,550,1024,654)==(Rect{x:100,y:90,w:701,h:461})
     &&resize_rect(s,300,300,1024,654)==s.old
     &&interpolate_rect(s.old,Rect{x:0,y:0,w:40,h:30},12)==(Rect{x:0,y:0,w:40,h:30})&&snap_rect(1024,654,1).is_none()
     &&snap_rect(1280,606,2).is_some_and(|r|r.x+r.w==1274&&r.w>=560)
@@ -287,7 +305,7 @@ impl Ui{
             self.button(Rect{x:r.x+326,y:r.y+338,w:110,h:38},"Power",BLUE,WHITE);if let Some(a)=self.pin_target{self.pin_panel(r,a);}
         }
         if self.mode_preview.is_some(){let x=(w-456)/2;let y=(by.saturating_sub(164))/2;c.frost(x,y,456,164,18,GLASS,RIM);c.title(x+20,y+12,"Keep this display mode?",WHITE);c.text_limit(x+20,y+52,"Automatic rollback after 15 seconds.",SOFT,false,x+436);c.control(x+20,y+106,192,38,"Restore (Esc)",[24,58,80],WHITE);c.control(x+244,y+106,192,38,"Keep (Enter)",BLUE,WHITE);}
-        if let Some((r,window))=self.context{c.frost(r.x,r.y,r.w,r.h,12,GLASS,RIM);let labels=if self.image_context.is_some(){["Open image","Save image","Save & open in Hi5Photos","Image source in address","Cancel"]}else if window{["Minimise","Maximise / restore","Snap left","Snap right","Close window"]}else{["Open Hi5Explorer","Display settings","Switch appearance","Change wallpaper","Running applications"]};for(i,label)in labels.iter().enumerate(){let y=r.y+7+i*30;c.round(r.x+7,y,r.w-14,28,5,[24,58,80]);c.text_limit(r.x+14,y+2,label,WHITE,false,r.x+r.w-12);}}
+        if let Some((r,window))=self.context{c.frost(r.x,r.y,r.w,r.h,12,GLASS,RIM);let labels=if self.image_context.is_some(){["Open image","Save image","Save & open in Hi5Photos","Image source in address","Cancel"]}else if window{["Minimise","Maximise / restore","Snap left","Snap right","Close window"]}else{["Open Hi5Explorer","Display settings","Switch appearance","Change wallpaper","Running applications"]};for(i,label)in labels.iter().enumerate(){let y=r.y+7+i*30;c.round(r.x+7,y,r.w-14,28,5,[24,58,80]);c.text_limit(r.x+14,y+2,label,if window&&self.image_context.is_none()&&!self.window_command_allowed(i){[132,150,162]}else{WHITE},false,r.x+r.w-12);}}
         if self.notifications{let r=self.notification_rect();c.frost(r.x,r.y,r.w,r.h,14,GLASS,RIM);c.title(r.x+14,r.y+8,"Notifications",WHITE);for(i,msg)in self.notices.iter().flatten().enumerate(){c.text_limit(r.x+14,r.y+44+i*29,msg,SOFT,false,r.x+r.w-10);}if self.notices[0].is_none(){c.text(r.x+14,r.y+44,"No local notifications",SOFT);}c.control(r.x+12,r.y+r.h-38,r.w-24,30,"Clear local notifications",[24,58,80],WHITE);}
         if self.task_switch{let r=self.task_rect();c.frost(r.x,r.y,r.w,r.h,14,GLASS,RIM);c.text_limit(r.x+14,r.y+12,"Running applications",WHITE,true,r.x+r.w-150);c.control(r.x+r.w-143,r.y+6,133,32,"Task Manager",BLUE,WHITE);for(i,a)in self.running_apps().iter().flatten().enumerate(){let x=r.x+6+(i%2)*(r.w/2);let y=r.y+44+(i/2)*52;let ww=r.w/2-12;c.round(x,y,ww,46,8,[24,58,80]);self.icon(*a,x+5,y+6);c.text_limit(x+43,y+12,a.title(),WHITE,false,x+ww-4);}}
         if let Some(msg)=self.shell_notice{let x=(w-456)/2;let y=(by.saturating_sub(164))/2;c.glass(x,y,456,164,18,GLASS,RIM);c.title(x+20,y+12,"Hi5OS workspace",WHITE);c.text_limit(x+20,y+58,msg,SOFT,false,x+436);c.control(x+294,y+106,142,38,"Close",BLUE,WHITE);}
@@ -945,6 +963,13 @@ impl Ui{
         })();
         self.fs_msg=match result{Ok(v)=>v,Err(e)=>{serial::line("H5K: COMPAT10_REJECTED");serial::line(e);e}};
     }
+    fn window_policy(&self,a:App)->GuestWindowPolicy{
+        if a==App::WinCopied{self.copied_window.as_ref().map_or(GuestWindowPolicy::from_style(0),|s|GuestWindowPolicy::from_style(s.style))}else{GuestWindowPolicy::native()}
+    }
+    fn window_command_allowed(&self,row:usize)->bool{
+        let policy=self.app.map_or(GuestWindowPolicy::native(),|a|self.window_policy(a));
+        match row{0=>policy.minimize,1=>policy.maximize,2|3=>policy.snap(),4=>policy.close,_=>false}
+    }
     fn copied_client_rect(&self)->Option<(Rect,usize,usize)>{
         let s=self.copied_window.as_ref()?;let r=self.win;
         let aw=r.w.saturating_sub(16);let ah=r.h.saturating_sub(58);let (w,h)=copied_client_fit(s.logical_w,s.logical_h,aw,ah);
@@ -957,13 +982,16 @@ impl Ui{
             serial::metric("H5K: EXE16C_LOGICAL_SIZE=",((sw as u64)<<32)|sh as u64);
             serial::metric("H5K: EXE16C_FRAME_POS=",((self.win.x as u64)<<32)|self.win.y as u64);
             serial::metric("H5K: EXE16C_FRAME_SIZE=",((self.win.w as u64)<<32)|self.win.h as u64);
+            serial::metric("H5K: EXE16D_WINDOW_CAPABILITIES=",self.window_policy(App::WinCopied).mask());
         }
     }
     fn copied_preferred_window(&self)->Option<Rect>{
         let s=self.copied_window.as_ref()?;
         // On HD desktops use a larger initial presentation, without changing
         // the actual fixed-size guest dialog or its input coordinates.
-        let zoom=if self.c.fb.width>=1600{2}else{1};
+        // Fixed dialogs follow desktop logical DPI, not monitor resolution.
+        // Resizable windows retain the previous HD presentation preference.
+        let zoom=if GuestWindowPolicy::from_style(s.style).resize&&self.c.fb.width>=1600{2}else{1};
         let (cw,ch)=copied_client_fit(s.logical_w,s.logical_h,s.logical_w.saturating_mul(zoom).min(self.c.fb.width.saturating_sub(36)),s.logical_h.saturating_mul(zoom).min(self.bar_y().saturating_sub(78)));
         let w=(cw+16).max(320).min(self.c.fb.width.saturating_sub(20));
         let h=(ch+58).max(220).min(self.bar_y().saturating_sub(20));
@@ -985,9 +1013,29 @@ impl Ui{
             }
         }
     }
+    fn copied_surface_update(&mut self,surface:crate::trial::CopiedWindowSurface){
+        let changed=self.copied_window.as_ref().is_some_and(|old|old.hwnd!=surface.hwnd||old.logical_w!=surface.logical_w||old.logical_h!=surface.logical_h);
+        let previous=self.win;
+        self.copied_window=Some(surface);
+        let policy=self.window_policy(App::WinCopied);
+        if changed||self.maximized&&!policy.maximize{
+            if let Some(mut r)=self.copied_preferred_window(){
+                r.x=(previous.x+previous.w/2).saturating_sub(r.w/2).min(self.c.fb.width.saturating_sub(r.w));
+                r.y=(previous.y+previous.h/2).saturating_sub(r.h/2).min(self.bar_y().saturating_sub(r.h));
+                self.win=r;self.restore=r;self.maximized=false;
+                serial::line("H5K: EXE16D_GUEST_FRAME_REFIT");
+            }
+        }
+    }
+    fn window_close_command(&mut self){
+        if !self.window_command_allowed(4){serial::line("H5K: EXE16D_CLOSE_BLOCKED");self.draw();return;}
+        if self.app==Some(App::WinCopied)&&crate::trial::copied_modal_active(){
+            let result=crate::trial::copied_modal_close();self.copied_input_result(result);
+        }else{self.close();}
+    }
     fn copied_input_result(&mut self,result:Result<bool,&'static str>){
         match result{
-            Ok(true)=>{if let Some(surface)=crate::trial::take_copied_window(){self.copied_window=Some(surface);}self.draw();self.copied_list_targets();self.copied_modal_targets();serial::line("H5K: EXE14_NATIVE_REPAINT");},
+            Ok(true)=>{if let Some(surface)=crate::trial::take_copied_window(){self.copied_surface_update(surface);}self.draw();self.copied_list_targets();self.copied_modal_targets();self.copied_geometry_metric();serial::line("H5K: EXE14_NATIVE_REPAINT");},
             Ok(false)=>{},
             Err(e)=>{self.fs_msg=e;serial::write("H5K: EXE14_INPUT_ERROR|");serial::line(e);self.close();}
         }
@@ -1123,9 +1171,11 @@ impl Ui{
         c.panel(r.x,r.y,r.w,r.h,14,q);
         c.round(r.x+1,r.y+1,r.w-2,42,13,q.bar);c.rect(r.x+1,r.y+35,r.w-2,8,q.bar);c.rect(r.x+1,r.y+42,r.w-2,1,q.edge);
         self.icon(a,r.x+8,r.y+4);let title=if a==App::WinCopied{self.copied_window.as_ref().map_or(a.title(),|v|v.title.as_str())}else{a.title()};c.text_limit(r.x+52,r.y+11,title,q.ink,false,r.x+r.w-116);
-        c.window_control(r.x+r.w-108,r.y+5,0,q);
-        c.window_control(r.x+r.w-73,r.y+5,1,q);
-        c.window_control(r.x+r.w-38,r.y+5,2,q);if !self.maximized&&a!=App::WinLive{for i in 0..3{c.rect(r.x+r.w-4-i*3,r.y+r.h-3-i*3,2,2,q.muted);}}
+        let policy=self.window_policy(a);
+        if policy.minimize{c.window_control(r.x+r.w-108,r.y+5,0,q);}
+        if policy.maximize{c.window_control(r.x+r.w-73,r.y+5,1,q);}
+        if policy.close{c.window_control(r.x+r.w-38,r.y+5,2,q);}
+        if !self.maximized&&a!=App::WinLive&&policy.resize{for i in 0..3{c.rect(r.x+r.w-4-i*3,r.y+r.h-3-i*3,2,2,q.muted);}}
         let x=self.content_x(a);let y=r.y+58;let right=r.x+r.w-14;
         match a{
             App::Native(i)=>self.native_draw(i as usize,q),
@@ -1830,7 +1880,7 @@ impl Ui{
             }
         }
     }
-    fn maximize(&mut self){if self.maximized{self.win=self.restore;}else{self.restore=self.win;self.win=Rect{x:6,y:6,w:self.c.fb.width.saturating_sub(12),h:self.bar_y().saturating_sub(12)};}self.maximized=!self.maximized;serial::line(if self.maximized{"H5K: GUI_MAXIMIZED"}else{"H5K: GUI_RESTORED"});self.draw();if self.app==Some(App::WinCopied){self.copied_geometry_metric();self.copied_list_targets();self.copied_modal_targets();}}
+    fn maximize(&mut self){if !self.window_command_allowed(1){serial::line("H5K: EXE16D_MAXIMIZE_BLOCKED");self.draw();if self.app==Some(App::WinCopied){self.copied_geometry_metric();}return;}if self.maximized{self.win=self.restore;}else{self.restore=self.win;self.win=Rect{x:6,y:6,w:self.c.fb.width.saturating_sub(12),h:self.bar_y().saturating_sub(12)};}self.maximized=!self.maximized;serial::line(if self.maximized{"H5K: GUI_MAXIMIZED"}else{"H5K: GUI_RESTORED"});self.draw();if self.app==Some(App::WinCopied){self.copied_geometry_metric();self.copied_list_targets();self.copied_modal_targets();}}
     fn load_workspace(&mut self){if !self.term.workspace{let b=unsafe{&mut *ptr::addr_of_mut!(WORK_BUFFER)};if let Some(n)=self.store.load_workspace(b){let _=crate::trial::workspace_load(&b[..n]);}else{crate::trial::workspace_ready();}self.term.workspace=true;}}
     fn save_workspace(&mut self)->bool{let b=unsafe{&mut *ptr::addr_of_mut!(WORK_BUFFER)};if let Some(n)=crate::trial::workspace_pack(b){self.store.save_workspace(&b[..n])}else{false}}
     fn rmm_key(&mut self,key:u8){
@@ -2373,7 +2423,7 @@ impl Ui{
         if self.app==Some(App::WinCopied)&&!self.minimized&&!self.menu&&key<0x3b{
             if key==0x0f&&!self.ctrl&&!self.alt{
                 match crate::trial::copied_session_tab(self.term.shift){
-                    Ok(())=>{if let Some(surface)=crate::trial::take_copied_window(){self.copied_window=Some(surface);}self.draw();serial::line("H5K: EXE13_NATIVE_REPAINT");},
+                    Ok(())=>{if let Some(surface)=crate::trial::take_copied_window(){self.copied_surface_update(surface);}self.draw();self.copied_geometry_metric();serial::line("H5K: EXE13_NATIVE_REPAINT");},
                     Err(e)=>{self.fs_msg=e;serial::write("H5K: EXE13_INPUT_ERROR|");serial::line(e);self.close();}
                 }
             }else if !self.ctrl&&!self.alt{
@@ -2469,8 +2519,8 @@ impl Ui{
             let apps=self.catalogue();for(i,a)in apps.iter().skip(self.menu_page*9).take(9).enumerate(){let t=Self::menu_tile(m,i);if Self::menu_pin_rect(t).hit(x,y){self.pin_toggle(*a);return;}if t.hit(x,y){self.select(*a);return;}}
             if y>=m.y+338&&y<m.y+376{if x>=m.x+20&&x<m.x+198{self.menu=false;self.search_focus=false;self.search_len=0;self.theme();}else if x>=m.x+208&&x<m.x+316{self.menu=false;if self.auth.account.is_some(){self.lock_account();}else{self.select(App::System);}}else if x>=m.x+326&&x<m.x+436{self.open_power();}}return;}self.menu=false;self.search_focus=false;self.search_len=0;self.draw();}
         if let Some(a)=self.app{let r=self.win;if !self.minimized&&r.hit(x,y){
-            if !self.maximized&&a!=App::WinLive{let edges=(if x<r.x+5{LEFT}else{0})|(if x>=r.x+r.w-5{RIGHT}else{0})|(if y<r.y+4{TOP}else{0})|(if y>=r.y+r.h-5{BOTTOM}else{0});if edges!=0{self.resize=Some(Resize{old:r,x,y,edges});self.resize_preview();return;}}
-            if y<r.y+42{if x>=r.x+r.w-38{self.close();}else if x>=r.x+r.w-73{self.maximize();}else if x>=r.x+r.w-108{self.minimize_window();}else if !self.maximized{self.begin_drag(x-r.x,y-r.y);}return;}
+            if !self.maximized&&a!=App::WinLive{let edges=(if x<r.x+5{LEFT}else{0})|(if x>=r.x+r.w-5{RIGHT}else{0})|(if y<r.y+4{TOP}else{0})|(if y>=r.y+r.h-5{BOTTOM}else{0});if edges!=0{if !self.window_policy(a).resize{serial::line("H5K: EXE16D_RESIZE_BLOCKED");self.copied_geometry_metric();return;}self.resize=Some(Resize{old:r,x,y,edges});self.resize_preview();return;}}
+            if y<r.y+42{if x>=r.x+r.w-38{self.window_close_command();}else if x>=r.x+r.w-73{self.maximize();}else if x>=r.x+r.w-108{self.minimize_window();}else if !self.maximized{self.begin_drag(x-r.x,y-r.y);}return;}
             let bx=self.content_x(a);let yy=r.y+58;
             if a==App::WinCopied{
                 if let Some((r,sw,sh))=self.copied_client_rect(){if r.hit(x,y){
@@ -2552,8 +2602,8 @@ impl Ui{
         for y in r.y..=bottom{pixel(r.x,y);pixel(right,y);}
     }
     fn resize_preview(&mut self){if let Some(s)=self.resize{let r=resize_rect(s,self.mx,self.my,self.c.fb.width,self.bar_y());if self.outline!=Some(r){if let Some(old)=self.outline.take(){self.outline_pixels(old,true);}self.outline_pixels(r,false);self.outline=Some(r);}}}
-    fn finish_resize(&mut self,commit:bool){if let Some(s)=self.resize.take(){self.cursor_hide();if let Some(r)=self.outline.take(){self.outline_pixels(r,true);}if commit{self.win=resize_rect(s,self.mx,self.my,self.c.fb.width,self.bar_y());self.restore=self.win;serial::metric("H5K: GUI_WINDOW_WIDTH=",self.win.w as u64);serial::metric("H5K: GUI_WINDOW_HEIGHT=",self.win.h as u64);serial::line("H5K: GUI_WINDOW_RESIZED");}self.draw();if self.app==Some(App::WinCopied){self.copied_geometry_metric();self.copied_list_targets();self.copied_modal_targets();}}}
-    fn snap(&mut self,side:u8){if self.app.is_none()||self.minimized||self.app==Some(App::WinLive){return;}if let Some(r)=snap_rect(self.c.fb.width,self.bar_y(),side){if !self.maximized{self.restore=self.win;}self.win=r;self.maximized=side==0;serial::metric("H5K: GUI_SNAP_SIDE=",side as u64);serial::line("H5K: GUI_WINDOW_SNAPPED");self.notify("Window layout changed");self.draw();}else{self.notify("Display too narrow for side-by-side windows");self.draw();}}
+    fn finish_resize(&mut self,commit:bool){if let Some(s)=self.resize.take(){self.cursor_hide();if let Some(r)=self.outline.take(){self.outline_pixels(r,true);}if commit&&self.app.is_some_and(|a|self.window_policy(a).resize){self.win=resize_rect(s,self.mx,self.my,self.c.fb.width,self.bar_y());self.restore=self.win;serial::metric("H5K: GUI_WINDOW_WIDTH=",self.win.w as u64);serial::metric("H5K: GUI_WINDOW_HEIGHT=",self.win.h as u64);serial::line("H5K: GUI_WINDOW_RESIZED");}self.draw();if self.app==Some(App::WinCopied){self.copied_geometry_metric();self.copied_list_targets();self.copied_modal_targets();}}}
+    fn snap(&mut self,side:u8){if self.app.is_none()||self.minimized||self.app==Some(App::WinLive){return;}if !self.window_command_allowed(2){self.restore=self.win;serial::line("H5K: EXE16D_SNAP_BLOCKED");self.draw();if self.app==Some(App::WinCopied){self.copied_geometry_metric();}return;}if let Some(r)=snap_rect(self.c.fb.width,self.bar_y(),side){if !self.maximized{self.restore=self.win;}self.win=r;self.maximized=side==0;serial::metric("H5K: GUI_SNAP_SIDE=",side as u64);serial::line("H5K: GUI_WINDOW_SNAPPED");self.notify("Window layout changed");self.draw();}else{self.notify("Display too narrow for side-by-side windows");self.draw();}}
     fn notify(&mut self,msg:&'static str){if self.notices[0]==Some(msg){return;}for i in (1..6).rev(){self.notices[i]=self.notices[i-1];}self.notices[0]=Some(msg);}
     fn notification_rect(&self)->Rect{let w=340.min(self.c.fb.width-20);Rect{x:self.c.fb.width-w-10,y:53,w,h:(self.bar_y()-63).min(286)}}
     fn running_apps(&self)->[Option<App>;12]{let mut v=[None;12];let mut n=0;if let Some(a)=self.app{v[n]=Some(a);n+=1;}for s in self.background.iter().rev().flatten(){if n<12{v[n]=Some(s.app);n+=1;}}v}
@@ -2561,7 +2611,7 @@ impl Ui{
     fn toggle_tasks(&mut self){self.context=None;self.notifications=false;self.menu=false;self.task_switch=!self.task_switch;serial::line("H5K: GUI_TASK_SWITCHER");self.draw();}
     fn cycle_task(&mut self){let n=self.alt_apps.iter().flatten().count();if n==0{return;}self.alt_index=(self.alt_index+1)%n;if let Some(a)=self.alt_apps[self.alt_index]{self.focus_task(a);serial::line("H5K: GUI_ALT_TAB");}}
     fn focus_task(&mut self,a:App){self.task_switch=false;self.context=None;self.notifications=false;self.select(a);}
-    fn minimize_window(&mut self){if self.app.is_some()&&!self.minimized{self.minimized=true;serial::line("H5K: GUI_MINIMIZED");let r=self.win;let animate=self.app!=Some(App::WinLive);self.draw();if animate{self.animate_window(r,false);}}}
+    fn minimize_window(&mut self){if !self.window_command_allowed(0){serial::line("H5K: EXE16D_MINIMIZE_BLOCKED");self.draw();if self.app==Some(App::WinCopied){self.copied_geometry_metric();}return;}if self.app.is_some()&&!self.minimized{self.minimized=true;serial::line("H5K: GUI_MINIMIZED");let r=self.win;let animate=self.app!=Some(App::WinLive);self.draw();if animate{self.animate_window(r,false);}}}
     fn image_menu(&mut self,l:crate::http::Link){let w=242;let h=164;self.menu=false;self.notifications=false;self.task_switch=false;self.image_context=Some(l);self.context=Some((Rect{x:self.mx.min(self.c.fb.width.saturating_sub(w+4)),y:self.my.min(self.bar_y().saturating_sub(h+4)),w,h},true));serial::line("H5K: BROWSER_IMAGE_CONTEXT");self.draw();}
     fn right_click(&mut self){if self.picker.is_some()||self.power_menu||self.auth.stage!=0||self.mode_preview.is_some()||self.shell_notice.is_some()||self.drag.is_some()||self.resize.is_some(){return;}
         if self.app==Some(App::WinLive)&&!self.minimized{return;}
@@ -2574,7 +2624,7 @@ impl Ui{
         self.context=Some((Rect{x:self.mx.min(self.c.fb.width-w-4),y:self.my.min(self.bar_y()-h-4),w,h},in_window));
         serial::line("H5K: GUI_CONTEXT_MENU");self.draw();
     }
-    fn context_action(&mut self,row:usize,window:bool){self.context=None;if let Some(l)=self.image_context.take(){match row{0=>self.open_web_image(l),1=>self.save_link_photo(l,false),2=>self.save_link_photo(l,true),3=>{self.url=l.url;self.url_len=l.len;self.page.form_focus=false;self.draw();},_=>self.draw()}return;}if window{match row{0=>self.minimize_window(),1=>self.maximize(),2=>self.snap(1),3=>self.snap(2),4=>self.close(),_=>self.draw()}}else{match row{0=>self.select(App::Files),1=>self.select(App::System),2=>self.theme(),3=>{self.alternate_wall=!self.alternate_wall;self.persist_appearance();self.draw();},4=>self.toggle_tasks(),_=>self.draw()}}}
+    fn context_action(&mut self,row:usize,window:bool){self.context=None;if let Some(l)=self.image_context.take(){match row{0=>self.open_web_image(l),1=>self.save_link_photo(l,false),2=>self.save_link_photo(l,true),3=>{self.url=l.url;self.url_len=l.len;self.page.form_focus=false;self.draw();},_=>self.draw()}return;}if window{match row{0=>self.minimize_window(),1=>self.maximize(),2=>self.snap(1),3=>self.snap(2),4=>self.window_close_command(),_=>self.draw()}}else{match row{0=>self.select(App::Files),1=>self.select(App::System),2=>self.theme(),3=>{self.alternate_wall=!self.alternate_wall;self.persist_appearance();self.draw();},4=>self.toggle_tasks(),_=>self.draw()}}}
     fn begin_drag(&mut self,ox:usize,oy:usize){
         use crate::compositor::{Area,DragLayer};
         self.drag=Some((ox,oy));self.drag_target=None;self.drag_layer=None;

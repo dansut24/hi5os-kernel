@@ -6769,7 +6769,8 @@ static mut DIRECT_WINDOW_EXTRA:[DirectWindowExtra;crate::winwindow::WINDOW_LIMIT
 static mut DIRECT_DC:crate::compat_dc::Table=crate::compat_dc::Table::new();
 static mut DIRECT_DISPLAY:(u32,u32)=(0,0);
 // Retained client pixels are independent of the physical framebuffer.
-pub struct CopiedWindowSurface{pub title:alloc::string::String,pub client:crate::compositor::Surface,pub logical_w:usize,pub logical_h:usize}
+// Actual top-level Win32 style accompanies every retained presentation.
+pub struct CopiedWindowSurface{pub title:alloc::string::String,pub client:crate::compositor::Surface,pub logical_w:usize,pub logical_h:usize,pub hwnd:u64,pub style:u32}
 // Presentation-only bitmaps never replace a guest's logical GDI surface.
 // A bounded 2x pass uses the existing common-control painters at higher
 // sample density, then releases every temporary GDI bitmap.
@@ -11279,6 +11280,11 @@ unsafe fn copied_modal_root()->Option<u64>{
     })
 }
 pub fn copied_modal_active()->bool{unsafe{copied_modal_root().is_some()}}
+pub fn copied_modal_close()->Result<bool,&'static str>{unsafe{
+    let Some(root)=copied_modal_root()else{return Ok(false);};
+    direct_message_post(0,DirectMessage{hwnd:root,id:0x10,wparam:0,lparam:0}).map_err(|_|"Modal close queue full")?;
+    copied_input_turn().map(|_|true)
+}}
 pub fn copied_modal_key(vk:u64)->Result<bool,&'static str>{unsafe{
     let Some(root)=copied_modal_root()else{return Ok(false);};
     if !matches!(vk,13|27){return Ok(false);}
@@ -18764,7 +18770,9 @@ unsafe fn direct_editor_surface_capture_inner(fb:crate::boot::Framebuffer)->bool
             .or_else(||(&*ptr::addr_of!(DIRECT_CAPTIONS)).iter().find(|v|v.hwnd==root).map(|v|alloc::string::String::from_utf16_lossy(&v.text[..v.len.min(v.text.len())])))
             .unwrap_or_default();
         if title.is_empty()||drawn==0{return false;}
-        *ptr::addr_of_mut!(COPIED_WINDOW_SURFACE)=Some(CopiedWindowSurface{title,client,logical_w:width,logical_h:height});
+        let style=d.long(root,-16).unwrap_or(0)as u32;
+        serial::metric("H5K: EXE16D_GUEST_WINDOW_STYLE=",style as u64);
+        *ptr::addr_of_mut!(COPIED_WINDOW_SURFACE)=Some(CopiedWindowSurface{title,client,logical_w:width,logical_h:height,hwnd:root,style});
         serial::metric("H5K: EXE12_CLIENT_WIDTH=",width as u64);
         serial::metric("H5K: EXE12_CLIENT_HEIGHT=",height as u64);
         serial::metric("H5K: DIRECT_EDITOR_COMPOSED_PIXELS=",drawn);

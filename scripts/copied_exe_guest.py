@@ -254,39 +254,58 @@ def main():
                 assert b"EXE13_GUEST_RELEASED" not in turn
                 assert b"EXE16B_TEST_ABOUT_POINT=" in turn
                 print("EXE16B_REAL_MODAL_QUALIFIED")
-                # Qualify high-resolution common-control rasterization and
-                # enlarged client geometry after a real native maximize.
+                # Qualify high-resolution rendering without giving a fixed
+                # Windows dialog fictitious resizing/maximizing capabilities.
                 logical_w=metric(b"EXE12_CLIENT_WIDTH",turn);logical_h=metric(b"EXE12_CLIENT_HEIGHT",turn)
                 assert metric(b"EXE16C_RENDER_WIDTH",turn)==logical_w*2
                 assert metric(b"EXE16C_RENDER_HEIGHT",turn)==logical_h*2
                 assert metric(b"EXE16C_HIGHRES_CONTROLS",turn)>=20
+                style=metric(b"EXE16D_GUEST_WINDOW_STYLE",turn)
+                assert style&0x00070000==0 and style&0x00080000
+                assert metric(b"EXE16D_WINDOW_CAPABILITIES",turn)==8
                 orig_size=metric(b"EXE16C_CLIENT_SIZE")
-                def title_maximize(marker):
-                    pos=metric(b"EXE16C_FRAME_POS");size=metric(b"EXE16C_FRAME_SIZE")
-                    tx=(pos>>32)+(size>>32)-55;ty=(pos&0xffffffff)+22
-                    control_move((tx<<32)|ty)
+                frame=metric(b"EXE16C_FRAME_SIZE")
+                assert orig_size==(logical_w<<32)|logical_h
+                def denied_click(x,y,marker):
+                    control_move((x<<32)|y)
                     off=log.stat().st_size
                     call("human-monitor-command",{"command-line":"mouse_button 1"})
-                    call("human-monitor-command",{"command-line":"mouse_button 0"})
                     wait(marker,30,off)
-                    wait(b"EXE16C_CLIENT_SIZE",30,off)
-                    return log.read_bytes()[off:]
-                turn=title_maximize(b"GUI_MAXIMIZED")
-                enlarged=metric(b"EXE16C_CLIENT_SIZE",turn)
-                assert enlarged>>32>orig_size>>32 and enlarged&0xffffffff>orig_size&0xffffffff
-                assert metric(b"EXE16C_LOGICAL_SIZE",turn)==(logical_w<<32)|logical_h
-                ppm=tmp/"maximized.ppm";call("screendump",{"filename":str(ppm)})
-                subprocess.run(["/usr/bin/python3","-c","from PIL import Image; import sys; Image.open(sys.argv[1]).save(sys.argv[2])",str(ppm),str(dist/"copied-exe-maximized.png")],check=True)
-                # Reopen and dismiss About using the transformed coordinates
-                # at enlarged size, proving real hit testing still matches.
+                    call("human-monitor-command",{"command-line":"mouse_button 0"})
+                    wait(b"EXE16C_FRAME_SIZE",30,off)
+                    data=log.read_bytes()[off:]
+                    assert metric(b"EXE16C_FRAME_SIZE",data)==frame
+                    assert metric(b"EXE16C_CLIENT_SIZE",data)==orig_size
+                    assert b"GUI_MAXIMIZED" not in data and b"GUI_MINIMIZED" not in data and b"GUI_WINDOW_RESIZED" not in data
+                pos=metric(b"EXE16C_FRAME_POS");fx,fy=pos>>32,pos&0xffffffff;fw,fh=frame>>32,frame&0xffffffff
+                denied_click(fx+fw-55,fy+22,b"EXE16D_MAXIMIZE_BLOCKED")
+                denied_click(fx+fw-90,fy+22,b"EXE16D_MINIMIZE_BLOCKED")
+                denied_click(fx+fw-2,fy+fh//2,b"EXE16D_RESIZE_BLOCKED")
+                off=log.stat().st_size
+                key("ctrl-alt-2");wait(b"EXE16D_SNAP_BLOCKED",30,off)
+                wait(b"EXE16C_FRAME_SIZE",30,off)
+                assert metric(b"EXE16C_FRAME_SIZE",log.read_bytes()[off:])==frame
+                # Modal uses its own HWND, client size and style; close the
+                # genuine modal with WM_CLOSE via the shell title control.
                 about=metric(b"EXE16B_TEST_ABOUT_HWND")
                 turn=control_click(metric(b"EXE16B_TEST_ABOUT_POINT"),about)
-                assert metric(b"EXE16B_MODAL_SUSPENDED",turn)>0
-                turn=control_click(metric(b"EXE16B_TEST_CLOSE_POINT",turn),metric(b"EXE16B_TEST_CLOSE_HWND",turn))
-                assert b"EXE16B_MODAL_ENDED=" in turn
-                turn=title_maximize(b"GUI_RESTORED")
-                assert metric(b"EXE16C_CLIENT_SIZE",turn)==orig_size
-                print("EXE16C_SCALED_INPUT_QUALIFIED")
+                modal=metric(b"EXE16B_MODAL_SUSPENDED",turn)
+                assert metric(b"EXE16D_WINDOW_CAPABILITIES",turn)==8
+                assert b"EXE16D_GUEST_FRAME_REFIT" in turn
+                assert metric(b"EXE16C_FRAME_SIZE",turn)!=frame
+                pos=metric(b"EXE16C_FRAME_POS",turn);size=metric(b"EXE16C_FRAME_SIZE",turn)
+                control_move((((pos>>32)+(size>>32)-20)<<32)|((pos&0xffffffff)+22))
+                off=log.stat().st_size
+                call("human-monitor-command",{"command-line":"mouse_button 1"})
+                wait(b"EXE14_NATIVE_REPAINT",30,off)
+                call("human-monitor-command",{"command-line":"mouse_button 0"})
+                turn=log.read_bytes()[off:]
+                assert metric(b"EXE16B_MODAL_ENDED",turn)==modal
+                assert metric(b"EXE16C_FRAME_SIZE",turn)==frame
+                assert b"EXE13_GUEST_RELEASED" not in turn
+                ppm=tmp/"fixed-dialog.ppm";call("screendump",{"filename":str(ppm)})
+                subprocess.run(["/usr/bin/python3","-c","from PIL import Image; import sys; Image.open(sys.argv[1]).save(sys.argv[2])",str(ppm),str(dist/"copied-exe-fixed-dialog.png")],check=True)
+                print("EXE16D_FIXED_STYLE_QUALIFIED")
                 p0=log.stat().st_size
                 key("esc");wait(b"EXE12_NATIVE_WINDOW_CLOSED",30,p0)
                 assert b"EXE13_GUEST_RELEASED" in log.read_bytes()[p0:]
@@ -339,7 +358,7 @@ def main():
                 assert b"COPIED_EXE_WINSOCK_FIXTURE_OK" in report
                 assert b"COPIED_EXE_WINSOCK_STARTED" in report, "Genuine application never initialized Winsock"
                 for line in report.decode(errors="replace").splitlines():
-                    if any(t in line for t in ("COPIED_EXE_PREVIEW_","COPIED_EXE_WINDOW_","COPIED_EXE_NO_VISIBLE_ROOT","DIRECT_DIALOG_","DIRECT_MESSAGE_UNSUPPORTED","DIRECT_API_REJECTED","DIRECT_API_INVALID_RETURN","DIRECT_COMMON_WINDOW_CREATED","DIRECT_EDITOR_COMPOSED_PIXELS","DIRECT_USER32_CLASS|","DIRECT_SHOW_","EXE07_","EXE08_","EXE09_","EXE10_","EXE11_","EXE12_","EXE13_","EXE14_","EXE15_","EXE15B_","EXE15C_","EXE16_","EXE16B_","EXE16C_","DIRECT_MODAL_","DIRECT_COMMON_UNSUPPORTED_","DIRECT_COMMON_MESSAGE_UNSUPPORTED=","EXE02_SHARED_API_ERROR|","EXE03_SHARED_API_ERROR|","COPIED_EXE_STATUS=","COPIED_EXE_RIP=","COPIED_EXE_COMPLETED_APIS=","COPIED_EXE_FIRST_IMPORT|","COPIED_EXE_IMPORT_OUTSTANDING|")):print("EXE07_GUI:",line)
+                    if any(t in line for t in ("COPIED_EXE_PREVIEW_","COPIED_EXE_WINDOW_","COPIED_EXE_NO_VISIBLE_ROOT","DIRECT_DIALOG_","DIRECT_MESSAGE_UNSUPPORTED","DIRECT_API_REJECTED","DIRECT_API_INVALID_RETURN","DIRECT_COMMON_WINDOW_CREATED","DIRECT_EDITOR_COMPOSED_PIXELS","DIRECT_USER32_CLASS|","DIRECT_SHOW_","EXE07_","EXE08_","EXE09_","EXE10_","EXE11_","EXE12_","EXE13_","EXE14_","EXE15_","EXE15B_","EXE15C_","EXE16_","EXE16B_","EXE16C_","EXE16D_","DIRECT_MODAL_","DIRECT_COMMON_UNSUPPORTED_","DIRECT_COMMON_MESSAGE_UNSUPPORTED=","EXE02_SHARED_API_ERROR|","EXE03_SHARED_API_ERROR|","COPIED_EXE_STATUS=","COPIED_EXE_RIP=","COPIED_EXE_COMPLETED_APIS=","COPIED_EXE_FIRST_IMPORT|","COPIED_EXE_IMPORT_OUTSTANDING|")):print("EXE07_GUI:",line)
                 for line in report.decode(errors="replace").splitlines():
                     if "EXE05_WINSOCK_" in line:print(line)
                 trace = report.decode(errors="replace").splitlines()
@@ -392,7 +411,7 @@ def main():
         except Exception:
             if log.exists():
                 for line in log.read_text(errors="replace").splitlines():
-                    if any(k in line for k in ("EXE16C_", "EXE16B_", "DIRECT_MODAL_", "EXE16_", "EXE15C_", "EXE15B_", "EXE15_", "EXE14_", "EXE13_", "DIRECT_TRANSLATED_CHARACTER", "DIRECT_API_REJECTED", "DIRECT_COMMON_MESSAGE_UNSUPPORTED", "EXE12_NATIVE_WINDOW_")):
+                    if any(k in line for k in ("EXE16D_", "EXE16C_", "EXE16B_", "DIRECT_MODAL_", "EXE16_", "EXE15C_", "EXE15B_", "EXE15_", "EXE14_", "EXE13_", "DIRECT_TRANSLATED_CHARACTER", "DIRECT_API_REJECTED", "DIRECT_COMMON_MESSAGE_UNSUPPORTED", "EXE12_NATIVE_WINDOW_")):
                         print("EXE14_DIAGNOSTIC:",line,flush=True)
             raise
         finally:
