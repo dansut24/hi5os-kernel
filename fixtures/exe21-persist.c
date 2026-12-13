@@ -24,6 +24,8 @@ API I DeleteFileW(const W *);
 #define END (2U*1024U*1024U)
 static const W dir[]=L"C:\\Program Files\\Hi5Probe64";
 static const W file[]=L"C:\\Program Files\\Hi5Probe64\\payload.bin";
+/* Used by both variants: force a real DIR64 relocation, not a dummy section. */
+static const W *volatile fileptr=file;
 static const W invalid[]=L"C:\\..\\Documents\\escape.bin";
 static const W temp[]=L"C:\\Temp\\Hi5Probe64";
 static const W users[]=L"C:\\Users\\Hi5Probe64";
@@ -45,7 +47,7 @@ void hi5_entry(void){
 #endif
     OK(GetFileAttributesW(dir)==16&&GetFileAttributesW(temp)==16&&GetFileAttributesW(appdata)==16,20);
     OK(CreateFileW(invalid,R,1,0,3,0x80,0)==BAD&&GetLastError()==123,21);
-    H h2=CreateFileW(file,R,1,0,3,0x80,0);OK(h2!=BAD,22);
+    H h2=CreateFileW(fileptr,R,1,0,3,0x80,0);OK(h2!=BAD,22);
     OK(GetFileSize(h2,&hi)==END+3&&hi==0,23);
     OK(ReadFile(h2,b,16,&n,0)&&n==16,24);
     const char *head="H5EXE21A";

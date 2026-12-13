@@ -145,6 +145,7 @@ for mode in write read; do
     clang --target=x86_64-pc-windows-msvc -ffreestanding -fno-stack-protector -fno-builtin -O1 "${flags[@]}" -c fixtures/exe21-persist.c -o "target/hi5-fixture/exe21-$mode.obj"
     lld-link /entry:hi5_entry /subsystem:console /nodefaultlib /dynamicbase /base:0x140000000 /machine:x64 /timestamp:0 "/out:target/hi5-fixture/exe21-$mode.exe" "target/hi5-fixture/exe21-$mode.obj" target/hi5-fixture/exe21-kernel64.lib
 done
+python3 scripts/exe21_reloc_check.py target/hi5-fixture/exe21-write.exe target/hi5-fixture/exe21-read.exe
 clang --target=x86_64-pc-windows-msvc -c fixtures/hello.s -o target/hi5-fixture/hello.obj
 lld-link /lib /def:fixtures/kernel32.def /machine:x64 /out:target/hi5-fixture/kernel32.lib
 lld-link /entry:hi5_entry /subsystem:console /nodefaultlib /fixed /base:0x100000000 /filealign:512 /timestamp:0 /out:target/hi5-fixture/hello.exe target/hi5-fixture/hello.obj target/hi5-fixture/kernel32.lib
