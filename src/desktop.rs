@@ -959,9 +959,17 @@ impl Ui{
             }
         }
     }
+    fn copied_modal_targets(&self){
+        if let Some((r,sw,sh))=self.copied_client_rect(){
+            let [about,close]=crate::trial::copied_modal_targets();
+            for (target,marker) in [(about,"H5K: EXE16B_TEST_ABOUT_POINT="),(close,"H5K: EXE16B_TEST_CLOSE_POINT=")]{
+                if let Some((x,y))=target{serial::metric(marker,(((r.x+x*r.w/sw)as u64)<<32)|(r.y+y*r.h/sh)as u64);}
+            }
+        }
+    }
     fn copied_input_result(&mut self,result:Result<bool,&'static str>){
         match result{
-            Ok(true)=>{if let Some(surface)=crate::trial::take_copied_window(){self.copied_window=Some(surface);}self.draw();self.copied_list_targets();serial::line("H5K: EXE14_NATIVE_REPAINT");},
+            Ok(true)=>{if let Some(surface)=crate::trial::take_copied_window(){self.copied_window=Some(surface);}self.draw();self.copied_list_targets();self.copied_modal_targets();serial::line("H5K: EXE14_NATIVE_REPAINT");},
             Ok(false)=>{},
             Err(e)=>{self.fs_msg=e;serial::write("H5K: EXE14_INPUT_ERROR|");serial::line(e);self.close();}
         }
@@ -1000,7 +1008,7 @@ impl Ui{
             }
         }
         serial::metric("H5K: EXE14_POINTER=",((self.mx as u64)<<32)|self.my as u64);
-        self.copied_list_targets();
+        self.copied_list_targets();self.copied_modal_targets();
         serial::line("H5K: EXE12_NATIVE_WINDOW_PRESENTED");
     }
     fn copied_exe_action(&mut self,path:&str){
@@ -2338,6 +2346,9 @@ impl Ui{
         if key==0x01&&self.office_menu.is_some(){self.office_menu=None;self.draw();return;}
         if key==0x01&&self.app==Some(App::Word)&&self.word_find&&!self.minimized&&!self.menu{self.word_key(key);return;}
         if key==0x01&&self.app==Some(App::Browser)&&(self.pending_images.is_some()||self.pending_js.is_some())&&!self.browser_settings&&!self.menu{if self.pending_js.is_some(){serial::line("H5K: BROWSER_JS_QUEUE_ESCAPE");}self.stop_pending_images();self.draw();return;}
+        if self.app==Some(App::WinCopied)&&!self.minimized&&!self.menu&&crate::trial::copied_modal_active()&&matches!(key,1|0x1c){
+            let result=crate::trial::copied_modal_key(if key==1{27}else{13});self.copied_input_result(result);return;
+        }
         if key==0x01{if self.app==Some(App::Browser)&&self.browser_settings{self.browser_settings_toggle();}else if self.menu{self.menu=false;self.search_focus=false;self.search_len=0;self.draw();}else{self.close();}return;}
         if !self.menu&&!self.minimized{if let Some(App::Native(i))=self.app{self.native_key(i as usize,key);return;}}
         if key==0x41&&(self.app==Some(App::Files)||self.app==Some(App::Notepad)){self.switch_file((self.file+1)%FILE_COUNT);return;}

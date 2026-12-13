@@ -7072,13 +7072,13 @@ pub fn copied_controls_targets()->[Option<(usize,usize)>;2]{unsafe{
 }}
 unsafe fn copied_input_turn()->Result<(), &'static str>{
     if !copied_session_active()||H5_TRIAL_STATUS!=5{return Err("Copied guest is not suspended");}
-    let calls=DIRECT_API_CALLS;let root=cpu::cr3();H5_RESUME=1;
+    let calls=DIRECT_API_CALLS;let modal_messages=COPIED_MODAL_MESSAGES;let root=cpu::cr3();H5_RESUME=1;
     let status=enter(0,300);
     let pd=ptr::addr_of!(platform::USER_PD.0).cast::<u64>();
     if status!=5||cpu::cr3()!=root||!platform::entry_stack_guard_ok()||!(0..3).all(|i|pd.add(DIRECT_PD+i).read()==0)||phys(DIRECT_COPIED_STACK.0,1,false).is_some(){
         serial::metric("H5K: EXE14_RESUME_STOP_STATUS=",status);return Err("Copied guest stopped during input");
     }
-    if DIRECT_API_CALLS<=calls||(&*ptr::addr_of!(COPIED_WINDOW_SURFACE)).is_none(){return Err("Copied guest did not repaint");}
+    if (DIRECT_API_CALLS<=calls&&COPIED_MODAL_MESSAGES<=modal_messages)||(&*ptr::addr_of!(COPIED_WINDOW_SURFACE)).is_none(){return Err("Copied guest did not repaint");}
     serial::metric("H5K: EXE14_RESUMED_API_CALLS=",DIRECT_API_CALLS-calls);Ok(())
 }
 pub fn copied_edit_key(scan:u8,shift:bool)->Result<bool,&'static str>{unsafe{
@@ -7209,7 +7209,7 @@ unsafe fn direct_user_reset(){
     DIRECT_DESKTOP=crate::winwindow::Desktop::new();
     DIRECT_CLASS_INFO=[[0;80];crate::winwindow::CLASS_LIMIT];for v in &mut *ptr::addr_of_mut!(DIRECT_WINDOW_EXTRA){*v=EMPTY_WINDOW_EXTRA;}
     (&mut *ptr::addr_of_mut!(DIRECT_DC)).clear();
-    DIRECT_GETDC_OK=0;DIRECT_CLASS_OK=0;DIRECT_STRING_OK=0;DIRECT_WINDOW_OK=0;DIRECT_WINDOW_TAIL_CALLS=0;DIRECT_CREATE_DEPTH=0;DIRECT_CREATES=[DIRECT_EMPTY_CREATE;8];FULL92_MODAL=[FULL92_EMPTY_MODAL;8];
+    DIRECT_GETDC_OK=0;DIRECT_CLASS_OK=0;DIRECT_STRING_OK=0;DIRECT_WINDOW_OK=0;DIRECT_WINDOW_TAIL_CALLS=0;DIRECT_CREATE_DEPTH=0;DIRECT_CREATES=[DIRECT_EMPTY_CREATE;8];FULL92_MODAL=[FULL92_EMPTY_MODAL;8];COPIED_MODAL_MESSAGES=0;(&mut *ptr::addr_of_mut!(COPIED_MODAL_TEXT)).clear();
 }
 // The resource object retains the genuine PE group and selected image RVA.
 // Rendering/decoding and file-based image loading are separate services.
@@ -10554,6 +10554,7 @@ unsafe fn direct_common_message(m:DirectMessage,wide:bool)->Result<u64,u32>{
     let i=(&*ptr::addr_of!(DIRECT_COMMON_WINDOWS)).iter().position(|v|v.hwnd==m.hwnd&&m.hwnd!=0).ok_or(1400u32)?;
     let name=(&*ptr::addr_of!(DIRECT_DESKTOP)).class_name(m.hwnd).ok_or(1400u32)?;
     if matches!(m.id,7|8){return exe11_common_focus(i,m,name.eq_ignore_ascii_case(b"Edit"));}
+    if copied_modal_readonly(m.hwnd)&&matches!(m.id,0x0c|0x0d|0x0e){return copied_modal_caption(m.hwnd,m.id,m.wparam,m.lparam,wide);}
     if DIRECT_COPIED_APP&&copied_session_active()&&copied_edit_supported(m.hwnd)&&matches!(m.id,0x100|0x101|0x102|0x201|0x202){
         if m.id==0x201{
             let d=&mut *ptr::addr_of_mut!(DIRECT_DESKTOP);
@@ -11236,6 +11237,76 @@ static mut DIRECT_CREATE_DEPTH:usize=0;
 struct Full92Modal{owner:u64,owner_enabled:bool,old_focus:u64,first:u64,result:Option<u64>,steps:u32,last_paint:u64}
 const FULL92_EMPTY_MODAL:Full92Modal=Full92Modal{owner:0,owner_enabled:false,old_focus:0,first:0,result:None,steps:0,last_paint:0};
 static mut FULL92_MODAL:[Full92Modal;8]=[FULL92_EMPTY_MODAL;8];
+// A modal's callback-return gate is replayed only after a real input turn.
+// No synthetic DialogBox result and no host pointers in the guest frame.
+static mut COPIED_MODAL_MESSAGES:u64=0;
+static mut COPIED_MODAL_TEXT:alloc::vec::Vec<(u64,alloc::vec::Vec<u16>)>=alloc::vec::Vec::new();
+unsafe fn copied_modal_root()->Option<u64>{
+    if !DIRECT_COPIED_APP{return None;}
+    let d=&*ptr::addr_of!(DIRECT_DESKTOP);
+    (0..DIRECT_CREATE_DEPTH).rev().find_map(|i|{
+        let c=DIRECT_CREATES[i];
+        if matches!(c.at,876|889|943)&&c.phase==4&&d.visible(c.handle){Some(c.handle)}else{None}
+    })
+}
+pub fn copied_modal_active()->bool{unsafe{copied_modal_root().is_some()}}
+pub fn copied_modal_key(vk:u64)->Result<bool,&'static str>{unsafe{
+    let Some(root)=copied_modal_root()else{return Ok(false);};
+    if !matches!(vk,13|27){return Ok(false);}
+    let d=&*ptr::addr_of!(DIRECT_DESKTOP);let focus=d.focus();
+    let h=if d.is_child(root,focus){focus}else{root};
+    direct_message_post(0,DirectMessage{hwnd:h,id:0x100,wparam:vk,lparam:1}).map_err(|_|"Modal input queue full")?;
+    copied_input_turn().map(|_|true)
+}}
+pub fn copied_modal_targets()->[Option<(usize,usize)>;2]{unsafe{
+    let mut result=[None,None];if !copied_session_active(){return result;}
+    let d=&*ptr::addr_of!(DIRECT_DESKTOP);let Some(root)=direct_manual_root(d)else{return result;};let Some(r)=d.screen_rect(root)else{return result;};
+    let modal=copied_modal_root()==Some(root);
+    // Test discovery only: locate real application About button or standard IDOK.
+    for h in (0..crate::winwindow::WINDOW_LIMIT).filter_map(|i|d.handle_at(i)).filter(|&h|d.is_child(root,h)&&copied_button_supported(h)){
+        let Some(i)=copied_control_index(h)else{continue;};let c=&DIRECT_COMMON_WINDOWS[i];
+        let label=alloc::string::String::from_utf16_lossy(&c.text[..c.len]).replace('&',"");
+        if !(if modal{d.id(h)==Some(1)}else{label.trim().eq_ignore_ascii_case("About")}){continue;}
+        let Some(q)=d.screen_rect(h)else{continue;};let x=(q[0]+q[2])/2;let y=(q[1]+q[3])/2;
+        if x>=r[0]&&y>=r[1]&&direct_manual_hit(d,root,[x,y])==Some(h){
+            serial::metric(if modal{"H5K: EXE16B_TEST_CLOSE_HWND="}else{"H5K: EXE16B_TEST_ABOUT_HWND="},h);
+            result[modal as usize]=Some(((x-r[0])as usize,(y-r[1])as usize));break;
+        }
+    }result
+}}
+unsafe fn copied_modal_readonly(h:u64)->bool{
+    let d=&*ptr::addr_of!(DIRECT_DESKTOP);
+    // WM_INITDIALOG precedes the visible modal root; include a phase-3 modal
+    // so the guest can set its read-only multiline text during initialization.
+    DIRECT_COPIED_APP&&d.class_name(h).is_some_and(|n|n.eq_ignore_ascii_case(b"Edit"))
+        &&d.long(h,-16).is_some_and(|s|s&0x804==0x804&&s&0x20==0)
+        &&(0..DIRECT_CREATE_DEPTH).any(|i|matches!(DIRECT_CREATES[i].at,876|889|943)&&d.is_child(DIRECT_CREATES[i].handle,h))
+}
+unsafe fn copied_modal_caption(h:u64,msg:u32,wp:u64,lp:u64,wide:bool)->Result<u64,u32>{
+    let texts=&mut *ptr::addr_of_mut!(COPIED_MODAL_TEXT);
+    match msg{
+        0x0c=>{
+            let mut value=alloc::vec::Vec::new();
+            if lp!=0{
+                let mut ended=false;
+                for i in 0..4096{let ch=direct_format_unit(lp,i,wide)?;if ch==0{ended=true;break;}value.push(if wide{ch}else{direct_font_ansi(ch as u8)});}
+                if !ended{return Err(122);}
+            }
+            let len=value.len();
+            if let Some(v)=texts.iter_mut().find(|v|v.0==h){v.1=value;}else{texts.push((h,value));}
+            let _=direct_paint_api(487,h,0,1);serial::metric("H5K: EXE16B_MODAL_TEXT_UNITS=",len as u64);Ok(1)
+        },
+        0x0e=>Ok(texts.iter().find(|v|v.0==h).map_or(0,|v|v.1.len())as u64),
+        0x0d=>{
+            let cap=wp as i32;if cap<=0{return Ok(0);}
+            let text=texts.iter().find(|v|v.0==h).map_or(&[][..],|v|v.1.as_slice());
+            let n=text.len().min(cap as usize-1);let step=if wide{2}else{1};let out=phys(lp,(n+1)*step,true).ok_or(998u32)?;
+            for (i,&ch) in text[..n].iter().enumerate(){if wide{ptr::write_unaligned(out.add(i*2).cast::<u16>(),ch);}else{*out.add(i)=direct_format_convert(ch,true,false)as u8;}}
+            ptr::write_bytes(out.add(n*step),0,step);Ok(n as u64)
+        },
+        _=>Err(50)
+    }
+}
 unsafe fn full92_end_dialog(h:u64,result:u64)->Result<u64,u32>{
     if direct_window_owner(h)!=Some(DIRECT_THREAD_CURRENT){return Err(1400);}
     let i=(0..DIRECT_CREATE_DEPTH).rev().find(|&i|DIRECT_CREATES[i].handle==h&&matches!(DIRECT_CREATES[i].at,876|889|943)).ok_or(1400u32)?;
@@ -11249,8 +11320,10 @@ unsafe fn full92_modal_finish(f:&mut Frame,i:usize,result:u64,error:Option<u32>)
     let d=&mut *ptr::addr_of_mut!(DIRECT_DESKTOP);
     let q=&mut *ptr::addr_of_mut!(DIRECT_MSG_QUEUE);
     q.retain(|(_,msg,_)|msg.hwnd!=c.handle&&!d.is_child(c.handle,msg.hwnd));
+    (&mut *ptr::addr_of_mut!(COPIED_MODAL_TEXT)).retain(|v|!d.is_child(c.handle,v.0));
     d.discard_tree(c.handle);
     direct_prune_window_owners();
+    if DIRECT_COPIED_APP&&error.is_none(){serial::metric("H5K: EXE16B_MODAL_ENDED=",c.handle);}
     if m.owner_enabled{if let Some(style)=d.long(m.owner,-16){d.set_long(m.owner,-16,style&!0x08000000);}}
     if m.old_focus==0||d.rect(m.old_focus).is_some(){d.set_focus(m.old_focus);}
     FULL92_MODAL[i]=FULL92_EMPTY_MODAL;DIRECT_CREATES[i]=DIRECT_EMPTY_CREATE;DIRECT_CREATE_DEPTH-=1;
@@ -11275,11 +11348,23 @@ unsafe fn full92_modal_next(f:&mut Frame,i:usize)->bool{
         if q.iter().any(|(o,m,_)|*o==DIRECT_THREAD_CURRENT&&m.id==0x12){return full92_modal_finish(f,i,u64::MAX,Some(1223));}
         let message=q.iter().position(|(o,m,_)|*o==DIRECT_THREAD_CURRENT&&(m.hwnd==c.handle||d.is_child(c.handle,m.hwnd))).map(|j|q.remove(j).1)
             .or_else(||direct_pending_paint(c.handle,0,0));
-        let Some(mut msg)=message else{direct_idle_tick();continue;};
+        let Some(mut msg)=message else{
+            if DIRECT_COPIED_APP&&c.phase==4&&f.rip==DIRECT_WINDOW_RETURN+10&&f.rsp==c.callback_sp+8{
+                let Some(fb)=DIRECT_CAPTURE_FB else{return full92_modal_finish(f,i,u64::MAX,Some(120));};
+                if !direct_editor_surface_capture(fb){return full92_modal_finish(f,i,u64::MAX,Some(120));}
+                FULL92_MODAL[i].last_paint=0;
+                H5_TRIAL_RIP=f.rip;f.rip-=2;f.rax=DIRECT_WINDOW_ID;H5_TRIAL_STATUS=5;
+                serial::metric("H5K: EXE16B_MODAL_SUSPENDED=",c.handle);
+                serial::line("H5K: EXE13_GUEST_SUSPENDED");return true;
+            }
+            direct_idle_tick();continue;
+        };
         FULL92_MODAL[i].steps+=1;
+        if DIRECT_COPIED_APP{COPIED_MODAL_MESSAGES+=1;}
         if msg.id==0x100&&matches!(msg.wparam,13|27){
             let target=if msg.wparam==27{2}else{let h=d.focus();if d.is_child(c.handle,h)&&d.class_name(h).is_some_and(|n|n.eq_ignore_ascii_case(b"Button")){d.id(h).unwrap_or(1)as u32}else{1}};
             if let Some(h)=d.dialog_item(c.handle,target){if d.enabled(h)==Some(true){msg=DirectMessage{hwnd:c.handle,id:0x111,wparam:target as u64,lparam:h};}}
+            else if DIRECT_COPIED_APP&&msg.wparam==27{msg=DirectMessage{hwnd:c.handle,id:0x111,wparam:2,lparam:0};}
         }
         if msg.hwnd!=c.handle{
             if d.procedure(msg.hwnd)!=Some(DIRECT_COMMON_PROC)||direct_subclass_select(msg.hwnd,u64::MAX).is_some(){
@@ -11293,7 +11378,9 @@ unsafe fn full92_modal_next(f:&mut Frame,i:usize)->bool{
                 let Some(slot)=(&mut *ptr::addr_of_mut!(DIRECT_COMMON_WINDOWS)).iter_mut().find(|v|v.hwnd==h)else{return full92_modal_finish(f,i,u64::MAX,Some(1400));};
                 let was=slot.button_pushed;slot.button_pushed=msg.id==0x201&&inside;
                 if msg.id==0x201&&inside{(&mut *ptr::addr_of_mut!(DIRECT_DESKTOP)).set_focus(h);}
-                if msg.id==0x202&&was&&inside{msg=DirectMessage{hwnd:c.handle,id:0x111,wparam:d.id(h).unwrap_or(0)&0xffff,lparam:h};}
+                if DIRECT_COPIED_APP{let _=direct_paint_api(487,h,0,1);}
+                if msg.id==0x202&&was&&inside{msg=DirectMessage{hwnd:c.handle,id:0x111,wparam:d.id(h).unwrap_or(0)&0xffff,lparam:h};
+                    if DIRECT_COPIED_APP{serial::metric("H5K: EXE16B_MODAL_COMMAND=",msg.wparam);}}
                 else{continue;}
             }else{
                 let handled=direct_common_message(msg,true);
@@ -11972,6 +12059,7 @@ const EMPTY_DIRECT_CAPTION:DirectCaption=DirectCaption{hwnd:0,text:[0;128],len:0
 static mut DIRECT_CAPTIONS:[DirectCaption;crate::winwindow::WINDOW_LIMIT]=[EMPTY_DIRECT_CAPTION;crate::winwindow::WINDOW_LIMIT];
 unsafe fn direct_caption_message(h:u64,msg:u32,wp:u64,lp:u64,wide:bool)->Result<u64,u32>{
     if direct_window_owner(h).is_none(){return Err(1400);}
+    if copied_modal_readonly(h)&&matches!(msg,0x0c|0x0d|0x0e){return copied_modal_caption(h,msg,wp,lp,wide);}
     let common=(&mut *ptr::addr_of_mut!(DIRECT_COMMON_WINDOWS)).iter_mut().find(|c|c.hwnd==h);
     if let Some(c)=common{
         match msg{
@@ -15924,6 +16012,7 @@ unsafe fn direct_editor_manual_end(reason:&str)->bool{
 // by the tab background when a genuine sibling editor is painted there.
 fn direct_manual_root(d:&crate::winwindow::Desktop)->Option<u64>{
     if unsafe{DIRECT_COPIED_APP}{
+        if let Some(h)=unsafe{copied_modal_root()}{return Some(h);}
         // Pick a genuine visible top-level guest window with a nonempty
         // rectangle and actual visible child HWNDs. No application-name match.
         return (0..crate::winwindow::WINDOW_LIMIT).filter_map(|i|d.handle_at(i))
@@ -15967,10 +16056,11 @@ unsafe fn direct_manual_hit(d:&crate::winwindow::Desktop,root:u64,p:[i32;2])->Op
             }
         }
         if !direct_manual_contains(rect,p){continue;}
-        let mut parent=d.parent(h).unwrap_or(0);let mut valid=true;
+        let mut parent=if DIRECT_COPIED_APP&&h==root{0}else{d.parent(h).unwrap_or(0)};let mut valid=true;
         for _ in 0..crate::winwindow::WINDOW_LIMIT{
             if parent==0{break;}
             if !d.visible(parent)||d.enabled(parent)!=Some(true)||!d.screen_rect(parent).is_some_and(|r|direct_manual_contains(r,p)){valid=false;break;}
+            if DIRECT_COPIED_APP&&parent==root{break;} // owner is not a modal's clipping parent
             parent=d.parent(parent).unwrap_or(0);
         }
         if !valid||direct_tab_page_exclusions(d,h).iter().any(|&r|direct_manual_contains(r,p)){continue;}
@@ -16432,7 +16522,27 @@ unsafe fn exe06_basic_paint(i:usize)->Result<(),u32>{
         let inner=if edit{let rect=[1,1,r[2]-1,r[3]-1];direct_tab_print_fill(dc,rect,white)?;rect}else{client};
         direct_user_call(306,dc,if c.enabled{0}else{shadow as u64})?;
         direct_user_call(308,dc,1)?;
-        direct_bar_text(dc,c.font,&c.text[..c.len.min(c.text.len())],inner)?;
+        if copied_modal_readonly(c.hwnd){
+            if let Some((_,text))=(&*ptr::addr_of!(COPIED_MODAL_TEXT)).iter().find(|v|v.0==c.hwnd){
+                let face=if c.font!=0{direct_text_face_font(c.font)?}else{direct_text_face(dc)?};
+                let line_height=((face.ascent+face.descent)as i32+2).max(12);
+                let mut y=inner[1]+2;let mut line=alloc::vec::Vec::new();let mut width=0i32;
+                for ch in text.iter().copied().chain(core::iter::once(10)){
+                    if ch==13{continue;}
+                    let g=if (32..=126).contains(&ch){ch as usize-32}else{31};
+                    let adv=face.adv[g]as i32;
+                    if ch==10||width+adv>inner[2]-inner[0]-8{
+                        if y+line_height>inner[3]{break;}
+                        let left=if style&3==1{inner[0]+((inner[2]-inner[0]-width)/2).max(0)}else{inner[0]};
+                        direct_bar_text(dc,c.font,&line,[left,y,inner[2],y+line_height])?;
+                        y+=line_height;line.clear();width=0;
+                        if ch==10{continue;}
+                    }
+                    line.push(ch);width+=adv;
+                }
+                serial::metric("H5K: EXE16B_MODAL_TEXT_PAINTED=",text.len()as u64);
+            }
+        }else{direct_bar_text(dc,c.font,&c.text[..c.len.min(c.text.len())],inner)?;}
         Ok(())
     })();
     let cleanup=direct_user_call(304,dc,0);result?;cleanup?;
@@ -18523,7 +18633,7 @@ unsafe fn direct_editor_surface_capture(fb:crate::boot::Framebuffer)->bool{
         }
         if !d.visible(h)||h!=root&&!d.is_child(root,h){continue;}
         let Some(rect)=d.screen_rect(h)else{continue;};
-        let mut clip=rect;let mut parent=d.parent(h).unwrap_or(0);let mut valid=true;
+        let mut clip=rect;let mut parent=if DIRECT_COPIED_APP&&h==root{0}else{d.parent(h).unwrap_or(0)};let mut valid=true;
         if d.class_name(h).is_some_and(|n|n.eq_ignore_ascii_case(b"ComboBox"))&&d.long(h,-16).is_some_and(|s|s&3!=1){
             let height=if DIRECT_COPIED_APP&&COPIED_COMBO_OPEN==h{22+copied_combo_rows(h)as i32*16}else{22};
             clip[3]=clip[3].min(clip[1].saturating_add(height));
@@ -18532,7 +18642,7 @@ unsafe fn direct_editor_surface_capture(fb:crate::boot::Framebuffer)->bool{
             if parent==0{break;}
             if !d.visible(parent){valid=false;break;}
             let Some(p)=d.screen_rect(parent).and_then(|p|direct_rect_intersect(clip,p))else{valid=false;break;};
-            clip=p;parent=d.parent(parent).unwrap_or(0);
+            clip=p;if DIRECT_COPIED_APP&&parent==root{break;}parent=d.parent(parent).unwrap_or(0);
         }
         if !valid{continue;}
         let bitmap=(&*ptr::addr_of!(DIRECT_COMMON_WINDOWS)).iter().find(|c|c.hwnd==h).map_or_else(
