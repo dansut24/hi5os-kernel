@@ -10,11 +10,14 @@ impl Area{
 pub struct Surface{pub w:usize,pub h:usize,pixels:Vec<u32>}
 impl Surface{
     pub fn fits(w:usize,h:usize)->bool{w.checked_mul(h).is_some_and(|n|n!=0&&n<=2048*1536)}
-    pub fn new(w:usize,h:usize)->Option<Self>{if !Self::fits(w,h){return None;}let n=w.checked_mul(h)?;let mut pixels=Vec::new();pixels.try_reserve_exact(n).ok()?;pixels.resize(n,0);Some(Self{w,h,pixels})}
+    fn bounded(w:usize,h:usize,limit:usize)->Option<Self>{let n=w.checked_mul(h)?;if n==0||n>limit{return None;}let mut pixels=Vec::new();pixels.try_reserve_exact(n).ok()?;pixels.resize(n,0);Some(Self{w,h,pixels})}
+    pub fn new(w:usize,h:usize)->Option<Self>{Self::bounded(w,h,2048*1536)}
+    // A separate cap for temporary supersampled application presentation.
+    pub fn presentation_fits(w:usize,h:usize)->bool{w.checked_mul(h).is_some_and(|n|n!=0&&n<=4*1024*1024)}
     // Keep logical dimensions unchanged when supersampling is too expensive.
     pub fn presentation(w:usize,h:usize,preferred:usize)->Option<(Self,usize)>{
         if preferred>1{
-            if let Some(surface)=w.checked_mul(preferred).zip(h.checked_mul(preferred)).and_then(|(rw,rh)|Self::new(rw,rh)){return Some((surface,preferred));}
+            if let Some(surface)=w.checked_mul(preferred).zip(h.checked_mul(preferred)).and_then(|(rw,rh)|Self::bounded(rw,rh,4*1024*1024)){return Some((surface,preferred));}
         }
         Self::new(w,h).map(|surface|(surface,1))
     }
@@ -60,9 +63,11 @@ pub fn self_test()->bool{
     if span(0,80,50,14)!=(14,66)||span(25,80,50,14)!=(0,80){return false;}
     let Some(mut s)=Surface::new(4,3)else{return false;};s.row_mut(2)[3]=0x123456;
     let Some(mut sample)=Surface::new(2,2)else{return false;};sample.row_mut(0)[0]=0xffffff;
-    // The EXE29M FM size fits at 1x, but cannot fit at 2x.
-    let fallback=Surface::presentation(1216,704,2);
-    let fallback_ok=fallback.as_ref().is_some_and(|(s,scale)|*scale==1&&s.w==1216&&s.h==704);
+    // A 1216x704 FM client now fits the separate 2x presentation cap.
+    // A larger client still falls back rather than increasing the normal cap.
+    let fallback=Surface::presentation(1600,900,2);
+    let fallback_ok=Surface::presentation_fits(2432,1408)&&!Surface::fits(2432,1408)
+        &&fallback.as_ref().is_some_and(|(s,scale)|*scale==1&&s.w==1600&&s.h==900);
     drop(fallback);
     let small_ok=Surface::presentation(4,3,2).is_some_and(|(s,scale)|scale==2&&s.w==8&&s.h==6);
     fallback_ok&&small_ok&&s.row(2)[3]==0x123456&&s.row(0)[0]==0&&sample.filtered_pixel(0,0,1,1)==0x404040&&Surface::new(usize::MAX,2).is_none()&&Surface::new(0,3).is_none()

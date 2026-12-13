@@ -338,6 +338,7 @@ def main():
                 for marker in (b"EXE29S_CALLBACK_ITEM_INSERTED=",b"EXE29S_DISPINFO_REQUEST_ROW=",b"EXE29S_DISPINFO_RETURNED",b"EXE29S_GUEST_CELL_TEXT_LENGTH=",b"EXE29S_REAL_LIST_ROWS_PAINTED="):
                     assert marker in installed,("Genuine vendor-provided list content",marker)
                 assert exe20_metric(b"EXE29S_REAL_LIST_ROWS_PAINTED")>0
+                assert exe20_metric(b"EXE29T_LIST_RENDER_SCALE")==2,"Genuine list view must use high-resolution rasterisation"
                 assert exe20_metric(b"EXE28_INSTALLED_APIS")>405,"Genuine FM must advance past EXE29K"
                 assert exe20_metric(b"COPIED_EXE_BOUND_IMPORTS")>=278,"Bulk import coverage regressed"
                 assert exe20_metric(b"EXE28_INSTALLED_STOP") in (1,2,5),"FM fault must be contained; no timeout or kernel fault"
@@ -361,6 +362,22 @@ def main():
                 assert (VISUAL/"7zip-file-manager-live.png").is_file(),"Qualified live File Manager must have a real framebuffer screenshot"
                 print("EXE29N_GENUINE_FM_LIVE_WINDOW_QUALIFIED",flush=True)
                 print("EXE28_INSTALLED_ENTRY_QUALIFIED",exe20_metric(b"EXE28_INSTALLED_APIS"),"stop",exe20_metric(b"EXE28_INSTALLED_STOP"),flush=True)
+                target=exe20_metric(b"EXE29T_REPORT_POINT");x,y=target>>32,target&0xffffffff
+                for _ in range(60):
+                    pointer=exe20_metric(b"EXE14_POINTER");px,py=pointer>>32,pointer&0xffffffff
+                    if abs(px-x)<=2 and abs(py-y)<=2:break
+                    call("human-monitor-command",{"command-line":f"mouse_move {max(-80,min(80,x-px))} {max(-80,min(80,y-py))}"});time.sleep(.18)
+                else:raise RuntimeError("FM row pointer did not reach target")
+                click_off=log.stat().st_size
+                call("human-monitor-command",{"command-line":"mouse_button 1"})
+                wait(b"EXE14_POINTER_FOCUS=",30,click_off)
+                release_off=log.stat().st_size
+                call("human-monitor-command",{"command-line":"mouse_button 0"})
+                selected=wait(b"EXE14_POINTER_RELEASED",60,release_off)
+                assert b"EXE29T_SELECTED_ROW=" in selected and b"EXE29T_LIST_NOTICE_RETURNED" in selected
+                assert b"EXE14_INPUT_ERROR|" not in selected
+                capture_frame(call,"7zip-file-manager-selected.ppm","genuine-file-manager-row-selection")
+                print("EXE29T_GENUINE_ROW_SELECTION_QUALIFIED",flush=True)
                 # A contained first import fault is diagnostic, not a GUI pass.
                 call("quit")
             proc.wait(timeout=20);verify_disk(data)

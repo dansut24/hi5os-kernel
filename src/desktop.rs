@@ -1038,6 +1038,7 @@ impl Ui{
     }
     fn copied_list_targets(&self){
         if let Some((r,sw,sh))=self.copied_client_rect(){
+            if let Some((x,y))=crate::trial::copied_report_target(){serial::metric("H5K: EXE29T_REPORT_POINT=",(((r.x+x*r.w/sw)as u64)<<32)|(r.y+y*r.h/sh)as u64);}
             let [combo,row,list]=crate::trial::copied_list_targets();
             for (target,marker) in [(combo,"H5K: EXE16_TEST_COMBO_POINT="),(row,"H5K: EXE16_TEST_ROW_POINT="),(list,"H5K: EXE16_TEST_LIST_POINT=")]{
                 if let Some((x,y))=target{serial::metric(marker,(((r.x+x*r.w/sw)as u64)<<32)|(r.y+y*r.h/sh)as u64);}

@@ -1,4 +1,4 @@
-name: Hi5OS EXE29S - genuine list-view callback data
+name: Hi5OS EXE29T - sharp common controls and interactive list selection
 on:
   push:
     branches: ['lab/hi5compat-copied-exe']
@@ -51,7 +51,7 @@ jobs:
       - name: Publish verified PuTTY transfer and expanded data drives
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5OS-EXE29S-Transfer-Media
+          name: Hi5OS-EXE29T-Transfer-Media
           path: ${{ runner.temp }}/hi5-manual/
           if-no-files-found: error
           retention-days: 14
@@ -67,7 +67,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5OS-EXE29S-Evidence
+          name: Hi5OS-EXE29T-Evidence
           path: |
             dist/copied-exe-01.log
             dist/copied-exe-01.png
@@ -101,7 +101,7 @@ jobs:
         if: always() && hashFiles('dist/visual-evidence/7zip-file-manager-live.png') != ''
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5OS-EXE29S-7Zip-File-Manager
+          name: Hi5OS-EXE29T-7Zip-File-Manager
           path: dist/visual-evidence/7zip-file-manager-live.png
           if-no-files-found: error
           retention-days: 30
@@ -110,7 +110,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5OS-EXE29S-7Zip-Screenshots
+          name: Hi5OS-EXE29T-7Zip-Screenshots
           path: dist/visual-evidence/
           if-no-files-found: warn
           retention-days: 30
@@ -118,7 +118,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5OS-EXE29S-PuTTY-Regression-Screenshots
+          name: Hi5OS-EXE29T-PuTTY-Regression-Screenshots
           path: dist/copied-exe-*.png
           if-no-files-found: warn
           retention-days: 30
@@ -147,7 +147,7 @@ jobs:
         if: success()
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5OS-EXE29S-Lab
+          name: Hi5OS-EXE29T-Lab
           path: |
             dist/hi5os-v0.3.4.img
             docs/hi5compat-copied-exe-01.md

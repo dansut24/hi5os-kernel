@@ -5985,8 +5985,9 @@ unsafe fn direct_window_surface(h:u64)->Result<u64,u32>{
     if r[2]<=0||r[3]<=0{return Err(87);}
     if COPIED_PRESENT_ACTIVE{
         let d=&*ptr::addr_of!(DIRECT_DESKTOP);
-        if d.procedure(h)==Some(DIRECT_COMMON_PROC)&&d.class_name(h).is_some_and(|n|
-            [b"Button".as_slice(),b"Static",b"Edit",b"ComboBox",b"ListBox",b"SysTreeView32"].iter().any(|v|n.eq_ignore_ascii_case(v))){
+        if d.class_name(h).is_some_and(|n|
+            (d.procedure(h)==Some(DIRECT_COMMON_PROC)&&[b"Button".as_slice(),b"Static",b"Edit",b"ComboBox",b"ComboBoxEx32",b"ListBox",b"SysTreeView32"].iter().any(|v|n.eq_ignore_ascii_case(v)))
+            ||[b"SysListView32".as_slice(),b"ToolbarWindow32",b"ReBarWindow32",b"msctls_statusbar32"].iter().any(|v|n.eq_ignore_ascii_case(v))){
             if let Some(bitmap)=copied_present_bitmap(h){return Ok(bitmap);}
             if let Ok(bitmap)=direct_bitmap_create(r[2].saturating_mul(COPIED_RENDER_SCALE as i32),r[3].saturating_mul(COPIED_RENDER_SCALE as i32),32,0){
                 (&mut *ptr::addr_of_mut!(COPIED_PRESENT_BITMAPS)).push((h,bitmap));return Ok(bitmap);
@@ -7685,9 +7686,10 @@ unsafe fn copied_input_turn()->Result<(), &'static str>{
 pub fn copied_edit_key(scan:u8,shift:bool)->Result<bool,&'static str>{unsafe{
     if !copied_session_active(){return Ok(false);}
     let h=(&*ptr::addr_of!(DIRECT_DESKTOP)).focus();
-    if !copied_edit_supported(h){return Ok(false);}
+    let report=exe29t_list_supported(h);
+    if !copied_edit_supported(h)&&!report{return Ok(false);}
     let vk=direct_key_map(scan as u32,1).unwrap_or(0);
-    if !matches!(vk,8|32|48..=57|65..=90|186..=192|219..=222){return Ok(false);}
+    if report&&vk!=13||!report&&!matches!(vk,8|32|48..=57|65..=90|186..=192|219..=222){return Ok(false);}
     let keys=&mut (*ptr::addr_of_mut!(DIRECT_KEY_STATE))[0];keys[0x10]=if shift{0x80}else{0};keys[0xa0]=keys[0x10];
     let lp=1|((scan as u64)<<16);
     direct_message_post(0,DirectMessage{hwnd:h,id:0x100,wparam:vk,lparam:lp}).map_err(|_|"Guest message queue full")?;
@@ -7724,8 +7726,8 @@ pub fn copied_edit_pointer(x:usize,y:usize)->Result<bool,&'static str>{unsafe{
     let h=if COPIED_COMBO_OPEN!=0&&copied_list_kind(COPIED_COMBO_OPEN)==Some(true){COPIED_COMBO_OPEN}
         else{let Some(h)=direct_manual_hit(d,root,point)else{return Ok(false);};h};
     let edit=copied_edit_supported(h);let button=copied_button_supported(h);let tree=copied_tree_supported(h);
-    let list=copied_list_kind(h).is_some();
-    if !edit&&!button&&!tree&&!list{return Ok(false);}
+    let list=copied_list_kind(h).is_some();let report=exe29t_list_supported(h);
+    if !edit&&!button&&!tree&&!list&&!report{return Ok(false);}
     let q=d.screen_rect(h).ok_or("Guest control rectangle missing")?;
     let local=[point[0]-q[0],point[1]-q[1]];
     if tree&&copied_tree_glyph(h,local).is_none()&&copied_tree_label(h,local).is_none(){return Ok(false);}
@@ -7739,8 +7741,8 @@ pub fn copied_edit_release(point:Option<(usize,usize)>)->Result<bool,&'static st
     let Some((h,down))=(&mut *ptr::addr_of_mut!(COPIED_EDIT_PRESSED)).take()else{return Ok(false);};
     if !copied_session_active(){return Ok(false);}
     let edit=copied_edit_supported(h);let button=copied_button_supported(h);let tree=copied_tree_supported(h);
-    let list=copied_list_kind(h).is_some();
-    if !edit&&!button&&!tree&&!list{return Ok(false);}
+    let list=copied_list_kind(h).is_some();let report=exe29t_list_supported(h);
+    if !edit&&!button&&!tree&&!list&&!report{return Ok(false);}
     let d=&*ptr::addr_of!(DIRECT_DESKTOP);
     let lp=(||->Option<u64>{
         let (x,y)=point?;let root=direct_manual_root(d)?;let r=d.screen_rect(root)?;let q=d.screen_rect(h)?;
@@ -7752,6 +7754,7 @@ pub fn copied_edit_release(point:Option<(usize,usize)>)->Result<bool,&'static st
             let row=|v:i32|if v<0{-2}else if copied_list_kind(h)==Some(true){if v<22{-1}else{(v-22)/16}}else{(v-1)/16};
             if row(down_y)!=row(local[1]){return None;}
         }
+        if report&&exe29t_row_at(h,[down as u16 as i16 as i32,(down>>16)as u16 as i16 as i32])!=exe29t_row_at(h,local){return None;}
         if tree{
             let before=[down as u16 as i16 as i32,(down>>16)as u16 as i16 as i32];
             let a=(copied_tree_glyph(h,before),copied_tree_label(h,before));
@@ -7799,7 +7802,7 @@ unsafe fn direct_user_reset(){
     (&mut *ptr::addr_of_mut!(DIRECT_IMAGE_LISTS)).reset();DIRECT_SHELL_IMAGES=[0;2];DIRECT_IMAGE_LIST_CALLS=0;DIRECT_IMAGE_LIST_CREATED=0;DIRECT_IMAGE_LIST_ICON_OK=0;
     for items in &mut *ptr::addr_of_mut!(DIRECT_TAB_ITEMS){items.clear();}
     for items in &mut *ptr::addr_of_mut!(EXE29M_LIST_ROWS){items.clear();}
-    EXE29S_TOP=[0;crate::winwindow::WINDOW_LIMIT];EXE29S_DISPLAY=[None;8];
+    EXE29S_TOP=[0;crate::winwindow::WINDOW_LIMIT];EXE29S_DISPLAY=[None;8];EXE29T_LIST_INPUT=[const{None};8];EXE29T_LAST_CLICK=None;
     for items in &mut *ptr::addr_of_mut!(EXE29M_LIST_COLUMNS){items.clear();}
     for items in &mut *ptr::addr_of_mut!(EXE09_TREE_ITEMS){items.clear();}
     EXE09_TREE_SELECTION=[0;crate::winwindow::WINDOW_LIMIT];EXE09_TREE_NEXT=0x4a000000;
@@ -11834,6 +11837,90 @@ struct Exe29mListRow{cells:alloc::vec::Vec<Exe29mListCell>,image:i32,state:u32,p
 struct Exe29sDisplay{saved:Frame,id:usize,hwnd:u64,row:usize,sub:usize,param:u64,at:u64,wide:bool,mask:u32}
 static mut EXE29S_DISPLAY:[Option<Exe29sDisplay>;8]=[None;8];
 static mut EXE29S_TOP:[usize;crate::winwindow::WINDOW_LIMIT]=[0;crate::winwindow::WINDOW_LIMIT];
+#[derive(Clone,Copy)]
+struct Exe29tListNotice{row:usize,old:u32,new:u32,param:u64,code:i32}
+struct Exe29tListInput{saved:Frame,id:usize,hwnd:u64,at:u64,point:[i32;2],notices:alloc::vec::Vec<Exe29tListNotice>,next:usize}
+static mut EXE29T_LIST_INPUT:[Option<Exe29tListInput>;8]=[const{None};8];
+static mut EXE29T_LAST_CLICK:Option<(u64,usize,u64,u64)>=None;
+unsafe fn exe29t_list_supported(h:u64)->bool{
+    let d=&*ptr::addr_of!(DIRECT_DESKTOP);
+    direct_window_owner(h)==Some(DIRECT_THREAD_CURRENT)&&d.visible(h)&&d.enabled(h)==Some(true)
+        &&d.class_name(h).is_some_and(|n|n.eq_ignore_ascii_case(b"SysListView32"))
+        &&d.long(h,-16).is_some_and(|style|style&0x1000==0)&&copied_control_index(h).is_some()
+}
+unsafe fn exe29t_row_at(h:u64,p:[i32;2])->Option<usize>{
+    if !exe29t_list_supported(h){return None;}
+    let d=&*ptr::addr_of!(DIRECT_DESKTOP);let r=d.rect(h)?;let i=copied_control_index(h)?;
+    let cols=&(*ptr::addr_of!(EXE29M_LIST_COLUMNS))[i];
+    let header=if d.long(h,-16)?&0x4003==1&&!cols.is_empty(){20}else{0};
+    if p[0]<0||p[0]>=r[2]||p[1]<header||p[1]>=r[3]{return None;}
+    let row=EXE29S_TOP[i]+((p[1]-header)/20)as usize;
+    (row<(*ptr::addr_of!(EXE29M_LIST_ROWS))[i].len()).then_some(row)
+}
+pub fn copied_report_target()->Option<(usize,usize)>{unsafe{
+    if !copied_session_active(){return None;}
+    let d=&*ptr::addr_of!(DIRECT_DESKTOP);let root=direct_manual_root(d)?;let r=d.screen_rect(root)?;
+    for h in (0..crate::winwindow::WINDOW_LIMIT).filter_map(|i|d.handle_at(i)){
+        if !d.is_child(root,h)||!exe29t_list_supported(h){continue;}
+        let Some(q)=d.screen_rect(h)else{continue;};
+        for y in 10..(q[3]-q[1]).min(80){
+            let x=24;
+            if exe29t_row_at(h,[x,y]).is_some()&&direct_manual_hit(d,root,[q[0]+x,q[1]+y])==Some(h){
+                return Some(((q[0]+x-r[0])as usize,(q[1]+y-r[1])as usize));
+            }
+        }
+    }None
+}}
+unsafe fn exe29t_notice_send(f:&mut Frame,mut n:Exe29tListInput)->Result<(),u32>{
+    let d=&*ptr::addr_of!(DIRECT_DESKTOP);let parent=d.parent(n.hwnd).ok_or(1400u32)?;
+    let cid=d.id(n.hwnd).ok_or(1400u32)?;
+    let v=n.notices[n.next];n.next+=1;
+    let p=phys(n.at,72,true).ok_or(998u32)?;ptr::write_bytes(p,0,72);
+    if !write64(n.at,n.hwnd)||!write64(n.at+8,cid)||!write32(n.at+16,v.code as u32)
+        ||!write32(n.at+24,v.row as u32)||!write32(n.at+32,v.new)||!write32(n.at+36,v.old)
+        ||!write32(n.at+40,if v.code== -101{8}else{0})||!write32(n.at+44,n.point[0]as u32)
+        ||!write32(n.at+48,n.point[1]as u32)||!write64(n.at+56,v.param){return Err(998);}
+    let depth=DIRECT_MSG_DEPTH;
+    direct_message_callback_at(f,DirectMessage{hwnd:parent,id:0x4e,wparam:cid,lparam:n.at},n.id,u64::MAX)?;
+    if DIRECT_MSG_DEPTH!=depth+1{return Err(50);}
+    serial::metric("H5K: EXE29T_LIST_NOTICE_SENT=",v.code as u32 as u64);
+    EXE29T_LIST_INPUT[depth]=Some(n);Ok(())
+}
+// Standard report-row pointer input, routed via actual WM_NOTIFY callbacks.
+// Selection is owned by the common control; activation is owned by the app.
+unsafe fn exe29t_list_input(f:&mut Frame,id:usize,m:DirectMessage)->Result<bool,u32>{
+    if !DIRECT_COPIED_APP||!copied_session_active()||!exe29t_list_supported(m.hwnd)||!matches!(m.id,0x201|0x202|0x100|0x101){return Ok(false);}
+    let i=copied_control_index(m.hwnd).ok_or(1400u32)?;
+    let point=[m.lparam as u16 as i16 as i32,(m.lparam>>16)as u16 as i16 as i32];
+    if m.id==0x201{copied_focus_control(m.hwnd)?;f.rax=0;return Ok(true);}
+    if m.id==0x101&&m.wparam==13{f.rax=0;return Ok(true);}
+    let keyboard=m.id==0x100&&m.wparam==13;
+    if m.id==0x100&&!keyboard{return Ok(false);}
+    let selected=if keyboard{(*ptr::addr_of!(EXE29M_LIST_ROWS))[i].iter().position(|v|v.state&1!=0)}
+        else{exe29t_row_at(m.hwnd,point)};
+    let Some(row)=selected else{EXE29T_LAST_CLICK=None;f.rax=0;return Ok(true);};
+    let rows=&mut (*ptr::addr_of_mut!(EXE29M_LIST_ROWS))[i];
+    let param=rows[row].param;let now=platform::ticks();
+    let double=!keyboard&&EXE29T_LAST_CLICK.is_some_and(|(h,j,p,t)|h==m.hwnd&&j==row&&p==param&&now.saturating_sub(t)<=50);
+    EXE29T_LAST_CLICK=if keyboard||double{None}else{Some((m.hwnd,row,param,now))};
+    let mut notices=alloc::vec::Vec::new();
+    notices.try_reserve(rows.len()+2).map_err(|_|8u32)?;
+    if !keyboard{for (j,v) in rows.iter_mut().enumerate(){
+        let old=v.state;v.state=if j==row{old|3}else{old&!3};
+        if old!=v.state{notices.push(Exe29tListNotice{row:j,old,new:v.state,param:v.param,code:-101});}
+    }}
+    let state=rows[row].state;
+    if !keyboard{notices.push(Exe29tListNotice{row,old:state,new:state,param,code:-2});}
+    if double||keyboard{notices.push(Exe29tListNotice{row,old:state,new:state,param,code:-114});}
+    if notices.is_empty(){f.rax=0;return Ok(true);}
+    direct_paint_api(487,m.hwnd,0,1)?;
+    serial::metric("H5K: EXE29T_SELECTED_ROW=",row as u64);
+    if double||keyboard{serial::metric("H5K: EXE29T_ACTIVATE_ROW=",row as u64);}
+    let at=direct_heap_alloc(72);if at==0{return Err(8);}
+    let n=Exe29tListInput{saved:*f,id,hwnd:m.hwnd,at,point,notices,next:0};
+    if let Err(e)=exe29t_notice_send(f,n){release(at);return Err(e);}
+    Ok(true)
+}
 // Request real vendor-supplied text at the message-loop idle boundary,
 // once its synchronous refresh has finished and notifications are enabled.
 unsafe fn exe29s_display_begin(f:&mut Frame,id:usize,root:u64)->Result<bool,u32>{
@@ -12000,6 +12087,7 @@ unsafe fn exe29m_list_paint(i:usize,m:DirectMessage)->Result<u64,u32>{
     // Only a completed render consumes the invalid region; never fake a paint.
     direct_default_paint(c.hwnd)?;
     serial::metric("H5K: EXE29M_LISTVIEW_PAINTED=",c.hwnd);
+    if COPIED_PRESENT_ACTIVE{serial::metric("H5K: EXE29T_LIST_RENDER_SCALE=",copied_bitmap_scale(bitmap)as u64);}
     Ok(value)
 }
 unsafe fn exe29m_list_items(i:usize,m:DirectMessage)->Option<Result<u64,u32>>{
@@ -14260,7 +14348,10 @@ unsafe fn full3_user(id:usize,f:&mut Frame)->Result<Option<u64>,u32>{
             return full3_callback_begin(f,id,z,[DIRECT_MONITOR,x,scratch,w],[0;64],1,0)
         },
         740=>{if d.rect(y).is_none(){return Err(1400);}let lp=arg(f,40).ok_or(998u32)?;
-            if x==DIRECT_COMMON_PROC{if direct_window_owner(y)!=Some(DIRECT_THREAD_CURRENT)||copied_control_index(y).is_none(){return Err(1400);}return Ok(Some(direct_common_message(DirectMessage{hwnd:y,id:z as u32,wparam:w,lparam:lp},true)?));}
+            if x==DIRECT_COMMON_PROC{if direct_window_owner(y)!=Some(DIRECT_THREAD_CURRENT)||copied_control_index(y).is_none(){return Err(1400);}
+                let m=DirectMessage{hwnd:y,id:z as u32,wparam:w,lparam:lp};let depth=DIRECT_MSG_DEPTH;
+                if exe29t_list_input(f,id,m)?{return Ok(if DIRECT_MSG_DEPTH>depth{None}else{Some(f.rax)});}
+                return Ok(Some(direct_common_message(m,true)?));}
             return full3_callback_begin(f,id,x,[y,z,w,lp],[0;64],1,0)
         },
         741=>{let h=d.dialog_item(x,y as u32).ok_or(1400u32)?;let lp=arg(f,40).ok_or(998u32)?;return full3_call_window(f,id,h,z as u32,w,lp,0)},
@@ -17907,6 +17998,7 @@ unsafe fn direct_message_callback_at(f:&mut Frame,m:DirectMessage,id:usize,befor
         let point=[m.lparam as u16 as i16 as i32,(m.lparam>>16)as u16 as i16 as i32];
         if let Some(item)=copied_tree_label(m.hwnd,point){return copied_tree_select_begin(f,id,m.hwnd,item,point);}
     }
+    if proc==DIRECT_COMMON_PROC&&exe29t_list_input(f,id,m)?{DIRECT_API_CALLS+=1;return Ok(());}
     if proc==DIRECT_COMMON_PROC{let v=direct_common_message(m,!matches!(id,332|339|949))?;f.rax=if id==498{0}else if matches!(id,602|627|628|890){1}else{v};if id==602{serial::line("H5K: DIRECT_MENU_REDRAW_GUEST_OK|DrawMenuBar");}if id==498{DIRECT_THEME_NOTIFICATIONS+=1;serial::line("H5K: DIRECT_THEME_NOTIFICATION_RETURNED");}DIRECT_COMMON_MESSAGES+=1;DIRECT_MSG_DELIVERED+=1;DIRECT_API_CALLS+=1;return Ok(());}
     if proc==0||!direct_callback_valid(proc){return Err(87);}
     let sp=f.rsp.checked_sub(64).ok_or(998u32)?;
@@ -17962,6 +18054,16 @@ unsafe fn direct_message_return(f:&mut Frame)->bool{
     let i=DIRECT_MSG_DEPTH-1;let p=DIRECT_MSG_FRAMES[i];
     if f.rsp!=p.callback_sp+8{return false;}
     DIRECT_MSG_DEPTH-=1;DIRECT_MSG_FRAMES[i]=EMPTY_MSG_FRAME;
+    if let Some(n)=EXE29T_LIST_INPUT[i].take(){
+        let at=n.at;*f=n.saved;f.rax=0;
+        DIRECT_MSG_DELIVERED+=1;DIRECT_API_CALLS+=1;
+        serial::line("H5K: EXE29T_LIST_NOTICE_RETURNED");
+        if n.next<n.notices.len()&&direct_window_owner(n.hwnd)==Some(DIRECT_THREAD_CURRENT){
+            if exe29t_notice_send(f,n).is_ok(){return true;}
+            H5_TRIAL_STATUS=4;
+        }
+        release(at);return true;
+    }
     if let Some(n)=EXE29S_DISPLAY[i].take(){
         let result=exe29s_display_finish(n);
         release(n.at);
@@ -20493,7 +20595,7 @@ unsafe fn direct_editor_surface_capture(fb:crate::boot::Framebuffer)->bool{
     let d=&*ptr::addr_of!(DIRECT_DESKTOP);
     COPIED_PRESENT_ACTIVE=direct_manual_root(d).and_then(|root|d.screen_rect(root)).is_some_and(|r|{
         let w=(r[2]-r[0]).max(0)as usize;let h=(r[3]-r[1]).max(0)as usize;
-        crate::compositor::Surface::fits(w.saturating_mul(COPIED_RENDER_SCALE),h.saturating_mul(COPIED_RENDER_SCALE))
+        crate::compositor::Surface::presentation_fits(w.saturating_mul(COPIED_RENDER_SCALE),h.saturating_mul(COPIED_RENDER_SCALE))
     });
     let ok=direct_editor_surface_capture_inner(fb);
     copied_presentation_cleanup();ok
