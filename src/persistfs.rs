@@ -4,6 +4,7 @@ use alloc::vec::Vec;
 type R<T>=Result<T,u32>;
 const MAX:usize=256*1024*1024;
 const BASE:u64=0x51000;
+const REGISTRY_FILE:&str="hi5compat-registry.h5r";
 #[derive(Clone,Copy)]struct Handle{id:u32,pos:usize,read:bool,write:bool,share:u32}
 pub struct Session<D:Device>{fs:Fs,disk:D,root:u32,write:bool,source:Option<u32>,handles:[Option<Handle>;16]}
 fn io(e: &'static str)->u32{crate::serial::write("H5K: PERSISTFS_ERROR|");crate::serial::line(e);if e.contains("full")||e.contains("space"){112}else{29}}
@@ -35,6 +36,7 @@ impl<D:Device> Session<D>{
         }Ok(())
     }
     fn allowed(&self,e:&Entry)->bool{
+        if self.source.is_some()&&e.parent==self.root&&e.name().eq_ignore_ascii_case(REGISTRY_FILE){return false;}
         e.owner==1||self.source.is_some()&&e.dir&&(e.id==self.root||matches!(e.id,6..=11)&&e.parent==self.root)
     }
     fn parts(p:Path)->R<Vec<alloc::string::String>>{
@@ -52,6 +54,7 @@ impl<D:Device> Session<D>{
     fn parent(&self,p:Path)->R<(u32,alloc::string::String)>{
         let mut parts=Self::parts(p)?;let name=parts.pop().ok_or(5u32)?;
         let id=self.walk(&parts)?;
+        if self.source.is_some()&&id==self.root&&name.eq_ignore_ascii_case(REGISTRY_FILE){return Err(5);}
         if !self.fs.entry(id).is_some_and(|e|e.dir&&self.allowed(e)){return Err(3);}
         Ok((id,name))
     }
@@ -140,6 +143,28 @@ impl<D:Device> Session<D>{
             }
             let e=self.fs.entry(id).ok_or(6u32)?;names.push(e.name());id=e.parent;
         }Err(6)
+    }
+    // Registry state shares the same native catalogue but is not writable
+    // via guest CreateFile/DeleteFile. Native workspace owners can back it up.
+    pub fn registry_load(&mut self)->R<crate::live_registry::Hive>{
+        if self.source.is_none(){return Err(5);}
+        let Some(id)=self.fs.child(self.root,REGISTRY_FILE)else{return Ok(crate::live_registry::Hive::new());};
+        if !self.fs.entry(id).is_some_and(|e|!e.dir&&e.owner==1&&e.len<=110000){return Err(5);}
+        let bytes=self.fs.read(&mut self.disk,id).map_err(io)?;
+        crate::live_registry::Hive::decode(&bytes)
+    }
+    pub fn registry_save(&mut self,hive:&crate::live_registry::Hive)->R<()>{
+        if self.source.is_none(){return Err(5);}
+        self.writable()?;
+        if self.registry_load()?==*hive{return Ok(());}
+        let bytes=hive.encode();
+        if crate::live_registry::Hive::decode(&bytes)?!=*hive{return Err(87);}
+        let id=if let Some(id)=self.fs.child(self.root,REGISTRY_FILE){
+            self.fs.write(&mut self.disk,id,&bytes,now()).map_err(io)?;id
+        }else{self.fs.create(&mut self.disk,self.root,REGISTRY_FILE,&bytes,now()).map_err(io)?};
+        if self.fs.read(&mut self.disk,id).map_err(io)?!=bytes||self.registry_load()?!=*hive{return Err(29);}
+        crate::serial::metric("H5K: EXE27_REGISTRY_BYTES=",bytes.len()as u64);
+        crate::serial::line("H5K: EXE27_REGISTRY_COMMITTED");Ok(())
     }
     pub fn close_all(&mut self){self.handles.fill(None);}
     pub fn closed(&self)->bool{self.handles.iter().all(Option::is_none)}

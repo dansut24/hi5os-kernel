@@ -32,6 +32,24 @@ def verify_disk(data):
         assert zlib.crc32(payload)==crc and hashlib.sha256(payload).hexdigest()==SHA
         print("EXE19_RAW_DISK_SHA256_OK",SHA,flush=True)
         entries={struct.unpack_from("<I",raw,i*128)[0]:raw[i*128:(i+1)*128] for i in range(count)}
+        registry=[r for r in entries.values() if struct.unpack_from("<I",r,4)[0]==5 and r[8]==2 and r[40:40+r[10]]==b"hi5compat-registry.h5r"]
+        assert len(registry)==1,"Persistent shared registry missing"
+        size,start,crc=struct.unpack_from("<3I",registry[0],12)
+        hive=read(32769+514+start,size)
+        assert zlib.crc32(hive)==crc and hive[:8]==b"H5LIVE01"
+        nk,nv=struct.unpack_from("<HH",hive,8);at=12;keys=set();values={}
+        for _ in range(nk):
+            n=hive[at];at+=1;keys.add(hive[at:at+n].decode("ascii"));at+=n
+        for _ in range(nv):
+            kn,nn,ty,n=struct.unpack_from("<BBIH",hive,at);at+=8
+            k=hive[at:at+kn].decode("ascii");at+=kn
+            name=hive[at:at+nn].decode("ascii");at+=nn
+            values[k,name]=(ty,hive[at:at+n]);at+=n
+        assert at==len(hive) and len(keys)==nk and len(values)==nv
+        assert any("7-zip" in k and k.startswith(("hkcu/software/","hklm/software/")) for k in keys),keys
+        assert any(k.startswith("hklm/software/classes/") for k in keys),keys
+        assert any(ty in (1,2) and "c:\\7-zip" in v.decode("utf-16le").lower() for ty,v in values.values()),values.keys()
+        print("EXE27_NATIVE_REGISTRY_VERIFIED",nk,"keys",nv,"values",flush=True)
         install=next((i for i,r in entries.items() if struct.unpack_from("<I",r,4)[0]==5 and r[40:40+r[10]].lower()==b"7-zip"),None)
         assert install is not None,"Actual installer did not create a native 7-Zip directory"
         def under(i):
@@ -101,6 +119,7 @@ def main():
             boot=wait(b"KERNEL_READY")
             validate(boot)
             assert b"EXE25_V3_CATALOGUE_FIXTURE_OK" in log.read_bytes()
+            assert b"EXE27_HKCR_FIXTURE_OK" in log.read_bytes()
             with socket.socket(socket.AF_UNIX) as sock:
                 sock.settimeout(20);sock.connect(str(qmp));stream=sock.makefile("rwb");json.loads(stream.readline())
                 def call(name,args=None):
@@ -212,6 +231,8 @@ def main():
                 assert b"EXE26B_INSTALLER_INPUT_BUDGET=0x0000000000001770" in b
                 assert b"EXE26B_INPUT_STOP=0x0000000000000003" not in b,"Installer watchdog expired"
                 assert b"EXE14_INPUT_ERROR|" not in b,b[-12000:].decode(errors="replace")
+                assert b"EXE27_REGISTRY_COMMITTED" in b
+                assert b"EXE27_REG_RESULT=0x0000000000000006" not in b,"Invalid registry handle"
                 assert len(written)>64, ("Installer stopped before payload",len(written))
                 # Record the actual guest stop, then independently verify all payload bytes.
                 print(b[-24000:].decode(errors="replace"),flush=True)

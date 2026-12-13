@@ -85,6 +85,8 @@ impl Fs{
         if self.native.is_some()||self.persistent.is_some(){return Err(32);}
         self.persistent=Some(crate::persistfs::Session::shared(fs,disk,source)?);Ok(())
     }
+    pub fn registry_load(&mut self)->Result<crate::live_registry::Hive,u32>{self.persistent.as_mut().ok_or(5u32)?.registry_load()}
+    pub fn registry_save(&mut self,hive:&crate::live_registry::Hive)->Result<(),u32>{self.persistent.as_mut().ok_or(5u32)?.registry_save(hive)}
     pub fn refresh_persistent(&mut self)->Result<(),u32>{if let Some(s)=self.persistent.as_mut(){s.refresh()?;}Ok(())}
     pub fn persistent_closed(&self)->bool{self.persistent.as_ref().is_some_and(|s|s.closed())}
     pub fn flush(&mut self,h:u64)->Result<(),u32>{

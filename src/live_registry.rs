@@ -57,7 +57,7 @@ impl Session{
     pub fn new(hive:Hive)->Self{Self{hive,handles:Vec::new(),next:0x70010000}}
     pub fn handles_closed(&self)->bool{self.handles.is_empty()}
     fn root(&self,h:u64,rights:u32)->R<String>{
-        let root=h as u32; if h==root as u64||h==(root as i32 as i64)as u64{match root{0x80000001=>return Ok(String::from("hkcu")),0x80000002=>return Ok(String::from("hklm")),_=>{}}}
+        let root=h as u32; if h==root as u64||h==(root as i32 as i64)as u64{match root{0x80000000=>return Ok(String::from("hklm/software/classes")),0x80000001=>return Ok(String::from("hkcu")),0x80000002=>return Ok(String::from("hklm")),_=>{}}}
         let e=self.handles.iter().find(|v|v.h==h).ok_or(HANDLE)?;if e.rights&rights!=rights{return Err(DENIED);}if !self.hive.keys.contains(&e.key){return Err(1018);}Ok(e.key.clone())
     }
     fn path(&self,h:u64,sub:&str,rights:u32)->R<String>{let root=self.root(h,rights)?;if sub.is_empty(){Ok(root)}else{normalize(&alloc::format!("{}/{}",root,sub))}}
@@ -70,7 +70,7 @@ impl Session{
         let out=self.next;self.next+=1;self.handles.push(Handle{h:out,key,rights});Ok((out,fresh))
     }
     fn delete_key(&mut self,k:&str)->R<()>{self.hive.delete_key(k)?;self.handles.retain(|v|v.key!=k);Ok(())}
-    fn close(&mut self,h:u64)->R<()>{if matches!(h,0x80000001|0x80000002|0xffffffff80000001|0xffffffff80000002){return Ok(());}let i=self.handles.iter().position(|v|v.h==h).ok_or(HANDLE)?;self.handles.remove(i);Ok(())}
+    fn close(&mut self,h:u64)->R<()>{if matches!(h,0x80000000|0x80000001|0x80000002|0xffffffff80000000|0xffffffff80000001|0xffffffff80000002){return Ok(());}let i=self.handles.iter().position(|v|v.h==h).ok_or(HANDLE)?;self.handles.remove(i);Ok(())}
 }
 // Architecture adapters validate every guest page and provide physical pointers.
 // No references to guest memory are retained after an API call.
@@ -290,5 +290,14 @@ pub fn self_test()->bool{let mut h=Hive::new();if h.create("HKCU/Software/Foo/Em
     // Full-width HKEY validation remains mandatory.
     a[0]=h|0x0000000100000000;
     if call(&mut s,&NoMemory,2,true,8,&a)!=HANDLE{return false;}
-    if s.close(h).is_err()||s.root(h,1)!=Err(HANDLE){return false;}true
+    if s.close(h).is_err()||s.root(h,1)!=Err(HANDLE){return false;}
+    // Both encodings of predefined HKCR refer to the same isolated machine
+    // classes store. Do not consult the host registry or pretend a merged view.
+    let Ok((h,_))=s.open(0xffffffff80000000,"Hi5Fixture",0x2001f,true)else{return false;};
+    if s.root(h,2).as_deref()!=Ok("hklm/software/classes/hi5fixture"){return false;}
+    if s.hive.set("hklm/software/classes/hi5fixture","",4,17u32.to_le_bytes().to_vec()).is_err()||s.close(h).is_err(){return false;}
+    let Ok((h,_))=s.open(0x80000000,"Hi5Fixture",1,false)else{return false;};
+    if s.root(h,1).as_deref()!=Ok("hklm/software/classes/hi5fixture")||s.close(h).is_err()||s.close(0x80000000).is_err()||s.close(0xffffffff80000000).is_err(){return false;}
+    if s.open(0x0000000180000000,"Hi5Fixture",1,false).is_ok(){return false;}
+    crate::serial::line("H5K: EXE27_HKCR_FIXTURE_OK");true
 }

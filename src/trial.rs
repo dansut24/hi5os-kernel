@@ -505,7 +505,12 @@ unsafe fn shared_reg_call(f:&Frame,name:&str)->u32{
     for i in 4..crate::live_registry::argc(op){let Some(v)=arg(f,(i as u64+1)*8)else{return 87;};a[i]=v;}
     let Some(s)=LIVE_REG.as_mut()else{return 6;};
     let result=crate::live_registry::call(s,&RegistryMem64,op,wide,8,&a);
-    if op==1{serial::metric("H5K: REG64_CREATE_RESULT=",result as u64);}result
+    if op==1{serial::metric("H5K: REG64_CREATE_RESULT=",result as u64);}
+    if DIRECT_COPIED_INSTALLER{
+        serial::write("H5K: EXE27_REG_API|");serial::line(name);
+        serial::metric("H5K: EXE27_REG_ROOT=",a[0]);
+        serial::metric("H5K: EXE27_REG_RESULT=",result as u64);
+    }result
 }
 // Independent x64 PE fixture, never the vendor installer. The existing
 // shared file dispatch is exercised through genuine guest imports.
@@ -7464,6 +7469,13 @@ unsafe fn copied_input_turn()->Result<(), &'static str>{
     }
     let pd=ptr::addr_of!(platform::USER_PD.0).cast::<u64>();
     let safe=cpu::cr3()==root&&platform::entry_stack_guard_ok()&&(0..3).all(|i|pd.add(DIRECT_PD+i).read()==0)&&phys(DIRECT_COPIED_STACK.0,1,false).is_none();
+    // Commit only after a contained guest turn, outside the guest interrupt.
+    // A crash or timeout must not be interpreted as a successful registry transaction.
+    if DIRECT_COPIED_INSTALLER&&safe&&(status==5||status==1&&EXIT==0){
+        if let Some(hive)=(&*ptr::addr_of!(LIVE_REG)).as_ref().map(|s|s.hive.clone()){
+            fs().registry_save(&hive).map_err(|_|"Installer registry commit failed")?;
+        }
+    }
     if DIRECT_COPIED_INSTALLER&&status==1&&safe{serial::metric("H5K: EXE26_INSTALLER_EXIT=",EXIT as u64);return Ok(());}
     if status!=5||!safe{
         serial::metric("H5K: EXE14_RESUME_STOP_STATUS=",status);
@@ -20049,6 +20061,9 @@ fn copied_exe_attempt_inner(file:&[u8],source:Option<(crate::hi5fs::Fs,crate::di
             fs().attach_shared(native,disk,id).map_err(|_|"Installer shared Hi5FS attachment failed")?;
             if !direct_shell_seed(){return Err("Shared Hi5FS shell directories");}
             serial::line("H5K: EXE24_SHARED_HI5FS_ATTACHED");
+            let hive=fs().registry_load().map_err(|_|"Shared registry load failed")?;
+            LIVE_REG=Some(crate::live_registry::Session::new(hive));
+            serial::line("H5K: EXE27_REGISTRY_LOADED");
             let path=crate::trialfs::Path::parse(copied_module_path()).ok_or("Installer source path")?;
             let (h,_)=fs().open(path,0x80000000,1,3).map_err(|_|"Installer source open failed")?;
             let mut head=[0u8;64];let readback=fs().size(h)==Ok(file.len()as u32)&&fs().read(h,&mut head)==Ok(64)&&head.as_slice()==&file[..64];
