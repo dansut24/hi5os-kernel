@@ -6819,6 +6819,74 @@ unsafe fn copied_edit_supported(h:u64)->bool{
         &&d.procedure(h)==Some(DIRECT_COMMON_PROC)&&direct_subclass_select(h,u64::MAX).is_none()
         &&d.long(h,-16).is_some_and(|s|s&0x824==0)
 }
+// Native standard button and tree expand-glyph input for copied dialogs.
+unsafe fn copied_button_supported(h:u64)->bool{
+    let d=&*ptr::addr_of!(DIRECT_DESKTOP);
+    direct_window_owner(h)==Some(0)&&d.visible(h)&&d.enabled(h)==Some(true)
+        &&d.class_name(h).is_some_and(|n|n.eq_ignore_ascii_case(b"Button"))
+        &&d.procedure(h)==Some(DIRECT_COMMON_PROC)&&direct_subclass_select(h,u64::MAX).is_none()
+        &&d.long(h,-16).is_some_and(|s|matches!(s&15,0|1|2|3|4|5|6|9))
+}
+unsafe fn copied_tree_supported(h:u64)->bool{
+    let d=&*ptr::addr_of!(DIRECT_DESKTOP);
+    direct_window_owner(h)==Some(0)&&d.visible(h)&&d.enabled(h)==Some(true)
+        &&d.class_name(h).is_some_and(|n|n.eq_ignore_ascii_case(b"SysTreeView32"))
+        &&d.procedure(h)==Some(DIRECT_COMMON_PROC)&&direct_subclass_select(h,u64::MAX).is_none()
+}
+unsafe fn copied_control_index(h:u64)->Option<usize>{
+    (&*ptr::addr_of!(DIRECT_COMMON_WINDOWS)).iter().position(|v|v.hwnd==h&&h!=0)
+}
+// Match the visible depth-first row traversal used by exe09_tree_paint.
+unsafe fn copied_tree_glyph(h:u64,p:[i32;2])->Option<u64>{
+    let i=copied_control_index(h)?;let d=&*ptr::addr_of!(DIRECT_DESKTOP);
+    let r=d.rect(h)?;let items=&(*ptr::addr_of!(EXE09_TREE_ITEMS))[i];
+    let mut stack=alloc::vec::Vec::new();
+    for v in items.iter().rev().filter(|v|v.parent==0){stack.push((v,0i32));}
+    let mut y=2i32;
+    while let Some((v,depth))=stack.pop(){
+        if y+16>=r[3]{break;}
+        let x=4+depth*16;
+        if p[0]>=x&&p[0]<x+9&&p[1]>=y+4&&p[1]<y+13&&items.iter().any(|n|n.parent==v.handle){return Some(v.handle);}
+        if v.expanded{for n in items.iter().rev().filter(|n|n.parent==v.handle){stack.push((n,depth+1));}}
+        y+=16;
+    }None
+}
+unsafe fn copied_focus_control(h:u64)->Result<(),u32>{
+    let d=&mut *ptr::addr_of_mut!(DIRECT_DESKTOP);let old=d.set_focus(h).ok_or(1400u32)?;
+    if old!=h{
+        if let Some(o)=direct_window_owner(old){direct_message_post(o,DirectMessage{hwnd:old,id:8,wparam:h,lparam:0})?;}
+        direct_message_post(0,DirectMessage{hwnd:h,id:7,wparam:old,lparam:0})?;
+    }Ok(())
+}
+pub fn copied_controls_targets()->[Option<(usize,usize)>;2]{unsafe{
+    let mut result=[None,None];if !copied_session_active(){return result;}
+    let d=&*ptr::addr_of!(DIRECT_DESKTOP);let Some(root)=direct_manual_root(d)else{return result;};let Some(r)=d.screen_rect(root)else{return result;};
+    for h in (0..crate::winwindow::WINDOW_LIMIT).filter_map(|i|d.handle_at(i)).filter(|&h|d.is_child(root,h)){
+        let Some(i)=copied_control_index(h)else{continue;};let Some(q)=d.screen_rect(h)else{continue;};
+        if result[0].is_none()&&copied_button_supported(h)&&d.long(h,-16).is_some_and(|s|matches!(s&15,4|9))&&DIRECT_COMMON_WINDOWS[i].button_check==0{
+            let x=q[0]+(q[2]-q[0])/2;let y=q[1]+(q[3]-q[1])/2;
+            if x>=r[0]&&y>=r[1]&&direct_manual_hit(d,root,[x,y])==Some(h){
+                serial::metric("H5K: EXE15_TEST_RADIO_HWND=",h);
+                serial::metric("H5K: EXE15_TEST_RADIO_ID=",d.id(h).unwrap_or(0));
+                result[0]=Some(((x-r[0])as usize,(y-r[1])as usize));
+            }
+        }
+        if result[1].is_none()&&copied_tree_supported(h){
+            'rows:for y in (8..(q[3]-q[1])).step_by(16){
+                for x in (8..(q[2]-q[0])).step_by(16){
+                    if let Some(item)=copied_tree_glyph(h,[x,y]){
+                        let px=q[0]+x;let py=q[1]+y;
+                        if px>=r[0]&&py>=r[1]&&direct_manual_hit(d,root,[px,py])==Some(h){
+                            serial::metric("H5K: EXE15_TEST_TREE_HWND=",h);
+                            serial::metric("H5K: EXE15_TEST_TREE_ITEM=",item);
+                            result[1]=Some(((px-r[0])as usize,(py-r[1])as usize));break 'rows;
+                        }
+                    }
+                }
+            }
+        }
+    }result
+}}
 unsafe fn copied_input_turn()->Result<(), &'static str>{
     if !copied_session_active()||H5_TRIAL_STATUS!=5{return Err("Copied guest is not suspended");}
     let calls=DIRECT_API_CALLS;let root=cpu::cr3();H5_RESUME=1;
@@ -6868,19 +6936,38 @@ pub fn copied_edit_pointer(x:usize,y:usize)->Result<bool,&'static str>{unsafe{
     let d=&*ptr::addr_of!(DIRECT_DESKTOP);
     let Some(root)=direct_manual_root(d)else{return Ok(false);};let Some(r)=d.screen_rect(root)else{return Ok(false);};
     let point=[r[0]+x as i32,r[1]+y as i32];let Some(h)=direct_manual_hit(d,root,point)else{return Ok(false);};
-    if !copied_edit_supported(h){return Ok(false);}
-    let q=d.screen_rect(h).ok_or("Guest edit rectangle missing")?;
-    let lp=(point[0]-q[0])as u16 as u64|(((point[1]-q[1])as u16 as u64)<<16);
+    let edit=copied_edit_supported(h);let button=copied_button_supported(h);let tree=copied_tree_supported(h);
+    if !edit&&!button&&!tree{return Ok(false);}
+    let q=d.screen_rect(h).ok_or("Guest control rectangle missing")?;
+    let local=[point[0]-q[0],point[1]-q[1]];
+    if tree&&copied_tree_glyph(h,local).is_none(){return Ok(false);}
+    let lp=local[0]as u16 as u64|((local[1]as u16 as u64)<<16);
     direct_message_post(0,DirectMessage{hwnd:h,id:0x201,wparam:1,lparam:lp}).map_err(|_|"Guest message queue full")?;
     COPIED_EDIT_PRESSED=Some((h,lp));copied_input_turn()?;
-    if (&*ptr::addr_of!(DIRECT_DESKTOP)).focus()!=h{return Err("Guest edit did not receive focus");}
+    if (&*ptr::addr_of!(DIRECT_DESKTOP)).focus()!=h{return Err("Guest control did not receive focus");}
     serial::metric("H5K: EXE14_POINTER_FOCUS=",h);Ok(true)
 }}
-pub fn copied_edit_release()->Result<bool,&'static str>{unsafe{
-    let Some((h,lp))=(&mut *ptr::addr_of_mut!(COPIED_EDIT_PRESSED)).take()else{return Ok(false);};
-    if !copied_session_active()||!copied_edit_supported(h){return Ok(false);}
+pub fn copied_edit_release(point:Option<(usize,usize)>)->Result<bool,&'static str>{unsafe{
+    let Some((h,down))=(&mut *ptr::addr_of_mut!(COPIED_EDIT_PRESSED)).take()else{return Ok(false);};
+    if !copied_session_active(){return Ok(false);}
+    let edit=copied_edit_supported(h);let button=copied_button_supported(h);let tree=copied_tree_supported(h);
+    if !edit&&!button&&!tree{return Ok(false);}
+    let d=&*ptr::addr_of!(DIRECT_DESKTOP);
+    let lp=(||->Option<u64>{
+        let (x,y)=point?;let root=direct_manual_root(d)?;let r=d.screen_rect(root)?;let q=d.screen_rect(h)?;
+        let px=r[0]+x as i32;let py=r[1]+y as i32;
+        if direct_manual_hit(d,root,[px,py])!=Some(h){return None;}
+        let local=[px-q[0],py-q[1]];
+        if tree&&copied_tree_glyph(h,local)!=copied_tree_glyph(h,[down as u16 as i16 as i32,(down>>16)as u16 as i16 as i32]){return None;}
+        Some(local[0]as u16 as u64|((local[1]as u16 as u64)<<16))
+    })().unwrap_or(0xffffffff);
     direct_message_post(0,DirectMessage{hwnd:h,id:0x202,wparam:0,lparam:lp}).map_err(|_|"Guest message queue full")?;
-    copied_input_turn()?;serial::line("H5K: EXE14_POINTER_RELEASED");Ok(true)
+    copied_input_turn()?;
+    if button{if let Some(i)=copied_control_index(h){
+        serial::metric("H5K: EXE15_BUTTON_AFTER_HWND=",h);
+        serial::metric("H5K: EXE15_BUTTON_AFTER_CHECK=",DIRECT_COMMON_WINDOWS[i].button_check as u64);
+    }}
+    serial::line("H5K: EXE14_POINTER_RELEASED");Ok(true)
 }}
 pub fn take_copied_window()->Option<CopiedWindowSurface>{unsafe{(&mut *ptr::addr_of_mut!(COPIED_WINDOW_SURFACE)).take()}}
 static mut DIRECT_CAPTURE_FB:Option<crate::boot::Framebuffer>=None;
@@ -10283,6 +10370,50 @@ unsafe fn direct_common_message(m:DirectMessage,wide:bool)->Result<u64,u32>{
             serial::metric("H5K: EXE14_EDIT_LENGTH_AFTER=",after as u64);
             serial::line("H5K: EXE14_EDIT_CHANGED");
         }return Ok(0);
+    }
+    if DIRECT_COPIED_APP&&copied_session_active()&&matches!(m.id,0x201|0x202){
+        if copied_button_supported(m.hwnd){
+            let d=&*ptr::addr_of!(DIRECT_DESKTOP);let r=d.rect(m.hwnd).ok_or(1400u32)?;
+            let x=m.lparam as u16 as i16 as i32;let y=(m.lparam>>16)as u16 as i16 as i32;
+            let inside=x>=0&&y>=0&&x<r[2]&&y<r[3];
+            let style=d.long(m.hwnd,-16).unwrap_or(0)&15;
+            let was=DIRECT_COMMON_WINDOWS[i].button_pushed;
+            DIRECT_COMMON_WINDOWS[i].button_pushed=m.id==0x201&&inside;
+            if m.id==0x201&&inside{copied_focus_control(m.hwnd)?;}
+            if m.id==0x202&&was&&inside{
+                if style==3{DIRECT_COMMON_WINDOWS[i].button_check=(DIRECT_COMMON_WINDOWS[i].button_check==0)as u32;}
+                if style==6{DIRECT_COMMON_WINDOWS[i].button_check=(DIRECT_COMMON_WINDOWS[i].button_check+1)%3;}
+                if style==9{
+                    let d=&*ptr::addr_of!(DIRECT_DESKTOP);let parent=d.parent(m.hwnd).ok_or(1400u32)?;
+                    let siblings=(0..crate::winwindow::WINDOW_LIMIT).filter_map(|j|d.handle_at(j)).filter(|&h|d.parent(h)==Some(parent)).collect::<alloc::vec::Vec<_>>();
+                    if let Some(pos)=siblings.iter().position(|&h|h==m.hwnd){
+                        let first=(0..=pos).rev().find(|&j|d.long(siblings[j],-16).unwrap_or(0)&0x20000!=0).unwrap_or(0);
+                        let end=((pos+1)..siblings.len()).find(|&j|d.long(siblings[j],-16).unwrap_or(0)&0x20000!=0).unwrap_or(siblings.len());
+                        for &h in &siblings[first..end]{if copied_button_supported(h)&&d.long(h,-16).is_some_and(|s|matches!(s&15,4|9)){
+                            if let Some(j)=copied_control_index(h){DIRECT_COMMON_WINDOWS[j].button_check=(h==m.hwnd)as u32;let _=direct_paint_api(487,h,0,1);}
+                        }}
+                    }
+                }
+                let parent=d.parent(m.hwnd).ok_or(1400u32)?;let id=d.id(m.hwnd).ok_or(1400u32)?&0xffff;
+                if parent!=0{direct_message_post(direct_window_owner(parent).ok_or(1400u32)?,DirectMessage{hwnd:parent,id:0x111,wparam:id,lparam:m.hwnd})?;}
+                serial::metric("H5K: EXE15_BUTTON_CLICK_HWND=",m.hwnd);serial::metric("H5K: EXE15_BUTTON_CLICK_ID=",id);
+            }
+            direct_paint_api(487,m.hwnd,0,1)?;return Ok(0);
+        }
+        if copied_tree_supported(m.hwnd){
+            let local=[m.lparam as u16 as i16 as i32,(m.lparam>>16)as u16 as i16 as i32];
+            if let Some(item)=copied_tree_glyph(m.hwnd,local){
+                if m.id==0x201{copied_focus_control(m.hwnd)?;}
+                else{
+                    let items=&mut (*ptr::addr_of_mut!(EXE09_TREE_ITEMS))[i];
+                    if let Some(v)=items.iter_mut().find(|v|v.handle==item){
+                        v.expanded=!v.expanded;
+                        serial::metric("H5K: EXE15_TREE_ITEM=",item);serial::metric("H5K: EXE15_TREE_EXPANDED=",v.expanded as u64);
+                        direct_paint_api(487,m.hwnd,0,1)?;
+                    }
+                }
+            }return Ok(0);
+        }
     }
     if m.id==0x0b{return exe10_redraw(i,m.wparam!=0);}
     if m.id==0x0f&&!DIRECT_COMMON_WINDOWS[i].redraw{return Ok(0);}
@@ -15913,6 +16044,9 @@ unsafe fn direct_message_callback_at(f:&mut Frame,m:DirectMessage,id:usize,befor
         if let Some(c)=(&*ptr::addr_of!(DIRECT_COMMON_WINDOWS)).iter().find(|c|c.hwnd==m.hwnd){
             f.rax=c.font;DIRECT_API_CALLS+=1;return Ok(());
         }
+    }
+    if DIRECT_COPIED_APP&&copied_session_active()&&matches!(id,339|340)&&m.id==0x111&&m.wparam>>16==0&&copied_button_supported(m.lparam){
+        serial::metric("H5K: EXE15_BUTTON_NOTIFY_DISPATCH=",m.lparam);
     }
     if DIRECT_COPIED_APP&&copied_session_active()&&matches!(id,339|340)&&m.id==0x111&&m.wparam>>16==0x300&&copied_edit_supported(m.lparam){
         serial::metric("H5K: EXE14_EDIT_NOTIFY_DISPATCH=",m.lparam);

@@ -979,6 +979,12 @@ impl Ui{
             let px=r.x+x*r.w/sw;let py=r.y+y*r.h/sh;
             serial::metric("H5K: EXE14_TEST_EDIT_POINT=",((px as u64)<<32)|py as u64);
         }
+        if let Some((r,sw,sh))=self.copied_client_rect(){
+            let [radio,tree]=crate::trial::copied_controls_targets();
+            for (target,marker) in [(radio,"H5K: EXE15_TEST_RADIO_POINT="),(tree,"H5K: EXE15_TEST_TREE_POINT=")]{
+                if let Some((x,y))=target{serial::metric(marker,(((r.x+x*r.w/sw)as u64)<<32)|(r.y+y*r.h/sh)as u64);}
+            }
+        }
         serial::metric("H5K: EXE14_POINTER=",((self.mx as u64)<<32)|self.my as u64);
         serial::line("H5K: EXE12_NATIVE_WINDOW_PRESENTED");
     }
@@ -2557,7 +2563,8 @@ impl Ui{
         if self.app==Some(App::WinCopied){
             serial::metric("H5K: EXE14_POINTER=",((x as u64)<<32)|y as u64);
             if !pressed&&was&&!self.minimized&&!self.menu&&self.auth.stage==0&&self.drag.is_none()&&self.resize.is_none()&&!self.power_menu&&self.picker.is_none(){
-                let result=crate::trial::copied_edit_release();self.copied_input_result(result);
+                let point=self.copied_client_rect().and_then(|(r,sw,sh)|if r.hit(x,y){Some(((x-r.x)*sw/r.w,(y-r.y)*sh/r.h))}else{None});
+                let result=crate::trial::copied_edit_release(point);self.copied_input_result(result);
             }
         }
         if (e.right&&!e.right_was)||(pressed&&!was){self.cancel_motion();self.cursor_hide();}

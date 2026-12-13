@@ -156,6 +156,45 @@ def main():
                 # physical pointer at its centre and all unrelated shell pixels.
                 size=metric(b"EXE14_TEST_EDIT_SIZE");ew,eh=size>>32,size&0xffffffff
                 subprocess.run(["/usr/bin/python3","-c","from PIL import Image; import sys; a=Image.open(sys.argv[1]); b=Image.open(sys.argv[2]); x,y,w,h=map(int,sys.argv[4:]); r=(x-w//2+2,y-h//2+2,x-8,y+h//2-2); aa=a.crop(r); bb=b.crop(r); assert any(min(p)>235 for p in aa.getdata()), 'Edit background not visible'; assert aa.tobytes()!=bb.tobytes(), 'No edit pixel change'; b.save(sys.argv[3])",str(tmp/"pre-edit.ppm"),str(ppm),str(dist/"copied-exe-live.png"),str(x),str(y),str(ew),str(eh)],check=True)
+                def control_move(point):
+                    x,y=point>>32,point&0xffffffff
+                    for _ in range(40):
+                        pos=metric(b"EXE14_POINTER");px,py=pos>>32,pos&0xffffffff
+                        if abs(px-x)<=1 and abs(py-y)<=1:return
+                        dx=max(-80,min(80,x-px));dy=max(-80,min(80,y-py))
+                        call("human-monitor-command",{"command-line":f"mouse_move {dx} {dy}"});time.sleep(.18)
+                    raise RuntimeError("Native control pointer failed to reach target")
+                def control_click(point,hwnd):
+                    control_move(point)
+                    start=log.stat().st_size
+                    call("human-monitor-command",{"command-line":"mouse_button 1"})
+                    wait(b"EXE14_NATIVE_REPAINT",30,start)
+                    assert metric(b"EXE14_POINTER_FOCUS",log.read_bytes()[start:])==hwnd
+                    start=log.stat().st_size
+                    call("human-monitor-command",{"command-line":"mouse_button 0"})
+                    wait(b"EXE14_POINTER_RELEASED",30,start)
+                    wait(b"EXE14_NATIVE_REPAINT",30,start)
+                    return log.read_bytes()[start:]
+                # First radio click must traverse genuine WM_COMMAND and
+                # reflect the application's check state after the callback.
+                radio=metric(b"EXE15_TEST_RADIO_HWND");radio_id=metric(b"EXE15_TEST_RADIO_ID")
+                turn=control_click(metric(b"EXE15_TEST_RADIO_POINT"),radio)
+                assert metric(b"EXE15_BUTTON_CLICK_HWND",turn)==radio
+                assert metric(b"EXE15_BUTTON_CLICK_ID",turn)==radio_id
+                assert metric(b"EXE15_BUTTON_NOTIFY_DISPATCH",turn)==radio
+                assert b"EXE14_PARENT_COMMAND_RETURNED=" in turn
+                assert metric(b"EXE15_BUTTON_AFTER_HWND",turn)==radio
+                assert metric(b"EXE15_BUTTON_AFTER_CHECK",turn)==1
+                # Click the same real tree glyph twice; both state changes
+                # must survive guest suspension and native repaint.
+                tree=metric(b"EXE15_TEST_TREE_HWND");item=metric(b"EXE15_TEST_TREE_ITEM");point=metric(b"EXE15_TEST_TREE_POINT")
+                first=control_click(point,tree)
+                assert metric(b"EXE15_TREE_ITEM",first)==item
+                second=control_click(point,tree)
+                assert metric(b"EXE15_TREE_ITEM",second)==item
+                assert metric(b"EXE15_TREE_EXPANDED",first)!=metric(b"EXE15_TREE_EXPANDED",second)
+                ppm=tmp/"controls.ppm";call("screendump",{"filename":str(ppm)})
+                subprocess.run(["/usr/bin/python3","-c","from PIL import Image; import sys; Image.open(sys.argv[1]).save(sys.argv[2])",str(ppm),str(dist/"copied-exe-controls.png")],check=True)
                 p0=log.stat().st_size
                 key("esc");wait(b"EXE12_NATIVE_WINDOW_CLOSED",30,p0)
                 assert b"EXE13_GUEST_RELEASED" in log.read_bytes()[p0:]
@@ -191,7 +230,7 @@ def main():
                 assert b"COPIED_EXE_WINSOCK_FIXTURE_OK" in report
                 assert b"COPIED_EXE_WINSOCK_STARTED" in report, "Genuine application never initialized Winsock"
                 for line in report.decode(errors="replace").splitlines():
-                    if any(t in line for t in ("COPIED_EXE_PREVIEW_","COPIED_EXE_WINDOW_","COPIED_EXE_NO_VISIBLE_ROOT","DIRECT_DIALOG_","DIRECT_MESSAGE_UNSUPPORTED","DIRECT_API_REJECTED","DIRECT_API_INVALID_RETURN","DIRECT_COMMON_WINDOW_CREATED","DIRECT_EDITOR_COMPOSED_PIXELS","DIRECT_USER32_CLASS|","DIRECT_SHOW_","EXE07_","EXE08_","EXE09_","EXE10_","EXE11_","EXE12_","EXE13_","EXE14_","DIRECT_COMMON_UNSUPPORTED_","DIRECT_COMMON_MESSAGE_UNSUPPORTED=","EXE02_SHARED_API_ERROR|","EXE03_SHARED_API_ERROR|","COPIED_EXE_STATUS=","COPIED_EXE_RIP=","COPIED_EXE_COMPLETED_APIS=","COPIED_EXE_FIRST_IMPORT|","COPIED_EXE_IMPORT_OUTSTANDING|")):print("EXE07_GUI:",line)
+                    if any(t in line for t in ("COPIED_EXE_PREVIEW_","COPIED_EXE_WINDOW_","COPIED_EXE_NO_VISIBLE_ROOT","DIRECT_DIALOG_","DIRECT_MESSAGE_UNSUPPORTED","DIRECT_API_REJECTED","DIRECT_API_INVALID_RETURN","DIRECT_COMMON_WINDOW_CREATED","DIRECT_EDITOR_COMPOSED_PIXELS","DIRECT_USER32_CLASS|","DIRECT_SHOW_","EXE07_","EXE08_","EXE09_","EXE10_","EXE11_","EXE12_","EXE13_","EXE14_","EXE15_","DIRECT_COMMON_UNSUPPORTED_","DIRECT_COMMON_MESSAGE_UNSUPPORTED=","EXE02_SHARED_API_ERROR|","EXE03_SHARED_API_ERROR|","COPIED_EXE_STATUS=","COPIED_EXE_RIP=","COPIED_EXE_COMPLETED_APIS=","COPIED_EXE_FIRST_IMPORT|","COPIED_EXE_IMPORT_OUTSTANDING|")):print("EXE07_GUI:",line)
                 for line in report.decode(errors="replace").splitlines():
                     if "EXE05_WINSOCK_" in line:print(line)
                 trace = report.decode(errors="replace").splitlines()
@@ -241,7 +280,7 @@ def main():
         except Exception:
             if log.exists():
                 for line in log.read_text(errors="replace").splitlines():
-                    if any(k in line for k in ("EXE14_", "EXE13_", "DIRECT_TRANSLATED_CHARACTER", "DIRECT_API_REJECTED", "DIRECT_COMMON_MESSAGE_UNSUPPORTED", "EXE12_NATIVE_WINDOW_")):
+                    if any(k in line for k in ("EXE15_", "EXE14_", "EXE13_", "DIRECT_TRANSLATED_CHARACTER", "DIRECT_API_REJECTED", "DIRECT_COMMON_MESSAGE_UNSUPPORTED", "EXE12_NATIVE_WINDOW_")):
                         print("EXE14_DIAGNOSTIC:",line,flush=True)
             raise
         finally:
