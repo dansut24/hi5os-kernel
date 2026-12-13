@@ -1,4 +1,4 @@
-name: Hi5OS EXE29Q - real guest visual evidence and FM layout
+name: Hi5OS EXE29R - separate genuine 7-Zip visual evidence
 on:
   push:
     branches: ['lab/hi5compat-copied-exe']
@@ -51,7 +51,7 @@ jobs:
       - name: Publish verified PuTTY transfer and expanded data drives
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5OS-EXE29Q-Transfer-Media
+          name: Hi5OS-EXE29R-Transfer-Media
           path: ${{ runner.temp }}/hi5-manual/
           if-no-files-found: error
           retention-days: 14
@@ -67,7 +67,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5OS-EXE29Q-Evidence
+          name: Hi5OS-EXE29R-Evidence
           path: |
             dist/copied-exe-01.log
             dist/copied-exe-01.png
@@ -96,41 +96,58 @@ jobs:
             dist/exe20-putty-approval.ppm
             dist/copied-exe-message-*.png
           if-no-files-found: warn
-      - name: Publish real guest screenshots independently of qualification
+      - name: Publish 7-Zip File Manager screenshot
+        id: fm_visual
+        if: always() && hashFiles('dist/visual-evidence/7zip-file-manager-live.png') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: Hi5OS-EXE29R-7Zip-File-Manager
+          path: dist/visual-evidence/7zip-file-manager-live.png
+          if-no-files-found: error
+          retention-days: 30
+      - name: Publish 7-Zip lifecycle screenshots independently of qualification
         id: visual
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5OS-EXE29Q-Screenshots
-          path: |
-            dist/visual-evidence/
-            dist/copied-exe-*.png
+          name: Hi5OS-EXE29R-7Zip-Screenshots
+          path: dist/visual-evidence/
+          if-no-files-found: warn
+          retention-days: 30
+      - name: Publish PuTTY regression screenshots separately
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Hi5OS-EXE29R-PuTTY-Regression-Screenshots
+          path: dist/copied-exe-*.png
           if-no-files-found: warn
           retention-days: 30
       - name: Summarise visual evidence
         if: always()
         env:
+          FM_URL: ${{ steps.fm_visual.outputs.artifact-url }}
           VISUAL_URL: ${{ steps.visual.outputs.artifact-url }}
         run: |
           {
-            echo '### Real guest screenshots'
+            echo '### 7-Zip visual evidence'
+            if [ -n "$FM_URL" ]; then
+              echo "[Download genuine 7-Zip File Manager screenshot]($FM_URL)"
+            else
+              echo 'Genuine retained File Manager screenshot not captured; inspect the failing step.'
+            fi
             if [ -n "$VISUAL_URL" ]; then
-              echo "[Download PNG screenshots and capture manifest]($VISUAL_URL)"
+              echo "[Download 7-Zip lifecycle screenshots and capture manifest]($VISUAL_URL)"
             else
-              echo 'No screenshot artifact was produced; see the failing step.'
+              echo 'No 7-Zip screenshot artifact was produced.'
             fi
-            if [ -f dist/visual-evidence/7zip-file-manager-live.png ]; then
-              echo '- Genuine retained 7-Zip File Manager: captured'
-            else
-              echo '- Genuine retained 7-Zip File Manager: not captured'
-            fi
-            echo '- Screenshots are QEMU framebuffer captures, not generated UI previews.'
+            echo '- PuTTY regression screenshots are published separately.'
+            echo '- All 7-Zip screenshots are QEMU framebuffer captures, not generated UI previews.'
           } >> "$GITHUB_STEP_SUMMARY"
       - name: Publish qualified boot image for manual tests
         if: success()
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5OS-EXE29Q-Lab
+          name: Hi5OS-EXE29R-Lab
           path: |
             dist/hi5os-v0.3.4.img
             docs/hi5compat-copied-exe-01.md
