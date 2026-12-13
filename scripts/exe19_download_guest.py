@@ -334,6 +334,10 @@ def main():
                 assert b"EXE29L_EDIT_HWND" in installed,"Genuine FM must retrieve the real Edit child"
                 assert b"EXE29M_LISTVIEW_PAINT_FIXTURE_OK" in b,"List-view paint pixels and region regression"
                 assert b"EXE29M_LISTVIEW_PAINTED=" in installed,"Genuine FM list-view must render"
+                assert b"EXE29S_LIST_CALLBACK_FIXTURE_OK" in b
+                for marker in (b"EXE29S_CALLBACK_ITEM_INSERTED=",b"EXE29S_DISPINFO_REQUEST_ROW=",b"EXE29S_DISPINFO_RETURNED",b"EXE29S_GUEST_CELL_TEXT_LENGTH=",b"EXE29S_REAL_LIST_ROWS_PAINTED="):
+                    assert marker in installed,("Genuine vendor-provided list content",marker)
+                assert exe20_metric(b"EXE29S_REAL_LIST_ROWS_PAINTED")>0
                 assert exe20_metric(b"EXE28_INSTALLED_APIS")>405,"Genuine FM must advance past EXE29K"
                 assert exe20_metric(b"COPIED_EXE_BOUND_IMPORTS")>=278,"Bulk import coverage regressed"
                 assert exe20_metric(b"EXE28_INSTALLED_STOP") in (1,2,5),"FM fault must be contained; no timeout or kernel fault"

@@ -7799,6 +7799,7 @@ unsafe fn direct_user_reset(){
     (&mut *ptr::addr_of_mut!(DIRECT_IMAGE_LISTS)).reset();DIRECT_SHELL_IMAGES=[0;2];DIRECT_IMAGE_LIST_CALLS=0;DIRECT_IMAGE_LIST_CREATED=0;DIRECT_IMAGE_LIST_ICON_OK=0;
     for items in &mut *ptr::addr_of_mut!(DIRECT_TAB_ITEMS){items.clear();}
     for items in &mut *ptr::addr_of_mut!(EXE29M_LIST_ROWS){items.clear();}
+    EXE29S_TOP=[0;crate::winwindow::WINDOW_LIMIT];EXE29S_DISPLAY=[None;8];
     for items in &mut *ptr::addr_of_mut!(EXE29M_LIST_COLUMNS){items.clear();}
     for items in &mut *ptr::addr_of_mut!(EXE09_TREE_ITEMS){items.clear();}
     EXE09_TREE_SELECTION=[0;crate::winwindow::WINDOW_LIMIT];EXE09_TREE_NEXT=0x4a000000;
@@ -11828,7 +11829,85 @@ unsafe fn direct_common_message(m:DirectMessage,wide:bool)->Result<u64,u32>{
 struct Exe29mListColumn{width:i32,sub:usize,text:[u16;128],len:usize}
 #[derive(Clone,Copy)]
 struct Exe29mListCell{sub:usize,text:[u16;128],len:usize}
-struct Exe29mListRow{cells:alloc::vec::Vec<Exe29mListCell>,image:i32,state:u32,param:u64}
+struct Exe29mListRow{cells:alloc::vec::Vec<Exe29mListCell>,image:i32,state:u32,param:u64,callback:bool,image_pending:bool}
+#[derive(Clone,Copy)]
+struct Exe29sDisplay{saved:Frame,id:usize,hwnd:u64,row:usize,sub:usize,param:u64,at:u64,wide:bool,mask:u32}
+static mut EXE29S_DISPLAY:[Option<Exe29sDisplay>;8]=[None;8];
+static mut EXE29S_TOP:[usize;crate::winwindow::WINDOW_LIMIT]=[0;crate::winwindow::WINDOW_LIMIT];
+// Request real vendor-supplied text at the message-loop idle boundary,
+// once its synchronous refresh has finished and notifications are enabled.
+unsafe fn exe29s_display_begin(f:&mut Frame,id:usize,root:u64)->Result<bool,u32>{
+    let d=&*ptr::addr_of!(DIRECT_DESKTOP);
+    for i in 0..crate::winwindow::WINDOW_LIMIT{
+        let c=DIRECT_COMMON_WINDOWS[i];
+        if c.hwnd==0||!c.redraw||!d.visible(c.hwnd)||!d.is_child(root,c.hwnd)||!d.class_name(c.hwnd).is_some_and(|n|n.eq_ignore_ascii_case(b"SysListView32")){continue;}
+        let parent=d.parent(c.hwnd).ok_or(1400u32)?;
+        if parent==0||direct_window_owner(parent)!=Some(DIRECT_THREAD_CURRENT)||d.procedure(parent)==Some(DIRECT_COMMON_PROC){continue;}
+        let r=d.rect(c.hwnd).ok_or(1400u32)?;
+        let rows=&(*ptr::addr_of!(EXE29M_LIST_ROWS))[i];
+        let cols=&(*ptr::addr_of!(EXE29M_LIST_COLUMNS))[i];
+        let report=d.long(c.hwnd,-16).unwrap_or(0)&3==1;
+        let mut wanted=alloc::vec::Vec::new();
+        if report&&!cols.is_empty(){for col in cols{if !wanted.contains(&col.sub){wanted.push(col.sub);}}}else{wanted.push(0);}
+        let top=EXE29S_TOP[i].min(rows.len());
+        let visible=((r[3].max(0)as usize/20)+1).min(128);
+        let mut found=None;
+        'rows:for (row,v) in rows.iter().enumerate().skip(top).take(visible){
+            for &sub in &wanted{
+                let text=v.callback&&!v.cells.iter().any(|cell|cell.sub==sub);
+                let image=sub==0&&v.image_pending;
+                if text||image{found=Some((row,sub,v.param,(text as u32)|((image as u32)<<1)));break 'rows;}
+            }
+        }
+        let Some((row,sub,param,mask))=found else{continue;};
+        let at=direct_heap_alloc(640);if at==0{return Err(8);}
+        let result=(||->Result<(),u32>{
+            let p=phys(at,640,true).ok_or(998u32)?;ptr::write_bytes(p,0,640);
+            let cid=d.id(c.hwnd).ok_or(1400u32)?;
+            // NMHDR (24 bytes) followed by native x64 LVITEMA/W.
+            // LVN_GETDISPINFOW=-177, LVN_GETDISPINFOA=-150.
+            let code=if c.unicode{-177i32}else{-150i32};
+            if !write64(at,c.hwnd)||!write64(at+8,cid)||!write32(at+16,code as u32)
+                ||!write32(at+24,mask)||!write32(at+28,row as u32)||!write32(at+32,sub as u32)
+                ||!write64(at+48,at+128)||!write32(at+56,256)||!write32(at+60,u32::MAX)||!write64(at+64,param){return Err(998);}
+            let depth=DIRECT_MSG_DEPTH;let saved=*f;
+            direct_message_callback_at(f,DirectMessage{hwnd:parent,id:0x4e,wparam:cid,lparam:at},id,u64::MAX)?;
+            if DIRECT_MSG_DEPTH!=depth+1{return Err(50);}
+            EXE29S_DISPLAY[depth]=Some(Exe29sDisplay{saved,id,hwnd:c.hwnd,row,sub,param,at,wide:c.unicode,mask});
+            serial::metric("H5K: EXE29S_DISPINFO_REQUEST_ROW=",row as u64);
+            Ok(())
+        })();
+        if let Err(e)=result{release(at);return Err(e);}
+        return Ok(true);
+    }
+    Ok(false)
+}
+unsafe fn exe29s_display_finish(n:Exe29sDisplay)->Result<(),u32>{
+    let p=phys(n.at,112,false).ok_or(998u32)?;
+    let i=copied_control_index(n.hwnd).ok_or(1400u32)?;
+    let rows=&mut (*ptr::addr_of_mut!(EXE29M_LIST_ROWS))[i];
+    let Some(v)=rows.get_mut(n.row)else{return Err(87);};
+    if v.param!=n.param{return Err(87);}
+    if n.mask&1!=0{
+        let text_at=ptr::read_unaligned(p.add(48).cast::<u64>());
+        let mut text=[0u16;128];let mut len=0usize;
+        if text_at!=0&&text_at!=u64::MAX{
+            let step=if n.wide{2}else{1};
+            for j in 0..127{
+                let q=phys(text_at.checked_add((j*step)as u64).ok_or(998u32)?,step,false).ok_or(998u32)?;
+                let ch=if n.wide{ptr::read_unaligned(q.cast::<u16>())}else{direct_font_ansi(*q)};
+                if ch==0{break;}text[len]=ch;len+=1;
+            }
+        }
+        // Cache the actual guest answer, including a legitimately empty cell,
+        // to avoid repeatedly requesting the same item at GetMessage.
+        v.cells.try_reserve(1).map_err(|_|8u32)?;
+        v.cells.push(Exe29mListCell{sub:n.sub,text,len});
+        if len>0{serial::metric("H5K: EXE29S_GUEST_CELL_TEXT_LENGTH=",len as u64);}
+    }
+    if n.mask&2!=0{v.image=ptr::read_unaligned(p.add(60).cast::<i32>());v.image_pending=false;}
+    Ok(())
+}
 static mut EXE29M_LIST_COLUMNS:[alloc::vec::Vec<Exe29mListColumn>;crate::winwindow::WINDOW_LIMIT]=[const {alloc::vec::Vec::new()};crate::winwindow::WINDOW_LIMIT];
 static mut EXE29M_LIST_ROWS:[alloc::vec::Vec<Exe29mListRow>;crate::winwindow::WINDOW_LIMIT]=[const {alloc::vec::Vec::new()};crate::winwindow::WINDOW_LIMIT];
 unsafe fn exe29m_list_background(i:usize,dc:u64)->Result<(),u32>{
@@ -11869,7 +11948,8 @@ unsafe fn exe29m_list_print(i:usize,dc:u64,flags:u32)->Result<u64,u32>{
             }
             y=height;
         }
-        for row in rows{
+        let mut painted_rows=0u64;
+        for row in rows.iter().skip(EXE29S_TOP[i]){
             if y>=h{break;}let bottom=(y+height).min(h);
             let selected=row.state&2!=0;
             if selected{direct_tab_print_fill(dc,[0,y,w,bottom],crate::compat_dc::system_color(13).unwrap_or(0x800000))?;}
@@ -11898,8 +11978,11 @@ unsafe fn exe29m_list_print(i:usize,dc:u64,flags:u32)->Result<u64,u32>{
             }else if let Some(cell)=row.cells.iter().find(|cell|cell.sub==0){
                 direct_bar_text(dc,c.font,&cell.text[..cell.len],[icon_width,y,w,bottom])?;
             }
+            if row.cells.iter().any(|c|c.len>0){painted_rows+=1;}
             y+=height;
-        }Ok(())
+        }
+        if painted_rows!=0{serial::metric("H5K: EXE29S_REAL_LIST_ROWS_PAINTED=",painted_rows);}
+        Ok(())
     })();
     let _=direct_user_call(306,dc,old_text);let _=direct_user_call(308,dc,old_mode);
     result?;Ok(0)
@@ -11920,7 +12003,7 @@ unsafe fn exe29m_list_paint(i:usize,m:DirectMessage)->Result<u64,u32>{
     Ok(value)
 }
 unsafe fn exe29m_list_items(i:usize,m:DirectMessage)->Option<Result<u64,u32>>{
-    if !matches!(m.id,0x1004|0x1007|0x1008|0x1009|0x101b|0x101c|0x101d|0x101e|0x104d|0x1061|0x102f|0x1074|0x102e){return None;}
+    if !matches!(m.id,0x1004|0x1005|0x104b|0x1007|0x1008|0x1009|0x100c|0x1013|0x101b|0x101c|0x101d|0x101e|0x102b|0x102c|0x1032|0x104d|0x1061|0x102f|0x1074|0x102e){return None;}
     let c=DIRECT_COMMON_WINDOWS[i];let d=&*ptr::addr_of!(DIRECT_DESKTOP);
     let ownerdata=d.long(c.hwnd,-16).unwrap_or(0)&0x1000!=0;
     let rows=&mut (*ptr::addr_of_mut!(EXE29M_LIST_ROWS))[i];
@@ -11928,7 +12011,60 @@ unsafe fn exe29m_list_items(i:usize,m:DirectMessage)->Option<Result<u64,u32>>{
     let result=(||->Result<u64,u32>{
         let ret=match m.id{
             0x1004=>{if ownerdata{return Err(120);}return Ok(rows.len()as u64);},
-            0x102e=>{if ownerdata{return Err(120);}return Ok(0);}, // no scrolling implemented; first stored row is top
+            0x102e=>{if ownerdata{return Err(120);}return Ok(EXE29S_TOP[i]as u64);},
+            0x100c=>{
+                if ownerdata{return Err(120);}
+                let flags=m.lparam as u32;
+                if flags&!0x000f!=0{return Err(120);}
+                let start=m.wparam as u32 as i32;
+                if start < -1{return Ok(u32::MAX as u64);}
+                return Ok(rows.iter().enumerate().skip((start+1)as usize).find(|(_,r)|r.state&flags==flags).map_or(u32::MAX as u64,|(j,_)|j as u64));
+            },
+            0x1032=>{if ownerdata{return Err(120);}return Ok(rows.iter().filter(|r|r.state&2!=0).count()as u64);},
+            0x102c=>{if ownerdata{return Err(120);}return Ok(rows.get(m.wparam as usize).map_or(0,|r|r.state&(m.lparam as u32))as u64);},
+            0x102b=>{
+                if ownerdata{return Err(120);}
+                let p=phys(m.lparam,20,false).ok_or(998u32)?;
+                let state=ptr::read_unaligned(p.add(12).cast::<u32>());let mask=ptr::read_unaligned(p.add(16).cast::<u32>());
+                let j=m.wparam as u32 as i32;
+                if j== -1{for row in rows.iter_mut(){row.state=(row.state&!mask)|(state&mask);}}
+                else if j>=0&&(j as usize)<rows.len(){
+                    if state&mask&1!=0{for row in rows.iter_mut(){row.state&=!1;}}
+                    let row=&mut rows[j as usize];row.state=(row.state&!mask)|(state&mask);
+                }else{return Ok(0);}
+                1
+            },
+            0x1013=>{
+                if ownerdata{return Err(120);}
+                let j=m.wparam as u32 as usize;if j>=rows.len(){return Ok(0);}
+                let h=d.rect(c.hwnd).ok_or(1400u32)?[3];
+                let count=((h.max(0)as usize/20).saturating_sub(1)).max(1);
+                if j<EXE29S_TOP[i]{EXE29S_TOP[i]=j;}else if j>=EXE29S_TOP[i]+count{EXE29S_TOP[i]=j+1-count;}
+                1
+            },
+            0x1005|0x104b=>{
+                if ownerdata{return Err(120);}
+                let p=phys(m.lparam,48,true).ok_or(998u32)?;
+                let mask=ptr::read_unaligned(p.cast::<u32>());
+                let j=ptr::read_unaligned(p.add(4).cast::<i32>());
+                let sub=ptr::read_unaligned(p.add(8).cast::<i32>());
+                if j<0||sub<0{return Ok(0);}
+                let Some(row)=rows.get(j as usize)else{return Ok(0);};
+                if mask&4!=0{ptr::write_unaligned(p.add(40).cast::<u64>(),row.param);}
+                if mask&8!=0{let state_mask=ptr::read_unaligned(p.add(16).cast::<u32>());ptr::write_unaligned(p.add(12).cast::<u32>(),row.state&state_mask);}
+                if mask&2!=0{ptr::write_unaligned(p.add(36).cast::<i32>(),row.image);}
+                if mask&1!=0{
+                    let at=ptr::read_unaligned(p.add(24).cast::<u64>());let cap=ptr::read_unaligned(p.add(32).cast::<i32>());
+                    if cap>0{
+                        let cell=row.cells.iter().find(|v|v.sub==sub as usize);
+                        if cell.is_none()&&row.callback{return Err(120);} // synchronous uncached GetItem text not yet supported
+                        let len=cell.map_or(0,|v|v.len.min(cap as usize-1));let step=if m.id==0x104b{2}else{1};
+                        let out=phys(at,(len+1)*step,true).ok_or(998u32)?;
+                        for k in 0..len{let ch=cell.unwrap().text[k];if step==2{ptr::write_unaligned(out.add(k*2).cast::<u16>(),ch);}else{*out.add(k)=direct_format_convert(ch,true,false)as u8;}}
+                        ptr::write_bytes(out.add(len*step),0,step);
+                    }
+                }return Ok(1);
+            },
             0x101d=>return Ok(cols.get(m.wparam as usize).map_or(0,|v|v.width)as u64),
             0x101b|0x1061=>{
                 let p=phys(m.lparam,32,false).ok_or(998u32)?;
@@ -11945,30 +12081,34 @@ unsafe fn exe29m_list_items(i:usize,m:DirectMessage)->Option<Result<u64,u32>>{
             0x101c=>{let j=m.wparam as usize;if j>=cols.len(){return Ok(0);}cols.remove(j);1},
             0x101e=>{let Some(col)=cols.get_mut(m.wparam as usize)else{return Ok(0);};let width=m.lparam as u32 as i32;if !(0..=4096).contains(&width){return Err(120);}col.width=width;1},
             0x102f=>{if ownerdata{return Err(120);}if m.wparam>4096{return Err(8);}rows.try_reserve((m.wparam as usize).saturating_sub(rows.len())).map_err(|_|8u32)?;return Ok(1);},
-            0x1008=>{if ownerdata{return Err(120);}let j=m.wparam as usize;if j>=rows.len(){return Ok(0);}rows.remove(j);1},
-            0x1009=>{if ownerdata{return Err(120);}rows.clear();1},
+            0x1008=>{if ownerdata{return Err(120);}let j=m.wparam as usize;if j>=rows.len(){return Ok(0);}rows.remove(j);EXE29S_TOP[i]=EXE29S_TOP[i].min(rows.len().saturating_sub(1));1},
+            0x1009=>{if ownerdata{return Err(120);}rows.clear();EXE29S_TOP[i]=0;1},
             0x1007|0x104d|0x1074=>{
                 if ownerdata{return Err(120);}
                 let p=phys(m.lparam,48,false).ok_or(998u32)?;
                 let mask=ptr::read_unaligned(p.cast::<u32>());
                 let index=if m.id==0x1074{m.wparam as u32 as i32}else{ptr::read_unaligned(p.add(4).cast::<i32>())};
                 let sub=ptr::read_unaligned(p.add(8).cast::<i32>());if index<0||!(0..64).contains(&sub){return Err(87);}
-                let text=if m.id==0x1074||mask&1!=0{
-                    let at=ptr::read_unaligned(p.add(24).cast::<u64>());if at==u64::MAX{return Err(120);}
-                    let (text,len)=direct_common_text(at,m.id!=0x1007)?;Some(Exe29mListCell{sub:sub as usize,text,len})
+                let text_at=if m.id==0x1074||mask&1!=0{ptr::read_unaligned(p.add(24).cast::<u64>())}else{0};
+                let callback=text_at==u64::MAX;
+                let text=if (m.id==0x1074||mask&1!=0)&&!callback{
+                    let (text,len)=direct_common_text(text_at,m.id!=0x1007)?;Some(Exe29mListCell{sub:sub as usize,text,len})
                 }else{None};
                 if m.id==0x1074{
                     let Some(row)=rows.get_mut(index as usize)else{return Ok(0);};
+                    if callback{row.callback=true;row.cells.retain(|v|v.sub!=sub as usize);}
                     if let Some(cell)=text{if let Some(old)=row.cells.iter_mut().find(|v|v.sub==cell.sub){*old=cell;}else{row.cells.try_reserve(1).map_err(|_|8u32)?;row.cells.push(cell);}}1
                 }else{
                     if rows.len()>=4096||sub!=0{return Ok(u32::MAX as u64);}
                     let mut cells=alloc::vec::Vec::new();if let Some(cell)=text{cells.try_reserve(1).map_err(|_|8u32)?;cells.push(cell);}
                     let image=if mask&2!=0{ptr::read_unaligned(p.add(36).cast::<i32>())}else{-1};
-                    if image == -1 && mask&2!=0{return Err(120);} // I_IMAGECALLBACK
+                    let image_pending=image== -1&&mask&2!=0;
                     let state=if mask&8!=0{ptr::read_unaligned(p.add(12).cast::<u32>())&ptr::read_unaligned(p.add(16).cast::<u32>())}else{0};
                     let param=if mask&4!=0{ptr::read_unaligned(p.add(40).cast::<u64>())}else{0};
                     let j=(index as usize).min(rows.len());rows.try_reserve(1).map_err(|_|8u32)?;
-                    rows.insert(j,Exe29mListRow{cells,image,state,param});j as u64
+                    rows.insert(j,Exe29mListRow{cells,image,state,param,callback,image_pending});
+                    if callback{serial::metric("H5K: EXE29S_CALLBACK_ITEM_INSERTED=",j as u64);}
+                    j as u64
                 }
             },
             _=>return Err(120)
@@ -12068,6 +12208,31 @@ unsafe fn direct_listview_fixture()->bool{
             &&direct_pending_paint(h,0,0).is_none()
             &&direct_common_message(msg(0x1009,0,0),true)==Ok(1)
             &&direct_common_message(msg(0x1004,0,0),true)==Ok(0);
+        ptr::write_bytes(p,0,64);
+        ok&=write32(at,7)&&write64(at+24,u64::MAX)&&write32(at+36,u32::MAX)&&write64(at+40,456)
+            &&direct_common_message(msg(0x104d,0,at),true)==Ok(0)
+            &&direct_common_message(msg(0x1004,0,0),true)==Ok(1)
+            &&(*ptr::addr_of!(EXE29M_LIST_ROWS))[i][0].callback
+            &&(*ptr::addr_of!(EXE29M_LIST_ROWS))[i][0].image_pending
+            &&write32(at,4)&&direct_common_message(msg(0x104b,0,at),true)==Ok(1)
+            &&ptr::read_unaligned(p.add(40).cast::<u64>())==456
+            &&write32(at+12,3)&&write32(at+16,3)&&direct_common_message(msg(0x102b,0,at),true)==Ok(1)
+            &&direct_common_message(msg(0x100c,u64::MAX,1),true)==Ok(0)
+            &&direct_common_message(msg(0x1032,0,0),true)==Ok(1)
+            &&direct_common_message(msg(0x102c,0,3),true)==Ok(3)
+            &&direct_common_message(msg(0x1013,0,0),true)==Ok(1);
+        // Exercise the return marshalling on a real guest buffer, separate
+        // from the vendor callback required by end-to-end CI.
+        let scratch=direct_heap_alloc(640);if scratch==0{return Err(8);}
+        let q=phys(scratch,640,true).ok_or(998u32)?;ptr::write_bytes(q,0,640);
+        full2_write_w(scratch+128,&[70,105,108,101])?;
+        ok&=write64(scratch+48,scratch+128)&&write32(scratch+60,2)
+            &&exe29s_display_finish(Exe29sDisplay{saved:EMPTY_THREAD_FRAME,id:337,hwnd:h,row:0,sub:0,param:456,at:scratch,wide:true,mask:3})==Ok(())
+            &&(*ptr::addr_of!(EXE29M_LIST_ROWS))[i][0].cells[0].len==4
+            &&(*ptr::addr_of!(EXE29M_LIST_ROWS))[i][0].image==2
+            &&direct_common_message(msg(0x1009,0,0),true)==Ok(1);
+        release(scratch);
+        if ok{serial::line("H5K: EXE29S_LIST_CALLBACK_FIXTURE_OK");}
         ptr::write_bytes(p,0,256);
         if ok{serial::line("H5K: EXE29M_LISTVIEW_PAINT_FIXTURE_OK");}
         Ok(ok)
@@ -17551,7 +17716,7 @@ unsafe fn direct_prune_window_owners(){
     (&mut *ptr::addr_of_mut!(DIRECT_SCROLL)).retain(|v|direct_window_owner(v.hwnd).is_some());
     direct_paint_prune();direct_window_surfaces_prune(false);
     for (i,c) in (&mut *ptr::addr_of_mut!(DIRECT_COMMON_WINDOWS)).iter_mut().enumerate(){
-        if c.hwnd!=0&&direct_window_owner(c.hwnd).is_none(){if let Some(j)=direct_bitmap_index(c.paint_bitmap){(&mut *ptr::addr_of_mut!(DIRECT_BITMAPS)).swap_remove(j);}*c=EMPTY_COMMON_WINDOW;(*ptr::addr_of_mut!(EXE10_LIST_ITEMS))[i].clear();(*ptr::addr_of_mut!(EXE10_LIST_SELECTED))[i]=-1;(*ptr::addr_of_mut!(EXE09_TREE_ITEMS))[i].clear();(*ptr::addr_of_mut!(EXE09_TREE_SELECTION))[i]=0;(*ptr::addr_of_mut!(DIRECT_TAB_ITEMS))[i].clear();(*ptr::addr_of_mut!(EXE29M_LIST_ROWS))[i].clear();(*ptr::addr_of_mut!(EXE29M_LIST_COLUMNS))[i].clear();(*ptr::addr_of_mut!(DIRECT_TOOLBAR_BUTTONS))[i].clear();(*ptr::addr_of_mut!(DIRECT_REBAR_BANDS))[i].clear();(*ptr::addr_of_mut!(DIRECT_STATUS_PANES))[i].clear();}
+        if c.hwnd!=0&&direct_window_owner(c.hwnd).is_none(){if let Some(j)=direct_bitmap_index(c.paint_bitmap){(&mut *ptr::addr_of_mut!(DIRECT_BITMAPS)).swap_remove(j);}*c=EMPTY_COMMON_WINDOW;(*ptr::addr_of_mut!(EXE10_LIST_ITEMS))[i].clear();(*ptr::addr_of_mut!(EXE10_LIST_SELECTED))[i]=-1;(*ptr::addr_of_mut!(EXE09_TREE_ITEMS))[i].clear();(*ptr::addr_of_mut!(EXE09_TREE_SELECTION))[i]=0;(*ptr::addr_of_mut!(DIRECT_TAB_ITEMS))[i].clear();(*ptr::addr_of_mut!(EXE29M_LIST_ROWS))[i].clear();EXE29S_TOP[i]=0;(*ptr::addr_of_mut!(EXE29M_LIST_COLUMNS))[i].clear();(*ptr::addr_of_mut!(DIRECT_TOOLBAR_BUTTONS))[i].clear();(*ptr::addr_of_mut!(DIRECT_REBAR_BANDS))[i].clear();(*ptr::addr_of_mut!(DIRECT_STATUS_PANES))[i].clear();}
         else if c.tab_tooltip!=0&&direct_window_owner(c.tab_tooltip).is_none(){c.tab_tooltip=0;}
     }
     for t in &mut *ptr::addr_of_mut!(DIRECT_THEMES){if t.hwnd!=0&&direct_window_owner(t.hwnd).is_none(){*t=DIRECT_EMPTY_THEME;}}
@@ -17797,6 +17962,17 @@ unsafe fn direct_message_return(f:&mut Frame)->bool{
     let i=DIRECT_MSG_DEPTH-1;let p=DIRECT_MSG_FRAMES[i];
     if f.rsp!=p.callback_sp+8{return false;}
     DIRECT_MSG_DEPTH-=1;DIRECT_MSG_FRAMES[i]=EMPTY_MSG_FRAME;
+    if let Some(n)=EXE29S_DISPLAY[i].take(){
+        let result=exe29s_display_finish(n);
+        release(n.at);
+        *f=n.saved;
+        if let Err(e)=result{direct_set_error(e);serial::metric("H5K: EXE29S_DISPINFO_ERROR=",e as u64);H5_TRIAL_STATUS=4;return true;}
+        // Replay the original GetMessage, not a fabricated message result.
+        f.rip-=2;f.rax=n.id as u64;
+        DIRECT_MSG_DELIVERED+=1;
+        serial::line("H5K: EXE29S_DISPINFO_RETURNED");
+        return true;
+    }
     if let Some(mut n)=COPIED_TREE_NOTIFY[i].take(){
         let d=&*ptr::addr_of!(DIRECT_DESKTOP);
         let veto=if exe07_dialog_class(d,n.parent){
@@ -17933,6 +18109,7 @@ unsafe fn exe06_copied_message_idle(id:usize,f:&mut Frame,out:u64,hwnd:u64,min:u
         }
         serial::line("H5K: COPIED_EXE_NO_VISIBLE_ROOT");return Err(120);
     };
+    if exe29s_display_begin(f,id,root)?{return Ok(None);}
     let children=(0..crate::winwindow::WINDOW_LIMIT).filter_map(|i|d.handle_at(i))
         .filter(|&h|d.is_child(root,h)&&d.visible(h)).count();
     let caption=(&*ptr::addr_of!(DIRECT_COMMON_WINDOWS)).iter().find(|v|v.hwnd==root)
