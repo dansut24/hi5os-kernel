@@ -192,7 +192,7 @@ const FULL5_SENS_HANDLE:u64=0x486a0000;
 const FULL5_WININET_HANDLE:u64=0x486b0000;
 const FULL5_OLEAUT_HANDLE:u64=0x486c0000;
 const FULL98_CRYPT_HANDLE:u64=0x486d0000;
-const EXE29J_MPR_HANDLE:u64=0x486e0000;
+const EXE29J_MPR_HANDLE:u64=0x48700000;
 const EXE29J_COMDLG_HANDLE:u64=0x486f0000;
 static mut DIRECT_OTHER_REFS:[u32;25]=[1;25];
 static mut DIRECT_OTHER_PINS:[bool;25]=[false;25];
@@ -4455,7 +4455,7 @@ unsafe fn direct_module_path(h:u64)->Option<&'static [u8]>{
     if h==DIRECT_SHARED_BASE&&DIRECT_SHARED_ATTACHED{return Some(b"C:\\chrome_elf.dll");}
     if (h==0||h==direct_image_base())&&DIRECT_COPIED_APP{return Some(copied_module_path());}
     if h==0||h==direct_image_base(){return Some(if NATIVE_EDITOR_ACTIVE{b"C:\\notepad++.exe"}else if DIRECT_COMPANION_PROBE{b"C:\\chrome_elf.dll"}else{b"C:\\chrome.exe"});}
-    match h{DIRECT_KERNEL32_HANDLE=>Some(b"C:\\Windows\\System32\\kernel32.dll"),DIRECT_KERNELBASE_HANDLE=>Some(b"C:\\Windows\\System32\\kernelbase.dll"),DIRECT_BCRYPT_HANDLE=>Some(b"C:\\Windows\\System32\\bcryptprimitives.dll"),DIRECT_ADVAPI_HANDLE=>Some(b"C:\\Windows\\System32\\advapi32.dll"),DIRECT_NTDLL_HANDLE=>Some(b"C:\\Windows\\System32\\ntdll.dll"),DIRECT_WINMM_HANDLE=>Some(b"C:\\Windows\\System32\\winmm.dll"),DIRECT_VERSION_HANDLE=>Some(b"C:\\Windows\\System32\\version.dll"),DIRECT_GDI_HANDLE=>Some(b"C:\\Windows\\System32\\gdi32.dll"),DIRECT_SHLWAPI_HANDLE=>Some(b"C:\\Windows\\System32\\shlwapi.dll"),DIRECT_USER32_HANDLE=>Some(b"C:\\Windows\\System32\\user32.dll"),DIRECT_SHELL32_HANDLE=>Some(b"C:\\Windows\\System32\\shell32.dll"),DIRECT_OLE32_HANDLE=>Some(b"C:\\Windows\\System32\\ole32.dll"),DIRECT_CNG_HANDLE=>Some(b"C:\\Windows\\System32\\bcrypt.dll"),DIRECT_DWM_HANDLE=>Some(b"C:\\Windows\\System32\\dwmapi.dll"),DIRECT_WINTRUST_HANDLE=>Some(b"C:\\Windows\\System32\\wintrust.dll"),DIRECT_COMCTL_HANDLE=>Some(b"C:\\Windows\\System32\\comctl32.dll"),DIRECT_UXTHEME_HANDLE=>Some(b"C:\\Windows\\System32\\uxtheme.dll"),FULL4_IMM_HANDLE=>Some(b"C:\\Windows\\System32\\imm32.dll"),FULL4_MSIMG_HANDLE=>Some(b"C:\\Windows\\System32\\msimg32.dll"),FULL4_DBGHELP_HANDLE=>Some(b"C:\\Windows\\System32\\dbghelp.dll"),FULL5_SENS_HANDLE=>Some(b"C:\\Windows\\System32\\sensapi.dll"),FULL5_WININET_HANDLE=>Some(b"C:\\Windows\\System32\\wininet.dll"),FULL5_OLEAUT_HANDLE=>Some(b"C:\\Windows\\System32\\oleaut32.dll"),_=>None}
+    match h{DIRECT_KERNEL32_HANDLE=>Some(b"C:\\Windows\\System32\\kernel32.dll"),DIRECT_KERNELBASE_HANDLE=>Some(b"C:\\Windows\\System32\\kernelbase.dll"),DIRECT_BCRYPT_HANDLE=>Some(b"C:\\Windows\\System32\\bcryptprimitives.dll"),DIRECT_ADVAPI_HANDLE=>Some(b"C:\\Windows\\System32\\advapi32.dll"),DIRECT_NTDLL_HANDLE=>Some(b"C:\\Windows\\System32\\ntdll.dll"),DIRECT_WINMM_HANDLE=>Some(b"C:\\Windows\\System32\\winmm.dll"),DIRECT_VERSION_HANDLE=>Some(b"C:\\Windows\\System32\\version.dll"),DIRECT_GDI_HANDLE=>Some(b"C:\\Windows\\System32\\gdi32.dll"),DIRECT_SHLWAPI_HANDLE=>Some(b"C:\\Windows\\System32\\shlwapi.dll"),DIRECT_USER32_HANDLE=>Some(b"C:\\Windows\\System32\\user32.dll"),DIRECT_SHELL32_HANDLE=>Some(b"C:\\Windows\\System32\\shell32.dll"),DIRECT_OLE32_HANDLE=>Some(b"C:\\Windows\\System32\\ole32.dll"),DIRECT_CNG_HANDLE=>Some(b"C:\\Windows\\System32\\bcrypt.dll"),DIRECT_DWM_HANDLE=>Some(b"C:\\Windows\\System32\\dwmapi.dll"),DIRECT_WINTRUST_HANDLE=>Some(b"C:\\Windows\\System32\\wintrust.dll"),DIRECT_COMCTL_HANDLE=>Some(b"C:\\Windows\\System32\\comctl32.dll"),DIRECT_UXTHEME_HANDLE=>Some(b"C:\\Windows\\System32\\uxtheme.dll"),FULL4_IMM_HANDLE=>Some(b"C:\\Windows\\System32\\imm32.dll"),FULL4_MSIMG_HANDLE=>Some(b"C:\\Windows\\System32\\msimg32.dll"),FULL4_DBGHELP_HANDLE=>Some(b"C:\\Windows\\System32\\dbghelp.dll"),FULL5_SENS_HANDLE=>Some(b"C:\\Windows\\System32\\sensapi.dll"),FULL5_WININET_HANDLE=>Some(b"C:\\Windows\\System32\\wininet.dll"),FULL5_OLEAUT_HANDLE=>Some(b"C:\\Windows\\System32\\oleaut32.dll"),EXE29J_MPR_HANDLE=>Some(b"C:\\Windows\\System32\\mpr.dll"),EXE29J_COMDLG_HANDLE=>Some(b"C:\\Windows\\System32\\comdlg32.dll"),_=>None}
 }
 // MEMORYSTATUSEX is exactly 64 bytes on x64. Use live allocator and
 // guest reservation accounting rather than reporting the host machine or
@@ -18816,6 +18816,20 @@ unsafe fn exe04_api(id:usize,f:&mut Frame)->Result<u64,u32>{
 // EXE05: offline Winsock provider. Local socket lifecycle and address
 // conversion work; no host socket passthrough, DNS, TCP or UDP transport.
 const EXE05_WINSOCK_HANDLE:u64=0x486e0000;
+// Every built-in facade must have a distinct identity, including legacy
+// providers defined outside the main loader constant block.
+const DIRECT_FACADE_HANDLES:[u64;27]=[DIRECT_KERNEL32_HANDLE,DIRECT_KERNELBASE_HANDLE,DIRECT_BCRYPT_HANDLE,DIRECT_ADVAPI_HANDLE,DIRECT_NTDLL_HANDLE,DIRECT_WINMM_HANDLE,DIRECT_VERSION_HANDLE,DIRECT_GDI_HANDLE,DIRECT_SHLWAPI_HANDLE,DIRECT_USER32_HANDLE,DIRECT_SHELL32_HANDLE,DIRECT_OLE32_HANDLE,DIRECT_CNG_HANDLE,DIRECT_DWM_HANDLE,DIRECT_WINTRUST_HANDLE,DIRECT_COMCTL_HANDLE,DIRECT_UXTHEME_HANDLE,FULL4_IMM_HANDLE,FULL4_MSIMG_HANDLE,FULL4_DBGHELP_HANDLE,FULL5_SENS_HANDLE,FULL5_WININET_HANDLE,FULL5_OLEAUT_HANDLE,FULL98_CRYPT_HANDLE,EXE29J_MPR_HANDLE,EXE29J_COMDLG_HANDLE,EXE05_WINSOCK_HANDLE];
+const _:()={
+    let mut i=0;
+    while i<DIRECT_FACADE_HANDLES.len(){
+        let mut j=i+1;
+        while j<DIRECT_FACADE_HANDLES.len(){
+            assert!(DIRECT_FACADE_HANDLES[i]!=DIRECT_FACADE_HANDLES[j],"Duplicate Windows DLL facade handle");
+            j+=1;
+        }
+        i+=1;
+    }
+};
 static mut EXE05_WINSOCK_REFS:u32=0;
 static mut EXE05_WINSOCK_PIN:bool=false;
 static mut EXE05_WSA_COUNT:u32=0;
@@ -18912,6 +18926,27 @@ unsafe fn exe05_wsa_api(id:usize,f:&Frame)->Result<u64,u32>{
 unsafe fn exe05_winsock_fixture()->bool{
     // Independent state/ABI checks before admitting the copied application.
     let at=STACK+0x2a00;let mut f=Frame{..EMPTY_THREAD_FRAME};
+    // Exercise the real dynamic resolver, not only direct WSA dispatch.
+    // EXE29J accidentally aliased MPR and WS2_32, producing NULL WSAStartup.
+    let Some(p)=phys(at,128,true)else{return false;};
+    ptr::write_bytes(p,0,128);
+    ptr::copy_nonoverlapping(b"ws2_32.dll\0".as_ptr(),p,11);
+    ptr::copy_nonoverlapping(b"WSAStartup\0".as_ptr(),p.add(32),11);
+    let ws=direct_library(at,false,0,0);
+    let mut loader_ok=ws==EXE05_WINSOCK_HANDLE&&direct_facade(ws)==Some("WS2_32.dll")
+        &&direct_proc(ws,at+32)==DIRECT_STUB+975*16;
+    ptr::write_bytes(p,0,128);
+    ptr::copy_nonoverlapping(b"mpr.dll\0".as_ptr(),p,8);
+    let mpr=direct_library(at,false,0,0);
+    ptr::copy_nonoverlapping(b"WSAStartup\0".as_ptr(),p.add(32),11);
+    loader_ok&=mpr==EXE29J_MPR_HANDLE&&mpr!=ws&&direct_facade(mpr)==Some("MPR.dll")&&direct_proc(mpr,at+32)==0;
+    ptr::write_bytes(p.add(32),0,64);
+    ptr::copy_nonoverlapping(b"WNetOpenEnumW\0".as_ptr(),p.add(32),14);
+    loader_ok&=direct_proc(mpr,at+32)==DIRECT_STUB+1069*16&&direct_proc(ws,at+32)==0;
+    loader_ok&=direct_free_library(mpr)&&direct_free_library(ws);
+    direct_set_error(0);
+    if !loader_ok{return false;}
+    serial::line("H5K: EXE29K_DLL_IDENTITY_FIXTURE_OK");
     let ok=exe05_wsa_start(0x202,at)==0&&EXE05_WSA_COUNT==1&&phys(at,408,false).is_some_and(|p|ptr::read_unaligned(p.cast::<u16>())==0x202);
     f.rcx=2;f.rdx=1;f.r8=6;let h=exe05_wsa_api(979,&f).unwrap_or(0);
     f.rcx=h;f.rdx=at+420;f.r8=16;
