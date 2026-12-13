@@ -186,3 +186,7 @@ EXE29U run 49136760572 preserved launch and selection, reached genuine logical-d
 
 ## EXE29V — ZIP archive open
 EXE29U1 green run 49137783113 verified genuine Computer -> C:\\ -> C:\\7-zip navigation, including actual 7zFM.exe and 7z.dll, with three unmodified QEMU screenshots. EXE29V creates a deterministic two-file DEFLATE ZIP on separate FAT32 transfer media, imports it via native Explorer into the disposable installed directory, retains existing navigation gates, and activates the actual ZIP row via physical selection and Enter. Qualification requires fresh genuine guest callback data for both internal names and exact listing count, a real archive screenshot, and independent raw Hi5FS verification of the original ZIP bytes. No native/host archive extraction is substituted for guest execution. Existing codec dynamic loading may be a blocker; CI pending. Archive modification and extraction remain separate milestones.
+
+
+## EXE29V1 — transfer drive startup correction
+EXE29V run 49138727881 compiled and passed PuTTY and cold-boot persistence tests, but QEMU refused the extra IDE disk with readonly=on before the ZIP VM booted. Use a temporary snapshot overlay for the transfer drive and verify its source SHA-256 after the guest exits. Preserve all ZIP acceptance gates, report premature QEMU exit explicitly. No ZIP functionality was reached in EXE29V; CI pending.

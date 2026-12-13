@@ -147,19 +147,23 @@ def main():
         with transfer.open("wb") as f:f.truncate(64*1024*1024)
         subprocess.run(["mkfs.fat","-F","32","-s","1","-n","HI5TRANSFER",str(transfer)],check=True)
         subprocess.run(["mcopy","-i",str(transfer),str(archive),"::00PROBE.ZIP"],check=True)
+        # IDE hard disks require a writable block node. Use QEMU's
+        # temporary snapshot overlay so the source transfer disk remains intact.
+        transfer_sha=hashlib.sha256(transfer.read_bytes()).hexdigest()
         shutil.copyfile(var,vars)
         proc=subprocess.Popen(["qemu-system-x86_64","-machine","q35,accel=tcg","-cpu","max,+rdrand","-m","1024","-smp","1",
             "-drive",f"if=pflash,format=raw,readonly=on,file={code}","-drive",f"if=pflash,format=raw,file={vars}",
             "-drive",f"if=none,id=os,format=raw,readonly=on,file={DIST/'hi5os-v0.3.4.img'}","-device","qemu-xhci","-device","usb-storage,drive=os,bootindex=1",
             "-drive",f"if=none,id=data,format=raw,file={data}","-device","ide-hd,bus=ide.1,drive=data,bootindex=2",
-            "-drive",f"if=none,id=transfer,format=raw,readonly=on,file={transfer}","-device","ide-hd,bus=ide.2,drive=transfer",
+            "-drive",f"if=none,id=transfer,format=raw,snapshot=on,file={transfer}","-device","ide-hd,bus=ide.2,drive=transfer",
             "-netdev","user,id=n0","-device","e1000,netdev=n0,mac=52:54:00:12:34:56","-vga","std","-monitor","none","-no-reboot","-serial",f"file:{log}","-display","none","-qmp",f"unix:{qmp},server=on,wait=off"])
         def wait(marker,seconds=120,prior=0):
             deadline=time.monotonic()+seconds
             while time.monotonic()<deadline:
                 b=log.read_bytes() if log.exists() else b""
                 if marker in b[prior:]:return b[prior:]
-                if proc.poll() is not None or any(x in b[prior:] for x in (b"H5K: PANIC",b"H5K: FAIL ",b"H5K: EXE19_DOWNLOAD_ERROR|",b"H5K: HTTP_DOWNLOAD_FAILED",b"H5K: COPIED_EXE_ERROR|",b"H5K: EXE14_INPUT_ERROR|",b"H5K: TRANSFER_ERROR|")):raise RuntimeError(b[-4000:].decode(errors="replace"))
+                if proc.poll() is not None:raise RuntimeError(f"QEMU exited ({proc.returncode}) before {marker!r}: {b[-4000:]!r}")
+                if any(x in b[prior:] for x in (b"H5K: PANIC",b"H5K: FAIL ",b"H5K: EXE19_DOWNLOAD_ERROR|",b"H5K: HTTP_DOWNLOAD_FAILED",b"H5K: COPIED_EXE_ERROR|",b"H5K: EXE14_INPUT_ERROR|",b"H5K: TRANSFER_ERROR|")):raise RuntimeError(b[-4000:].decode(errors="replace"))
                 time.sleep(.15)
             raise RuntimeError(f"Missing {marker!r}: {b[-4000:]!r}")
         try:
@@ -453,7 +457,10 @@ def main():
                 capture_frame(call,"7zip-archive-open.ppm","genuine-zip-archive-contents")
                 print("EXE29V_GENUINE_ZIP_OPEN_QUALIFIED",flush=True)
                 call("quit")
-            proc.wait(timeout=20);verify_disk(data,archive_bytes)
+            proc.wait(timeout=20)
+            assert hashlib.sha256(transfer.read_bytes()).hexdigest()==transfer_sha,"Source transfer disk modified"
+            print("EXE29V1_TRANSFER_SOURCE_UNCHANGED",flush=True)
+            verify_disk(data,archive_bytes)
         except Exception:
             # Preserve the actual desktop on failure, even before download.
             if proc.poll() is None and qmp.exists():
