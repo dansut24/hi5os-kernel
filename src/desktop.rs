@@ -268,7 +268,7 @@ impl Ui{
     fn draw(&mut self){
         self.outline=None;self.motion=None;self.drag_layer=None;self.drag_target=None;
         if self.auth.stage!=0{self.draw_auth();return;}
-        self.cursor_hide();self.saved_valid=false;self.paint_scene(true);self.picker_draw();self.power_draw();self.exe20_draw();
+        self.cursor_hide();self.saved_valid=false;self.paint_scene(true);self.picker_draw();self.power_draw();self.exe20_draw();self.copied_message_draw();
         self.last_minute=crate::security::now().map_or(u64::MAX,|t|t/60);if let Some(r)=self.damage.take(){self.c.present_rect(r.x,r.y,r.w,r.h);}else{self.c.present();}self.cursor_show();
     }
     fn paint_scene(&mut self,foreground:bool){
@@ -1121,8 +1121,22 @@ impl Ui{
             _=>{self.hi5fs=None;self.fs_msg="Shared Hi5FS remount failed";serial::line("H5K: EXE24_NATIVE_REMOUNT_FAILED");}
         }
     }
+    fn copied_message_rect(&self,m:&crate::trial::CopiedMessageView)->Rect{
+        let w=560.min(self.c.fb.width.saturating_sub(20));let h=(92+m.lines.len().min(8)*20+m.labels.len()*34).min(self.bar_y().saturating_sub(12));
+        Rect{x:(self.c.fb.width-w)/2,y:self.bar_y().saturating_sub(h)/2,w,h}
+    }
+    fn copied_message_draw(&self){
+        if self.app!=Some(App::WinCopied)||self.minimized{return;}
+        let Some(m)=crate::trial::copied_message_view()else{return;};
+        let r=self.copied_message_rect(&m);let c=&self.c;let q=palette(self.dark);
+        c.panel(r.x,r.y,r.w,r.h,10,q);c.title(r.x+14,r.y+10,&m.title,q.ink);
+        for(i,line)in m.lines.iter().take(8).enumerate(){c.text_limit(r.x+14,r.y+42+i*20,line,q.ink,false,r.x+r.w-14);}
+        let top=r.y+58+m.lines.len().min(8)*20;
+        for(i,label)in m.labels.iter().enumerate(){self.button(Rect{x:r.x+14,y:top+i*34,w:r.w-28,h:30},label,if i==m.selected{BLUE}else{q.sub},if i==m.selected{WHITE}else{q.ink});}
+    }
     fn copied_input_result(&mut self,result:Result<bool,&'static str>){
         if crate::trial::copied_shared_active(){self.copied_shared_refresh();}
+        if let Some(code)=crate::trial::copied_installer_exit(){self.fs_preview=alloc::format!("Windows installer exited with code {}",code).into_bytes();self.fs_msg="Installer process exited";self.close();return;}
         match result{
             Ok(true)=>{if let Some(surface)=crate::trial::take_copied_window(){self.copied_surface_update(surface);}self.draw();self.copied_list_targets();self.copied_modal_targets();self.copied_geometry_metric();self.copied_picker_targets();self.copied_picker_begin();serial::line("H5K: EXE14_NATIVE_REPAINT");},
             Ok(false)=>{},
@@ -2611,6 +2625,9 @@ impl Ui{
             if key==1||key==0x1c{self.exe20_finish(key==0x1c&&!self.ctrl&&!self.alt);}return;
         }
         if self.auth.stage==0{self.auth.guard.touch(p::ticks());if self.ctrl&&self.term.shift&&key==0x26&&self.auth.account.is_some(){self.lock_account();return;}}
+        if self.app==Some(App::WinCopied)&&!self.minimized&&self.auth.stage==0&&crate::trial::copied_message_view().is_some(){
+            match key{0x0f|0x48|0x50|0x4b|0x4d=>{crate::trial::copied_message_move(self.term.shift||matches!(key,0x48|0x4b));self.draw();},1|0x1c=>{let result=crate::trial::copied_message_answer(None,key==1);self.copied_input_result(result);},_=>{}}return;
+        }
         if self.picker.is_some(){self.picker_key(key);return;}
         if self.ctrl&&self.auth.stage==0&&!self.minimized&&!self.menu&&matches!(key,0x0c|0x0d|0x0b){if let Some(a)=self.app{if Self::zoom_index(a).is_some(){self.zoom_change(a,match key{0x0c=>-1,0x0d=>1,_=>0});return;}}}
         if self.power_menu{self.power_key(key);return;}
@@ -2747,6 +2764,7 @@ impl Ui{
                 else if x>=r.x+r.w-164&&x<r.x+r.w-20{self.exe20_finish(true);}
             }return;
         }
+        if self.app==Some(App::WinCopied)&&!self.minimized&&self.auth.stage==0{if let Some(m)=crate::trial::copied_message_view(){let r=self.copied_message_rect(&m);let top=r.y+58+m.lines.len().min(8)*20;if x>=r.x+14&&x<r.x+r.w-14&&y>=top{let i=(y-top)/34;if i<m.labels.len()&&(y-top)%34<30{let result=crate::trial::copied_message_answer(Some(i),false);self.copied_input_result(result);}}return;}}
         if self.picker.is_some(){self.picker_click(x,y);return;}if self.power_menu{self.power_click(x,y);return;}if self.auth.stage!=0{let ox=(self.c.fb.width-520)/2;let oy=(self.c.fb.height-400)/2;if x>=ox+368&&x<ox+496&&y>=oy+364&&y<oy+392{self.open_power();return;}if x>=ox+29&&x<ox+491&&y>=oy+157&&y<oy+199&&matches!(self.auth.stage,1|6){let second=x>=ox+263;if self.auth.stage==1{self.auth.region=second as u8;serial::metric("H5K: SETUP_REGION_SELECTED=",second as u64);}else{self.auth.dark=second;serial::metric("H5K: SETUP_THEME_SELECTED=",second as u64);}self.draw();}else if x>=ox+24&&x<ox+496&&y>=oy+308&&y<oy+356{self.auth_enter();}return;}let by=self.bar_y();let dock=self.dock_x();
         if self.mode_preview.is_some(){let nx=(self.c.fb.width-456)/2;let ny=by.saturating_sub(164)/2;if y>=ny+106&&y<ny+144{if x>=nx+20&&x<nx+212{self.finish_mode(false);}else if x>=nx+244&&x<nx+436{self.finish_mode(true);}}return;}
         if self.shell_notice.is_some(){let nx=(self.c.fb.width-456)/2;let ny=by.saturating_sub(164)/2;if x>=nx+294&&x<nx+436&&y>=ny+106&&y<ny+144{self.shell_notice=None;self.draw();}return;}
@@ -2911,7 +2929,7 @@ impl Ui{
         if self.app==Some(App::Files)&&self.fs_view{serial::metric("H5K: EXE20_POINTER=",((x as u64)<<32)|y as u64);}
         if self.app==Some(App::WinCopied){
             serial::metric("H5K: EXE14_POINTER=",((x as u64)<<32)|y as u64);
-            if !pressed&&was&&!self.minimized&&!self.menu&&self.auth.stage==0&&self.drag.is_none()&&self.resize.is_none()&&!self.power_menu&&self.picker.is_none(){
+            if !pressed&&was&&crate::trial::copied_message_view().is_none()&&!self.minimized&&!self.menu&&self.auth.stage==0&&self.drag.is_none()&&self.resize.is_none()&&!self.power_menu&&self.picker.is_none(){
                 let point=self.copied_client_rect().and_then(|(r,sw,sh)|if r.hit(x,y){Some(((x-r.x)*sw/r.w,(y-r.y)*sh/r.h))}else{None});
                 let result=crate::trial::copied_edit_release(point);self.copied_input_result(result);
             }

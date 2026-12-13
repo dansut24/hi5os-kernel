@@ -7070,6 +7070,53 @@ pub fn copied_failure_detail()->alloc::string::String{unsafe{
 static mut COPIED_SESSION:Option<CopiedSession>=None;
 pub fn copied_session_active()->bool{unsafe{(&*ptr::addr_of!(COPIED_SESSION)).is_some()}}
 pub fn copied_shared_active()->bool{unsafe{DIRECT_COPIED_INSTALLER&&copied_session_active()}}
+pub fn copied_installer_exit()->Option<u32>{unsafe{if copied_shared_active()&&H5_TRIAL_STATUS==1{Some(EXIT)}else{None}}}
+#[derive(Clone)]
+pub struct CopiedMessageView{pub title:alloc::string::String,pub lines:alloc::vec::Vec<alloc::string::String>,pub labels:alloc::vec::Vec<&'static str>,pub selected:usize}
+struct CopiedMessagePending{view:CopiedMessageView,id:usize,args:[u64;4],buttons:[u32;3],count:usize,response:Option<u32>}
+static mut COPIED_MESSAGE:Option<CopiedMessagePending>=None;
+pub fn copied_message_view()->Option<CopiedMessageView>{unsafe{(&*ptr::addr_of!(COPIED_MESSAGE)).as_ref().map(|m|m.view.clone())}}
+pub fn copied_message_move(reverse:bool)->bool{unsafe{
+    let Some(m)=(&mut *ptr::addr_of_mut!(COPIED_MESSAGE)).as_mut()else{return false;};
+    m.view.selected=(m.view.selected+if reverse{m.count-1}else{1})%m.count;
+    true
+}}
+pub fn copied_message_answer(index:Option<usize>,escape:bool)->Result<bool,&'static str>{unsafe{
+    let Some(m)=(&mut *ptr::addr_of_mut!(COPIED_MESSAGE)).as_mut()else{return Ok(false);};
+    let i=if escape{let Some(i)=m.buttons[..m.count].iter().position(|&v|v==2).or_else(||if m.count==1{Some(0)}else{None})else{return Ok(false);};i}else{index.unwrap_or(m.view.selected)};
+    if i>=m.count{return Ok(false);}
+    m.response=Some(m.buttons[i]);copied_input_turn().map(|_|true)
+}}
+unsafe fn copied_installer_message(id:usize,f:&mut Frame)->Result<Option<u64>,u32>{
+    let args=[f.rcx,f.rdx,f.r8,f.r9];
+    if let Some(m)=(&*ptr::addr_of!(COPIED_MESSAGE)).as_ref(){
+        if m.id!=id||m.args!=args{return Err(87);}
+        let result=m.response.ok_or(87u32)?;
+        COPIED_MESSAGE=None;serial::metric("H5K: COPIED_EXE_MESSAGE_RESULT=",result as u64);
+        return Ok(Some(result as u64));
+    }
+    if args[0]!=0&&direct_window_owner(args[0]).is_none(){return Err(1400);}
+    let read=|at:u64,cap:usize|->Result<alloc::string::String,u32>{
+        let mut units=alloc::vec::Vec::new();if at==0{return Ok(alloc::string::String::new());}
+        for i in 0..cap{let ch=direct_format_unit(at,i,id==371)?;if ch==0{return Ok(alloc::string::String::from_utf16_lossy(&units));}
+            units.push(if id==371{ch}else{direct_font_ansi(ch as u8)});}
+        Err(122)
+    };
+    let mut title=read(args[2],256)?;if title.is_empty(){title=alloc::string::String::from("Windows application");}
+    let body=read(args[1],2048)?;
+    let (buttons,count,selected)=message_buttons(args[3] as u32&!0x1000).ok_or(50u32)?;
+    let labels=buttons[..count].iter().map(|v|button_name(*v)).collect();
+    let mut lines=alloc::vec::Vec::new();
+    for line in body.lines(){let mut part=alloc::string::String::new();for ch in line.chars(){part.push(ch);if part.chars().count()>=64{lines.push(core::mem::take(&mut part));}}if !part.is_empty()||line.is_empty(){lines.push(part);}}
+    serial::line(&alloc::format!("H5K: COPIED_EXE_MESSAGE_TITLE|{}",title.replace('\n'," ")));
+    serial::line(&alloc::format!("H5K: COPIED_EXE_MESSAGE_TEXT|{}",body.replace('\n'," ")));
+    let fb=DIRECT_CAPTURE_FB.ok_or(120u32)?;
+    if !direct_editor_surface_capture(fb){return Err(120);}
+    COPIED_MESSAGE=Some(CopiedMessagePending{view:CopiedMessageView{title,lines,labels,selected},id,args,buttons,count,response:None});
+    COPIED_MODAL_MESSAGES+=1;
+    H5_TRIAL_RIP=f.rip;f.rip-=2;f.rax=id as u64;H5_TRIAL_STATUS=5;
+    serial::line("H5K: EXE26_MODAL_SUSPENDED");serial::line("H5K: COPIED_EXE_MESSAGE_PENDING");Ok(None)
+}
 unsafe fn copied_release(raw:*mut u8,layout:alloc::alloc::Layout,previous_source:(*const u8,usize)){
     DIRECT_ACTIVE=false;DIRECT_ATTACH_ACTIVE=false;DIRECT_COPIED_APP=false;DIRECT_COPIED_INSTALLER=false;DIRECT_IMAGE_BASE=DIRECT_DEFAULT_BASE;DIRECT_COPIED_STACK=(0,0);DIRECT_SOURCE=previous_source;DIRECT_BACKING=(ptr::null_mut(),0);
     ptr::write_bytes(ptr::addr_of_mut!(DIRECT_PT).cast::<u64>(),0,2560);
@@ -7079,7 +7126,7 @@ unsafe fn copied_release(raw:*mut u8,layout:alloc::alloc::Layout,previous_source
     ptr::write_bytes(ptr::addr_of_mut!(H5_GUEST_FRAME).cast::<u64>(),0,10);
 }
 pub fn copied_session_close(){unsafe{
-    COPIED_EDIT_PRESSED=None;COPIED_COMBO_OPEN=0;*ptr::addr_of_mut!(COPIED_FILE_REQUEST)=None;*ptr::addr_of_mut!(COPIED_FILE_RESPONSE)=None;
+    COPIED_MESSAGE=None;COPIED_EDIT_PRESSED=None;COPIED_COMBO_OPEN=0;*ptr::addr_of_mut!(COPIED_FILE_REQUEST)=None;*ptr::addr_of_mut!(COPIED_FILE_RESPONSE)=None;
     if let Some(mut session)=(&mut *ptr::addr_of_mut!(COPIED_SESSION)).take(){
         let raw=DIRECT_BACKING.0;
         copied_release(raw,session.layout,session.previous_source);
@@ -7404,7 +7451,9 @@ unsafe fn copied_input_turn()->Result<(), &'static str>{
     let calls=DIRECT_API_CALLS;let modal_messages=COPIED_MODAL_MESSAGES;let root=cpu::cr3();H5_RESUME=1;
     let status=enter(0,300);
     let pd=ptr::addr_of!(platform::USER_PD.0).cast::<u64>();
-    if status!=5||cpu::cr3()!=root||!platform::entry_stack_guard_ok()||!(0..3).all(|i|pd.add(DIRECT_PD+i).read()==0)||phys(DIRECT_COPIED_STACK.0,1,false).is_some(){
+    let safe=cpu::cr3()==root&&platform::entry_stack_guard_ok()&&(0..3).all(|i|pd.add(DIRECT_PD+i).read()==0)&&phys(DIRECT_COPIED_STACK.0,1,false).is_none();
+    if DIRECT_COPIED_INSTALLER&&status==1&&safe{serial::metric("H5K: EXE26_INSTALLER_EXIT=",EXIT as u64);return Ok(());}
+    if status!=5||!safe{
         serial::metric("H5K: EXE14_RESUME_STOP_STATUS=",status);
         serial::write("H5K: EXE16E_INPUT_FAILURE|");serial::line(&copied_failure_detail());return Err("Copied guest stopped during input");
     }
@@ -18353,7 +18402,7 @@ unsafe fn direct_dispatch(f:&mut Frame){
         346=>{match direct_mutex_release(x,DIRECT_THREAD_CURRENT){Ok(())=>f.rax=1,Err(e)=>direct_set_error(e)}true},
         347..=358=>{f.rax=direct_shell_dispatch(id,f,x);true},
         359..=369=>{match direct_file_family(id,f,x){Ok(v)=>f.rax=v,Err(e)=>direct_set_error(e)}true},
-        370|371=>{if DIRECT_COPIED_APP{match exe04_message_box(x,f.rdx,f.r8,f.r9 as u32,id==371){Ok(v)=>f.rax=v,Err(e)=>direct_set_error(e)}true}else{match direct_message_box(x,f.rdx,f.r8,f.r9 as u32,id==371){Ok(())=>{DIRECT_API_CALLS+=1;H5_TRIAL_STATUS=5;return;},Err(e)=>direct_set_error(e)}true}},
+        370|371=>{if DIRECT_COPIED_INSTALLER{match copied_installer_message(id,f){Ok(None)=>return,Ok(Some(v))=>f.rax=v,Err(e)=>direct_set_error(e)}true}else if DIRECT_COPIED_APP{match exe04_message_box(x,f.rdx,f.r8,f.r9 as u32,id==371){Ok(v)=>f.rax=v,Err(e)=>direct_set_error(e)}true}else{match direct_message_box(x,f.rdx,f.r8,f.r9 as u32,id==371){Ok(())=>{DIRECT_API_CALLS+=1;H5_TRIAL_STATUS=5;return;},Err(e)=>direct_set_error(e)}true}},
         372..=378=>{match direct_tz_api(id,f,x){Ok(v)=>f.rax=v,Err(e)=>{if id==374||id==375{f.rax=u32::MAX as u64;}direct_set_error(e)}}true},
         379=>{match direct_raise(f,x as u32,ret){Ok(())=>{DIRECT_API_CALLS+=1;return;},Err(e)=>{direct_set_error(e);H5_TRIAL_STATUS=4;return;}}},
         380=>{match direct_veh_add(x as u32!=0,f.rdx){Ok(v)=>f.rax=v,Err(e)=>direct_set_error(e)}true},

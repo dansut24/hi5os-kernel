@@ -40,15 +40,43 @@ def verify_disk(data):
                 if i not in entries:return False
                 i=struct.unpack_from("<I",entries[i],4)[0]
             return False
+        def relative(i):
+            parts=[]
+            for _ in range(12):
+                if i==install:return "/".join(reversed(parts))
+                r=entries[i];parts.append(r[40:40+r[10]].decode("ascii").lower())
+                i=struct.unpack_from("<I",r,4)[0]
+            raise AssertionError("Invalid installed path")
+        actual={}
         verified=0
         for i,r in entries.items():
             if r[8]!=2 or not under(i):continue
             length,start,crc=struct.unpack_from("<3I",r,12)
-            if length:
-                assert zlib.crc32(read(32769+514+start,length))==crc
-                verified+=1
+            content=read(32769+514+start,length)
+            assert zlib.crc32(content)==crc
+            actual[relative(i)]=hashlib.sha256(content).hexdigest()
+            if length:verified+=1
         assert verified>64, ("Installer must persist more than the former entire catalogue capacity",verified)
-        print("EXE25_NATIVE_INSTALLER_FILES_VERIFIED",verified,"catalogue entries",count,flush=True)
+        # Host reference from the exact installer, not a source of guest files.
+        with tempfile.TemporaryDirectory(prefix="hi5-payload-reference-") as td:
+            root=pathlib.Path(td)
+            # Locate the embedded 7z archive using both header CRCs and bounds.
+            candidates=[]
+            for m in __import__("re").finditer(b"\x37\x7a\xbc\xaf\x27\x1c",payload):
+                off=m.start()
+                if off+32>len(payload):continue
+                startcrc,offset,size,crc=struct.unpack_from("<IQQI",payload,off+8)
+                end=off+32+offset+size
+                if end<=len(payload) and zlib.crc32(payload[off+12:off+32])==startcrc and zlib.crc32(payload[off+32+offset:end])==crc:
+                    candidates.append(payload[off:end])
+            assert len(candidates)==1,"Unique verified embedded archive not found"
+            source=root/"original.7z";source.write_bytes(candidates[0]);out=root/"reference"
+            subprocess.run(["7z","x","-y","-o"+str(out),str(source)],check=True,stdout=subprocess.DEVNULL)
+            expected={x.relative_to(out).as_posix().lower():hashlib.sha256(x.read_bytes()).hexdigest() for x in out.rglob("*") if x.is_file()}
+            assert "7zfm.exe" in expected and "7z.dll" in expected and len(expected)>64
+            missing=sorted(k for k,v in expected.items() if actual.get(k)!=v)
+            assert not missing,("Missing or mismatched original payload files",missing)
+        print("EXE26_FULL_PAYLOAD_VERIFIED",len(expected),"catalogue entries",count,flush=True)
 def main():
     code,var=firmware()
     log=DIST/"exe19-download.log";log.unlink(missing_ok=True)
@@ -172,16 +200,20 @@ def main():
                 while time.monotonic()<deadline:
                     b=log.read_bytes()[off:]
                     written=set(re.findall(rb"EXE24_SHARED_WRITE_ID=0x([0-9a-fA-F]+)",b))
-                    if len(written)>64:break
-                    if proc.poll() is not None or any(m in b for m in (b"H5K: PANIC",b"EXE14_INPUT_ERROR|",b"COPIED_EXE_MESSAGE_PENDING",b"PERSISTFS_ERROR|")):
+                    if b"EXE26_MODAL_SUSPENDED" in b:
+                        call("screendump",{"filename":str(DIST/"exe26-modal.ppm")})
+                        raise RuntimeError("Installer presented a genuine modal; no automatic Ignore: "+b[-12000:].decode(errors="replace"))
+                    last_write=b.rfind(b"EXE24_SHARED_WRITE_BYTES=")
+                    if b"EXE26_INSTALLER_EXIT=" in b or b"EXE14_INPUT_ERROR|" in b or (last_write>=0 and b.rfind(b"EXE14_RESUMED_API_CALLS=")>last_write):break
+                    if proc.poll() is not None or any(m in b for m in (b"H5K: PANIC",b"PERSISTFS_ERROR|")):
                         raise RuntimeError(b[-24000:].decode(errors="replace"))
                     time.sleep(.2)
                 else:raise RuntimeError(f"Only {len(written)} distinct output IDs: {b[-12000:]!r}")
-                # Every successful write is committed before its marker; verify
-                # actual bytes from raw disk after stopping the VM.
+                assert len(written)>64, ("Installer stopped before payload",len(written))
+                # Record the actual guest stop, then independently verify all payload bytes.
                 print(b[-24000:].decode(errors="replace"),flush=True)
-                call("screendump",{"filename":str(DIST/"exe25-install-progress.ppm")})
-                # Capacity qualification, not completed installation.
+                call("screendump",{"filename":str(DIST/"exe26-install-progress.ppm")})
+                # Full payload qualification, not registry or application launch.
                 call("quit")
             proc.wait(timeout=20);verify_disk(data)
         except Exception:
