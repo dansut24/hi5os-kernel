@@ -951,9 +951,17 @@ impl Ui{
         if w==0||h==0{return None;}
         Some((Rect{x:r.x+8+(aw-w)/2,y:r.y+49+(ah-h)/2,w,h},s.w,s.h))
     }
+    fn copied_list_targets(&self){
+        if let Some((r,sw,sh))=self.copied_client_rect(){
+            let [combo,row,list]=crate::trial::copied_list_targets();
+            for (target,marker) in [(combo,"H5K: EXE16_TEST_COMBO_POINT="),(row,"H5K: EXE16_TEST_ROW_POINT="),(list,"H5K: EXE16_TEST_LIST_POINT=")]{
+                if let Some((x,y))=target{serial::metric(marker,(((r.x+x*r.w/sw)as u64)<<32)|(r.y+y*r.h/sh)as u64);}
+            }
+        }
+    }
     fn copied_input_result(&mut self,result:Result<bool,&'static str>){
         match result{
-            Ok(true)=>{if let Some(surface)=crate::trial::take_copied_window(){self.copied_window=Some(surface);}self.draw();serial::line("H5K: EXE14_NATIVE_REPAINT");},
+            Ok(true)=>{if let Some(surface)=crate::trial::take_copied_window(){self.copied_window=Some(surface);}self.draw();self.copied_list_targets();serial::line("H5K: EXE14_NATIVE_REPAINT");},
             Ok(false)=>{},
             Err(e)=>{self.fs_msg=e;serial::write("H5K: EXE14_INPUT_ERROR|");serial::line(e);self.close();}
         }
@@ -992,6 +1000,7 @@ impl Ui{
             }
         }
         serial::metric("H5K: EXE14_POINTER=",((self.mx as u64)<<32)|self.my as u64);
+        self.copied_list_targets();
         serial::line("H5K: EXE12_NATIVE_WINDOW_PRESENTED");
     }
     fn copied_exe_action(&mut self,path:&str){

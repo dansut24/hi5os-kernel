@@ -6775,7 +6775,7 @@ unsafe fn copied_release(raw:*mut u8,layout:alloc::alloc::Layout,previous_source
     ptr::write_bytes(ptr::addr_of_mut!(H5_GUEST_FRAME).cast::<u64>(),0,10);
 }
 pub fn copied_session_close(){unsafe{
-    COPIED_EDIT_PRESSED=None;
+    COPIED_EDIT_PRESSED=None;COPIED_COMBO_OPEN=0;
     if let Some(mut session)=(&mut *ptr::addr_of_mut!(COPIED_SESSION)).take(){
         let raw=DIRECT_BACKING.0;
         copied_release(raw,session.layout,session.previous_source);
@@ -6833,6 +6833,99 @@ unsafe fn copied_tree_supported(h:u64)->bool{
         &&d.class_name(h).is_some_and(|n|n.eq_ignore_ascii_case(b"SysTreeView32"))
         &&d.procedure(h)==Some(DIRECT_COMMON_PROC)&&direct_subclass_select(h,u64::MAX).is_none()
 }
+// Bounded native string-list selection; the popup uses the actual ComboBox
+// surface and list entries, not a shell-owned replica.
+static mut COPIED_COMBO_OPEN:u64=0;
+unsafe fn copied_list_kind(h:u64)->Option<bool>{
+    let d=&*ptr::addr_of!(DIRECT_DESKTOP);
+    if direct_window_owner(h)!=Some(0)||!d.visible(h)||d.enabled(h)!=Some(true)||d.procedure(h)!=Some(DIRECT_COMMON_PROC)||direct_subclass_select(h,u64::MAX).is_some(){return None;}
+    let style=d.long(h,-16)?;let name=d.class_name(h)?;
+    if name.eq_ignore_ascii_case(b"ComboBox")&&style&3==3&&(style&0x30==0||style&0x200!=0){Some(true)}
+    else if name.eq_ignore_ascii_case(b"ListBox")&&style&0x828==0&&(style&0x30==0||style&0x40!=0){Some(false)}
+    else{None}
+}
+unsafe fn copied_combo_rows(h:u64)->usize{
+    let d=&*ptr::addr_of!(DIRECT_DESKTOP);let Some(r)=d.rect(h)else{return 0;};let Some(i)=copied_control_index(h)else{return 0;};
+    ((r[3]-23).max(0)as usize/16).min((*ptr::addr_of!(EXE10_LIST_ITEMS))[i].len())
+}
+unsafe fn copied_combo_top(h:u64)->usize{
+    let Some(i)=copied_control_index(h)else{return 0;};
+    let rows=copied_combo_rows(h);let count=(*ptr::addr_of!(EXE10_LIST_ITEMS))[i].len();
+    (EXE10_LIST_SELECTED[i].max(0)as usize).min(count.saturating_sub(rows))
+}
+unsafe fn copied_list_notice(h:u64,code:u64)->Result<(),u32>{
+    let d=&*ptr::addr_of!(DIRECT_DESKTOP);let parent=d.parent(h).ok_or(1400u32)?;let id=d.id(h).ok_or(1400u32)?&0xffff;
+    if parent!=0{direct_message_post(direct_window_owner(parent).ok_or(1400u32)?,DirectMessage{hwnd:parent,id:0x111,wparam:id|(code<<16),lparam:h})?;}Ok(())
+}
+unsafe fn copied_combo_close(h:u64,cancel:bool)->Result<(),u32>{
+    if COPIED_COMBO_OPEN!=h{return Ok(());}
+    COPIED_COMBO_OPEN=0;
+    if cancel{copied_list_notice(h,10)?;}
+    copied_list_notice(h,8)?;direct_paint_api(487,h,0,1)?;
+    serial::metric("H5K: EXE16_COMBO_CLOSED=",h);Ok(())
+}
+unsafe fn copied_list_pointer(i:usize,m:DirectMessage,combo:bool)->Result<u64,u32>{
+    let d=&*ptr::addr_of!(DIRECT_DESKTOP);let r=d.rect(m.hwnd).ok_or(1400u32)?;
+    let x=m.lparam as u16 as i16 as i32;let y=(m.lparam>>16)as u16 as i16 as i32;
+    let inside=x>=0&&x<r[2]&&y>=0&&y<r[3];
+    if m.id==0x201{copied_focus_control(m.hwnd)?;return Ok(0);}
+    if combo{
+        if COPIED_COMBO_OPEN==m.hwnd{
+            let row=if inside&&y>=22{Some(((y-22)/16)as usize)}else{None};
+            if let Some(row)=row.filter(|&v|v<copied_combo_rows(m.hwnd)){
+                let index=copied_combo_top(m.hwnd)+row;
+                let before=EXE10_LIST_SELECTED[i];
+                exe10_list_message(i,DirectMessage{hwnd:m.hwnd,id:0x14e,wparam:index as u64,lparam:0},true,true)?;
+                if before!=index as i32{copied_list_notice(m.hwnd,1)?;}
+                copied_list_notice(m.hwnd,9)?;
+                serial::metric("H5K: EXE16_COMBO_SELECTED_HWND=",m.hwnd);
+                serial::metric("H5K: EXE16_COMBO_SELECTED_INDEX=",index as u64);
+                copied_combo_close(m.hwnd,false)?;
+            }else{copied_combo_close(m.hwnd,true)?;}
+        }else if inside&&y<22&&copied_combo_rows(m.hwnd)>0{
+            COPIED_COMBO_OPEN=m.hwnd;copied_list_notice(m.hwnd,7)?;direct_paint_api(487,m.hwnd,0,1)?;
+            serial::metric("H5K: EXE16_COMBO_OPENED=",m.hwnd);
+        }
+    }else if inside&&y>=1{
+        let row=((y-1)/16)as usize;
+        if row<(*ptr::addr_of!(EXE10_LIST_ITEMS))[i].len()&&1+(row as i32+1)*16<=r[3]-1{
+            let old=EXE10_LIST_SELECTED[i];
+            exe10_list_message(i,DirectMessage{hwnd:m.hwnd,id:0x186,wparam:row as u64,lparam:0},true,false)?;
+            if old!=row as i32&&d.long(m.hwnd,-16).unwrap_or(0)&1!=0{copied_list_notice(m.hwnd,1)?;}
+            serial::metric("H5K: EXE16_LIST_SELECTED_HWND=",m.hwnd);serial::metric("H5K: EXE16_LIST_SELECTED_INDEX=",row as u64);
+        }
+    }Ok(0)
+}
+pub fn copied_list_targets()->[Option<(usize,usize)>;3]{unsafe{
+    let mut result=[None,None,None];if !copied_session_active(){return result;}
+    let d=&*ptr::addr_of!(DIRECT_DESKTOP);let Some(root)=direct_manual_root(d)else{return result;};let Some(r)=d.screen_rect(root)else{return result;};
+    for h in (0..crate::winwindow::WINDOW_LIMIT).filter_map(|i|d.handle_at(i)).filter(|&h|d.is_child(root,h)){
+        let Some(combo)=copied_list_kind(h)else{continue;};let Some(i)=copied_control_index(h)else{continue;};let Some(q)=d.screen_rect(h)else{continue;};
+        if combo&&result[0].is_none()&&copied_combo_rows(h)>=2{
+            let x=q[2]-9;let y=q[1]+10;
+            if direct_manual_hit(d,root,[x,y])==Some(h)||COPIED_COMBO_OPEN==h{
+                serial::metric("H5K: EXE16_TEST_COMBO_HWND=",h);
+                result[0]=Some(((x-r[0])as usize,(y-r[1])as usize));
+                if COPIED_COMBO_OPEN==h{
+                    let top=copied_combo_top(h);
+                    if let Some(row)=(0..copied_combo_rows(h)).find(|&j|(top+j)as i32!=EXE10_LIST_SELECTED[i]){
+                        serial::metric("H5K: EXE16_TEST_COMBO_INDEX=",(top+row)as u64);
+                        result[1]=Some((((q[0]+q[2])/2-r[0])as usize,(q[1]+22+row as i32*16+8-r[1])as usize));
+                    }
+                }
+            }
+        }else if !combo&&result[2].is_none()&&d.long(h,-16).unwrap_or(0)&1!=0{
+            let count=(*ptr::addr_of!(EXE10_LIST_ITEMS))[i].len().min(((q[3]-q[1]-2).max(0)/16)as usize);
+            if let Some(row)=(0..count).find(|&j|j as i32!=EXE10_LIST_SELECTED[i]){
+                let x=(q[0]+q[2])/2;let y=q[1]+1+row as i32*16+8;
+                if direct_manual_hit(d,root,[x,y])==Some(h){
+                    serial::metric("H5K: EXE16_TEST_LIST_HWND=",h);serial::metric("H5K: EXE16_TEST_LIST_INDEX=",row as u64);
+                    result[2]=Some(((x-r[0])as usize,(y-r[1])as usize));
+                }
+            }
+        }
+    }result
+}}
 unsafe fn copied_control_index(h:u64)->Option<usize>{
     (&*ptr::addr_of!(DIRECT_COMMON_WINDOWS)).iter().position(|v|v.hwnd==h&&h!=0)
 }
@@ -7025,9 +7118,13 @@ pub fn copied_edit_pointer(x:usize,y:usize)->Result<bool,&'static str>{unsafe{
     if !copied_session_active(){return Ok(false);}
     let d=&*ptr::addr_of!(DIRECT_DESKTOP);
     let Some(root)=direct_manual_root(d)else{return Ok(false);};let Some(r)=d.screen_rect(root)else{return Ok(false);};
-    let point=[r[0]+x as i32,r[1]+y as i32];let Some(h)=direct_manual_hit(d,root,point)else{return Ok(false);};
+    let point=[r[0]+x as i32,r[1]+y as i32];
+    // An open ComboBox owns the click until its selection or cancellation.
+    let h=if COPIED_COMBO_OPEN!=0&&copied_list_kind(COPIED_COMBO_OPEN)==Some(true){COPIED_COMBO_OPEN}
+        else{let Some(h)=direct_manual_hit(d,root,point)else{return Ok(false);};h};
     let edit=copied_edit_supported(h);let button=copied_button_supported(h);let tree=copied_tree_supported(h);
-    if !edit&&!button&&!tree{return Ok(false);}
+    let list=copied_list_kind(h).is_some();
+    if !edit&&!button&&!tree&&!list{return Ok(false);}
     let q=d.screen_rect(h).ok_or("Guest control rectangle missing")?;
     let local=[point[0]-q[0],point[1]-q[1]];
     if tree&&copied_tree_glyph(h,local).is_none()&&copied_tree_label(h,local).is_none(){return Ok(false);}
@@ -7041,13 +7138,19 @@ pub fn copied_edit_release(point:Option<(usize,usize)>)->Result<bool,&'static st
     let Some((h,down))=(&mut *ptr::addr_of_mut!(COPIED_EDIT_PRESSED)).take()else{return Ok(false);};
     if !copied_session_active(){return Ok(false);}
     let edit=copied_edit_supported(h);let button=copied_button_supported(h);let tree=copied_tree_supported(h);
-    if !edit&&!button&&!tree{return Ok(false);}
+    let list=copied_list_kind(h).is_some();
+    if !edit&&!button&&!tree&&!list{return Ok(false);}
     let d=&*ptr::addr_of!(DIRECT_DESKTOP);
     let lp=(||->Option<u64>{
         let (x,y)=point?;let root=direct_manual_root(d)?;let r=d.screen_rect(root)?;let q=d.screen_rect(h)?;
         let px=r[0]+x as i32;let py=r[1]+y as i32;
-        if direct_manual_hit(d,root,[px,py])!=Some(h){return None;}
+        if direct_manual_hit(d,root,[px,py])!=Some(h)&&COPIED_COMBO_OPEN!=h{return None;}
         let local=[px-q[0],py-q[1]];
+        if list{
+            let down_y=(down>>16)as u16 as i16 as i32;
+            let row=|v:i32|if v<0{-2}else if copied_list_kind(h)==Some(true){if v<22{-1}else{(v-22)/16}}else{(v-1)/16};
+            if row(down_y)!=row(local[1]){return None;}
+        }
         if tree{
             let before=[down as u16 as i16 as i32,(down>>16)as u16 as i16 as i32];
             let a=(copied_tree_glyph(h,before),copied_tree_label(h,before));
@@ -10319,6 +10422,20 @@ unsafe fn exe10_list_paint(i:usize,combo:bool)->Result<(),u32>{
             direct_bar_text(dc,c.font,&c.text[..c.len],[1,1,left,height-1])?;
             let mid=(left+w)/2;let y=height/2-2;
             for n in 0..4{direct_tab_print_fill(dc,[mid-3+n,y+n,mid+4-n,y+n+1],0)?;}
+            if DIRECT_COPIED_APP&&COPIED_COMBO_OPEN==c.hwnd{
+                let rows=copied_combo_rows(c.hwnd);let top=copied_combo_top(c.hwnd);
+                let bottom=22+rows as i32*16;
+                direct_tab_print_fill(dc,[0,22,w,bottom],edge)?;
+                direct_tab_print_fill(dc,[1,22,w-1,bottom-1],white)?;
+                let items=&(*ptr::addr_of!(EXE10_LIST_ITEMS))[i];
+                for j in 0..rows{
+                    let index=top+j;let v=&items[index];let y=22+j as i32*16;let selected=EXE10_LIST_SELECTED[i]==index as i32;
+                    if selected{direct_tab_print_fill(dc,[1,y,w-1,y+16],crate::compat_dc::system_color(13).unwrap_or(0x800000))?;}
+                    direct_user_call(306,dc,if selected{crate::compat_dc::system_color(14).unwrap_or(0xffffff)as u64}else{0})?;
+                    direct_bar_text(dc,c.font,&v.text[..v.len],[2,y,w-2,y+16])?;
+                }
+                serial::metric("H5K: EXE16_COMBO_PAINT_ROWS=",rows as u64);
+            }
         }else{
             let sel=(*ptr::addr_of!(EXE10_LIST_SELECTED))[i];
             for (j,v) in (*ptr::addr_of!(EXE10_LIST_ITEMS))[i].iter().enumerate(){
@@ -10467,6 +10584,7 @@ unsafe fn direct_common_message(m:DirectMessage,wide:bool)->Result<u64,u32>{
         }return Ok(0);
     }
     if DIRECT_COPIED_APP&&copied_session_active()&&matches!(m.id,0x201|0x202){
+        if let Some(combo)=copied_list_kind(m.hwnd){return copied_list_pointer(i,m,combo);}
         if copied_button_supported(m.hwnd){
             let d=&*ptr::addr_of!(DIRECT_DESKTOP);let r=d.rect(m.hwnd).ok_or(1400u32)?;
             let x=m.lparam as u16 as i16 as i32;let y=(m.lparam>>16)as u16 as i16 as i32;
@@ -15843,7 +15961,10 @@ unsafe fn direct_manual_hit(d:&crate::winwindow::Desktop,root:u64,p:[i32;2])->Op
             if copied_group_frame(d,h){continue;}
             // Match the compositor's collapsed ComboBox extent; the hidden
             // dropdown list must not intercept a neighbouring control.
-            if d.class_name(h).is_some_and(|n|n.eq_ignore_ascii_case(b"ComboBox"))&&d.long(h,-16).is_some_and(|s|s&3!=1){rect[3]=rect[3].min(rect[1].saturating_add(22));}
+            if d.class_name(h).is_some_and(|n|n.eq_ignore_ascii_case(b"ComboBox"))&&d.long(h,-16).is_some_and(|s|s&3!=1){
+                let height=if COPIED_COMBO_OPEN==h{22+copied_combo_rows(h)as i32*16}else{22};
+                rect[3]=rect[3].min(rect[1].saturating_add(height));
+            }
         }
         if !direct_manual_contains(rect,p){continue;}
         let mut parent=d.parent(h).unwrap_or(0);let mut valid=true;
@@ -16140,6 +16261,11 @@ unsafe fn direct_message_callback_at(f:&mut Frame,m:DirectMessage,id:usize,befor
         if let Some(c)=(&*ptr::addr_of!(DIRECT_COMMON_WINDOWS)).iter().find(|c|c.hwnd==m.hwnd){
             f.rax=c.font;DIRECT_API_CALLS+=1;return Ok(());
         }
+    }
+    if DIRECT_COPIED_APP&&copied_session_active()&&matches!(id,339|340)&&m.id==0x111&&copied_list_kind(m.lparam).is_some(){
+        serial::metric("H5K: EXE16_LIST_NOTIFY_HWND=",m.lparam);
+        serial::metric("H5K: EXE16_LIST_NOTIFY_CODE=",m.wparam>>16);
+        if m.wparam>>16==1{serial::metric("H5K: EXE16_SELECTION_NOTIFY=",m.lparam);}
     }
     if DIRECT_COPIED_APP&&copied_session_active()&&matches!(id,339|340)&&m.id==0x111&&m.wparam>>16==0&&copied_button_supported(m.lparam){
         serial::metric("H5K: EXE15_BUTTON_NOTIFY_DISPATCH=",m.lparam);
@@ -18294,7 +18420,8 @@ fn direct_composition_path(d:&crate::winwindow::Desktop,root:u64,h:u64)->Option<
         let z=d.z_index(cur)?;
         // In copied classic dialogs group frames are background decorations.
         // Preserve sibling order within both groups, and all ancestor ordering.
-        p.push(if unsafe{DIRECT_COPIED_APP}&&!copied_group_frame(d,cur){z+crate::winwindow::WINDOW_LIMIT}else{z});
+        p.push(if unsafe{DIRECT_COPIED_APP&&COPIED_COMBO_OPEN==cur}{z+2*crate::winwindow::WINDOW_LIMIT}
+            else if unsafe{DIRECT_COPIED_APP}&&!copied_group_frame(d,cur){z+crate::winwindow::WINDOW_LIMIT}else{z});
         cur=d.parent(cur)?;
         if cur==0{return None;}
     }None
@@ -18397,7 +18524,10 @@ unsafe fn direct_editor_surface_capture(fb:crate::boot::Framebuffer)->bool{
         if !d.visible(h)||h!=root&&!d.is_child(root,h){continue;}
         let Some(rect)=d.screen_rect(h)else{continue;};
         let mut clip=rect;let mut parent=d.parent(h).unwrap_or(0);let mut valid=true;
-        if d.class_name(h).is_some_and(|n|n.eq_ignore_ascii_case(b"ComboBox"))&&d.long(h,-16).is_some_and(|s|s&3!=1){clip[3]=clip[3].min(clip[1].saturating_add(22));}
+        if d.class_name(h).is_some_and(|n|n.eq_ignore_ascii_case(b"ComboBox"))&&d.long(h,-16).is_some_and(|s|s&3!=1){
+            let height=if DIRECT_COPIED_APP&&COPIED_COMBO_OPEN==h{22+copied_combo_rows(h)as i32*16}else{22};
+            clip[3]=clip[3].min(clip[1].saturating_add(height));
+        }
         for _ in 0..crate::winwindow::WINDOW_LIMIT{
             if parent==0{break;}
             if !d.visible(parent){valid=false;break;}

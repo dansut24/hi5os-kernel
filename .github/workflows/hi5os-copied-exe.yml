@@ -1,4 +1,4 @@
-name: Hi5OS copied EXE 15D - qualify category switching, relaunch and transfer integrity
+name: Hi5OS copied EXE 16 - native list and dropdown selection
 on:
   push:
     branches: ['lab/hi5compat-copied-exe']
@@ -51,7 +51,7 @@ jobs:
       - name: Publish verified PuTTY transfer and expanded data drives
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5OS-Copied-EXE15D-Transfer-Media
+          name: Hi5OS-Copied-EXE16-Transfer-Media
           path: ${{ runner.temp }}/hi5-manual/
           if-no-files-found: error
           retention-days: 14
@@ -63,7 +63,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5OS-Copied-EXE15D-Evidence
+          name: Hi5OS-Copied-EXE16-Evidence
           path: |
             dist/copied-exe-01.log
             dist/copied-exe-01.png
@@ -71,13 +71,14 @@ jobs:
             dist/copied-exe-live.png
             dist/copied-exe-controls.png
             dist/copied-exe-category.png
+            dist/copied-exe-dropdown.png
             dist/copied-exe-message-*.png
           if-no-files-found: warn
       - name: Publish qualified boot image for manual tests
         if: success()
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5OS-Copied-EXE15D-Lab
+          name: Hi5OS-Copied-EXE16-Lab
           path: |
             dist/hi5os-v0.3.4.img
             docs/hi5compat-copied-exe-01.md
@@ -97,6 +98,7 @@ jobs:
             docs/hi5compat-copied-exe-15.md
             docs/hi5compat-copied-exe-15b.md
             docs/hi5compat-windows-installation-roadmap.md
+            docs/hi5compat-copied-exe-16.md
           retention-days: 14
       - name: Remove downloaded executable
         if: always()
