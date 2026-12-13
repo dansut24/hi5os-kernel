@@ -362,22 +362,52 @@ def main():
                 assert (VISUAL/"7zip-file-manager-live.png").is_file(),"Qualified live File Manager must have a real framebuffer screenshot"
                 print("EXE29N_GENUINE_FM_LIVE_WINDOW_QUALIFIED",flush=True)
                 print("EXE28_INSTALLED_ENTRY_QUALIFIED",exe20_metric(b"EXE28_INSTALLED_APIS"),"stop",exe20_metric(b"EXE28_INSTALLED_STOP"),flush=True)
-                target=exe20_metric(b"EXE29T_REPORT_POINT");x,y=target>>32,target&0xffffffff
-                for _ in range(60):
-                    pointer=exe20_metric(b"EXE14_POINTER");px,py=pointer>>32,pointer&0xffffffff
-                    if abs(px-x)<=2 and abs(py-y)<=2:break
-                    call("human-monitor-command",{"command-line":f"mouse_move {max(-80,min(80,x-px))} {max(-80,min(80,y-py))}"});time.sleep(.18)
-                else:raise RuntimeError("FM row pointer did not reach target")
-                click_off=log.stat().st_size
-                call("human-monitor-command",{"command-line":"mouse_button 1"})
-                wait(b"EXE14_POINTER_FOCUS=",30,click_off)
-                release_off=log.stat().st_size
-                call("human-monitor-command",{"command-line":"mouse_button 0"})
-                selected=wait(b"EXE14_POINTER_RELEASED",60,release_off)
-                assert b"EXE29T_SELECTED_ROW=" in selected and b"EXE29T_LIST_NOTICE_RETURNED" in selected
-                assert b"EXE14_INPUT_ERROR|" not in selected
+                def select_report_row():
+                    kind=exe20_metric(b"EXE29U_TARGET_KIND")
+                    row=exe20_metric(b"EXE29U_TARGET_ROW")
+                    target=exe20_metric(b"EXE29T_REPORT_POINT");x,y=target>>32,target&0xffffffff
+                    for _ in range(60):
+                        pointer=exe20_metric(b"EXE14_POINTER");px,py=pointer>>32,pointer&0xffffffff
+                        if abs(px-x)<=2 and abs(py-y)<=2:break
+                        call("human-monitor-command",{"command-line":f"mouse_move {max(-80,min(80,x-px))} {max(-80,min(80,y-py))}"});time.sleep(.18)
+                    else:raise RuntimeError("FM row pointer did not reach target")
+                    click_off=log.stat().st_size
+                    call("human-monitor-command",{"command-line":"mouse_button 1"})
+                    wait(b"EXE14_NATIVE_REPAINT",30,click_off)
+                    release_off=log.stat().st_size
+                    call("human-monitor-command",{"command-line":"mouse_button 0"})
+                    selected=wait(b"EXE14_NATIVE_REPAINT",60,release_off)
+                    assert b"EXE14_POINTER_RELEASED" in selected and b"EXE29T_LIST_NOTICE_RETURNED" in selected
+                    assert b"EXE29T_SELECTED_ROW=0x%016x"%row in selected
+                    assert b"EXE14_INPUT_ERROR|" not in selected
+                    return kind,row
+                kind,row=select_report_row()
                 capture_frame(call,"7zip-file-manager-selected.ppm","genuine-file-manager-row-selection")
                 print("EXE29T_GENUINE_ROW_SELECTION_QUALIFIED",flush=True)
+                # Real keyboard activation must produce a fresh guest listing
+                # containing known files from the shared persistent filesystem.
+                for attempt in range(3):
+                    before=exe20_metric(b"EXE29U_LIST_FIXTURE_MASK")
+                    assert 1<=kind<=5,("No known directory target in genuine list",kind,before)
+                    off=log.stat().st_size
+                    key("ret")
+                    activated=wait(b"EXE14_NATIVE_REPAINT",60,off)
+                    assert b"EXE29T_ACTIVATE_ROW=0x%016x"%row in activated
+                    assert b"EXE29T_LIST_NOTICE_RETURNED" in activated
+                    assert b"EXE14_INPUT_ERROR|" not in activated
+                    assert b"EXE29S_DISPINFO_RETURNED" in activated,"Expected newly requested guest file data"
+                    after=exe20_metric(b"EXE29U_LIST_FIXTURE_MASK")
+                    assert after!=before,("Directory listing did not change",kind,before,after)
+                    capture_frame(call,f"7zip-file-manager-navigation-{attempt+1}.ppm","genuine-directory-navigation")
+                    print("EXE29U_NAVIGATION_STEP",kind,before,after,flush=True)
+                    # Known installed files or the exact downloaded installer.
+                    if kind==1 and after&0xc0==0xc0 or kind==2 and after&0x100:
+                        print("EXE29U_HI5FS_DIRECTORY_QUALIFIED",kind,flush=True)
+                        break
+                    # A drive, virtual Computer or parent listing is an
+                    # intermediate step, not sufficient to qualify Hi5FS.
+                    kind,row=select_report_row()
+                else:raise AssertionError("Did not reach a known Hi5FS file directory")
                 # A contained first import fault is diagnostic, not a GUI pass.
                 call("quit")
             proc.wait(timeout=20);verify_disk(data)

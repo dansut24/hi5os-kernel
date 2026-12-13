@@ -11857,13 +11857,32 @@ unsafe fn exe29t_row_at(h:u64,p:[i32;2])->Option<usize>{
     let row=EXE29S_TOP[i]+((p[1]-header)/20)as usize;
     (row<(*ptr::addr_of!(EXE29M_LIST_ROWS))[i].len()).then_some(row)
 }
+// Known qualification fixture names only; do not log arbitrary user filenames.
+fn exe29u_fixture_kind(row:&Exe29mListRow)->u64{
+    let Some(cell)=row.cells.iter().find(|c|c.sub==0)else{return 0;};
+    let name=alloc::string::String::from_utf16_lossy(&cell.text[..cell.len]);
+    if name.eq_ignore_ascii_case("7-zip"){1}
+    else if name.eq_ignore_ascii_case("Downloads"){2}
+    else if name.to_ascii_lowercase().contains("c:"){3}
+    else if name.eq_ignore_ascii_case("Computer")||name.eq_ignore_ascii_case("This PC"){4}
+    else if name==".."{5}
+    else if name.eq_ignore_ascii_case("7zFM.exe"){6}
+    else if name.eq_ignore_ascii_case("7z.dll"){7}
+    else if name.eq_ignore_ascii_case("7z2606-x64.exe"){8}
+    else{0}
+}
 pub fn copied_report_target()->Option<(usize,usize)>{unsafe{
     if !copied_session_active(){return None;}
     let d=&*ptr::addr_of!(DIRECT_DESKTOP);let root=direct_manual_root(d)?;let r=d.screen_rect(root)?;
     for h in (0..crate::winwindow::WINDOW_LIMIT).filter_map(|i|d.handle_at(i)){
         if !d.is_child(root,h)||!exe29t_list_supported(h){continue;}
         let Some(q)=d.screen_rect(h)else{continue;};
-        for y in 10..(q[3]-q[1]).min(80){
+        let i=copied_control_index(h)?;
+        let rows=&(*ptr::addr_of!(EXE29M_LIST_ROWS))[i];
+        let mut mask=0u64;
+        for row in rows{let kind=exe29u_fixture_kind(row);if kind!=0{mask|=1u64<<kind;}}
+        let mut best=None;
+        for y in 10..(q[3]-q[1]).min(2580){
             let x=24;
             // A reported target must be safely inside a single row, not
             // on a header/row boundary: desktop scaling rounds coordinates
@@ -11872,8 +11891,24 @@ pub fn copied_report_target()->Option<(usize,usize)>{unsafe{
             if [-7,0,7].iter().all(|&dy|exe29t_row_at(h,[x,y+dy])==Some(row))
                 &&[-4,0,4].iter().all(|&dx|[-7,0,7].iter().all(|&dy|
                     direct_manual_hit(d,root,[q[0]+x+dx,q[1]+y+dy])==Some(h))){
-                return Some(((q[0]+x-r[0])as usize,(q[1]+y-r[1])as usize));
+                let kind=if DIRECT_COPIED_INSTALLED{exe29u_fixture_kind(&rows[row])}else{0};
+                let rank=if (1..=5).contains(&kind){kind}else{99};
+                if best.as_ref().is_none_or(|(old,_,_,_,_)|rank<*old){
+                    best=Some((rank,kind,row,((q[0]+x-r[0])as usize,(q[1]+y-r[1])as usize),h));
+                }
+                if rank==1{break;}
             }
+        }
+        if DIRECT_COPIED_INSTALLED{
+            serial::metric("H5K: EXE29U_LIST_FIXTURE_MASK=",mask);
+            serial::metric("H5K: EXE29U_LIST_COUNT=",rows.len()as u64);
+        }
+        if let Some((_,kind,row,point,_))=best{
+            if DIRECT_COPIED_INSTALLED{
+                serial::metric("H5K: EXE29U_TARGET_KIND=",kind);
+                serial::metric("H5K: EXE29U_TARGET_ROW=",row as u64);
+            }
+            return Some(point);
         }
     }None
 }}
@@ -11917,7 +11952,12 @@ unsafe fn exe29t_list_input(f:&mut Frame,id:usize,m:DirectMessage)->Result<bool,
     }}
     let state=rows[row].state;
     if !keyboard{notices.push(Exe29tListNotice{row,old:state,new:state,param,code:-2});}
-    if double||keyboard{notices.push(Exe29tListNotice{row,old:state,new:state,param,code:-114});}
+    // Modern lists send the traditional NM_RETURN/NM_DBLCLK as well
+    // as LVN_ITEMACTIVATE. Applications choose which contract to act on.
+    if double||keyboard{
+        notices.push(Exe29tListNotice{row,old:state,new:state,param,code:if keyboard{-4}else{-3}});
+        notices.push(Exe29tListNotice{row,old:state,new:state,param,code:-114});
+    }
     if notices.is_empty(){f.rax=0;return Ok(true);}
     direct_paint_api(487,m.hwnd,0,1)?;
     serial::metric("H5K: EXE29T_SELECTED_ROW=",row as u64);
