@@ -10274,7 +10274,10 @@ fn direct_rebar_rect(bands:&[DirectRebarBand],index:usize)->Option<[i32;4]>{
     for (k,b) in bands.iter().enumerate(){
         if b.style&8!=0{if k==index{return Some([0,0,0,0]);}continue;}
         if b.style&1!=0&&x!=0{y+=row;x=0;row=0;}
-        let w=b.width.max(b.minw) as i32;let h=b.height.max(b.minh) as i32;
+        let w=b.width.max(b.minw) as i32;
+        // cyChild is applicable to RBBS_VARIABLEHEIGHT bands. Fixed-height
+        // bands use cyMinChild (e.g. a closed combo, not its dropdown height).
+        let h=if b.style&0x40!=0{let max=b.maxh.max(b.minh);let raw=b.height.max(b.minh).min(if b.maxh==0{u32::MAX}else{max});let integral=b.integral.max(1);b.minh+(raw-b.minh)/integral*integral}else{b.minh} as i32;
         if k==index{return Some([x,y,x+w,y+h]);}
         x+=w;row=row.max(h);
     }None
@@ -10413,7 +10416,11 @@ unsafe fn direct_rebar_band_fixture(entry:u64)->bool{
     ok&=send(0x402,0,0)==Ok(1)&&send(0x40c,0,0)==Ok(1)&&send(0x402,9,0)==Ok(0);
     ok&=(&*ptr::addr_of!(DIRECT_DESKTOP)).rect(h).is_some_and(|r|r[3]==24)
         &&send(0x0f,0,0)==Ok(0)&&direct_window_surface(h).is_ok();
-    if ok{serial::line("H5K: DIRECT_REBAR_AUTOSIZE_PAINT_FIXTURE_OK");}
+    let fixed=DirectRebarBand{minh:24,height:620,width:100,..EMPTY_REBAR_BAND};
+    let variable=DirectRebarBand{style:0x40,minh:24,height:53,maxh:48,integral:8,width:100,..EMPTY_REBAR_BAND};
+    ok&=direct_rebar_rect(&[fixed],0)==Some([0,0,100,24])
+        &&direct_rebar_rect(&[variable],0)==Some([0,0,100,48]);
+    if ok{serial::line("H5K: EXE29N_REBAR_HEIGHT_FIXTURE_OK");serial::line("H5K: DIRECT_REBAR_AUTOSIZE_PAINT_FIXTURE_OK");}
     ok&=(&mut *ptr::addr_of_mut!(DIRECT_DESKTOP)).discard_tree(parent);
     direct_prune_window_owners();ok&=(&*ptr::addr_of!(DIRECT_REBAR_BANDS)).iter().all(|v|v.is_empty());
     direct_user_reset();ptr::write_bytes(p,0,256);direct_set_error(0);ok
@@ -20267,7 +20274,14 @@ fn direct_preview_menu_label(text:&[u16])->alloc::string::String{
 }
 unsafe fn direct_editor_surface_capture(fb:crate::boot::Framebuffer)->bool{
     if !DIRECT_COPIED_APP{return direct_editor_surface_capture_inner(fb);}
-    copied_presentation_cleanup();COPIED_PRESENT_ACTIVE=true;
+    copied_presentation_cleanup();
+    // Avoid allocating temporary high-resolution child surfaces when the
+    // entire logical client exceeds the compositor's supersampling budget.
+    let d=&*ptr::addr_of!(DIRECT_DESKTOP);
+    COPIED_PRESENT_ACTIVE=direct_manual_root(d).and_then(|root|d.screen_rect(root)).is_some_and(|r|{
+        let w=(r[2]-r[0]).max(0)as usize;let h=(r[3]-r[1]).max(0)as usize;
+        crate::compositor::Surface::fits(w.saturating_mul(COPIED_RENDER_SCALE),h.saturating_mul(COPIED_RENDER_SCALE))
+    });
     let ok=direct_editor_surface_capture_inner(fb);
     copied_presentation_cleanup();ok
 }
@@ -20345,16 +20359,21 @@ unsafe fn direct_editor_surface_capture_inner(fb:crate::boot::Framebuffer)->bool
             if let Some(path)=direct_composition_path(d,root,h){layers.push((path,h,bitmap,clip));}
         }
     }
-    if layers.is_empty(){return false;}
+    if layers.is_empty(){serial::line("H5K: EXE29N_COMPOSITION_NO_LAYERS");return false;}
     // Depth-first sibling z-order: a parent is below its own children,
     // and a lower sibling's subtree is below the entire higher subtree.
     layers.sort_unstable_by(|a,b|a.0.cmp(&b.0));
     if DIRECT_COPIED_APP{
         let width=(root_rect[2]-root_rect[0]).max(0)as usize;
         let height=(root_rect[3]-root_rect[1]).max(0)as usize;
-        let factor=COPIED_RENDER_SCALE;
-        let (rw,rh)=(width.saturating_mul(factor),height.saturating_mul(factor));
-        let Some(mut client)=crate::compositor::Surface::new(rw,rh)else{return false;};
+        let preferred=if COPIED_PRESENT_ACTIVE{COPIED_RENDER_SCALE}else{1};
+        let Some((mut client,factor))=crate::compositor::Surface::presentation(width,height,preferred)else{
+            serial::metric("H5K: EXE29N_COMPOSITION_ALLOC_WIDTH=",width as u64);
+            serial::metric("H5K: EXE29N_COMPOSITION_ALLOC_HEIGHT=",height as u64);
+            return false;
+        };
+        let (rw,rh)=(client.w,client.h);
+        serial::metric("H5K: EXE29N_PRESENTATION_SCALE=",factor as u64);
         for y in 0..rh{client.row_mut(y).fill(crate::compat_dc::system_color(15).unwrap_or(0xc0c0c0));}
         let mut drawn=0u64;let mut detailed=0u64;
         for (_,h,bitmap,clip) in layers{
@@ -20386,7 +20405,7 @@ unsafe fn direct_editor_surface_capture_inner(fb:crate::boot::Framebuffer)->bool
             .map(|v|alloc::string::String::from_utf16_lossy(&v.text[..v.len.min(v.text.len())]))
             .or_else(||(&*ptr::addr_of!(DIRECT_CAPTIONS)).iter().find(|v|v.hwnd==root).map(|v|alloc::string::String::from_utf16_lossy(&v.text[..v.len.min(v.text.len())])))
             .unwrap_or_default();
-        if title.is_empty()||drawn==0{return false;}
+        if title.is_empty()||drawn==0{serial::metric("H5K: EXE29N_COMPOSITION_DRAWN=",drawn);return false;}
         let style=d.long(root,-16).unwrap_or(0)as u32;
         serial::metric("H5K: EXE16D_GUEST_WINDOW_STYLE=",style as u64);
         *ptr::addr_of_mut!(COPIED_WINDOW_SURFACE)=Some(CopiedWindowSurface{title,client,logical_w:width,logical_h:height,hwnd:root,style});

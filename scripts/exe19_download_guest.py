@@ -298,6 +298,13 @@ def main():
                 assert exe20_metric(b"EXE28_INSTALLED_APIS")>405,"Genuine FM must advance past EXE29K"
                 assert exe20_metric(b"COPIED_EXE_BOUND_IMPORTS")>=278,"Bulk import coverage regressed"
                 assert exe20_metric(b"EXE28_INSTALLED_STOP") in (1,2,5),"FM fault must be contained; no timeout or kernel fault"
+                assert b"EXE29N_REBAR_HEIGHT_FIXTURE_OK" in b,"Fixed/variable rebar height fixture"
+                assert exe20_metric(b"EXE28_INSTALLED_STOP")==5,"Genuine FM must yield a live session"
+                for marker in (b"EXE07_PREVIEW_CLASS|7-Zip::FM",b"COPIED_EXE_WINDOW_PREVIEW_READY",b"EXE13_GUEST_SUSPENDED",b"EXE13_SESSION_RETAINED",b"EXE12_OFFSCREEN_CLIENT_READY"):
+                    assert marker in installed,marker
+                assert exe20_metric(b"EXE29N_PRESENTATION_SCALE") in (1,2)
+                assert exe20_metric(b"DIRECT_EDITOR_COMPOSED_PIXELS")>0
+                print("EXE29N_GENUINE_FM_LIVE_WINDOW_QUALIFIED",flush=True)
                 print("EXE28_INSTALLED_ENTRY_QUALIFIED",exe20_metric(b"EXE28_INSTALLED_APIS"),"stop",exe20_metric(b"EXE28_INSTALLED_STOP"),flush=True)
                 # A contained first import fault is diagnostic, not a GUI pass.
                 call("quit")

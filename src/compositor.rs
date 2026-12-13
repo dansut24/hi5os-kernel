@@ -9,7 +9,15 @@ impl Area{
 }
 pub struct Surface{pub w:usize,pub h:usize,pixels:Vec<u32>}
 impl Surface{
-    pub fn new(w:usize,h:usize)->Option<Self>{let n=w.checked_mul(h)?;if n==0||n>2048*1536{return None;}let mut pixels=Vec::new();pixels.try_reserve_exact(n).ok()?;pixels.resize(n,0);Some(Self{w,h,pixels})}
+    pub fn fits(w:usize,h:usize)->bool{w.checked_mul(h).is_some_and(|n|n!=0&&n<=2048*1536)}
+    pub fn new(w:usize,h:usize)->Option<Self>{if !Self::fits(w,h){return None;}let n=w.checked_mul(h)?;let mut pixels=Vec::new();pixels.try_reserve_exact(n).ok()?;pixels.resize(n,0);Some(Self{w,h,pixels})}
+    // Keep logical dimensions unchanged when supersampling is too expensive.
+    pub fn presentation(w:usize,h:usize,preferred:usize)->Option<(Self,usize)>{
+        if preferred>1{
+            if let Some(surface)=w.checked_mul(preferred).zip(h.checked_mul(preferred)).and_then(|(rw,rh)|Self::new(rw,rh)){return Some((surface,preferred));}
+        }
+        Self::new(w,h).map(|surface|(surface,1))
+    }
     pub fn row(&self,y:usize)->&[u32]{&self.pixels[y*self.w..(y+1)*self.w]}
     pub fn row_mut(&mut self,y:usize)->&mut[u32]{&mut self.pixels[y*self.w..(y+1)*self.w]}
     /// Center-aligned bilinear sampling. Exactly averages a 2x2 block when
@@ -52,5 +60,10 @@ pub fn self_test()->bool{
     if span(0,80,50,14)!=(14,66)||span(25,80,50,14)!=(0,80){return false;}
     let Some(mut s)=Surface::new(4,3)else{return false;};s.row_mut(2)[3]=0x123456;
     let Some(mut sample)=Surface::new(2,2)else{return false;};sample.row_mut(0)[0]=0xffffff;
-    s.row(2)[3]==0x123456&&s.row(0)[0]==0&&sample.filtered_pixel(0,0,1,1)==0x404040&&Surface::new(usize::MAX,2).is_none()&&Surface::new(0,3).is_none()
+    // The EXE29M FM size fits at 1x, but cannot fit at 2x.
+    let fallback=Surface::presentation(1216,704,2);
+    let fallback_ok=fallback.as_ref().is_some_and(|(s,scale)|*scale==1&&s.w==1216&&s.h==704);
+    drop(fallback);
+    let small_ok=Surface::presentation(4,3,2).is_some_and(|(s,scale)|scale==2&&s.w==8&&s.h==6);
+    fallback_ok&&small_ok&&s.row(2)[3]==0x123456&&s.row(0)[0]==0&&sample.filtered_pixel(0,0,1,1)==0x404040&&Surface::new(usize::MAX,2).is_none()&&Surface::new(0,3).is_none()
 }
