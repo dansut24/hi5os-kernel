@@ -1,4 +1,4 @@
-name: Hi5OS EXE29K - DLL identity regression correction
+name: Hi5OS EXE29L - ComboBoxEx child windows
 on:
   push:
     branches: ['lab/hi5compat-copied-exe']
@@ -51,7 +51,7 @@ jobs:
       - name: Publish verified PuTTY transfer and expanded data drives
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5OS-EXE29K-Transfer-Media
+          name: Hi5OS-EXE29L-Transfer-Media
           path: ${{ runner.temp }}/hi5-manual/
           if-no-files-found: error
           retention-days: 14
@@ -67,7 +67,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5OS-EXE29K-Evidence
+          name: Hi5OS-EXE29L-Evidence
           path: |
             dist/copied-exe-01.log
             dist/copied-exe-01.png
@@ -100,7 +100,7 @@ jobs:
         if: success()
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5OS-EXE29K-Lab
+          name: Hi5OS-EXE29L-Lab
           path: |
             dist/hi5os-v0.3.4.img
             docs/hi5compat-copied-exe-01.md

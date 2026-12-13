@@ -9647,8 +9647,8 @@ const DIRECT_COMMON_CLASSES:&[(u32,&[u8])]=&[
     (0x4000,b"ListBox"),(0x4000,b"ComboBox"),(0x4000,b"ScrollBar"),(0x8000,b"SysLink")
 ];
 #[derive(Clone,Copy)]
-struct DirectCommonWindow{hwnd:u64,paint_bitmap:u64,font:u64,unicode:bool,enabled:bool,redraw:bool,len:usize,text:[u16;128],parts:[i32;16],nparts:usize,status_min_height:i32,status_simple:bool,status_background:u32,tab_ex:u32,tab_item_size:u32,tab_padding:u32,tab_min_width:i32,tab_tooltip:u64,tab_selected:i32,images:u64,list_images:[u64;3],list_ex:u32,list_background:u32,list_text_color:u32,list_text_background:u32,toolbar_abi:bool,toolbar_tooltip:u64,toolbar_hot:u64,toolbar_disabled:u64,toolbar_size:u32,toolbar_bitmap:u32,toolbar_padding:u32,toolbar_ex:u32,button_image_margin:[i32;4],button_image_align:u32,button_text_margin:[i32;4],button_check:u32,button_pushed:bool,button_image:u64,button_image_kind:u32,progress_min:i32,progress_max:i32,progress_pos:i32,progress_step:i32}
-const EMPTY_COMMON_WINDOW:DirectCommonWindow=DirectCommonWindow{hwnd:0,paint_bitmap:0,font:0,unicode:true,enabled:true,redraw:true,len:0,text:[0;128],parts:[0;16],nparts:0,status_min_height:0,status_simple:false,status_background:0xff000000,tab_ex:0,tab_item_size:0x00180060,tab_padding:0x00030006,tab_min_width:-1,tab_tooltip:0,tab_selected:-1,images:0,list_images:[0;3],list_ex:0,list_background:0xffffff,list_text_color:0,list_text_background:0xffffff,toolbar_abi:false,toolbar_tooltip:0,toolbar_hot:0,toolbar_disabled:0,toolbar_size:0x00160018,toolbar_bitmap:0x00100010,toolbar_padding:0x00060007,toolbar_ex:0,button_image_margin:[0;4],button_image_align:0,button_text_margin:[0;4],button_check:0,button_pushed:false,button_image:0,button_image_kind:0,progress_min:0,progress_max:100,progress_pos:0,progress_step:10};
+struct DirectCommonWindow{hwnd:u64,paint_bitmap:u64,font:u64,unicode:bool,enabled:bool,redraw:bool,len:usize,text:[u16;128],parts:[i32;16],nparts:usize,status_min_height:i32,status_simple:bool,status_background:u32,tab_ex:u32,tab_item_size:u32,tab_padding:u32,tab_min_width:i32,tab_tooltip:u64,tab_selected:i32,images:u64,combo_child:u64,combo_edit:u64,list_images:[u64;3],list_ex:u32,list_background:u32,list_text_color:u32,list_text_background:u32,toolbar_abi:bool,toolbar_tooltip:u64,toolbar_hot:u64,toolbar_disabled:u64,toolbar_size:u32,toolbar_bitmap:u32,toolbar_padding:u32,toolbar_ex:u32,button_image_margin:[i32;4],button_image_align:u32,button_text_margin:[i32;4],button_check:u32,button_pushed:bool,button_image:u64,button_image_kind:u32,progress_min:i32,progress_max:i32,progress_pos:i32,progress_step:i32}
+const EMPTY_COMMON_WINDOW:DirectCommonWindow=DirectCommonWindow{hwnd:0,paint_bitmap:0,font:0,unicode:true,enabled:true,redraw:true,len:0,text:[0;128],parts:[0;16],nparts:0,status_min_height:0,status_simple:false,status_background:0xff000000,tab_ex:0,tab_item_size:0x00180060,tab_padding:0x00030006,tab_min_width:-1,tab_tooltip:0,tab_selected:-1,images:0,combo_child:0,combo_edit:0,list_images:[0;3],list_ex:0,list_background:0xffffff,list_text_color:0,list_text_background:0xffffff,toolbar_abi:false,toolbar_tooltip:0,toolbar_hot:0,toolbar_disabled:0,toolbar_size:0x00160018,toolbar_bitmap:0x00100010,toolbar_padding:0x00060007,toolbar_ex:0,button_image_margin:[0;4],button_image_align:0,button_text_margin:[0;4],button_check:0,button_pushed:false,button_image:0,button_image_kind:0,progress_min:0,progress_max:100,progress_pos:0,progress_step:10};
 static mut DIRECT_COMMON_WINDOWS:[DirectCommonWindow;crate::winwindow::WINDOW_LIMIT]=[EMPTY_COMMON_WINDOW;crate::winwindow::WINDOW_LIMIT];
 #[derive(Clone,Copy)]
 struct DirectTabItem{state:u32,image:i32,param:u64,len:usize,text:[u16;128]}
@@ -10293,6 +10293,7 @@ unsafe fn direct_rebar_layout(hwnd:u64,bands:&[DirectRebarBand]){
             direct_show_state(desk,b.child,b.style&8==0);
             if b.style&8==0{
                 desk.move_window(b.child,r[0],r[1],r[2]-r[0],r[3]-r[1]);
+                if desk.class_name(b.child).is_some_and(|n|n.eq_ignore_ascii_case(b"ComboBoxEx32")){if let Some(j)=copied_control_index(b.child){let _=exe29l_combo_layout(j);}}
                 let _=direct_paint_api(487,b.child,0,0);
             }
         }
@@ -11116,7 +11117,67 @@ unsafe fn exe10_list_message(i:usize,m:DirectMessage,wide:bool,combo:bool)->Resu
     Ok(result)
 }
 // ComboBoxEx32 retains real image-list and item state; no synthetic child HWNDs.
+// A ComboBoxEx owns actual child window objects. Its outer HWND retains
+// the extended item model; the inner ComboBox forwards ordinary CB messages.
+// The Edit is a real common-control HWND, not a fabricated procedure token.
+unsafe fn exe29l_combo_layout(i:usize)->Result<(),u32>{
+    let c=DIRECT_COMMON_WINDOWS[i];
+    let d=&mut *ptr::addr_of_mut!(DIRECT_DESKTOP);
+    let r=d.rect(c.hwnd).ok_or(1400u32)?;
+    let w=r[2].max(0);let h=r[3].max(0);
+    if c.combo_child!=0&&d.parent(c.combo_child)==Some(c.hwnd){
+        if !d.move_window(c.combo_child,0,0,w,h){return Err(87);}
+        if c.combo_edit!=0&&d.parent(c.combo_edit)==Some(c.combo_child){
+            let left=if c.images!=0&&c.list_ex&1==0{20}else{2};
+            if !d.move_window(c.combo_edit,left,2,(w-left-20).max(0),(h.min(22)-4).max(0)){return Err(87);}
+            let _=direct_paint_api(487,c.combo_edit,0,0);
+        }
+        let _=direct_paint_api(487,c.combo_child,0,0);
+    }
+    Ok(())
+}
+unsafe fn exe29l_combo_children(i:usize)->Result<(u64,u64),u32>{
+    let c=DIRECT_COMMON_WINDOWS[i];let h=c.hwnd;
+    if direct_window_owner(h)!=Some(DIRECT_THREAD_CURRENT){return Err(1400);}
+    let style=(&*ptr::addr_of!(DIRECT_DESKTOP)).long(h,-16).ok_or(1400u32)? as u32;
+    let r=(&*ptr::addr_of!(DIRECT_DESKTOP)).rect(h).ok_or(1400u32)?;
+    let editable=style&3!=3;
+    if c.combo_child!=0&&(&*ptr::addr_of!(DIRECT_DESKTOP)).parent(c.combo_child)==Some(h)
+        &&(!editable||c.combo_edit!=0&&(&*ptr::addr_of!(DIRECT_DESKTOP)).parent(c.combo_edit)==Some(c.combo_child)){
+        return Ok((c.combo_child,c.combo_edit));
+    }
+    // The basic controls are available independently of ICC_USEREX_CLASSES.
+    direct_common_init(0x4000)?;
+    let atom=(&*ptr::addr_of!(DIRECT_DESKTOP)).atom(b"ComboBox").ok_or(1411u32)?;
+    let combo=if c.combo_child!=0&&(&*ptr::addr_of!(DIRECT_DESKTOP)).parent(c.combo_child)==Some(h){c.combo_child}
+        else{direct_common_create_encoding(atom,[0,0,r[2].max(0),r[3].max(0)],0,0x50000000|(style&0xffff),0,h,1000,c.unicode)?};
+    DIRECT_COMMON_WINDOWS[i].combo_child=combo;DIRECT_COMMON_WINDOWS[i].combo_edit=0;
+    let result=(||->Result<u64,u32>{
+        let ci=copied_control_index(combo).ok_or(1400u32)?;
+        DIRECT_COMMON_WINDOWS[ci].font=c.font;DIRECT_COMMON_WINDOWS[ci].text=c.text;DIRECT_COMMON_WINDOWS[ci].len=c.len;
+        if !editable{return Ok(0);}
+        let ea=(&*ptr::addr_of!(DIRECT_DESKTOP)).atom(b"Edit").ok_or(1411u32)?;
+        let edit=direct_common_create_encoding(ea,[2,2,(r[2]-22).max(0),(r[3].min(22)-4).max(0)],0,0x50000080,0,combo,1001,c.unicode)?;
+        let ei=copied_control_index(edit).ok_or(1400u32)?;
+        DIRECT_COMMON_WINDOWS[ei].font=c.font;DIRECT_COMMON_WINDOWS[ei].text=c.text;DIRECT_COMMON_WINDOWS[ei].len=c.len;
+        Ok(edit)
+    })();
+    match result{
+        Ok(edit)=>{DIRECT_COMMON_WINDOWS[i].combo_edit=edit;exe29l_combo_layout(i)?;Ok((combo,edit))},
+        Err(e)=>{(&mut *ptr::addr_of_mut!(DIRECT_DESKTOP)).discard_tree(combo);direct_prune_window_owners();DIRECT_COMMON_WINDOWS[i].combo_child=0;DIRECT_COMMON_WINDOWS[i].combo_edit=0;Err(e)}
+    }
+}
+unsafe fn exe29l_combo_sync(i:usize){
+    let c=DIRECT_COMMON_WINDOWS[i];
+    for h in [c.combo_child,c.combo_edit]{
+        if let Some(j)=copied_control_index(h){
+            DIRECT_COMMON_WINDOWS[j].text=c.text;DIRECT_COMMON_WINDOWS[j].len=c.len;DIRECT_COMMON_WINDOWS[j].font=c.font;
+            let _=direct_paint_api(487,h,0,0);
+        }
+    }
+}
 unsafe fn exe29j_comboex_message(i:usize,m:DirectMessage)->Option<Result<u64,u32>>{
+    if matches!(m.id,0x406|0x407){return Some(exe29l_combo_children(i).map(|(combo,edit)|{let h=if m.id==0x406{combo}else{edit};serial::metric(if m.id==0x406{"H5K: EXE29L_COMBO_HWND="}else{"H5K: EXE29L_EDIT_HWND="},h);h}));}
     if !matches!(m.id,0x401..=0x405|0x408|0x409|0x40b..=0x40e){return None;}
     let c=&mut (*ptr::addr_of_mut!(DIRECT_COMMON_WINDOWS))[i];
     let result=(||->Result<u64,u32>{
@@ -11195,6 +11256,22 @@ unsafe fn exe29j_comboex_fixture()->bool{
             &&direct_common_message(msg(0x14e,0,0),true)==Ok(0)
             &&direct_common_message(msg(0x402,0,0),true)==Ok(list);
         direct_image_list(527,list,0,0,0,0)?;
+        let edit=direct_common_message(msg(0x407,0,0),true)?;
+        let combo=direct_common_message(msg(0x406,0,0),true)?;
+        let other=direct_common_message(DirectMessage{hwnd:h2,id:0x407,wparam:0,lparam:0},true)?;
+        let desk=&*ptr::addr_of!(DIRECT_DESKTOP);
+        ok&=edit!=0&&combo!=0&&other!=0&&other!=edit&&desk.parent(combo)==Some(h)&&desk.parent(edit)==Some(combo)
+            &&desk.class_name(edit).is_some_and(|n|n.eq_ignore_ascii_case(b"Edit"))
+            &&direct_common_message(msg(0x407,0,0),true)==Ok(edit)
+            &&direct_common_message(DirectMessage{hwnd:combo,id:0x146,wparam:0,lparam:0},true)==Ok(1)
+            &&direct_common_message(DirectMessage{hwnd:edit,id:0x0e,wparam:0,lparam:0},true)==Ok(6)
+            &&direct_window_long(424,edit,-4,0)==Ok(DIRECT_COMMON_PROC);
+        full2_write_w(at+160,&[67,58,92])?;
+        ok&=direct_common_message(DirectMessage{hwnd:edit,id:0xc,wparam:0,lparam:at+160},true)==Ok(1)
+            &&direct_common_message(msg(0xe,0,0),true)==Ok(3);
+        let dd=&mut *ptr::addr_of_mut!(DIRECT_DESKTOP);ok&=dd.discard_tree(h);direct_prune_window_owners();
+        ok&=direct_window_owner(edit).is_none()&&direct_window_owner(combo).is_none()&&direct_window_owner(other).is_some();
+        if ok{serial::line("H5K: EXE29L_COMBO_CHILD_FIXTURE_OK");}
         Ok(ok)
     })();
     direct_user_reset();DIRECT_API_CALLS=saved;let released=release(at);direct_set_error(0);
@@ -11495,10 +11572,18 @@ unsafe fn direct_common_message(m:DirectMessage,wide:bool)->Result<u64,u32>{
     if m.id==0x0b{return exe10_redraw(i,m.wparam!=0);}
     if m.id==0x0f&&!DIRECT_COMMON_WINDOWS[i].redraw{return Ok(0);}
     let comboex=name.eq_ignore_ascii_case(b"ComboBoxEx32");
-    if comboex{if let Some(result)=exe29j_comboex_message(i,m){return result;}}
+    if comboex{
+        if m.id==5{exe29l_combo_layout(i)?;return Ok(0);}
+        if matches!(m.id,0x0d|0x0e){let edit=DIRECT_COMMON_WINDOWS[i].combo_edit;if copied_control_index(edit).is_some(){return direct_common_message(DirectMessage{hwnd:edit,..m},wide);}}
+        if let Some(result)=exe29j_comboex_message(i,m){return result;}
+    }
+    // The inner combo and outer extended combo share the same item model.
+    if name.eq_ignore_ascii_case(b"ComboBox")&&(0x140..=0x164).contains(&m.id){
+        if let Some(j)=(&*ptr::addr_of!(DIRECT_COMMON_WINDOWS)).iter().position(|v|v.hwnd!=0&&v.combo_child==m.hwnd){return direct_common_message(DirectMessage{hwnd:DIRECT_COMMON_WINDOWS[j].hwnd,..m},wide);}
+    }
     let combo=comboex||name.eq_ignore_ascii_case(b"ComboBox");let list=name.eq_ignore_ascii_case(b"ListBox");
     if (combo||list)&&m.id==0x0f{exe10_list_paint(i,combo)?;return Ok(0);}
-    if combo&&(0x140..=0x164).contains(&m.id)||list&&(0x180..=0x1b3).contains(&m.id){return exe10_list_message(i,m,wide,combo);}
+    if combo&&(0x140..=0x164).contains(&m.id)||list&&(0x180..=0x1b3).contains(&m.id){let result=exe10_list_message(i,m,wide,combo);if comboex&&result.is_ok()&&matches!(m.id,0x144|0x14b|0x14e){exe29l_combo_sync(i);}return result;}
     if DIRECT_COPIED_APP&&m.id==0x0f&&m.wparam==0&&(name.eq_ignore_ascii_case(b"Static")||name.eq_ignore_ascii_case(b"Edit")){
         if exe06_basic_paint(i).is_ok(){return Ok(0);}
         return direct_default_paint(m.hwnd);
@@ -11524,12 +11609,12 @@ unsafe fn direct_common_message(m:DirectMessage,wide:bool)->Result<u64,u32>{
     let c=&mut DIRECT_COMMON_WINDOWS[i];
     let items=&mut (*ptr::addr_of_mut!(DIRECT_TAB_ITEMS))[i];
     match m.id{
-        0x000c=>{let (text,len)=direct_common_text(m.lparam,wide)?;c.text=text;c.len=len;Ok(1)},
+        0x000c=>{let (text,len)=direct_common_text(m.lparam,wide)?;c.text=text;c.len=len;if comboex{exe29l_combo_sync(i);}Ok(1)},
         0x000d=>{let cap=m.wparam as u32 as usize;if cap==0{return Ok(0);}let n=c.len.min(cap-1);let step=if wide{2}else{1};let p=phys(m.lparam,(n+1)*step,true).ok_or(998u32)?;
             for i in 0..n{if wide{ptr::write_unaligned(p.add(i*2).cast::<u16>(),c.text[i]);}else{*p.add(i)=direct_format_convert(c.text[i],true,false)as u8;}}ptr::write_bytes(p.add(n*step),0,step);Ok(n as u64)},
         0x000e=>Ok(c.len as u64),
         0x000a=>{c.enabled=m.wparam!=0;Ok(0)},
-        0x0030=>{if m.wparam!=0&&!matches!((&*ptr::addr_of!(DIRECT_GDI)).get(m.wparam),Some(crate::compat_gdi::Object::Font{..})){return Err(6);}c.font=m.wparam;Ok(0)},
+        0x0030=>{if m.wparam!=0&&!matches!((&*ptr::addr_of!(DIRECT_GDI)).get(m.wparam),Some(crate::compat_gdi::Object::Font{..})){return Err(6);}c.font=m.wparam;if comboex{exe29l_combo_sync(i);}Ok(0)},
         0x0031=>Ok(c.font),
         0x2005=>{let old=c.unicode;c.unicode=m.wparam!=0;Ok(old as u64)},
         0x2006=>Ok(c.unicode as u64),
@@ -12752,11 +12837,15 @@ unsafe fn direct_window_long(id:usize,h:u64,index:i32,value:u64)->Result<u64,u32
     if !wide_ptr&&matches!(index,-4|-6|-8|-12|-21){return Err(1413);}
     if !set{
         let v=match index{-6=>direct_image_base(),-8=>desk.parent(h).ok_or(1400u32)?,_=>desk.long(h,index).ok_or(1413u32)?};
-        if index==-4&&v==DIRECT_COMMON_PROC{return Err(50);}
+        if index==-4&&v==DIRECT_COMMON_PROC&&copied_control_index(h).is_none(){return Err(50);}
         return Ok(if wide_ptr{v}else{v as u32 as u64});
     }
     match index{
-        -4=>{if value==0||!direct_callback_valid(value){return Err(87);}if desk.procedure(h)==Some(DIRECT_COMMON_PROC){return Err(50);}desk.set_proc(h,value).ok_or(87)},
+        -4=>{if direct_window_owner(h)!=Some(DIRECT_THREAD_CURRENT){return Err(1400);}
+            let common=copied_control_index(h).is_some();
+            if value==0||value!=DIRECT_COMMON_PROC&&!direct_callback_valid(value)||value==DIRECT_COMMON_PROC&&!common{return Err(87);}
+            if desk.procedure(h)==Some(DIRECT_COMMON_PROC)&&!common{return Err(50);}
+            desk.set_proc(h,value).ok_or(87)},
         -21|-12|-16|-20=>desk.set_long(h,index,if wide_ptr{value}else{value as u32 as u64}).ok_or(1413),
         _=>Err(50) // ownership and module changes need dedicated services
     }
@@ -13768,7 +13857,7 @@ unsafe fn full3_user(id:usize,f:&mut Frame)->Result<Option<u64>,u32>{
             return full3_callback_begin(f,id,z,[DIRECT_MONITOR,x,scratch,w],[0;64],1,0)
         },
         740=>{if d.rect(y).is_none(){return Err(1400);}let lp=arg(f,40).ok_or(998u32)?;
-            if x==DIRECT_COMMON_PROC{return Ok(Some(direct_common_message(DirectMessage{hwnd:y,id:z as u32,wparam:w,lparam:lp},true)?));}
+            if x==DIRECT_COMMON_PROC{if direct_window_owner(y)!=Some(DIRECT_THREAD_CURRENT)||copied_control_index(y).is_none(){return Err(1400);}return Ok(Some(direct_common_message(DirectMessage{hwnd:y,id:z as u32,wparam:w,lparam:lp},true)?));}
             return full3_callback_begin(f,id,x,[y,z,w,lp],[0;64],1,0)
         },
         741=>{let h=d.dialog_item(x,y as u32).ok_or(1400u32)?;let lp=arg(f,40).ok_or(998u32)?;return full3_call_window(f,id,h,z as u32,w,lp,0)},

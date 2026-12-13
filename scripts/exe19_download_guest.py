@@ -291,7 +291,9 @@ def main():
                 assert b"EXE29J_BULK_FIXTURE_OK" in b and b"EXE29J_COMBOEX_FIXTURE_OK" in b
                 installed=b.rsplit(b"EXE28_INSTALLED_ENTRY_BEGIN",1)[-1]
                 assert b"EXE29J_COMBOEX_IMAGE_SET" in installed,"Genuine FM address-bar image association"
-                assert exe20_metric(b"EXE28_INSTALLED_APIS")>403,"Genuine FM must advance past EXE29I"
+                assert b"EXE29L_COMBO_CHILD_FIXTURE_OK" in b
+                assert b"EXE29L_EDIT_HWND" in installed,"Genuine FM must retrieve the real Edit child"
+                assert exe20_metric(b"EXE28_INSTALLED_APIS")>405,"Genuine FM must advance past EXE29K"
                 assert exe20_metric(b"COPIED_EXE_BOUND_IMPORTS")>=278,"Bulk import coverage regressed"
                 assert exe20_metric(b"EXE28_INSTALLED_STOP") in (1,2,5),"FM fault must be contained; no timeout or kernel fault"
                 print("EXE28_INSTALLED_ENTRY_QUALIFIED",exe20_metric(b"EXE28_INSTALLED_APIS"),"stop",exe20_metric(b"EXE28_INSTALLED_STOP"),flush=True)
