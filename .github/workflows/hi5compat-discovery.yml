@@ -1,0 +1,47 @@
+name: Hi5Compat DISC01 - shared API discovery
+on:
+  push:
+    branches: ['lab/hi5compat-discovery']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  discover:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install read-only PE analysis tools
+        run: |
+          sudo apt-get -o Acquire::Retries=3 update
+          sudo apt-get install -y --no-install-recommends python3-pefile p7zip-full curl ca-certificates
+      - name: Qualify import decoding and deduplication
+        run: /usr/bin/python3 -m unittest discover -s scripts -p test_hi5compat_discovery.py
+      - name: Prepare hash-pinned reference corpus
+        run: /usr/bin/python3 scripts/hi5compat_discovery_seed.py "$RUNNER_TEMP/disc-corpus"
+      - name: Inventory original executable and companion imports
+        run: /usr/bin/python3 scripts/hi5compat_discovery.py --corpus "$RUNNER_TEMP/disc-corpus" --out dist/disc01
+      - name: Verify genuine multi-application inventory
+        run: |
+          /usr/bin/python3 - <<'PY'
+          import csv,json
+          from pathlib import Path
+          p=Path("dist/disc01")
+          s=json.loads((p/"summary.json").read_text())
+          assert set(s["applications"])=={"PuTTY","7-Zip"} and not s["errors"]
+          assert s["binary_count"]>=5 and s["unique_arch_dll_symbols"]>300
+          assert any(b["binary"].lower().endswith("7zfm.exe") and b["imports"]>250 for b in s["binaries"])
+          assert any(b["binary"].lower().endswith("7z.dll") and b["imports"]>50 for b in s["binaries"])
+          with (p/"ranked-api-candidates.csv").open() as f:
+              assert any(r["app_count"]=="2" for r in csv.DictReader(f))
+          print("DISC01_REAL_CORPUS_QUALIFIED")
+          PY
+      - name: Publish metadata-only discovery reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Hi5Compat-DISC01-Reports
+          path: dist/disc01/
+          if-no-files-found: warn
