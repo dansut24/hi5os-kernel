@@ -9372,8 +9372,8 @@ const DIRECT_COMMON_CLASSES:&[(u32,&[u8])]=&[
     (0x4000,b"ListBox"),(0x4000,b"ComboBox"),(0x4000,b"ScrollBar"),(0x8000,b"SysLink")
 ];
 #[derive(Clone,Copy)]
-struct DirectCommonWindow{hwnd:u64,paint_bitmap:u64,font:u64,unicode:bool,enabled:bool,redraw:bool,len:usize,text:[u16;128],parts:[i32;16],nparts:usize,status_min_height:i32,status_simple:bool,status_background:u32,tab_ex:u32,tab_item_size:u32,tab_padding:u32,tab_min_width:i32,tab_tooltip:u64,tab_selected:i32,images:u64,toolbar_abi:bool,toolbar_tooltip:u64,toolbar_hot:u64,toolbar_disabled:u64,toolbar_size:u32,toolbar_bitmap:u32,toolbar_padding:u32,toolbar_ex:u32,button_image_margin:[i32;4],button_image_align:u32,button_text_margin:[i32;4],button_check:u32,button_pushed:bool,button_image:u64,button_image_kind:u32}
-const EMPTY_COMMON_WINDOW:DirectCommonWindow=DirectCommonWindow{hwnd:0,paint_bitmap:0,font:0,unicode:true,enabled:true,redraw:true,len:0,text:[0;128],parts:[0;16],nparts:0,status_min_height:0,status_simple:false,status_background:0xff000000,tab_ex:0,tab_item_size:0x00180060,tab_padding:0x00030006,tab_min_width:-1,tab_tooltip:0,tab_selected:-1,images:0,toolbar_abi:false,toolbar_tooltip:0,toolbar_hot:0,toolbar_disabled:0,toolbar_size:0x00160018,toolbar_bitmap:0x00100010,toolbar_padding:0x00060007,toolbar_ex:0,button_image_margin:[0;4],button_image_align:0,button_text_margin:[0;4],button_check:0,button_pushed:false,button_image:0,button_image_kind:0};
+struct DirectCommonWindow{hwnd:u64,paint_bitmap:u64,font:u64,unicode:bool,enabled:bool,redraw:bool,len:usize,text:[u16;128],parts:[i32;16],nparts:usize,status_min_height:i32,status_simple:bool,status_background:u32,tab_ex:u32,tab_item_size:u32,tab_padding:u32,tab_min_width:i32,tab_tooltip:u64,tab_selected:i32,images:u64,toolbar_abi:bool,toolbar_tooltip:u64,toolbar_hot:u64,toolbar_disabled:u64,toolbar_size:u32,toolbar_bitmap:u32,toolbar_padding:u32,toolbar_ex:u32,button_image_margin:[i32;4],button_image_align:u32,button_text_margin:[i32;4],button_check:u32,button_pushed:bool,button_image:u64,button_image_kind:u32,progress_min:i32,progress_max:i32,progress_pos:i32,progress_step:i32}
+const EMPTY_COMMON_WINDOW:DirectCommonWindow=DirectCommonWindow{hwnd:0,paint_bitmap:0,font:0,unicode:true,enabled:true,redraw:true,len:0,text:[0;128],parts:[0;16],nparts:0,status_min_height:0,status_simple:false,status_background:0xff000000,tab_ex:0,tab_item_size:0x00180060,tab_padding:0x00030006,tab_min_width:-1,tab_tooltip:0,tab_selected:-1,images:0,toolbar_abi:false,toolbar_tooltip:0,toolbar_hot:0,toolbar_disabled:0,toolbar_size:0x00160018,toolbar_bitmap:0x00100010,toolbar_padding:0x00060007,toolbar_ex:0,button_image_margin:[0;4],button_image_align:0,button_text_margin:[0;4],button_check:0,button_pushed:false,button_image:0,button_image_kind:0,progress_min:0,progress_max:100,progress_pos:0,progress_step:10};
 static mut DIRECT_COMMON_WINDOWS:[DirectCommonWindow;crate::winwindow::WINDOW_LIMIT]=[EMPTY_COMMON_WINDOW;crate::winwindow::WINDOW_LIMIT];
 #[derive(Clone,Copy)]
 struct DirectTabItem{state:u32,image:i32,param:u64,len:usize,text:[u16;128]}
@@ -10877,9 +10877,72 @@ unsafe fn exe11_focus_fixture()->bool{
     if result==Ok(true){serial::line("H5K: EXE11_FOCUS_FIXTURE_OK");true}else{false}
 }
 
+// Stateful common-controls progress bar. No synthetic extraction progress:
+ // the fill is computed exclusively from actual guest PBM messages.
+unsafe fn direct_progress_message(i:usize,m:DirectMessage)->Result<Option<u64>,u32>{
+    if matches!(m.id,0x0f|0x317|0x318){
+        let h=m.hwnd;
+        let r=(&*ptr::addr_of!(DIRECT_DESKTOP)).rect(h).ok_or(1400u32)?;
+        if r[2]<=0||r[3]<=0{return Ok(Some(0));}
+        let own=m.wparam==0;
+        let dc=if own{
+            let bitmap=direct_window_surface(h)?;
+            let dc=direct_user_call(303,0,0)?;
+            if let Err(e)=direct_user_call(305,dc,bitmap){let _=direct_user_call(304,dc,0);return Err(e);}
+            dc
+        }else{m.wparam};
+        let c=DIRECT_COMMON_WINDOWS[i];
+        let result=(||->Result<(),u32>{
+            let face=crate::compat_dc::system_color(15).ok_or(50u32)?;
+            let shadow=crate::compat_dc::system_color(16).ok_or(50u32)?;
+            direct_tab_print_fill(dc,[0,0,r[2],r[3]],shadow)?;
+            if r[2]>2&&r[3]>2{
+                direct_tab_print_fill(dc,[1,1,r[2]-1,r[3]-1],face)?;
+                let span=(c.progress_max as i64-c.progress_min as i64).max(1);
+                let value=(c.progress_pos as i64-c.progress_min as i64).clamp(0,span);
+                let fill=((r[2]-2)as i64*value/span)as i32;
+                if fill>0{direct_tab_print_fill(dc,[1,1,1+fill,r[3]-1],0x00008000)?;}
+            }
+            Ok(())
+        })();
+        if own{let cleanup=direct_user_call(304,dc,0);result?;cleanup?;direct_paint_api(488,h,0,0)?;}else{result?;}
+        return Ok(Some(0));
+    }
+    let c=&mut (*ptr::addr_of_mut!(DIRECT_COMMON_WINDOWS))[i];
+    let old=c.progress_pos;
+    let range=|c:&DirectCommonWindow|((c.progress_min as u16 as u32)|((c.progress_max as u16 as u32)<<16))as u64;
+    let result=match m.id{
+        0x401|0x406=>{
+            let previous=range(c);
+            let (min,max)=if m.id==0x401{(m.lparam as u16 as i16 as i32,(m.lparam>>16)as u16 as i16 as i32)}else{(m.wparam as i32,m.lparam as i32)};
+            if max<min{return Err(87);}
+            c.progress_min=min;c.progress_max=max;c.progress_pos=c.progress_pos.clamp(min,max);previous
+        },
+        0x402=>{c.progress_pos=(m.wparam as i32).clamp(c.progress_min,c.progress_max);old as u32 as u64},
+        0x403=>{c.progress_pos=c.progress_pos.saturating_add(m.wparam as i32).clamp(c.progress_min,c.progress_max);old as u32 as u64},
+        0x404=>{let prev=c.progress_step;c.progress_step=m.wparam as i32;return Ok(Some(prev as u32 as u64));},
+        0x405=>{c.progress_pos=c.progress_pos.saturating_add(c.progress_step).clamp(c.progress_min,c.progress_max);old as u32 as u64},
+        0x407=>{
+            if m.lparam!=0{
+                let p=phys(m.lparam,8,true).ok_or(998u32)?;
+                ptr::write_unaligned(p.cast::<i32>(),c.progress_min);
+                ptr::write_unaligned(p.add(4).cast::<i32>(),c.progress_max);
+            }
+            return Ok(Some(if m.wparam!=0{c.progress_min}else{c.progress_max}as u32 as u64));
+        },
+        0x408=>return Ok(Some(c.progress_pos as u32 as u64)),
+        _=>return Ok(None)
+    };
+    serial::metric("H5K: DIRECT_PROGRESS_POSITION=",c.progress_pos as u32 as u64);
+    direct_paint_api(487,m.hwnd,0,1)?;
+    Ok(Some(result))
+}
 unsafe fn direct_common_message(m:DirectMessage,wide:bool)->Result<u64,u32>{
     let i=(&*ptr::addr_of!(DIRECT_COMMON_WINDOWS)).iter().position(|v|v.hwnd==m.hwnd&&m.hwnd!=0).ok_or(1400u32)?;
     let name=(&*ptr::addr_of!(DIRECT_DESKTOP)).class_name(m.hwnd).ok_or(1400u32)?;
+    if name.eq_ignore_ascii_case(b"msctls_progress32"){
+        if let Some(value)=direct_progress_message(i,m)?{return Ok(value);}
+    }
     if matches!(m.id,7|8){return exe11_common_focus(i,m,name.eq_ignore_ascii_case(b"Edit"));}
     if copied_modal_readonly(m.hwnd)&&matches!(m.id,0x0c|0x0d|0x0e){return copied_modal_caption(m.hwnd,m.id,m.wparam,m.lparam,wide);}
     if DIRECT_COPIED_APP&&copied_session_active()&&copied_edit_supported(m.hwnd)&&matches!(m.id,0x100|0x101|0x102|0x201|0x202){
@@ -11856,10 +11919,26 @@ unsafe fn direct_dialog_begin(f:&mut Frame,id:usize,module:u64,template:u64,pare
     let (bottom,top)=direct_thread_bounds();
     let sp=f.rsp.checked_sub(96).map(|v|(v&!15)-8).ok_or(998u32)?;
     if sp<bottom||sp.checked_add(64).is_none_or(|v|v>top)||phys(sp,64,true).is_none()||!write64(sp,DIRECT_WINDOW_RETURN){return Err(998);}
-    direct_common_init(0x4000)?;
+    // The dialog template names the required control classes. Register only
+    // recognised built-ins with real native control handling; never invent
+    // unknown classes or substitute a placeholder window.
+    let mut mask=0x4000;
+    for c in &spec.children{
+        let name=&c.class[..c.class_len];
+        if DIRECT_COPIED_APP{
+            serial::write("H5K: DIRECT_DIALOG_CHILD_CLASS|");serial::line(core::str::from_utf8(name).unwrap_or("?"));
+            serial::metric("H5K: DIRECT_DIALOG_CHILD_ID=",c.id as u64);
+            serial::write("H5K: DIRECT_DIALOG_CHILD_TEXT|");serial::line(&alloc::string::String::from_utf16_lossy(&c.text[..c.len]));
+        }
+        if name.eq_ignore_ascii_case(b"msctls_progress32"){mask|=32;}
+    }
+    direct_common_init(mask)?;
     for c in &spec.children{
         let desk=&*ptr::addr_of!(DIRECT_DESKTOP);
-        let a=desk.atom(&c.class[..c.class_len]).ok_or(1407u32)?;
+        let name=&c.class[..c.class_len];
+        let Some(a)=desk.atom(name)else{
+            serial::write("H5K: DIRECT_DIALOG_MISSING_CLASS|");serial::line(core::str::from_utf8(name).unwrap_or("?"));return Err(1407);
+        };
         if desk.class_proc(a)!=Some(DIRECT_COMMON_PROC){return Err(50);}
     }
     let desk=&mut *ptr::addr_of_mut!(DIRECT_DESKTOP);
@@ -11913,6 +11992,23 @@ unsafe fn direct_dialog_begin(f:&mut Frame,id:usize,module:u64,template:u64,pare
     serial::metric("H5K: DIRECT_DIALOG_HWND=",h);
     serial::line("H5K: DIRECT_DIALOG_INIT_ENTER");
     f.rsp=sp;f.rip=proc;f.rcx=h;f.rdx=0x110;f.r8=first;f.r9=param;Ok(())
+}
+unsafe fn exe23_progress_fixture()->bool{
+    let saved_windows=DIRECT_WINDOW_OK;let saved_common=DIRECT_COMMON_CREATED;
+    if direct_common_init(32).is_err(){return false;}
+    let d=&*ptr::addr_of!(DIRECT_DESKTOP);
+    let Some(a)=d.atom(b"msctls_progress32")else{return false;};
+    let Ok(h)=direct_common_create(a,[0,0,100,16],0,0,0,0,0)else{return false;};
+    let call=|id,w,l|direct_common_message(DirectMessage{hwnd:h,id,wparam:w,lparam:l},true);
+    let mut ok=call(0x406,10,110)==Ok(100u64<<16)&&call(0x402,60,0)==Ok(10)
+        &&call(0x408,0,0)==Ok(60)&&call(0x404,5,0)==Ok(10)
+        &&call(0x405,0,0)==Ok(60)&&call(0x408,0,0)==Ok(65)
+        &&call(0x403,100,0)==Ok(65)&&call(0x408,0,0)==Ok(110)
+        &&call(0x0f,0,0)==Ok(0);
+    ok&=(&mut *ptr::addr_of_mut!(DIRECT_DESKTOP)).discard_tree(h);
+    direct_prune_window_owners();DIRECT_WINDOW_OK=saved_windows;DIRECT_COMMON_CREATED=saved_common;
+    if ok{serial::line("H5K: EXE23_PROGRESS_FIXTURE_OK");}
+    ok
 }
 // A small named dialog, not an application substitute. Exercise the same
 // resource parser, WNDCLASSA registration and extra-byte contract before
@@ -19878,6 +19974,7 @@ fn copied_exe_attempt_inner(file:&[u8],source:Option<(crate::hi5fs::Fs,crate::di
         if !exe09_tree_fixture(){return Err("TreeView fixture failed");}
         if !exe10_list_fixture(){return Err("ComboBox/ListBox fixture failed");}
         if !exe11_focus_fixture(){return Err("Control focus fixture failed");}
+        if installer&&!exe23_progress_fixture(){return Err("Installer progress control fixture failed");}
         if !exe05_winsock_fixture(){return Err("Offline Winsock fixture failed");}
         serial::line("H5K: COPIED_EXE_WINSOCK_FIXTURE_OK");
         let callbacks=direct_static_tls(&plan)?;

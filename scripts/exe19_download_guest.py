@@ -123,20 +123,19 @@ def main():
                 assert b"EXE22_INSTALLER_WINDOW_CAPTURED" in b or b"EXE22_INSTALLER_STARTUP_STOP" in b
                 status=exe20_metric(b"COPIED_EXE_STATUS")
                 calls=exe20_metric(b"COPIED_EXE_COMPLETED_APIS")
-                assert status in (1,2,5), ("Unexpected installer stop",status)
-                assert calls>1, "Installer must advance beyond EXE22C"
-                assert b"EXE22_CRT_DATA_READY" in b and b"EXE22_CRT_APP_TYPE=" in b
-                assert b"COPIED_EXE_FIRST_IMPORT|msvcrt.dll|__set_app_type" not in b
-                if b"EXE22_INSTALLER_WINDOW_CAPTURED" in b:
-                    assert status==5 and b"EXE12_NATIVE_WINDOW_W=" in b
-                    screenshot="exe22-installer-window.ppm"
-                else:
-                    screenshot="exe22-installer-startup-stop.ppm"
+                # Emit the full guest tail BEFORE any assertion or QMP failure.
+                # A failed runtime must not hide its last API / class name.
+                print(b[-24000:].decode(errors="replace"),flush=True)
+                window=b"EXE22_INSTALLER_WINDOW_CAPTURED" in b
+                screenshot="exe22-installer-window.ppm" if window else "exe22-installer-startup-stop.ppm"
                 call("screendump",{"filename":str(DIST/screenshot)})
-                print("EXE22_ENTRY_QUALIFIED", "status",status,"calls",calls,flush=True)
-                for line in b.splitlines():
-                    if any(m in line for m in (b"COPIED_EXE_FIRST_IMPORT|",b"EXE22_INSTALLER_DETAIL|",b"COPIED_EXE_FAULT_RVA=",b"EXE22_INSTALLER_WINDOW_CAPTURED",b"COPIED_EXE_PREFERRED_BASE=",b"COPIED_EXE_LOAD_BASE=",b"COPIED_EXE_RELOCATION_SIZE=",b"EXE22_CRT_APP_TYPE=")):
-                        print(line.decode(errors="replace"),flush=True)
+                assert b"EXE23_PROGRESS_FIXTURE_OK" in b
+                assert calls>24, ("Installer must advance beyond EXE23A",calls)
+                assert b"EXE22_CRT_DATA_READY" in b and b"EXE22_CRT_APP_TYPE=" in b
+                assert b"EXE07_DIALOG_TITLE|Install 7-Zip" in b
+                assert status==5 and window, ("Genuine installer window not reached",status,calls)
+                assert b"EXE12_NATIVE_WINDOW_W=" in b and b"COPIED_EXE_PREVIEW_TITLE|Install 7-Zip" in b
+                print("EXE23_INSTALLER_WINDOW_QUALIFIED", "status",status,"calls",calls,flush=True)
                 call("quit")
             proc.wait(timeout=20);verify_disk(data)
         except Exception:
