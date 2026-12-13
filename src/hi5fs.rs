@@ -24,6 +24,7 @@ const MAGIC:&[u8;8]=b"H5FS0001";
 pub const ROOT:u32=1;
 pub const HOME:u32=5;
 pub const DOCUMENTS:u32=7;
+pub const DOWNLOADS:u32=8;
 type R<T>=Result<T,&'static str>;
 pub trait Device{
     fn read(&mut self,lba:u32,b:&mut[u8;512])->bool;

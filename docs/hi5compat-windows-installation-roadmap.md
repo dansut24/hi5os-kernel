@@ -43,3 +43,5 @@ After EXE16E file picker qualification pause PuTTY. EXE17 SSH and remaining EXE1
 
 ## EXE16F correction
 EXE16E compiled; real Logging Browse invoked GetSaveFileNameW (1013), native picker opened and cancellation returned to PuTTY, second picker opened. Grant marker timed out. Source inspection identified rejection of built-in Documents because formatted workspace directories have owner 0, while user-created files have owner 1. Replace folder owner check with bounded ancestry validation to HOME; retain explicit selection, file owner, size, parent and read-only restrictions. Add actual selected-file read verification via the compatibility filesystem (16 bytes compared to Hi5FS) and denial of write-open, plus explicit grant/picker failure diagnostics. No prior qualification removed. This tests the compatibility filesystem read path, not an application-initiated read. Runtime pending. Persistent writes still EXE21; EXE17–18 deferred; next EXE19 after green.
+
+EXE16F green: 328/348, read/write denial and unchanged transfer. PuTTY paused. EXE19 native HTTPS download manager and direct 7-Zip VM test implemented; CI pending. EXE20–24 unchanged.

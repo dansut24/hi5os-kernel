@@ -273,7 +273,11 @@ impl Nic{
             if crate::desktop::browser_poll(){return Err("Navigation cancelled");}let (n,fin)=stream.read(&mut buf,overall)?;
             if used+n>response.len(){return Err("Response exceeds preview limit");}
             response[used..used+n].copy_from_slice(&buf[..n]);used+=n;
-            if used>=next_log{serial::metric("H5K: HTTP_WIRE_PROGRESS=",used as u64);next_log+=65536;}
+            if used>=next_log{
+                serial::metric("H5K: HTTP_WIRE_PROGRESS=",used as u64);next_log+=65536;
+                let received=response[..used].windows(4).position(|v|v==b"\r\n\r\n").map_or(0,|i|used-i-4);
+                crate::desktop::browser_download_progress(received,crate::http::download_total(&response[..used]),false);
+            }
             if fin{serial::metric("H5K: HTTP_FIN_BYTES=",used as u64);}
             if status==0&&response[..used].windows(2).any(|w|w==b"\r\n"){status=crate::http::status_code(&response[..used]).ok_or("Invalid HTTP status")?;serial::metric("H5K: HTTP_STATUS=",status as u64);}
             if let Some(location)=crate::http::redirect(&response[..used])?{let mut next=[0;crate::http::URL_CAP];let n=crate::http::resolve_url(url,location,&mut next).ok_or("Redirect invalid or too long")?;stream.finish();return Ok(Err((next,n)));}

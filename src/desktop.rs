@@ -147,7 +147,7 @@ pub(crate) fn mouse_byte(b:u8)->Option<(isize,isize,bool,bool,bool,bool)>{
     let pressed=flags&1!=0;let was=p.down;p.down=pressed;let right=flags&2!=0;let right_was=p.right;p.right=right;Some((dx,dy,pressed,was,right,right_was))
 }
 fn busy_pointer(b:&mut BusyCursor,e:crate::pointer::Event){let (x,y)=e.position(b.x,b.y,b.canvas.fb.width,b.canvas.fb.height);if x==b.x&&y==b.y{return;}busy_hide(b);b.visible=true;b.x=x;b.y=y;busy_show(b);if !b.moved{b.moved=true;serial::line("H5K: BROWSER_BUSY_POINTER_MOVED");}}
-struct BusyCursor{canvas:Canvas,x:usize,y:usize,visible:bool,cancelled:bool,moved:bool,last:u64,ext:bool}
+struct BusyCursor{canvas:Canvas,x:usize,y:usize,visible:bool,cancelled:bool,moved:bool,last:u64,ext:bool,progress:Option<Rect>}
 static mut BUSY_CURSOR:Option<BusyCursor>=None;
 fn busy_hide(b:&BusyCursor){if b.visible&&b.canvas.buffered{for y in 0..16{for x in 0..16{b.canvas.restore_pixel(b.x+x,b.y+y);}}}}
 fn busy_show(b:&BusyCursor){if b.visible&&b.canvas.buffered{for y in 0..14{for x in 0..=y/2{b.canvas.front_pixel(b.x+x,b.y+y,if x==0||x==y/2||y==13{[22,32,43]}else{WHITE});}}}}
@@ -163,12 +163,28 @@ pub fn browser_poll()->bool{
     for _ in 0..32{let Some(e)=crate::pointer::next()else{break;};busy_pointer(b,e);}
     b.cancelled
 }
+pub fn browser_download_progress(received:usize,total:Option<usize>,saving:bool){
+    let Some(b)=(unsafe{(&mut *ptr::addr_of_mut!(BUSY_CURSOR)).as_mut()})else{return;};
+    let Some(r)=b.progress else{return;};
+    busy_hide(b);
+    b.canvas.rect(r.x,r.y,r.w,r.h,[35,47,64]);
+    let label=if let Some(total)=total.filter(|v|*v>0){alloc::format!("{} {} / {} KiB ({}%) - Esc to stop",if saving{"Saving"}else{"Receiving"},received/1024,total.div_ceil(1024),received.saturating_mul(100).checked_div(total).unwrap_or(0).min(100))}
+        else{alloc::format!("Received {} KiB - Esc to stop",received/1024)};
+    b.canvas.text_limit(r.x+6,r.y+2,&label,WHITE,false,r.x+r.w-4);
+    b.canvas.present_rect(r.x,r.y,r.w,r.h);busy_show(b);
+}
 impl Ui{
+    fn browser_download_progress_enable(&self){
+        let r=self.win;
+        if let Some(b)=unsafe{(&mut *ptr::addr_of_mut!(BUSY_CURSOR)).as_mut()}{
+            b.progress=Some(Rect{x:r.x+22,y:r.y+r.h.saturating_sub(50),w:r.w.saturating_sub(44),h:25});
+        }
+    }
     fn browser_busy_begin(&mut self){
         // Drawing is complete before this snapshot; no back-buffer mutation
         // or desktop dispatch until browser_busy_end restores the cursor.
         let c=Canvas{fb:self.c.fb,physical:self.c.physical,scale:self.c.scale,buffered:self.c.buffered};
-        unsafe{*ptr::addr_of_mut!(BUSY_CURSOR)=Some(BusyCursor{canvas:c,x:self.mx,y:self.my,visible:self.mouse,cancelled:false,moved:false,last:u64::MAX,ext:false});}
+        unsafe{*ptr::addr_of_mut!(BUSY_CURSOR)=Some(BusyCursor{canvas:c,x:self.mx,y:self.my,visible:self.mouse,cancelled:false,moved:false,last:u64::MAX,ext:false,progress:None});}
         serial::line("H5K: BROWSER_BUSY_BEGIN");
     }
     fn browser_busy_end(&mut self)->bool{
@@ -2335,15 +2351,57 @@ impl Ui{
             let mut form=crate::hi5webcore::Form::new();let prefix=b"https://www.google.com/search";form.action.url[..prefix.len()].copy_from_slice(prefix);form.action.len=prefix.len();form.name[0]=b'q';form.name_len=1;form.ready=true;if raw.len()>form.value.len(){self.web_msg="Search text too long";self.draw();return;}for &v in raw{form.input(v);}let Some(l)=form.target()else{self.web_msg="Encoded search URL too long";self.draw();return;};self.url=l.url;self.url_len=l.len;
         }
         if !self.url[..self.url_len].starts_with(b"http://")&&!self.url[..self.url_len].starts_with(b"https://")&&self.url_len+8<=self.url.len(){self.url.copy_within(..self.url_len,8);self.url[..8].copy_from_slice(b"https://");self.url_len+=8;}
-        self.browser_busy_begin();if self.nic.is_none(){self.nic=Nic::open();}
+        self.browser_busy_begin();self.browser_download_progress_enable();if self.nic.is_none(){self.nic=Nic::open();}
         let mut metadata=crate::http::Metadata::UNKNOWN;
         if let Some(nic)=&mut self.nic{match nic.get_document(&self.url[..self.url_len],self.web){Ok((n,url,len,status,meta))=>{metadata=meta;self.web_len=n;self.web_ok=true;self.web_status=status;self.source=url;self.source_len=len;self.url=url;self.url_len=len;self.web_msg=if status!=200{"Server returned an HTTP error page"}else if url[..len].starts_with(b"https://"){"HTTPS - certificate validated"}else{"HTTP response complete - not authenticated"};},Err(e)=>{self.web_msg=e;if !browser_poll(){serial::line("H5K: HTTP_DOWNLOAD_FAILED");serial::line(e);}}}}else{self.web_msg=if crate::net::adapter_supported(){"Intel E1000 initialisation failed - check serial log"}else{"No supported E1000 network adapter"};}
-        self.classify_document(metadata);let cancelled=self.browser_busy_end();self.remember_page();self.tab_save();if cancelled{self.web_msg="Navigation stopped";}self.draw();if cancelled{return;}
+        let mut download_handled=false;
+        if self.web_ok&&self.web_status==200&&!browser_poll(){
+            match crate::http::download_name(metadata,&self.source[..self.source_len]){
+                Ok(Some(name))=>{
+                    download_handled=true;
+                    self.web_msg=match self.persist_web_download(&name){Ok(())=>"Download complete - open Downloads in Hi5Explorer",Err(e)=>{serial::write("H5K: EXE19_DOWNLOAD_ERROR|");serial::line(e);e}};
+                },
+                Err(e)=>{download_handled=true;self.web_msg=e;serial::write("H5K: EXE19_DOWNLOAD_ERROR|");serial::line(e);},
+                Ok(None)=>{}
+            }
+        }
+        if !download_handled{self.classify_document(metadata);}
+        let cancelled=self.browser_busy_end();self.remember_page();self.tab_save();if cancelled{self.web_msg="Navigation stopped";self.web_ok=false;self.web_len=0;serial::line("H5K: EXE19_DOWNLOAD_CANCELLED");}self.draw();if cancelled||download_handled{return;}
         if self.web_text{
             serial::line("H5K: BROWSER_NATIVE_PAINT_HTML");
             if self.auto_graphics&&(self.page.stylesheet_count>0||self.page.image_count>0){self.load_graphics_staged(self.auto_script);}
             else if self.auto_script{self.dynamic_preview();}
         }
+    }
+    fn persist_web_download(&mut self,name:&str)->Result<(),&'static str>{
+        if self.auth.stage!=0||!self.web_ok||self.web_status!=200||!self.source[..self.source_len].starts_with(b"https://"){return Err("Download requires verified HTTPS and local workspace");}
+        if self.web_len==0||self.web_len>crate::net::MAX_BODY{return Err("Empty or oversized download");}
+        self.picker_mount(false)?;
+        let mut disk=self.store.hi5disk().ok_or("Data disk unavailable")?;
+        let fs=self.hi5fs.as_mut().ok_or("Mount Hi5FS first")?;
+        if fs.child(crate::hi5fs::DOWNLOADS,name).is_some(){return Err("File already exists in Downloads; no overwrite");}
+        if self.web_len>fs.max_file(){return Err("Download exceeds Hi5FS volume limit");}
+        let bytes=&self.web[..self.web_len];let total=bytes.len();
+        let expected=crate::update_sha::digest(bytes);
+        if browser_poll(){return Err("Download cancelled");}
+        let id=fs.create_stream(&mut disk,crate::hi5fs::DOWNLOADS,name,total,crate::security::now().unwrap_or(0),|pos,out|{
+            if browser_poll(){return Err("Download cancelled");}
+            let start=pos as usize;out.copy_from_slice(&bytes[start..start+out.len()]);
+            browser_download_progress(start+out.len(),Some(total),true);Ok(())
+        })?;
+        let saved=fs.read(&mut disk,id)?;
+        if crate::update_sha::digest(&saved)!=expected{return Err("Download readback digest mismatch");}
+        serial::write("H5K: EXE19_DOWNLOAD_NAME|");serial::line(name);
+        serial::metric("H5K: EXE19_DOWNLOAD_BYTES=",total as u64);
+        serial::line(&alloc::format!("H5K: EXE19_DOWNLOAD_SHA256={}",expected.iter().map(|v|alloc::format!("{:02x}",v)).collect::<alloc::vec::Vec<_>>().join("")));
+        serial::line("H5K: EXE19_DOWNLOAD_PERSISTED");
+        self.web_ok=false;self.web_len=0;self.web_text=false;Ok(())
+    }
+    fn open_native_downloads(&mut self){
+        if let Err(e)=self.picker_mount(false){self.web_msg=e;self.draw();return;}
+        self.select(App::Files);self.fs_view=true;self.fs_cwd=crate::hi5fs::DOWNLOADS;
+        self.fs_selected=None;self.fs_preview.clear();self.fs_scroll=0;self.fs_len=0;self.fs_confirm=None;
+        self.fs_msg="Downloaded files";serial::line("H5K: EXE19_DOWNLOADS_OPEN");self.draw();
     }
     fn previous_download(&mut self){self.stop_pending_images();self.web_photo=None;if let Some(d)=self.store.load_previous_download(self.web){self.web_len=d.len;self.web_ok=true;self.web_status=200;self.source.fill(0);self.source[..d.url_len].copy_from_slice(&d.url[..d.url_len]);self.source_len=d.url_len;self.url=self.source;self.url_len=d.url_len;self.web_msg="Previous saved download - not authenticated";self.classify_web();serial::line("H5K: BROWSER_PREVIOUS_DOWNLOAD");}else{self.web_msg="No previous valid download";}self.draw();}
     fn open_web_image(&mut self,l:crate::http::Link){if l.len==0{return;}self.url=l.url;self.url_len=l.len;serial::line("H5K: BROWSER_IMAGE_LINK_OPENED");self.fetch_web();}
@@ -2373,7 +2431,7 @@ impl Ui{
     fn browser_key(&mut self,key:u8){
         if self.ctrl&&self.term.shift&&key==0x1f&&!self.browser_settings{self.save_web_photo(true);return;}if self.ctrl&&key==0x1f{self.browser_settings_toggle();return;}if self.browser_settings{if key==0x01{self.browser_settings_toggle();}else if (0x02..=0x04).contains(&key){self.browser_toggle((key-2)as usize);}else if key==0x05{self.browser_hi5script_demo();}return;}
         if key==0x1c{if self.page.form_focus{self.submit_form();}else{self.fetch_web();}return;}if key==0x43{self.save_web();return;}if key==0x44{self.reopen_web();return;}
-        if self.ctrl{if key==0x26{self.page.form_focus=false;self.url_len=0;self.draw();}else if key==0x14{self.tab_new();}else if key==0x0f{self.tab_next();}else if key==0x11{self.tab_close();}else if key==0x22{if self.page.form.ready{self.page.form_focus=true;serial::line("H5K: WEB_CORE_FORM_FOCUSED");}else{self.web_msg="No supported search form in current document";serial::line("H5K: WEB_CORE_FORM_FOCUS_UNAVAILABLE");}self.draw();}else if key==0x17&&self.term.shift{self.auto_graphics=!self.auto_graphics;self.persist_browser_settings();self.web_msg=if self.auto_graphics{"Automatic graphics enabled"}else{"Automatic graphics disabled"};self.draw();}else if key==0x24{if self.term.shift{self.literal_preview();}else{self.dynamic_preview();}}else if key==0x25{if let Some((id,n))=self.page.first_button(){self.browser_click_script(&id[..n]);}}else if key==0x32&&self.web_text{if let Some(l)=self.page.first_image(){if self.term.shift{self.image_menu(l);}else{self.open_web_image(l);}}}else if key==0x17{self.load_graphics();}else if key==0x30{self.history_go(false);}else if key==0x21{self.history_go(true);}else if key==0x13{self.fetch_web();}else if key==0x20{self.previous_download();}else if (0x02..=0x09).contains(&key){self.follow_link((key-2)as usize);}return;}
+        if self.ctrl{if key==0x26{self.page.form_focus=false;self.url_len=0;self.draw();}else if key==0x14{self.tab_new();}else if key==0x0f{self.tab_next();}else if key==0x11{self.tab_close();}else if key==0x22{if self.page.form.ready{self.page.form_focus=true;serial::line("H5K: WEB_CORE_FORM_FOCUSED");}else{self.web_msg="No supported search form in current document";serial::line("H5K: WEB_CORE_FORM_FOCUS_UNAVAILABLE");}self.draw();}else if key==0x17&&self.term.shift{self.auto_graphics=!self.auto_graphics;self.persist_browser_settings();self.web_msg=if self.auto_graphics{"Automatic graphics enabled"}else{"Automatic graphics disabled"};self.draw();}else if key==0x24{if self.term.shift{self.literal_preview();}else{self.dynamic_preview();}}else if key==0x25{if let Some((id,n))=self.page.first_button(){self.browser_click_script(&id[..n]);}}else if key==0x32&&self.web_text{if let Some(l)=self.page.first_image(){if self.term.shift{self.image_menu(l);}else{self.open_web_image(l);}}}else if key==0x17{self.load_graphics();}else if key==0x30{self.history_go(false);}else if key==0x21{self.history_go(true);}else if key==0x13{self.fetch_web();}else if key==0x20{self.open_native_downloads();}else if (0x02..=0x09).contains(&key){self.follow_link((key-2)as usize);}return;}
         if key==0x0f&&self.page.form.ready{self.page.form_focus=!self.page.form_focus;self.draw();return;}
         if self.page.form_focus{if key==0x0e{self.page.form.backspace();}else if let Some(ch)=ascii(key,self.term.shift){self.page.form.input(ch);}self.draw();return;}
         if key==0x0e{self.url_len=self.url_len.saturating_sub(1);self.draw();return;}
@@ -2581,7 +2639,7 @@ impl Ui{
             if a==App::Browser{
                 let right=r.x+r.w-22;let floor=r.y+r.h-25;let top=yy+130;
                 if y>=yy&&y<yy+28&&x>=bx{let tw=self.tab_width();let offset=x-bx;let i=offset/tw;if i<self.tab_count{if offset%tw>=tw-24{self.tab_close_at(i);}else{self.tab_switch(i);}}else if offset<self.tab_count*tw+35{self.tab_new();}return;}
-                if y>=yy+33&&y<yy+63&&x>=bx{let ox=x-bx;match ox{0..=34=>self.history_go(false),39..=73=>self.history_go(true),78..=142=>self.fetch_web(),147..=205=>self.browser_home(),210..=290=>self.load_graphics(),295..=374=>self.browser_settings_toggle(),379..=468 if r.w>=540=>self.previous_download(),_=>{}}return;}
+                if y>=yy+33&&y<yy+63&&x>=bx{let ox=x-bx;match ox{0..=34=>self.history_go(false),39..=73=>self.history_go(true),78..=142=>self.fetch_web(),147..=205=>self.browser_home(),210..=290=>self.load_graphics(),295..=374=>self.browser_settings_toggle(),379..=468 if r.w>=540=>self.open_native_downloads(),_=>{}}return;}
                 if y>=yy+69&&y<yy+101&&x>=bx{if x>=r.x+r.w-95{self.fetch_web();}else{self.browser_settings=false;self.page.form_focus=false;self.url_len=0;self.draw();}return;}
                 if self.browser_settings{if x>=bx&&x<right&&y>=top+27&&y<top+123{self.browser_toggle((y-top-27)/32);}else if top+207<=floor&&x>=bx+10&&x<bx+190&&y>=top+178&&y<top+206{self.browser_hi5script_demo();}return;}
                 let top=top+if self.web_ok&&self.browser_diagnostics{24}else{0};

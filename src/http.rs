@@ -9,8 +9,8 @@ pub enum Media{Unknown,Html,Css,Text,Binary}
 #[derive(Clone,Copy,PartialEq,Eq)]
 pub enum Charset{Unspecified,Utf8,Windows1252,Utf16Le,Utf16Be,Unsupported}
 #[derive(Clone,Copy)]
-pub struct Metadata{pub media:Media,pub charset:Charset,pub attachment:bool}
-impl Metadata{pub const UNKNOWN:Self=Self{media:Media::Unknown,charset:Charset::Unspecified,attachment:false};}
+pub struct Metadata{pub media:Media,pub charset:Charset,pub attachment:bool,pub filename:[u8;64],pub filename_len:usize,pub filename_invalid:bool}
+impl Metadata{pub const UNKNOWN:Self=Self{media:Media::Unknown,charset:Charset::Unspecified,attachment:false,filename:[0;64],filename_len:0,filename_invalid:false};}
 pub fn metadata(b:&[u8])->Metadata{
     let Some(end)=b.windows(4).position(|v|v==b"\r\n\r\n")else{return Metadata::UNKNOWN;};
     if end>HEADER_LIMIT{return Metadata::UNKNOWN;}
@@ -18,7 +18,18 @@ pub fn metadata(b:&[u8])->Metadata{
     for line in b[..end].split(|v|*v==b'\n').skip(1){
         let line=line.strip_suffix(b"\r").unwrap_or(line);let Some(i)=line.iter().position(|v|*v==b':')else{continue;};
         let key=&line[..i];let value=trim(&line[i+1..]);
-        if key.eq_ignore_ascii_case(b"content-disposition"){m.attachment|=trim(value.split(|v|*v==b';').next().unwrap_or(&[])).eq_ignore_ascii_case(b"attachment");}
+        if key.eq_ignore_ascii_case(b"content-disposition"){
+            let mut parts=value.split(|v|*v==b';');
+            m.attachment|=trim(parts.next().unwrap_or(&[])).eq_ignore_ascii_case(b"attachment");
+            for part in parts{
+                let Some(eq)=part.iter().position(|b|*b==b'=')else{continue;};
+                if !trim(&part[..eq]).eq_ignore_ascii_case(b"filename"){continue;}
+                let mut v=trim(&part[eq+1..]);
+                if v.first()==Some(&b'"')&&v.last()==Some(&b'"')&&v.len()>=2{v=&v[1..v.len()-1];}
+                if m.filename_len!=0||!safe_download_name(v){m.filename_invalid=true;continue;}
+                m.filename[..v.len()].copy_from_slice(v);m.filename_len=v.len();
+            }
+        }
         if !key.eq_ignore_ascii_case(b"content-type"){continue;}
         if seen{m.media=Media::Binary;m.charset=Charset::Unsupported;return m;}seen=true;
         let mut parts=value.split(|v|*v==b';');let mime=trim(parts.next().unwrap_or(&[]));
@@ -58,6 +69,36 @@ pub fn decode_text(b:&[u8],charset:Charset,cap:usize)->Result<alloc::vec::Vec<u8
         Charset::Utf16Le|Charset::Utf16Be=>{if b.len()%2!=0{return Err("Incomplete UTF-16 document");}let units=b.chunks_exact(2).map(|v|if charset==Charset::Utf16Le{u16::from_le_bytes([v[0],v[1]])}else{u16::from_be_bytes([v[0],v[1]])});for c in char::decode_utf16(units){put(&mut out,c.unwrap_or('\u{fffd}'),cap)?;}},
         _=>return Err("Unsupported document character encoding"),
     }Ok(out)
+}
+fn safe_download_name(v:&[u8])->bool{
+    if v.is_empty()||v.len()>64||v[0]==b'.'||v.last()==Some(&b'.')||v.first()==Some(&b' ')||v.last()==Some(&b' '){return false;}
+    if !v.iter().all(|b|b.is_ascii_alphanumeric()||matches!(*b,b'.'|b'-'|b'_'|b' '|b'('|b')')){return false;}
+    let stem=v.split(|b|*b==b'.').next().unwrap_or(&[]);
+    ![b"con".as_slice(),b"prn",b"aux",b"nul"].iter().any(|x|stem.eq_ignore_ascii_case(x))
+        &&!(stem.len()==4&&(stem[..3].eq_ignore_ascii_case(b"com")||stem[..3].eq_ignore_ascii_case(b"lpt"))&&stem[3].is_ascii_digit())
+}
+pub fn download_name(meta:Metadata,url:&[u8])->Result<Option<alloc::string::String>,&'static str>{
+    let path=url.split(|b|matches!(*b,b'?'|b'#')).next().unwrap_or(&[]);
+    let leaf=path.rsplit(|b|*b==b'/').next().unwrap_or(&[]);
+    let name=if meta.filename_len!=0{&meta.filename[..meta.filename_len]}else{leaf};
+    let binary_extension=|v:&[u8]|[b"exe".as_slice(),b"msi",b"msix",b"appx",b"zip",b"7z",b"tar",b"gz",b"iso",b"pdf"].iter().any(|ext|v.rsplit(|b|*b==b'.').next().is_some_and(|s|s.eq_ignore_ascii_case(ext))&&v.contains(&b'.'));
+    if !(meta.attachment||meta.media==Media::Binary&&binary_extension(name)){return Ok(None);}
+    if meta.filename_invalid||!safe_download_name(name){return Err("Unsafe or unsupported download filename");}
+    if !url.starts_with(b"https://"){return Err("Downloads require verified HTTPS");}
+    Ok(Some(alloc::string::String::from(core::str::from_utf8(name).map_err(|_|"Invalid filename")?)))
+}
+pub fn download_total(header_bytes:&[u8])->Option<usize>{
+    match header(header_bytes).ok().flatten()?.1{Frame::Length(n)=>Some(n),_=>None}
+}
+fn download_test()->bool{
+    let m=metadata(b"HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Disposition: attachment; filename=\"7z2606-x64.exe\"\r\n\r\n");
+    download_name(m,b"https://release.example/asset?signature=abc").is_ok_and(|v|v.as_deref()==Some("7z2606-x64.exe"))
+    &&download_name(m,b"http://release.example/asset").is_err()
+    &&download_name(metadata(b"HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Disposition: attachment; filename=\"../bad.exe\"\r\n\r\n"),b"https://example/file.exe").is_err()
+    &&download_name(metadata(b"HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\n\r\n"),b"https://example/setup.exe?x=y").is_ok_and(|v|v.as_deref()==Some("setup.exe"))
+    &&download_name(metadata(b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n\r\n"),b"https://example/setup.exe").is_ok_and(|v|v.is_none())
+    &&download_name(metadata(b"HTTP/1.1 200 OK\r\nContent-Type: image/png\r\n\r\n"),b"https://example/image.png").is_ok_and(|v|v.is_none())
+    &&!safe_download_name(b"CON.exe")&&!safe_download_name(b"file%2f.exe")
 }
 fn document_metadata_test()->bool{
     let m=metadata(b"HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=windows-1252\r\n\r\n");
@@ -173,7 +214,7 @@ pub fn self_test()->bool{
     test(k,false,Ok(Some((3,2))),b"abc")&&test(&k[..k.len()-1],false,Ok(None),b"")&&
     test(&k[..k.len()-1],true,Err("Incomplete chunked body"),b"")&&
     test(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nContent-Length: 2\r\n\r\n",false,Err("Conflicting HTTP body framing"),b"")&&
-    &text[..n]==b"Hello\nA & B\n"&&{let ok=document_metadata_test();crate::serial::line(if ok{"H5K: HTTP_DOCUMENT_METADATA_OK"}else{"H5K: HTTP_DOCUMENT_METADATA_FAILED"});ok}
+    &text[..n]==b"Hello\nA & B\n"&&{let ok=document_metadata_test()&&download_test();crate::serial::line(if ok{"H5K: HTTP_DOCUMENT_METADATA_OK"}else{"H5K: HTTP_DOCUMENT_METADATA_FAILED"});ok}
 }
 
 // Bounded navigation: HTTP only. Never reinterpret HTTPS as plaintext.

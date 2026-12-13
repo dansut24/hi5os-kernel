@@ -1,0 +1,88 @@
+#!/usr/bin/env python3
+"""Direct HTTPS download through Hi5Browser; no transfer media or host proxy."""
+import hashlib,json,pathlib,shutil,socket,struct,subprocess,sys,tempfile,time,zlib
+from smoke import ROOT,firmware,validate
+URL="https://tinyurl.com/455jy6x2"
+NAME=b"7z2606-x64.exe"
+SHA="9b697f65ecc2d9b0152f5ee96d72dde522a7827690349d9307935dacf40f42ec"
+SIZE=1659704
+DIST=ROOT/"dist"
+def verify_disk(data):
+    with data.open("rb") as file:
+        def read(lba,n):
+            file.seek(lba*512)
+            return file.read(n)
+        banks=[]
+        for base in (32769,32786):
+            h=read(base,512)
+            if h[:8]!=b"H5FS0001" or zlib.crc32(h[:508])!=struct.unpack_from("<I",h,508)[0]:continue
+            version,gen,_,count,crc=struct.unpack_from("<5I",h,8)
+            raw=read(base+1,8192)
+            if version==2 and count<=64 and zlib.crc32(raw)==crc:banks.append((gen,raw,count))
+        assert banks,"No valid expanded Hi5FS catalogue"
+        _,raw,count=max(banks,key=lambda b:b[0])
+        matches=[]
+        for i in range(count):
+            r=raw[i*128:(i+1)*128]
+            if struct.unpack_from("<I",r,4)[0]==8 and r[8]==2 and r[40:40+r[10]]==NAME:matches.append(r)
+        assert len(matches)==1,"Installer not uniquely present in Downloads"
+        r=matches[0];size,start,crc=struct.unpack_from("<3I",r,12)
+        assert size==SIZE and r[9]==1
+        payload=read(32769+34+start,size)
+        assert zlib.crc32(payload)==crc and hashlib.sha256(payload).hexdigest()==SHA
+        print("EXE19_RAW_DISK_SHA256_OK",SHA,flush=True)
+def main():
+    code,var=firmware()
+    log=DIST/"exe19-download.log";log.unlink(missing_ok=True)
+    with tempfile.TemporaryDirectory(prefix="hi5-exe19-") as td:
+        t=pathlib.Path(td);data=t/"data.img";vars=t/"vars.fd";qmp=t/"qmp.sock"
+        subprocess.run([sys.executable,str(ROOT/"scripts/data_image.py"),str(data),"--large"],check=True)
+        shutil.copyfile(var,vars)
+        proc=subprocess.Popen(["qemu-system-x86_64","-machine","q35,accel=tcg","-cpu","max,+rdrand","-m","1024","-smp","1",
+            "-drive",f"if=pflash,format=raw,readonly=on,file={code}","-drive",f"if=pflash,format=raw,file={vars}",
+            "-drive",f"if=none,id=os,format=raw,readonly=on,file={DIST/'hi5os-v0.3.4.img'}","-device","qemu-xhci","-device","usb-storage,drive=os,bootindex=1",
+            "-drive",f"if=none,id=data,format=raw,file={data}","-device","ide-hd,bus=ide.1,drive=data,bootindex=2",
+            "-netdev","user,id=n0","-device","e1000,netdev=n0,mac=52:54:00:12:34:56","-vga","std","-monitor","none","-no-reboot","-serial",f"file:{log}","-display","none","-qmp",f"unix:{qmp},server=on,wait=off"])
+        def wait(marker,seconds=120,prior=0):
+            deadline=time.monotonic()+seconds
+            while time.monotonic()<deadline:
+                b=log.read_bytes() if log.exists() else b""
+                if marker in b[prior:]:return b[prior:]
+                if proc.poll() is not None or any(x in b[prior:] for x in (b"H5K: PANIC",b"H5K: FAIL ",b"H5K: EXE19_DOWNLOAD_ERROR|",b"H5K: HTTP_DOWNLOAD_FAILED")):raise RuntimeError(b[-4000:].decode(errors="replace"))
+                time.sleep(.15)
+            raise RuntimeError(f"Missing {marker!r}: {b[-4000:]!r}")
+        try:
+            validate(wait(b"KERNEL_READY"))
+            with socket.socket(socket.AF_UNIX) as sock:
+                sock.settimeout(20);sock.connect(str(qmp));stream=sock.makefile("rwb");json.loads(stream.readline())
+                def call(name,args=None):
+                    stream.write((json.dumps({"execute":name,**({"arguments":args} if args else {})})+"\n").encode());stream.flush()
+                    while True:
+                        r=json.loads(stream.readline())
+                        if "error" in r:raise RuntimeError(r["error"])
+                        if "return" in r:return r["return"]
+                def key(k):
+                    call("human-monitor-command",{"command-line":"sendkey "+k});time.sleep(.25)
+                def type_text(s):
+                    for ch in s:key({":":"shift-semicolon","/":"slash",".":"dot","-":"minus"," ":"spc"}.get(ch,ch))
+                call("qmp_capabilities")
+                key("f2");wait(b"GUI_FILES_OPEN");key("ctrl-h");wait(b"HI5FS_EXPLORER")
+                type_text("init");key("ret");wait(b"HI5FS_MOUNTED")
+                key("6");key("ctrl-l");type_text(URL);off=log.stat().st_size;key("ret")
+                b=wait(b"EXE19_DOWNLOAD_PERSISTED",450,off)
+                assert b.count(b"TLS_VERIFIED")>=3 and b.count(b"HTTP_REDIRECT_FOLLOWED")>=2
+                assert b"EXE19_DOWNLOAD_NAME|"+NAME in b and b"EXE19_DOWNLOAD_SHA256="+SHA.encode() in b
+                assert b"HTTP_DOWNLOAD_BYTES=0x%016x"%SIZE in b
+                wait(b"BROWSER_BUSY_END",30,off)
+                call("screendump",{"filename":str(DIST/"exe19-browser.ppm")})
+                off=log.stat().st_size;key("ctrl-d");wait(b"EXE19_DOWNLOADS_OPEN",30,off)
+                call("screendump",{"filename":str(DIST/"exe19-downloads.ppm")})
+                assert b"COPIED_EXE_GENUINE_ENTRY_BEGIN" not in log.read_bytes()
+                call("quit")
+            proc.wait(timeout=20);verify_disk(data)
+        finally:
+            if proc.poll() is None:
+                proc.terminate()
+                try:proc.wait(timeout=10)
+                except subprocess.TimeoutExpired:proc.kill();proc.wait()
+if __name__=="__main__":main()

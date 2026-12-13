@@ -1,4 +1,4 @@
-name: Hi5OS copied EXE 16F - qualify workspace file grant
+name: Hi5OS EXE19 - native HTTPS installer downloads
 on:
   push:
     branches: ['lab/hi5compat-copied-exe']
@@ -51,7 +51,7 @@ jobs:
       - name: Publish verified PuTTY transfer and expanded data drives
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5OS-Copied-EXE16F-Transfer-Media
+          name: Hi5OS-EXE19-Transfer-Media
           path: ${{ runner.temp }}/hi5-manual/
           if-no-files-found: error
           retention-days: 14
@@ -59,11 +59,13 @@ jobs:
         run: bash scripts/build.sh
       - name: Copy executable from separate media and run inside Hi5OS
         run: python3 scripts/copied_exe_guest.py "$RUNNER_TEMP/PUTTY.EXE" "$RUNNER_TEMP/hi5-manual/hi5-putty-transfer.img"
+      - name: Download genuine 7-Zip through Hi5Browser and verify Hi5FS bytes
+        run: python3 scripts/exe19_download_guest.py
       - name: Publish copied EXE diagnostics
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5OS-Copied-EXE16F-Evidence
+          name: Hi5OS-EXE19-Evidence
           path: |
             dist/copied-exe-01.log
             dist/copied-exe-01.png
@@ -75,13 +77,16 @@ jobs:
             dist/copied-exe-modal.png
             dist/copied-exe-fixed-dialog.png
             dist/copied-exe-picker.png
+            dist/exe19-download.log
+            dist/exe19-browser.ppm
+            dist/exe19-downloads.ppm
             dist/copied-exe-message-*.png
           if-no-files-found: warn
       - name: Publish qualified boot image for manual tests
         if: success()
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5OS-Copied-EXE16F-Lab
+          name: Hi5OS-EXE19-Lab
           path: |
             dist/hi5os-v0.3.4.img
             docs/hi5compat-copied-exe-01.md
@@ -106,6 +111,7 @@ jobs:
             docs/hi5compat-copied-exe-16c.md
             docs/hi5compat-copied-exe-16d.md
             docs/hi5compat-copied-exe-16e.md
+            docs/hi5compat-exe19-download.md
           retention-days: 14
       - name: Remove downloaded executable
         if: always()
