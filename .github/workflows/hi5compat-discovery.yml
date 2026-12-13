@@ -1,4 +1,4 @@
-name: Hi5Compat DISC01 - shared API discovery
+name: Hi5Compat DISC02A - expanded Windows utility discovery
 on:
   push:
     branches: ['lab/hi5compat-discovery']
@@ -42,6 +42,68 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5Compat-DISC01-Reports
+          name: Hi5Compat-DISC02A-ThirdParty-Regression
           path: dist/disc01/
+          if-no-files-found: warn
+  expanded-windows-corpus:
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 2259d38da97d8744542bee12ce281471ebb164cf
+          path: runtime-baseline
+          persist-credentials: false
+          sparse-checkout: src/trial.rs
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install PE metadata parser
+        run: python -m pip install pefile==2024.8.26
+      - name: Qualify scanner regression tests
+        run: python -m unittest discover -s scripts -p test_hi5compat_discovery.py
+      - name: Seed original third-party and system utility binaries
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:PATH = "$env:ProgramFiles\7-Zip;$env:PATH"
+          $corpus = Join-Path $env:RUNNER_TEMP 'disc-expanded'
+          python scripts/hi5compat_discovery_seed.py $corpus
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python scripts/hi5compat_discovery_windows.py $corpus dist/disc02a
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python scripts/hi5compat_discovery.py --corpus $corpus --runtime runtime-baseline/src/trial.rs --out dist/disc02a
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Validate broader discovery and ranking
+        shell: pwsh
+        run: |
+          @'
+          import csv,json
+          from pathlib import Path
+          p=Path("dist/disc02a")
+          s=json.loads((p/"summary.json").read_text())
+          v=json.loads((p/"windows-provenance.json").read_text())
+          assert len(v["programs"])==20
+          assert len(s["applications"])==22 and not s["errors"]
+          assert s["binary_count"]>=29 and s["declared_runtime_entries"]==1046
+          assert s["unique_arch_dll_symbols"]>663
+          actual={(b["app"],b["sha256"]) for b in s["binaries"]}
+          assert all((b["app"],b["sha256"]) in actual for b in v["programs"])
+          with (p/"ranked-api-candidates.csv").open() as f:
+              rows=list(csv.DictReader(f))
+          assert max(int(r["app_count"]) for r in rows)>2
+          (p/"runtime-baseline.json").write_text(json.dumps({"commit":"2259d38da97d8744542bee12ce281471ebb164cf","build":"EXE29E","comparison":"name candidates only"},indent=2),encoding="utf-8")
+          print("DISC02A_EXPANDED_CORPUS_QUALIFIED",len(s["applications"]),s["unique_arch_dll_symbols"])
+          '@ | python -
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Publish expanded metadata-only reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Hi5Compat-DISC02A-Expanded-Reports
+          path: dist/disc02a/
           if-no-files-found: warn

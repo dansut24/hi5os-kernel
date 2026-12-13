@@ -18,3 +18,7 @@ Reports: imports.csv (per slot including delay and ordinal imports), ranked-api-
 - COMPAT: measure actual independent application install and launch rates, then basic functionality, security and persistence.
 
 No application is executed by DISC01. No third-party binaries are published. Use separate qualification for genuine guest execution.
+
+
+## DISC02A — broader system-utility inventory
+DISC01 run 49116328129 passed (9 binaries, 1,392 import slots, 663 unique identities, 469 x64 name candidates, 112 missing x64 name candidates, zero errors). Preserve original Linux seed regression. Add Windows Server runner job covering 20 inbox utility entrypoints plus pinned PuTTY and 7-Zip (22 total). Scan only; no binaries executed or published. Record exact Windows runner build, source relative path and SHA-256; compare against explicitly pinned green EXE29E commit 2259d38da97d8744542bee12ce281471ebb164cf (1,046 direct names). Require 22 applications, 29+ binaries, >663 unique identities, no parsing errors and cross-app dedup. System tools are biased toward the core OS API surface and are NOT the proposed diverse 20 third-party application corpus; that remains DISC02B and subsequent work. Runner versions are not independently pinned Windows distributions; provenance recorded on every run. DLL dependency closure, API-set resolution and dynamic traces still outstanding. Metadata only.
