@@ -32,7 +32,7 @@ def capture_frame(call,filename,stage):
         manifest.write(json.dumps(entry)+"\n")
     print("REAL_GUEST_FRAME_CAPTURED",png.name,width,height,stage,flush=True)
     return png
-def verify_disk(data,archive_bytes):
+def verify_disk(data,archive_bytes,extracted=False):
     with data.open("rb") as file:
         def read(lba,n):
             file.seek(lba*512)
@@ -83,6 +83,27 @@ def verify_disk(data,archive_bytes):
         content=read(32769+514+start,length)
         assert zlib.crc32(content)==crc and content==archive_bytes,"ZIP fixture altered or not actually persisted"
         print("EXE29V_RAW_ZIP_VERIFIED",hashlib.sha256(content).hexdigest(),flush=True)
+        if extracted:
+            # Read the persisted file directly from the native catalogue. No
+            # extraction on the host or guest-side synthetic output qualifies.
+            found=[]
+            for i,r in entries.items():
+                if struct.unpack_from("<I",r,4)[0]!=(8 if os.environ.get("HI5_EXE30_BROWSE")=="1" else install) or r[8]!=2 or r[40:40+r[10]].lower()!=b"probe-a.txt":continue
+                length,start,crc=struct.unpack_from("<3I",r,12)
+                body=read(32769+514+start,length)
+                assert zlib.crc32(body)==crc
+                if body==b"Hi5OS archive fixture alpha\n"*8:found.append(i)
+            assert len(found)==1,"Genuine extraction must persist one exact file in the selected folder"
+            assert struct.unpack_from("<I",entries[found[0]],104)[0]==0x01808000,"Archive POSIX mode not preserved"
+            print("EXE30H_RAW_ARCHIVE_METADATA_VERIFIED",flush=True)
+            print("EXE30_RAW_EXTRACTED_FILE_VERIFIED",found,flush=True)
+            if os.environ.get("HI5_EXE30_BROWSE")=="1":
+                dest=[r for r in entries.values() if struct.unpack_from("<I",r,4)[0]==8 and r[8]==2 and r[40:40+r[10]].lower()==b"probe-a.txt"]
+                assert len(dest)==1,"No unique extracted file in native Downloads"
+                length,start,crc=struct.unpack_from("<3I",dest[0],12)
+                body=read(32769+514+start,length)
+                assert zlib.crc32(body)==crc and body==b"Hi5OS archive fixture alpha\n"*8
+                print("EXE30F_RAW_ALTERNATE_DESTINATION_VERIFIED",hashlib.sha256(body).hexdigest(),flush=True)
         def under(i):
             for _ in range(12):
                 if i==install:return True
@@ -170,6 +191,8 @@ def main():
             boot=wait(b"KERNEL_READY")
             validate(boot)
             assert b"EXE25_V3_CATALOGUE_FIXTURE_OK" in log.read_bytes()
+            assert b"EXE30G_ATTRIBUTES_FIXTURE_OK" in log.read_bytes()
+            assert b"EXE30H_ARCHIVE_ATTRIBUTES_FIXTURE_OK" in log.read_bytes()
             assert b"EXE27_HKCR_FIXTURE_OK" in log.read_bytes()
             with contextlib.ExitStack() as connections:
                 sock=connections.enter_context(socket.socket(socket.AF_UNIX))
@@ -371,6 +394,15 @@ def main():
                 assert b"EXE29V3_INSTALLED_CODEC_MAPPED" in b
                 assert b"EXE29V4_DLLONEXIT_FIXTURE_OK" in b
                 assert b"EXE29V5_CODEC_HELPERS_FIXTURE_OK" in b
+                assert b"EXE30_SEMAPHORE_FIXTURE_OK" in b
+                assert b"EXE30_COLUMN_AUTOSIZE_FIXTURE_OK" in b
+                assert b"EXE30E_SETITEM_FIXTURE_OK" in b
+                # Desktop::self_test now explicitly checks show/style coherence
+                # across disable/enable. The editor-only modal fixture is not
+                # invoked by copied EXEs. Actual modal return and the new
+                # archive listing are still required below.
+                assert b"WINDOW_OBJECT_TEST_OK" in boot
+                assert b"EXE30_ADDRESS_EDIT_RENDER_SCALE=0x0000000000000002" in installed,"Native ComboBoxEx Edit must render at 2x"
                 # Publish the actual installed DLL inventory even if its
                 # subsequent initialization or archive operation stops.
                 for line in b.splitlines():
@@ -472,11 +504,79 @@ def main():
                 assert exe20_metric(b"EXE29U_LIST_COUNT") in (2,3)
                 capture_frame(call,"7zip-archive-open.ppm","genuine-zip-archive-contents")
                 print("EXE29V_GENUINE_ZIP_OPEN_QUALIFIED",flush=True)
+                if os.environ.get("HI5_EXE30_EXTRACT")=="1":
+                    kind,row=select_report_row()
+                    assert kind==10,("Expected actual archive member",kind,row)
+                    off=log.stat().st_size
+                    key("f5")
+                    copied=wait(b"EXE14_NATIVE_REPAINT",90,off)
+                    print(copied[-18000:].decode(errors="replace"),flush=True)
+                    assert b"EXE30_GUEST_FUNCTION_KEY=0x0000000000000074" in copied
+                    assert (b"EXE30D_LIST_KEYDOWN_VK=0x0000000000000074" in copied or b"EXE30D_ACCEL_MATCH_COMMAND=" in copied),"F5 must reach the genuine guest command path"
+                    assert b"EXE16B_MODAL_SUSPENDED=" in copied,"Genuine Copy dialog did not open"
+                    assert b"COPIED_EXE_MESSAGE_PENDING" not in copied
+                    capture_frame(call,"7zip-extract-dialog.ppm","genuine-extract-dialog")
+                    if os.environ.get("HI5_EXE30_BROWSE")=="1":
+                        def click_marker(marker):
+                            target=exe20_metric(marker);x,y=target>>32,target&0xffffffff
+                            for _ in range(60):
+                                pointer=exe20_metric(b"EXE14_POINTER");px,py=pointer>>32,pointer&0xffffffff
+                                if abs(px-x)<=2 and abs(py-y)<=2:break
+                                call("human-monitor-command",{"command-line":f"mouse_move {max(-80,min(80,x-px))} {max(-80,min(80,y-py))}"});time.sleep(.18)
+                            else:raise RuntimeError("Folder picker pointer did not reach target")
+                            prior=log.stat().st_size
+                            call("human-monitor-command",{"command-line":"mouse_button 1"});time.sleep(.35)
+                            call("human-monitor-command",{"command-line":"mouse_button 0"});time.sleep(.35)
+                            return prior
+                        off=click_marker(b"EXE16E_BROWSE_POINT")
+                        wait(b"EXE30F_FOLDER_REQUEST",60,off)
+                        wait(b"EXE16E_HI5FS_PICKER_OPEN",60,off)
+                        wait(b"EXE30F_PICKER_DOWNLOADS_POINT=",60,off)
+                        capture_frame(call,"7zip-hi5fs-folder-picker.ppm","native-folder-picker")
+                        off=click_marker(b"EXE30F_PICKER_DOWNLOADS_POINT")
+                        wait(b"EXE30F_PICKER_FOLDER=0x0000000000000008",30,off)
+                        capture_frame(call,"7zip-hi5fs-downloads-selected.ppm","native-downloads-folder")
+                        off=click_marker(b"EXE30F_PICKER_SELECT_POINT")
+                        selected=wait(b"EXE14_NATIVE_REPAINT",60,off)
+                        assert b"exe30f_folder_selected|c:\\downloads" in selected.lower(),selected[-5000:]
+                        assert b"EXE30F_FOLDER_PIDL_PATH_OK" in selected
+                        capture_frame(call,"7zip-copy-alternate-destination.ppm","genuine-updated-copy-destination")
+                    if os.environ.get("HI5_EXE30_BROWSE")=="1":
+                        # Browse retains keyboard focus. Click the actual IDOK
+                        # button on the updated guest dialog, not Enter.
+                        off=click_marker(b"EXE16B_TEST_CLOSE_POINT")
+                    else:
+                        off=log.stat().st_size;key("ret")
+                    dismissed=wait(b"EXE16B_MODAL_ENDED=",120,off)
+                    ended_at=off+dismissed.index(b"EXE16B_MODAL_ENDED=")
+                    wait(b"EXE14_NATIVE_REPAINT",120,ended_at)
+                    extracted=log.read_bytes()[off:]
+                    print(extracted[-18000:].decode(errors="replace"),flush=True)
+                    assert b"EXE16B_MODAL_ENDED=" in extracted,"Genuine Copy dialog not completed"
+                    assert b"EXE29V2_WORKER_EXIT=0x0000000000000000" in extracted,"Genuine extraction worker did not complete"
+                    assert b"EXE24_SHARED_WRITE_BYTES=0x00000000000000e0" in extracted,"No 224-byte native extraction write"
+                    assert b"EXE14_INPUT_ERROR|" not in extracted
+                    assert b"EXE30G_ATTRIBUTE_SET_OK" in extracted and b"EXE30F_ATTRIBUTE_ERROR=" not in extracted
+                    # Mouse-down may repaint/suspend Copy before mouse-up
+                    # delivers IDOK. Match modal handles in event order.
+                    import re
+                    pending=set()
+                    closed=set()
+                    for event,handle in re.findall(rb"EXE16B_MODAL_(SUSPENDED|ENDED)=0x([0-9a-fA-F]+)",extracted):
+                        if event==b"SUSPENDED":pending.add(handle)
+                        else:pending.discard(handle);closed.add(handle)
+                    assert not pending,("Modal still suspended after extraction",pending)
+                    assert len(closed)>=2,("Copy and Progress must both close",closed)
+                    assert exe20_metric(b"EXE29U_LIST_FIXTURE_MASK")==0xc00
+                    assert exe20_metric(b"EXE29U_LIST_COUNT")==2
+                    print("EXE30I_MODAL_LIFECYCLE_QUALIFIED",sorted(closed),flush=True)
+                    assert b"COPIED_EXE_MESSAGE_PENDING" not in extracted
+                    capture_frame(call,"7zip-extract-alternate-result.ppm" if os.environ.get("HI5_EXE30_BROWSE")=="1" else "7zip-extract-result.ppm","genuine-extract-result")
                 call("quit")
             proc.wait(timeout=20)
             assert hashlib.sha256(transfer.read_bytes()).hexdigest()==transfer_sha,"Source transfer disk modified"
             print("EXE29V1_TRANSFER_SOURCE_UNCHANGED",flush=True)
-            verify_disk(data,archive_bytes)
+            verify_disk(data,archive_bytes,os.environ.get("HI5_EXE30_EXTRACT")=="1")
         except Exception:
             # Preserve the actual desktop on failure, even before download.
             if proc.poll() is None and qmp.exists():

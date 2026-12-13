@@ -1,4 +1,4 @@
-name: Hi5OS EXE29V5 - genuine ZIP archive open and content qualification
+name: Hi5OS EXE30I - native archive extraction qualification
 on:
   push:
     branches: ['lab/hi5compat-copied-exe']
@@ -51,7 +51,7 @@ jobs:
       - name: Publish verified PuTTY transfer and expanded data drives
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5OS-EXE29V5-Transfer-Media
+          name: Hi5OS-EXE30I-Transfer-Media
           path: ${{ runner.temp }}/hi5-manual/
           if-no-files-found: error
           retention-days: 14
@@ -61,13 +61,16 @@ jobs:
         run: python3 scripts/copied_exe_guest.py "$RUNNER_TEMP/PUTTY.EXE" "$RUNNER_TEMP/hi5-manual/hi5-putty-transfer.img"
       - name: Qualify persistent x64 files and shared registry across cold boot
         run: python3 scripts/exe21_persist_guest.py
-      - name: Verify installation, registry and genuine installed File Manager entry
+      - name: Verify installation, genuine ZIP and alternate Hi5FS extraction
+        env:
+          HI5_EXE30_EXTRACT: "1"
+          HI5_EXE30_BROWSE: "1"
         run: python3 scripts/exe19_download_guest.py
       - name: Publish copied EXE diagnostics
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5OS-EXE29V5-Evidence
+          name: Hi5OS-EXE30I-Evidence
           path: |
             dist/copied-exe-01.log
             dist/copied-exe-01.png
@@ -101,7 +104,7 @@ jobs:
         if: always() && hashFiles('dist/visual-evidence/7zip-file-manager-live.png') != ''
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5OS-EXE29V5-7Zip-File-Manager
+          name: Hi5OS-EXE30I-7Zip-File-Manager
           path: dist/visual-evidence/7zip-file-manager-live.png
           if-no-files-found: error
           retention-days: 30
@@ -110,7 +113,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5OS-EXE29V5-7Zip-Screenshots
+          name: Hi5OS-EXE30I-7Zip-Screenshots
           path: dist/visual-evidence/
           if-no-files-found: warn
           retention-days: 30
@@ -118,7 +121,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5OS-EXE29V5-PuTTY-Regression-Screenshots
+          name: Hi5OS-EXE30I-PuTTY-Regression-Screenshots
           path: dist/copied-exe-*.png
           if-no-files-found: warn
           retention-days: 30
@@ -147,7 +150,7 @@ jobs:
         if: success()
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5OS-EXE29V5-Lab
+          name: Hi5OS-EXE30I-Lab
           path: |
             dist/hi5os-v0.3.4.img
             docs/hi5compat-copied-exe-01.md

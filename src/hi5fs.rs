@@ -58,15 +58,33 @@ fn get(b:&[u8],i:usize)->u32{u32::from_le_bytes(b[i..i+4].try_into().unwrap())}
 fn put(b:&mut[u8],i:usize,v:u32){b[i..i+4].copy_from_slice(&v.to_le_bytes());}
 fn get64(b:&[u8],i:usize)->u64{u64::from_le_bytes(b[i..i+8].try_into().unwrap())}
 fn put64(b:&mut[u8],i:usize,v:u64){b[i..i+8].copy_from_slice(&v.to_le_bytes());}
+// 7-Zip's archive attribute word can carry POSIX mode in its high
+// 16 bits, signalled by 0x8000. Store the mode as metadata, never
+// create special files or apply privileged permission bits.
+pub fn normalize_windows_attrs(dir:bool,attrs:u32)->Option<u32>{
+    let unix=attrs&0x8000!=0;
+    let low=attrs&0xffff;
+    let mode=attrs>>16;
+    let w=low&!0x8000;
+    if w&!0xb7!=0||!dir&&w&16!=0||w&128!=0&&w&!128!=0{return None;}
+    let mut flags=w&0x27;
+    if unix{
+        let kind=mode&0xf000;
+        if mode&0x0e00!=0||kind!=0&&kind!=if dir{0x4000}else{0x8000}{return None;}
+        if !dir&&mode&0x80==0{flags|=1;}
+        Some((mode<<16)|0x8000|flags)
+    }else if mode!=0{None}else{Some(flags)}
+}
 fn name_ok(n:&str)->bool{!n.is_empty()&&n.len()<=64&&n!="."&&n!=".."&&n.trim()==n&&n.bytes().all(|b|(32..127).contains(&b)&&!b"\\/:*?\"<>|".contains(&b))}
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
-pub struct Entry{pub id:u32,pub parent:u32,pub dir:bool,pub owner:u8,pub len:u32,pub created:u64,pub modified:u64,start:u32,sum:u32,name:[u8;64],n:u8}
+pub struct Entry{pub id:u32,pub parent:u32,pub dir:bool,pub owner:u8,pub len:u32,pub created:u64,pub modified:u64,win_attrs:u32,start:u32,sum:u32,name:[u8;64],n:u8}
 impl Entry{
-    fn new(id:u32,parent:u32,dir:bool,owner:u8,name:&str,now:u64)->Self{let mut b=[0;64];b[..name.len()].copy_from_slice(name.as_bytes());Self{id,parent,dir,owner,len:0,created:now,modified:now,start:0,sum:crc(&[]),name:b,n:name.len()as u8}}
+    fn new(id:u32,parent:u32,dir:bool,owner:u8,name:&str,now:u64)->Self{let mut b=[0;64];b[..name.len()].copy_from_slice(name.as_bytes());Self{id,parent,dir,owner,len:0,created:now,modified:now,win_attrs:0,start:0,sum:crc(&[]),name:b,n:name.len()as u8}}
+    pub fn windows_attrs(&self)->u32{let flags=self.win_attrs&0x27;if self.dir{16|flags}else if flags==0{128}else{flags}}
     pub fn name(&self)->&str{core::str::from_utf8(&self.name[..self.n as usize]).unwrap_or("")}
     fn blocks(&self)->usize{(self.len as usize+511)/512}
-    fn encode(&self,b:&mut[u8]){put(b,0,self.id);put(b,4,self.parent);b[8]=if self.dir{1}else{2};b[9]=self.owner;b[10]=self.n;put(b,12,self.len);put(b,16,self.start);put(b,20,self.sum);put64(b,24,self.created);put64(b,32,self.modified);b[40..104].copy_from_slice(&self.name);}
-    fn decode(b:&[u8],end:u32,version:u32)->R<Self>{let id=get(b,0);let parent=get(b,4);let kind=b[8];let owner=b[9];let n=b[10];if id==0||!matches!(kind,1|2)||owner>1||n>64||b[11]!=0||b[104..].iter().any(|v|*v!=0){return Err("Invalid entry");}let name:[u8;64]=b[40..104].try_into().unwrap();let s=core::str::from_utf8(&name[..n as usize]).map_err(|_|"Invalid name")?;if name[n as usize..].iter().any(|v|*v!=0)||if id==ROOT{n!=0}else{!name_ok(s)}{return Err("Invalid name");}let e=Self{id,parent,dir:kind==1,owner,len:get(b,12),start:get(b,16),sum:get(b,20),created:get64(b,24),modified:get64(b,32),name,n};if e.len as usize>limit(end)||(e.dir&&e.len!=0)||(e.len==0&&(e.start!=0||e.sum!=crc(&[])))||e.blocks()>extent_limit(end,version)||(e.blocks()>0&&(e.start as usize>=extent_limit(end,version)||e.start as usize+e.blocks()>extent_limit(end,version))){return Err("Invalid extent");}Ok(e)}
+    fn encode(&self,b:&mut[u8]){put(b,0,self.id);put(b,4,self.parent);b[8]=if self.dir{1}else{2};b[9]=self.owner;b[10]=self.n;put(b,12,self.len);put(b,16,self.start);put(b,20,self.sum);put64(b,24,self.created);put64(b,32,self.modified);b[40..104].copy_from_slice(&self.name);put(b,104,self.win_attrs);}
+    fn decode(b:&[u8],end:u32,version:u32)->R<Self>{let id=get(b,0);let parent=get(b,4);let kind=b[8];let owner=b[9];let n=b[10];if id==0||!matches!(kind,1|2)||owner>1||n>64||b[11]!=0||b[108..].iter().any(|v|*v!=0)||normalize_windows_attrs(kind==1,get(b,104))!=Some(get(b,104))||version<3&&get(b,104)!=0||owner==0&&get(b,104)!=0{return Err("Invalid entry");}let name:[u8;64]=b[40..104].try_into().unwrap();let s=core::str::from_utf8(&name[..n as usize]).map_err(|_|"Invalid name")?;if name[n as usize..].iter().any(|v|*v!=0)||if id==ROOT{n!=0}else{!name_ok(s)}{return Err("Invalid name");}let e=Self{id,parent,dir:kind==1,owner,len:get(b,12),start:get(b,16),sum:get(b,20),created:get64(b,24),modified:get64(b,32),win_attrs:get(b,104),name,n};if e.len as usize>limit(end)||(e.dir&&e.len!=0)||(e.len==0&&(e.start!=0||e.sum!=crc(&[])))||e.blocks()>extent_limit(end,version)||(e.blocks()>0&&(e.start as usize>=extent_limit(end,version)||e.start as usize+e.blocks()>extent_limit(end,version))){return Err("Invalid extent");}Ok(e)}
 }
 #[derive(Clone,Debug,PartialEq,Eq)]struct Catalog{gen:u32,next:u32,entries:Vec<Entry>}
 impl Catalog{
@@ -81,6 +99,7 @@ impl Catalog{
         }
         let mut used:Vec<(u32,u32)>=Vec::new();
         for (i,e)in self.entries.iter().enumerate(){
+            if normalize_windows_attrs(e.dir,e.win_attrs)!=Some(e.win_attrs)||version<3&&e.win_attrs!=0||e.owner==0&&e.win_attrs!=0{return Err("Invalid Windows attributes");}
             if e.id>=self.next||(e.id>14&&e.owner!=1)||self.entries[..i].iter().any(|v|v.id==e.id||(v.parent==e.parent&&v.name().eq_ignore_ascii_case(e.name()))){return Err("Duplicate entry");}
             if e.id!=ROOT{if !self.find(e.parent).is_some_and(|v|v.dir){return Err("Missing parent");}let mut p=e.parent;let mut writable=false;for _ in 0..count_limit(version){if p==HOME||matches!(p,6..=11){writable=true;}if p==ROOT{break;}p=self.find(p).ok_or("Missing ancestor")?.parent;}if p!=ROOT||e.owner==1&&!writable{return Err("Directory loop or protected parent");}}
             if e.len as usize>limit(end)||e.start as usize+e.blocks()>extent_limit(end,version){return Err("Invalid extent");}if e.blocks()>0{used.push((e.start,e.start+e.blocks()as u32));}
@@ -198,12 +217,23 @@ impl Fs{
     pub fn create_stream(&mut self,d:&mut impl Device,parent:u32,name:&str,length:usize,now:u64,mut fill:impl FnMut(u64,&mut[u8])->R<()>)->R<u32>{
         self.create_from(d,parent,name,length,now,None,|_,pos,b|fill(pos,b))
     }
-    pub fn write(&mut self,d:&mut impl Device,id:u32,data:&[u8],now:u64)->R<()>{let mut c=self.cat.clone();let e=c.entries.iter_mut().find(|e|e.id==id).ok_or("File missing")?;if e.dir||e.owner!=1{return Err("Protected or not a file");}self.payload(d,e,data)?;e.modified=now;self.commit(d,c)}
+    // Windows flags live in the existing V3 catalogue transaction, not
+    // a process-local table. A no-op on an older volume is permitted.
+    pub fn set_windows_attrs(&mut self,d:&mut impl Device,id:u32,attrs:u32)->R<()>{
+        let old=*self.entry(id).ok_or("Entry missing")?;
+        if old.owner!=1{return Err("Protected Windows attributes");}
+        let flags=normalize_windows_attrs(old.dir,attrs).ok_or("Invalid Windows attributes")?;
+        if flags==old.win_attrs{return Ok(());}
+        if self.version<3{return Err("Windows attributes require V3");}
+        let mut c=self.cat.clone();let e=c.entries.iter_mut().find(|e|e.id==id).ok_or("Entry missing")?;
+        e.win_attrs=flags;self.commit(d,c)
+    }
+    pub fn write(&mut self,d:&mut impl Device,id:u32,data:&[u8],now:u64)->R<()>{let mut c=self.cat.clone();let e=c.entries.iter_mut().find(|e|e.id==id).ok_or("File missing")?;if e.dir||e.owner!=1||e.win_attrs&1!=0{return Err("Protected or not a file");}self.payload(d,e,data)?;e.modified=now;self.commit(d,c)}
     // Replace a range/length by staging a fresh extent, preserving unaffected bytes.
     // The old generation remains intact until a verified new catalogue commits.
     pub fn rewrite_range<D:Device>(&mut self,d:&mut D,id:u32,length:usize,offset:usize,data:&[u8],now:u64)->R<()>{
         let old=*self.entry(id).ok_or("File missing")?;
-        if old.dir||old.owner!=1||offset.checked_add(data.len()).is_none_or(|v|v>length){return Err("Invalid rewrite range");}
+        if old.dir||old.owner!=1||old.win_attrs&1!=0||offset.checked_add(data.len()).is_none_or(|v|v>length){return Err("Invalid rewrite range");}
         if length>self.max_file(){return Err("File exceeds volume limit");}
         self.verify_file(d,id)?;
         let mut c=self.cat.clone();let e=c.entries.iter_mut().find(|e|e.id==id).ok_or("File missing")?;
@@ -219,7 +249,7 @@ impl Fs{
     }
     pub fn copy(&mut self,d:&mut impl Device,id:u32,parent:u32,name:&str,now:u64)->R<u32>{let source=*self.entry(id).ok_or("File missing")?;if source.dir{return Err("Directory copy unsupported");}self.create_from(d,parent,name,source.len as usize,now,Some(source.sum),|disk,pos,b|read_range(disk,&source,pos,b))}
     pub fn relocate(&mut self,d:&mut impl Device,id:u32,parent:u32,name:&str,now:u64)->R<()>{if !self.cat.writable_parent(parent)||!name_ok(name)||self.child(parent,name).is_some_and(|v|v!=id){return Err("Protected parent or duplicate name");}let mut c=self.cat.clone();let e=c.entries.iter_mut().find(|e|e.id==id).ok_or("Entry missing")?;if e.owner!=1{return Err("Protected entry");}let mut n=[0;64];n[..name.len()].copy_from_slice(name.as_bytes());e.parent=parent;e.name=n;e.n=name.len()as u8;e.modified=now;self.commit(d,c)}
-    pub fn remove(&mut self,d:&mut impl Device,id:u32)->R<()>{if !self.entry(id).is_some_and(|e|e.owner==1){return Err("Protected or missing entry");}if self.cat.entries.iter().any(|e|e.parent==id){return Err("Directory not empty");}let mut c=self.cat.clone();c.entries.retain(|e|e.id!=id);self.commit(d,c)}
+    pub fn remove(&mut self,d:&mut impl Device,id:u32)->R<()>{if !self.entry(id).is_some_and(|e|e.owner==1&&e.win_attrs&1==0){return Err("Protected or missing entry");}if self.cat.entries.iter().any(|e|e.parent==id){return Err("Directory not empty");}let mut c=self.cat.clone();c.entries.retain(|e|e.id!=id);self.commit(d,c)}
     // All output appears in one catalogue commit. No existing entry is changed.
     // Failed staging leaves only unreferenced payload sectors.
     pub fn create_tree<D:Device>(&mut self,d:&mut D,parent:u32,name:&str,items:&[(&str,bool,&[u8])],now:u64)->R<u32>{
@@ -285,6 +315,23 @@ pub fn self_test()->bool{
         d.fail_after=None;drop(f);
         let f=Fs::mount(&mut d)?.ok_or("V3 recovery")?;
         if f.generation()!=gen||f.read(&mut d,id)?.as_slice()!=[79]{return Err("V3 rollback");}
+        let mut f=f;
+        f.set_windows_attrs(&mut d,id,0x21)?;
+        if f.entry(id).map(|e|e.windows_attrs())!=Some(0x21)||f.write(&mut d,id,b"no",5).is_ok()||f.remove(&mut d,id).is_ok(){return Err("V3 Windows read-only");}
+        drop(f);let mut f=Fs::mount(&mut d)?.ok_or("V3 attribute remount")?;
+        if f.entry(id).map(|e|e.windows_attrs())!=Some(0x21)||f.read(&mut d,id)?.as_slice()!=[79]{return Err("V3 attribute persistence");}
+        f.set_windows_attrs(&mut d,id,128)?;
+        if f.entry(id).map(|e|e.windows_attrs())!=Some(128)||f.set_windows_attrs(&mut d,id,0x400).is_ok(){return Err("V3 attribute reset/validation");}
+        crate::serial::line("H5K: EXE30G_ATTRIBUTES_FIXTURE_OK");
+        f.set_windows_attrs(&mut d,id,0x01808000)?;
+        if f.entry(id).map(|e|e.windows_attrs())!=Some(128){return Err("Unix writable mode");}
+        drop(f);let mut f=Fs::mount(&mut d)?.ok_or("Unix metadata remount")?;
+        if f.entry(id).map(|e|e.win_attrs)!=Some(0x01808000)||f.read(&mut d,id)?.as_slice()!=[79]{return Err("Unix mode persistence");}
+        f.set_windows_attrs(&mut d,id,0x01008000)?;
+        if f.entry(id).map(|e|e.windows_attrs())!=Some(1)||f.remove(&mut d,id).is_ok(){return Err("Unix readonly mapping");}
+        if f.set_windows_attrs(&mut d,id,0xa1ff8000).is_ok()||f.set_windows_attrs(&mut d,id,0x09808000).is_ok(){return Err("Unsafe Unix mode accepted");}
+        f.set_windows_attrs(&mut d,id,128)?;
+        crate::serial::line("H5K: EXE30H_ARCHIVE_ATTRIBUTES_FIXTURE_OK");
         crate::serial::line("H5K: EXE25_V3_CATALOGUE_FIXTURE_OK");
         Ok(())
     };test().is_ok()

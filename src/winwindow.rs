@@ -43,7 +43,12 @@ impl Desktop{
     pub fn handle_at(&self,i:usize)->Option<u64>{self.windows.get(i).map(|w|w.handle).filter(|h|*h!=0)}
     pub fn show(&mut self,h:u64,visible:bool)->bool{
         let Some(i)=self.window(h)else{return false;};if self.len==128{return false;}
-        self.windows[i].visible=visible;self.post(Message{hwnd:h,id:0x18,wparam:visible as u64,lparam:0})
+        // ShowWindow/SetWindowPlacement and GWL_STYLE share one visibility
+        // state. Otherwise a later unrelated style change (e.g. disabling
+        // an owner for a modal dialog) can silently hide a shown window.
+        let w=&mut self.windows[i];w.visible=visible;
+        if visible{w.style|=0x10000000;}else{w.style&=!0x10000000;if self.active==h{self.active=0;}}
+        self.post(Message{hwnd:h,id:0x18,wparam:visible as u64,lparam:0})
     }
     pub fn rect(&self,h:u64)->Option<[i32;4]>{Some(self.windows[self.window(h)?].rect)}
     pub fn configure(&mut self,h:u64,style:u32,ex:u32,menu_or_id:u64)->bool{
@@ -192,6 +197,11 @@ pub fn self_test()->bool{
     let Some(h)=d.create(a,0,[0,0,320,240])else{return false;};
     let Some(child)=d.create(a,h,[1,1,20,20])else{return false;};
     if d.procedure(h)!=Some(0x1000)||d.rect(h)!=Some([0,0,320,240])||d.destroy(h)||!d.show(h,true){return false;}
+    if !d.visible(h)||d.long(h,-16)!=Some(0x10000000)
+        ||d.set_long(h,-16,0x18000000)!=Some(0x10000000)||!d.visible(h)
+        ||d.set_long(h,-16,0x10000000)!=Some(0x18000000)||!d.visible(h)
+        ||!d.show(h,false)||d.visible(h)||d.long(h,-16)!=Some(0)
+        ||!d.show(h,true)||!d.visible(h)||d.long(h,-16)!=Some(0x10000000){return false;}
     if !d.configure(child,0x50000000,0,77)||d.parent(child)!=Some(h)||d.id(child)!=Some(77)||d.screen_rect(child)!=Some([1,1,21,21])||d.set_user(child,88)!=Some(0)||d.long(child,-21)!=Some(88){return false;}
     if d.set_proc(child,0x2000)!=Some(0x1000)||d.long(child,-4)!=Some(0x2000)||d.set_long(child,-16,0x50000004)!=Some(0x50000000)||d.child_id(h,77)!=Some(child){return false;}
     if d.set_focus(child)!=Some(0)||d.focus()!=child||!d.move_window(child,2,3,30,40)||d.screen_rect(child)!=Some([2,3,32,43]){return false;}

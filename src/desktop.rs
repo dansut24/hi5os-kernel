@@ -122,13 +122,13 @@ const CACHE_CAP:usize=1536*1024;
 const EMPTY_WEB:CachedWeb=CachedWeb{valid:false,len:0,source:crate::http::EMPTY_LINK,status:0,links:[crate::http::EMPTY_LINK;8],link_count:0,scroll:0,msg:""};
 static mut WEB_CACHE:[CachedWeb;4]=[EMPTY_WEB;4];
 static mut WEB_CACHE_BYTES:[[u8;CACHE_CAP];4]=[[0;CACHE_CAP];4];
-#[derive(Clone,Copy,PartialEq,Eq)]enum OfficeFile{Word,Sheet,Docx,Xlsx,Csv,OpenWord,OpenSheet,Slides,Pptx,SlidesPdf,Pdf,OpenSlides,OpenPdf,GuestOpen,GuestSave}
+#[derive(Clone,Copy,PartialEq,Eq)]enum OfficeFile{Word,Sheet,Docx,Xlsx,Csv,OpenWord,OpenSheet,Slides,Pptx,SlidesPdf,Pdf,OpenSlides,OpenPdf,GuestOpen,GuestSave,GuestFolder}
 impl OfficeFile{
-    fn ext(self)->&'static str{match self{Self::Word|Self::OpenWord=>".h5doc",Self::Sheet|Self::OpenSheet=>".h5sheet",Self::Docx=>".docx",Self::Xlsx=>".xlsx",Self::Csv=>".csv",Self::Slides|Self::OpenSlides=>".h5slide",Self::Pptx=>".pptx",Self::SlidesPdf|Self::Pdf|Self::OpenPdf=>".pdf",Self::GuestOpen|Self::GuestSave=>""}}
+    fn ext(self)->&'static str{match self{Self::Word|Self::OpenWord=>".h5doc",Self::Sheet|Self::OpenSheet=>".h5sheet",Self::Docx=>".docx",Self::Xlsx=>".xlsx",Self::Csv=>".csv",Self::Slides|Self::OpenSlides=>".h5slide",Self::Pptx=>".pptx",Self::SlidesPdf|Self::Pdf|Self::OpenPdf=>".pdf",Self::GuestOpen|Self::GuestSave|Self::GuestFolder=>""}}
     fn accepts(self,name:&str)->bool{let n=name.to_ascii_lowercase();n.ends_with(self.ext())||(self==Self::OpenSheet&&(n.ends_with(".xlsx")||n.ends_with(".csv")))||(self==Self::OpenSlides&&n.ends_with(".pptx"))}
     fn opening(self)->bool{matches!(self,Self::OpenWord|Self::OpenSheet|Self::OpenSlides|Self::OpenPdf|Self::GuestOpen)}
-    fn guest(self)->bool{matches!(self,Self::GuestOpen|Self::GuestSave)}
-    fn title(self)->&'static str{match self{Self::Word|Self::Sheet|Self::Slides|Self::Pdf=>"Save As",Self::Pptx=>"Export PowerPoint",Self::SlidesPdf=>"Export presentation PDF",Self::Docx=>"Export Word document",Self::Xlsx=>"Export Excel workbook",Self::Csv=>"Export CSV values",Self::GuestSave=>"Choose file path (read-only pilot)",_=>"Open file"}}
+    fn guest(self)->bool{matches!(self,Self::GuestOpen|Self::GuestSave|Self::GuestFolder)}
+    fn title(self)->&'static str{match self{Self::Word|Self::Sheet|Self::Slides|Self::Pdf=>"Save As",Self::Pptx=>"Export PowerPoint",Self::SlidesPdf=>"Export presentation PDF",Self::Docx=>"Export Word document",Self::Xlsx=>"Export Excel workbook",Self::Csv=>"Export CSV values",Self::GuestSave=>"Choose file path (read-only pilot)",Self::GuestFolder=>"Choose folder — Hi5FS",_=>"Open file"}}
 }
 struct OfficePicker{mode:OfficeFile,folder:u32,name:alloc::string::String,replace_name:bool,scroll:usize,selected:Option<u32>,overwrite:Option<u32>,msg:&'static str}
 struct PendingImages{next:usize,end:usize,start:u64,image_ticks:u64,next_tick:u64,status:&'static str}
@@ -1086,10 +1086,14 @@ impl Ui{
         let Some(req)=crate::trial::copied_file_request()else{return;};
         if self.picker.is_some(){return;}
         let status=self.picker_mount(false);
-        self.picker=Some(OfficePicker{mode:if req.save{OfficeFile::GuestSave}else{OfficeFile::GuestOpen},folder:crate::hi5fs::DOCUMENTS,name:req.name,replace_name:true,scroll:0,selected:None,overwrite:None,msg:status.err().unwrap_or(if req.save{"Choose path; persistent guest writes not yet enabled"}else{"Choose one existing file (read-only)"})});
+        let folder=if req.folder{self.hi5fs.as_ref().and_then(|fs|{
+            let relative=req.name.strip_prefix("C:\\").or_else(||req.name.strip_prefix("c:\\")).unwrap_or("");
+            fs.resolve(crate::hi5fs::HOME,&relative.replace('\\',"/")).filter(|id|fs.entry(*id).is_some_and(|e|e.dir))
+        }).unwrap_or(crate::hi5fs::HOME)}else{crate::hi5fs::DOCUMENTS};
+        self.picker=Some(OfficePicker{mode:if req.folder{OfficeFile::GuestFolder}else if req.save{OfficeFile::GuestSave}else{OfficeFile::GuestOpen},folder,name:if req.folder{alloc::string::String::new()}else{req.name},replace_name:true,scroll:0,selected:None,overwrite:None,msg:status.err().unwrap_or(if req.folder{"Select a destination folder"}else if req.save{"Choose path; persistent guest writes not yet enabled"}else{"Choose one existing file (read-only)"})});
         self.menu=false;self.context=None;self.notifications=false;self.task_switch=false;
         serial::line("H5K: EXE16E_HI5FS_PICKER_OPEN");
-        self.draw();
+        self.draw();self.exe30f_picker_metrics();
     }
     fn picker_cancel(&mut self){
         let guest=self.picker.take().is_some_and(|d|d.mode.guest());
@@ -1097,6 +1101,15 @@ impl Ui{
     }
     fn copied_picker_commit(&mut self,mut d:OfficePicker){
         let result=(||->Result<alloc::string::String,&'static str>{
+            if d.mode==OfficeFile::GuestFolder{
+                let fs=self.hi5fs.as_ref().ok_or("No mounted data disk")?;
+                let home=fs.path(crate::hi5fs::HOME);let path=fs.path(d.folder);
+                if !fs.entry(d.folder).is_some_and(|e|e.dir){return Err("Select an existing folder");}
+                let relative=if path==home{""}else{path.strip_prefix(home.as_str()).and_then(|v|v.strip_prefix('/')).ok_or("Outside local workspace")?};
+                let win=alloc::format!("C:\\{}",relative.replace('/',"\\"));
+                if crate::trialfs::Path::parse(win.as_bytes()).is_none(){return Err("Unsupported Windows folder path");}
+                return Ok(win);
+            }
             let name=d.name.trim();
             if name.is_empty()||name.len()>64||name.contains('/')||name.contains('\\'){return Err("Enter a valid filename");}
             let fs=self.hi5fs.as_ref().ok_or("No mounted data disk")?;
@@ -1622,7 +1635,7 @@ impl Ui{
     fn picker_rect(&self)->Rect{let w=self.c.fb.width.saturating_sub(32).min(640);let h=self.bar_y().saturating_sub(20).min(390);Rect{x:(self.c.fb.width-w)/2,y:(self.bar_y()-h)/2,w,h}}
     fn picker_rows(&self)->usize{self.picker_rect().h.saturating_sub(190)/25}
     fn picker_entries(&self,d:&OfficePicker)->alloc::vec::Vec<u32>{
-        let Some(fs)=&self.hi5fs else{return alloc::vec::Vec::new();};let mut entries:alloc::vec::Vec<_>=fs.entries().iter().filter(|e|e.parent==d.folder&&(e.dir||d.mode.accepts(e.name()))).collect();
+        let Some(fs)=&self.hi5fs else{return alloc::vec::Vec::new();};let mut entries:alloc::vec::Vec<_>=fs.entries().iter().filter(|e|e.parent==d.folder&&(e.dir||d.mode!=OfficeFile::GuestFolder&&d.mode.accepts(e.name()))).collect();
         entries.sort_unstable_by(|a,b|b.dir.cmp(&a.dir).then(a.name().cmp(b.name())));entries.iter().map(|e|e.id).collect()
     }
     fn picker_draw(&self){
@@ -1637,12 +1650,20 @@ impl Ui{
             let ids=self.picker_entries(d);
             for (i,id) in ids.iter().skip(d.scroll).take(self.picker_rows()).enumerate(){if let Some(e)=fs.entry(*id){let yy=y+95+i*25;c.round(x,yy,right-x,23,4,if d.selected==Some(*id){[24,104,108]}else{HI5_SURFACE});c.text_limit(x+6,yy+1,if e.dir{"DIR"}else{"FILE"},HI5_MINT,false,x+53);c.text_limit(x+56,yy+1,e.name(),WHITE,false,right-5);}}
         }else{c.text_limit(x,y+54,"Storage is unavailable. No file has been saved.",HI5_CORAL,false,right);c.text_limit(x,y+82,"Attach the persistent Hi5OS data disk and retry.",HI5_PALE,false,right);}
-        c.text_limit(x,bottom-94,"Filename",HI5_PALE,false,x+100);c.round(x+102,bottom-97,right-x-102,29,5,if d.replace_name{[24,104,108]}else{HI5_SURFACE});c.text_limit(x+108,bottom-94,&d.name,WHITE,false,right-4);
+        if d.mode==OfficeFile::GuestFolder{c.text_limit(x,bottom-94,"Destination folder",HI5_PALE,false,right);}
+        else{c.text_limit(x,bottom-94,"Filename",HI5_PALE,false,x+100);c.round(x+102,bottom-97,right-x-102,29,5,if d.replace_name{[24,104,108]}else{HI5_SURFACE});c.text_limit(x+108,bottom-94,&d.name,WHITE,false,right-4);}
         let msg=if d.overwrite.is_some(){"File exists. Confirm Replace or cancel."}else{d.msg};c.text_limit(x,bottom-62,msg,if d.overwrite.is_some()||self.hi5fs.is_none(){HI5_CORAL}else{HI5_PALE},false,right);
         if !d.mode.opening()&&!d.mode.guest()&&self.hi5fs.is_some(){self.button(Rect{x,y:bottom-34,w:115,h:27},"New folder",HI5_SURFACE,HI5_PALE);}
-        if self.hi5fs.is_some(){self.button(Rect{x:right-145,y:bottom-34,w:145,h:27},if d.overwrite.is_some(){"Replace"}else if d.mode.opening(){"Open"}else if d.mode.guest(){"Choose path"}else{"Save"},HI5_MINT,HI5_NAVY);}
+        if self.hi5fs.is_some(){self.button(Rect{x:right-145,y:bottom-34,w:145,h:27},if d.overwrite.is_some(){"Replace"}else if d.mode.opening(){"Open"}else if d.mode==OfficeFile::GuestFolder{"Select folder"}else if d.mode.guest(){"Choose path"}else{"Save"},HI5_MINT,HI5_NAVY);}
     }
-    fn picker_folder(&mut self,id:u32){if let Some(d)=self.picker.as_mut(){if self.hi5fs.as_ref().is_some_and(|f|f.entry(id).is_some_and(|e|e.dir)&&(id==crate::hi5fs::HOME||f.path(id).starts_with(alloc::format!("{}/",f.path(crate::hi5fs::HOME)).as_str()))){d.folder=id;d.scroll=0;d.selected=None;d.overwrite=None;d.msg="Choose folder and filename | Enter: save/open";}}self.draw();}
+    fn picker_folder(&mut self,id:u32){if let Some(d)=self.picker.as_mut(){if self.hi5fs.as_ref().is_some_and(|f|f.entry(id).is_some_and(|e|e.dir)&&(id==crate::hi5fs::HOME||f.path(id).starts_with(alloc::format!("{}/",f.path(crate::hi5fs::HOME)).as_str()))){d.folder=id;d.scroll=0;d.selected=None;d.overwrite=None;d.msg=if d.mode==OfficeFile::GuestFolder{"Select this destination folder"}else{"Choose folder and filename | Enter: save/open"};}}self.draw();self.exe30f_picker_metrics();}
+    fn exe30f_picker_metrics(&self){
+        if !self.picker.as_ref().is_some_and(|d|d.mode==OfficeFile::GuestFolder){return;}
+        let r=self.picker_rect();let x=r.x+14;let bw=(r.w-36)/5;let right=r.x+r.w-14;
+        serial::metric("H5K: EXE30F_PICKER_DOWNLOADS_POINT=",(((x+4*bw+(bw-4)/2)as u64)<<32)|(r.y+76)as u64);
+        serial::metric("H5K: EXE30F_PICKER_SELECT_POINT=",(((right-72)as u64)<<32)|(r.y+r.h-21)as u64);
+        if let Some(d)=self.picker.as_ref(){serial::metric("H5K: EXE30F_PICKER_FOLDER=",d.folder as u64);}
+    }
     fn picker_choose(&mut self,id:u32){let Some(e)=self.hi5fs.as_ref().and_then(|f|f.entry(id)).copied()else{return;};if e.dir{self.picker_folder(id);}else if let Some(d)=self.picker.as_mut(){d.name=alloc::string::String::from(e.name());d.selected=Some(id);d.replace_name=true;d.overwrite=None;self.draw();}}
     fn picker_mkdir(&mut self){
         let Some(d)=self.picker.as_mut()else{return;};let name=d.name.trim();
@@ -1684,6 +1705,7 @@ impl Ui{
         if key==1{self.picker_cancel();return;}if key==0x1c{self.picker_commit();return;}if key==0x3c&&self.picker.as_ref().is_some_and(|d|!d.mode.opening()&&!d.mode.guest()){self.picker_mkdir();return;}
         if key==0x0f{let id=self.picker.as_ref().and_then(|d|d.selected);if let Some(id)=id{self.picker_choose(id);}return;}
         let Some(d)=self.picker.as_mut()else{return;};
+        if d.mode==OfficeFile::GuestFolder{return;}
         if self.ctrl&&key==0x1e{d.replace_name=true;d.overwrite=None;}
         else if !self.ctrl&&!self.alt{if key==0x0e{if d.replace_name{d.name.clear();d.replace_name=false;}else{d.name.pop();}d.overwrite=None;}
             else if let Some(b)=ascii(key,self.term.shift){if d.replace_name{d.name.clear();d.replace_name=false;}if d.name.len()<64{d.name.push(b as char);}d.overwrite=None;}}
@@ -2680,6 +2702,9 @@ impl Ui{
         // Preserve F6 as the existing Notepad save shortcut. GUI fixture is Ctrl+F6.
         if key==0x40&&self.ctrl{self.select(App::WinDemo);return;}
         if key==0x58{if self.app==Some(App::WinCopied){self.close();self.select(App::Files);}else{self.select(App::Store);}return;}
+        if self.app==Some(App::WinCopied)&&!self.minimized&&!self.menu&&!self.ctrl&&!self.alt&&!self.term.shift&&matches!(key,0x3b..=0x44){
+            let result=crate::trial::copied_function_key(key);if !matches!(result,Ok(false)){self.copied_input_result(result);return;}
+        }
         if self.app==Some(App::WinCopied)&&!self.minimized&&!self.menu&&key<0x3b{
             if key==0x0f&&!self.ctrl&&!self.alt{
                 match crate::trial::copied_session_tab(self.term.shift){

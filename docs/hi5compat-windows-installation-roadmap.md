@@ -206,3 +206,50 @@ EXE29V3 run 49141486691 mapped the actual installed 7z.dll, entered its real Dll
 
 ## EXE29V5 — binary automation strings and shared codec helpers
 EXE29V4 run 49142384348 completed genuine DllMain, registered multiple CRT callbacks and resolved seven real 7z.dll exports; 74/89 DLL imports were bound. The first subsequent failure was OLEAUT32 ordinal 150 (SysAllocStringByteLen). EXE29V5 implements byte-accurate BSTR allocation, byte length, character length, VariantCopy and VariantClear including odd lengths and embedded NULs. Adds strchr, strstr, DOS-date inverse conversion, hardware-backed SystemFunction036, ANSI/DBCS CharPrevExA and single-CPU SetThreadAffinityMask. A new guest fixture covers binary BSTR ownership/copy/free, string search, valid/invalid DOS dates, character traversal, entropy input validation and affinity masks. The eight remaining imports (semaphore pair and six CRT failure/exception/type-info routines) remain explicit unresolved traps, not false successes. Qualification still requires genuine ZIP contents and real worker exit; archive writes/compression/extraction not yet qualified. CI pending.
+
+### EXE30 — native address edit, semaphore and archive-operation input
+
+- Preserve actual ComboBoxEx Edit child state during high-resolution presentation, including a guest subclass. Qualify 2x rendering in the genuine File Manager.
+- Add process-local typed counting semaphores, release bounds/previous count, duplicate handles, close, single wait and wait-any consumption. Atomic wait-all, cross-process security and CRT exception handling remain outstanding.
+- Route physical F1–F10 to the focused installed application and its genuine accelerator table. An opt-in HI5_EXE30_EXTRACT=1 runtime gate selects the archive member, invokes F5 and confirms the real dialog, then verifies extracted bytes directly in the native Hi5FS catalogue. Host extraction cannot satisfy the test.
+- Archive creation, add/delete and compression integrity are subsequent gates; do not claim them before runtime verification.
+- Local qualification exposed a signed-low-word LVM_SETCOLUMNWIDTH autosize request (0xffff). Measure real callback text and handle header/client-width sizing; qualify actual column widths, not a fabricated success.
+- Actual local screenshot revealed the parent ComboBox also painted a duplicate path prefix; the parent painter now defers to the visible Edit child where available; single-text rendering requires visual confirmation.
+
+### EXE30A — progress modal worker scheduling
+
+Local EXE30 traced a real worker reaching DLL initialisation, then returning control to the main thread before worker exit. The real Progress dialog retained the main callback stack and prevented scheduling. At a validated outer modal callback-return boundary, preserve main creation/modal and message stacks, run an actual ready worker, restore the main context and replay the callback gate. Keep other callback families and locks guarded; no synthetic worker exit or modal dismissal. Runtime qualification must still verify actual archive contents and extracted bytes.
+
+### EXE30B — coherent window visibility
+
+EXE30A ran the genuine archive worker to exit code 0 and the Progress dialog returned through the vendor EndDialog call. The remaining idle failure was the hidden main File Manager window. SetWindowPlacement used Desktop::show, which changed visibility without updating WS_VISIBLE. A subsequent modal owner enable/disable style update could therefore hide the owner. Keep the style and visibility fields coherent for all windows. Extend desktop and actual modal fixtures to verify visibility through show, disable and enable; do not force a hidden guest window to become visible at idle.
+
+### EXE30C — correct qualification scope
+
+EXE30B boot passed the extended WINDOW_OBJECT_TEST, and the genuine installed File Manager opened. The Python test then incorrectly required an editor-only modal fixture marker before ZIP activation. Require the actual boot window-object fixture, retain the separate editor modal fixture, and still require the genuine worker exit, archive member listing and persisted extracted bytes. No kernel source changes from EXE30B.
+
+### EXE30D — real list keyboard notifications and toolbar command delivery
+
+EXE30C passed real ZIP opening with two genuine members and the progress modal returning to a visible File Manager. F5 reached WM_KEYDOWN but fell through the native SysListView32 default procedure. Deliver LVN_KEYDOWN using the existing guarded synchronous callback lifecycle, log actual accelerator matches/misses, and support real enabled toolbar button pointer activation using the guest-supplied command IDs and geometry. No direct archive operation is fabricated. Retain the extraction dialog and native disk byte verification gates.
+
+### EXE30E — result ListView updates and extraction evidence
+
+EXE30D opened the genuine Copy dialog with F5, accepted the default C:\\7-zip destination, ran the real codec worker to exit code 0, and logged a 224-byte native filesystem write. Completion stalled in the Progress dialog on LVM_SETITEMW (0x104c). Implement masked existing-item updates in the common ListView, ANSI/W item text get/set and correct the GETTOPINDEX message. Require guest fixture evidence, successful real extraction worker, no remaining modal or input error, and a unique exact 224-byte file in the selected native destination. The previous runtime log alone does not establish persisted data integrity.
+
+### EXE30F — native folder selection qualification
+
+Wire SHELL32 SHBrowseForFolderA/W to Hi5FS folder-only navigation for installed shared-filesystem guests, with the real initialization callback and BFFM_SETSELECTION, task-owned PIDL and path conversion, cancellation, and native C: path mapping. Test default extraction first, then physically click the guest ellipsis, choose Downloads in Hi5FS, confirm the guest Copy dialog, and validate exact extracted file bytes in both native destinations. Capture real screenshots at each stage. Initial callback support is bounded; arbitrary shell namespaces and selection-change callbacks remain unqualified.
+
+EXE30E shows actual extracted bytes and a genuine progress result with a file-attribute error (0x8007007b). To qualify folder browsing independently before that remaining failure, EXE30F runs the alternate destination path first when HI5_EXE30_BROWSE=1; the original default-destination run remains available without that flag. Added actual SetFileAttributes argument/error diagnostics; no unsupported attribute operation is marked successful.
+
+### EXE30G — alternate destination confirmation and persistent attributes
+
+EXE30F genuine folder Browse, native Downloads selection and returned C:\\downloads path passed with screenshots. The test then used Enter while Browse retained focus, reopening the picker. Click the actual guest IDOK button and wait for Copy dismissal before observing extraction. Implement persistent ordinary Win32 file attributes in the V3 catalogue reserved word at offset 104, with validated flags, normal defaults, readonly write/delete protections and remount regression. Existing zero-filled records remain readable; older kernels may reject records containing new nonzero flags. Legacy V1/V2 metadata stays unchanged. File timestamps, other Win32 attributes and arbitrary shell namespaces remain unqualified.
+
+### EXE30H — archive permission metadata
+
+EXE30G genuinely wrote 224 bytes into the selected Downloads folder but the codec passed 0x01808000 (Unix extension marker and mode 0600) to SetFileAttributesW. Preserve validated ordinary Unix mode in the existing V3 metadata word, expose ordinary Windows flags, enforce readonly for owner-nonwritable regular files, reject special file types and privileged mode bits. Support bounded extended local C: paths without granting additional namespace access. Require the actual attribute API success and exact on-disk mode as well as file contents. No synthetic success or changed ZIP input. Full POSIX permission enforcement and timestamps remain out of scope.
+
+### EXE30I — modal lifecycle qualification
+
+EXE30H returned to the genuine two-member archive File Manager after native Downloads extraction, actual permission metadata success, worker exit zero, Copy and Progress EndDialog. The test incorrectly rejected a preceding mouse-down suspension of Copy even though mouse-up closed it. Track suspended and ended modal handles in sequence, require both Copy and Progress closures, no pending modal, the genuine archive listing, actual metadata success, and independently verified raw Hi5FS file and mode. No kernel changes from EXE30H; raw disk verification was not reached in that run.

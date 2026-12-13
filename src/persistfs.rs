@@ -80,6 +80,7 @@ impl<D:Device> Session<D>{
         if matches!(mode,3|5)&&existing.is_none(){return Err(2);}
         let id=if let Some(id)=existing{
             if !self.fs.entry(id).is_some_and(|e|!e.dir&&e.owner==1&&e.len as usize<=MAX){return Err(5);}
+            if write&&self.fs.entry(id).is_some_and(|e|e.windows_attrs()&1!=0){return Err(5);}
             if self.handles.iter().flatten().any(|h|h.id==id&&(read&&h.share&1==0||write&&h.share&2==0||h.read&&share&1==0||h.write&&share&2==0)){return Err(32);}
             if matches!(mode,2|5){
                 if self.handles.iter().flatten().any(|h|h.id==id){return Err(32);}
@@ -116,7 +117,14 @@ impl<D:Device> Session<D>{
         self.writable()?;let(_,a)=self.handle(h)?;if !a.write{return Err(5);}
         self.fs.rewrite_range(&mut self.disk,a.id,a.pos,0,&[],now()).map_err(io)
     }
-    pub fn attrs(&self,p:Path)->R<u32>{let e=self.locate(p)?;Ok(if e.dir{16}else{128})}
+    pub fn attrs(&self,p:Path)->R<u32>{let e=self.locate(p)?;Ok(e.windows_attrs())}
+    pub fn set_attrs(&mut self,p:Path,attrs:u32)->R<()>{
+        self.writable()?;let e=self.locate(p)?;
+        if e.owner!=1||self.source==Some(e.id)||self.companion==Some(e.id){return Err(5);}
+        let flags=crate::hi5fs::normalize_windows_attrs(e.dir,attrs).ok_or(87u32)?;
+        if self.fs.version()<3&&flags!=0{return Err(50);}
+        self.fs.set_windows_attrs(&mut self.disk,e.id,attrs).map_err(io)
+    }
     pub fn mkdir(&mut self,p:Path)->R<()>{
         self.writable()?;let(parent,name)=self.parent(p)?;
         if self.fs.child(parent,&name).is_some(){return Err(183);}
@@ -124,7 +132,7 @@ impl<D:Device> Session<D>{
     }
     pub fn remove(&mut self,p:Path,dir:bool)->R<()>{
         self.writable()?;let e=self.locate(p)?;
-        if e.id==self.root||e.dir!=dir||e.owner!=1||(self.source==Some(e.id)||self.companion==Some(e.id)){return Err(5);}
+        if e.id==self.root||e.dir!=dir||e.owner!=1||e.windows_attrs()&1!=0||(self.source==Some(e.id)||self.companion==Some(e.id)){return Err(5);}
         if self.handles.iter().flatten().any(|h|h.id==e.id){return Err(32);}
         if dir&&self.fs.entries().iter().any(|c|c.parent==e.id){return Err(145);}
         self.fs.remove(&mut self.disk,e.id).map_err(io)
@@ -141,7 +149,7 @@ impl<D:Device> Session<D>{
     pub fn info(&self,p:Path)->Option<crate::trialfs::Info>{
         let e=self.locate(p).ok()?;
         let stamp=|t:u64|t.saturating_add(11644473600).saturating_mul(10000000);
-        Some(crate::trialfs::Info{path:p,size:e.len,attrs:if e.dir{16}else{128},times:[stamp(e.created),stamp(e.modified),stamp(e.modified)]})
+        Some(crate::trialfs::Info{path:p,size:e.len,attrs:e.windows_attrs(),times:[stamp(e.created),stamp(e.modified),stamp(e.modified)]})
     }
     pub fn space_bytes(&self)->(u64,u64){let total=self.fs.capacity_bytes();(total.saturating_sub(self.fs.used_blocks()as u64*512),total)}
     pub fn catalogue_len(&self)->usize{self.fs.entries().len()}
