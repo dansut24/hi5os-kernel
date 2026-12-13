@@ -293,6 +293,8 @@ def main():
                 assert b"EXE29J_COMBOEX_IMAGE_SET" in installed,"Genuine FM address-bar image association"
                 assert b"EXE29L_COMBO_CHILD_FIXTURE_OK" in b
                 assert b"EXE29L_EDIT_HWND" in installed,"Genuine FM must retrieve the real Edit child"
+                assert b"EXE29M_LISTVIEW_PAINT_FIXTURE_OK" in b,"List-view paint pixels and region regression"
+                assert b"EXE29M_LISTVIEW_PAINTED=" in installed,"Genuine FM list-view must render"
                 assert exe20_metric(b"EXE28_INSTALLED_APIS")>405,"Genuine FM must advance past EXE29K"
                 assert exe20_metric(b"COPIED_EXE_BOUND_IMPORTS")>=278,"Bulk import coverage regressed"
                 assert exe20_metric(b"EXE28_INSTALLED_STOP") in (1,2,5),"FM fault must be contained; no timeout or kernel fault"
