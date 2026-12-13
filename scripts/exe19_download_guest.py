@@ -241,14 +241,27 @@ def main():
                 # process exit), then open the exact file from its native folder.
                 off=log.stat().st_size
                 key("f12");wait(b"EXE13_GUEST_RELEASED",30,off)
-                key("esc");type_text("cd /users/local/7-zip");key("ret")
+                wait(b"EXE15C_EXPLORER_RESTORED",30,off)
+                # cd clears the old report; Escape can toggle native view off.
+                off=log.stat().st_size
+                type_text("cd /users/local/7-zip");key("ret")
                 wait(b"HI5FS_DIRECTORY_OPEN",30,off)
-                # Locate the FM row via native list coordinates. At small
-                # resolutions it may be below the first visible page.
-                for _ in range(5):
-                    if b"EXE28_FM_POINT=" in log.read_bytes()[off:]:break
-                    type_text("pgdn");key("ret")
-                else:raise RuntimeError("Installed FM row not visible")
+                # Use actual extended Page Down keys, not a typed command.
+                # Each page publishes fresh visible row coordinates and scroll.
+                page_off=off
+                previous=0
+                for _ in range(64):
+                    if b"EXE28_FM_POINT=" in log.read_bytes()[page_off:]:break
+                    page_off=log.stat().st_size
+                    key("pgdn");wait(b"EXE28_FM_PAGE=",30,page_off)
+                    current=exe20_metric(b"EXE28_FM_PAGE")
+                    if b"EXE28_FM_POINT=" in log.read_bytes()[page_off:]:break
+                    if current<=previous:break
+                    previous=current
+                if b"EXE28_FM_POINT=" not in log.read_bytes()[page_off:]:
+                    call("screendump",{"filename":str(DIST/"exe19-failure.ppm")})
+                    print(log.read_bytes()[off:][-16000:].decode(errors="replace"),flush=True)
+                    raise RuntimeError("Installed FM row not visible after native paging")
                 off=exe20_double_click(b"EXE28_FM_POINT")
                 b=wait(b"EXE20_APPROVAL_OPEN",30,off)
                 assert b"EXE20_APPROVAL_SHA256=a12710799d5cb9b3076b86dd0f92d4a503b7062bc3efac62b7f4cb8a74e05931" in b
