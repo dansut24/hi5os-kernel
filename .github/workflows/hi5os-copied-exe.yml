@@ -1,4 +1,4 @@
-name: Hi5OS EXE19B - qualify browser launch and actual installer download
+name: Hi5OS EXE20 - double-click and explicit EXE approval
 on:
   push:
     branches: ['lab/hi5compat-copied-exe']
@@ -51,21 +51,21 @@ jobs:
       - name: Publish verified PuTTY transfer and expanded data drives
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5OS-EXE19B-Transfer-Media
+          name: Hi5OS-EXE20-Transfer-Media
           path: ${{ runner.temp }}/hi5-manual/
           if-no-files-found: error
           retention-days: 14
       - name: Build Hi5OS without a PuTTY boot payload
         run: bash scripts/build.sh
-      - name: Copy executable from separate media and run inside Hi5OS
+      - name: Copy executable and double-click to approve and run genuine PuTTY
         run: python3 scripts/copied_exe_guest.py "$RUNNER_TEMP/PUTTY.EXE" "$RUNNER_TEMP/hi5-manual/hi5-putty-transfer.img"
-      - name: Download genuine 7-Zip through Hi5Browser and verify Hi5FS bytes
+      - name: Download genuine 7-Zip, qualify GUI approval and verify Hi5FS bytes
         run: python3 scripts/exe19_download_guest.py
       - name: Publish copied EXE diagnostics
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5OS-EXE19B-Evidence
+          name: Hi5OS-EXE20-Evidence
           path: |
             dist/copied-exe-01.log
             dist/copied-exe-01.png
@@ -82,13 +82,16 @@ jobs:
             dist/exe19-failure.ppm
             dist/exe19-browser.ppm
             dist/exe19-downloads.ppm
+            dist/exe20-approval.ppm
+            dist/exe20-installer-gated.ppm
+            dist/exe20-putty-approval.ppm
             dist/copied-exe-message-*.png
           if-no-files-found: warn
       - name: Publish qualified boot image for manual tests
         if: success()
         uses: actions/upload-artifact@v4
         with:
-          name: Hi5OS-EXE19B-Lab
+          name: Hi5OS-EXE20-Lab
           path: |
             dist/hi5os-v0.3.4.img
             docs/hi5compat-copied-exe-01.md

@@ -69,8 +69,31 @@ def main():
                 command("getmedia putty.exe; putty.exe",b"TRANSFER_IMPORTED")
                 ppm=tmp/"before.ppm"
                 call("screendump",{"filename":str(ppm)})
-                prior=log.stat().st_size
-                for ch in "runexe putty.exe":key({" ":"spc",".":"dot"}.get(ch,ch))
+                def exe20_metric(name):
+                    import re
+                    found=re.findall(rb"H5K: "+name+rb"=0x([0-9a-fA-F]+)",log.read_bytes())
+                    assert found,name
+                    return int(found[-1],16)
+                def exe20_double_click():
+                    target=exe20_metric(b"EXE20_FILE_POINT");x,y=target>>32,target&0xffffffff
+                    for _ in range(60):
+                        p=exe20_metric(b"EXE20_POINTER");px,py=p>>32,p&0xffffffff
+                        if abs(px-x)<=2 and abs(py-y)<=2:break
+                        call("human-monitor-command",{"command-line":f"mouse_move {max(-80,min(80,x-px))} {max(-80,min(80,y-py))}"});time.sleep(.18)
+                    else:raise RuntimeError("EXE20 pointer failed to reach file")
+                    off=log.stat().st_size
+                    call("human-monitor-command",{"command-line":"mouse_button 1"});time.sleep(.08)
+                    call("human-monitor-command",{"command-line":"mouse_button 0"});time.sleep(.08)
+                    call("human-monitor-command",{"command-line":"mouse_button 1"});time.sleep(.08)
+                    call("human-monitor-command",{"command-line":"mouse_button 0"})
+                    return off
+                prior=exe20_double_click()
+                wait(b"EXE20_APPROVAL_OPEN",30,prior)
+                approval=log.read_bytes()[prior:]
+                assert b"EXE20_SINGLE_CLICK" in approval and b"EXE20_DOUBLE_CLICK" in approval
+                assert b"EXE20_PE64_VALIDATED" in approval and b"EXE20_APPROVAL_SHA256="+expected.encode() in approval
+                assert b"COPIED_EXE_GENUINE_ENTRY_BEGIN" not in approval
+                call("screendump",{"filename":str(dist/"exe20-putty-approval.ppm")})
                 key("ret")
                 deadline=time.monotonic()+120
                 seen=0

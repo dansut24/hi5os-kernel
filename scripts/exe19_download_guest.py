@@ -85,6 +85,37 @@ def main():
                 off=log.stat().st_size;key("ctrl-d");wait(b"EXE19_DOWNLOADS_OPEN",30,off)
                 call("screendump",{"filename":str(DIST/"exe19-downloads.ppm")})
                 assert b"COPIED_EXE_GENUINE_ENTRY_BEGIN" not in log.read_bytes()
+                def exe20_metric(name):
+                    import re
+                    found=re.findall(rb"H5K: "+name+rb"=0x([0-9a-fA-F]+)",log.read_bytes())
+                    assert found,name
+                    return int(found[-1],16)
+                def exe20_double_click():
+                    target=exe20_metric(b"EXE20_FILE_POINT");x,y=target>>32,target&0xffffffff
+                    for _ in range(60):
+                        p=exe20_metric(b"EXE20_POINTER");px,py=p>>32,p&0xffffffff
+                        if abs(px-x)<=2 and abs(py-y)<=2:break
+                        call("human-monitor-command",{"command-line":f"mouse_move {max(-80,min(80,x-px))} {max(-80,min(80,y-py))}"});time.sleep(.18)
+                    else:raise RuntimeError("EXE20 pointer failed to reach file")
+                    off=log.stat().st_size
+                    call("human-monitor-command",{"command-line":"mouse_button 1"});time.sleep(.08)
+                    call("human-monitor-command",{"command-line":"mouse_button 0"});time.sleep(.08)
+                    call("human-monitor-command",{"command-line":"mouse_button 1"});time.sleep(.08)
+                    call("human-monitor-command",{"command-line":"mouse_button 0"})
+                    return off
+                # Real double-click, then cancel. Nothing may start before approval.
+                off=exe20_double_click()
+                b=wait(b"EXE20_APPROVAL_OPEN",30,off)
+                assert b"EXE20_SINGLE_CLICK" in b and b"EXE20_DOUBLE_CLICK" in b
+                assert b"EXE20_PE64_VALIDATED" in b and b"EXE20_APPROVAL_SHA256="+SHA.encode() in b
+                call("screendump",{"filename":str(DIST/"exe20-approval.ppm")})
+                key("esc");wait(b"EXE20_APPROVAL_CANCELLED",30,off)
+                assert b"COPIED_EXE_GENUINE_ENTRY_BEGIN" not in log.read_bytes()
+                off=exe20_double_click();wait(b"EXE20_APPROVAL_OPEN",30,off)
+                key("ret");b=wait(b"EXE20_RUNTIME_NOT_READY",30,off)
+                assert b"EXE20_APPROVED_SHA256="+SHA.encode() in b
+                assert b"COPIED_EXE_GENUINE_ENTRY_BEGIN" not in log.read_bytes()
+                call("screendump",{"filename":str(DIST/"exe20-installer-gated.ppm")})
                 call("quit")
             proc.wait(timeout=20);verify_disk(data)
         except Exception:
