@@ -9628,8 +9628,8 @@ const DIRECT_COMMON_CLASSES:&[(u32,&[u8])]=&[
     (0x4000,b"ListBox"),(0x4000,b"ComboBox"),(0x4000,b"ScrollBar"),(0x8000,b"SysLink")
 ];
 #[derive(Clone,Copy)]
-struct DirectCommonWindow{hwnd:u64,paint_bitmap:u64,font:u64,unicode:bool,enabled:bool,redraw:bool,len:usize,text:[u16;128],parts:[i32;16],nparts:usize,status_min_height:i32,status_simple:bool,status_background:u32,tab_ex:u32,tab_item_size:u32,tab_padding:u32,tab_min_width:i32,tab_tooltip:u64,tab_selected:i32,images:u64,toolbar_abi:bool,toolbar_tooltip:u64,toolbar_hot:u64,toolbar_disabled:u64,toolbar_size:u32,toolbar_bitmap:u32,toolbar_padding:u32,toolbar_ex:u32,button_image_margin:[i32;4],button_image_align:u32,button_text_margin:[i32;4],button_check:u32,button_pushed:bool,button_image:u64,button_image_kind:u32,progress_min:i32,progress_max:i32,progress_pos:i32,progress_step:i32}
-const EMPTY_COMMON_WINDOW:DirectCommonWindow=DirectCommonWindow{hwnd:0,paint_bitmap:0,font:0,unicode:true,enabled:true,redraw:true,len:0,text:[0;128],parts:[0;16],nparts:0,status_min_height:0,status_simple:false,status_background:0xff000000,tab_ex:0,tab_item_size:0x00180060,tab_padding:0x00030006,tab_min_width:-1,tab_tooltip:0,tab_selected:-1,images:0,toolbar_abi:false,toolbar_tooltip:0,toolbar_hot:0,toolbar_disabled:0,toolbar_size:0x00160018,toolbar_bitmap:0x00100010,toolbar_padding:0x00060007,toolbar_ex:0,button_image_margin:[0;4],button_image_align:0,button_text_margin:[0;4],button_check:0,button_pushed:false,button_image:0,button_image_kind:0,progress_min:0,progress_max:100,progress_pos:0,progress_step:10};
+struct DirectCommonWindow{hwnd:u64,paint_bitmap:u64,font:u64,unicode:bool,enabled:bool,redraw:bool,len:usize,text:[u16;128],parts:[i32;16],nparts:usize,status_min_height:i32,status_simple:bool,status_background:u32,tab_ex:u32,tab_item_size:u32,tab_padding:u32,tab_min_width:i32,tab_tooltip:u64,tab_selected:i32,images:u64,list_images:[u64;3],list_ex:u32,list_background:u32,list_text_color:u32,list_text_background:u32,toolbar_abi:bool,toolbar_tooltip:u64,toolbar_hot:u64,toolbar_disabled:u64,toolbar_size:u32,toolbar_bitmap:u32,toolbar_padding:u32,toolbar_ex:u32,button_image_margin:[i32;4],button_image_align:u32,button_text_margin:[i32;4],button_check:u32,button_pushed:bool,button_image:u64,button_image_kind:u32,progress_min:i32,progress_max:i32,progress_pos:i32,progress_step:i32}
+const EMPTY_COMMON_WINDOW:DirectCommonWindow=DirectCommonWindow{hwnd:0,paint_bitmap:0,font:0,unicode:true,enabled:true,redraw:true,len:0,text:[0;128],parts:[0;16],nparts:0,status_min_height:0,status_simple:false,status_background:0xff000000,tab_ex:0,tab_item_size:0x00180060,tab_padding:0x00030006,tab_min_width:-1,tab_tooltip:0,tab_selected:-1,images:0,list_images:[0;3],list_ex:0,list_background:0xffffff,list_text_color:0,list_text_background:0xffffff,toolbar_abi:false,toolbar_tooltip:0,toolbar_hot:0,toolbar_disabled:0,toolbar_size:0x00160018,toolbar_bitmap:0x00100010,toolbar_padding:0x00060007,toolbar_ex:0,button_image_margin:[0;4],button_image_align:0,button_text_margin:[0;4],button_check:0,button_pushed:false,button_image:0,button_image_kind:0,progress_min:0,progress_max:100,progress_pos:0,progress_step:10};
 static mut DIRECT_COMMON_WINDOWS:[DirectCommonWindow;crate::winwindow::WINDOW_LIMIT]=[EMPTY_COMMON_WINDOW;crate::winwindow::WINDOW_LIMIT];
 #[derive(Clone,Copy)]
 struct DirectTabItem{state:u32,image:i32,param:u64,len:usize,text:[u16;128]}
@@ -9725,7 +9725,7 @@ unsafe fn direct_image_list(id:usize,x:u64,y:u64,z:u64,w:u64,grow:u64)->Result<u
         527=>{
             if !lists.destroy(x){return Err(6);}
             // Invalidate native control associations without retaining stale handles.
-            for c in &mut *ptr::addr_of_mut!(DIRECT_COMMON_WINDOWS){if c.images==x{c.images=0;}if c.toolbar_hot==x{c.toolbar_hot=0;}if c.toolbar_disabled==x{c.toolbar_disabled=0;}}
+            for c in &mut *ptr::addr_of_mut!(DIRECT_COMMON_WINDOWS){if c.images==x{c.images=0;}if c.toolbar_hot==x{c.toolbar_hot=0;}if c.toolbar_disabled==x{c.toolbar_disabled=0;}for v in &mut c.list_images{if *v==x{*v=0;}}}
             Ok(1)
         },
         528=>direct_image_icon(x,y as i32,z),
@@ -11288,6 +11288,8 @@ unsafe fn direct_common_message(m:DirectMessage,wide:bool)->Result<u64,u32>{
     let tree=name.eq_ignore_ascii_case(b"SysTreeView32");
     if tree&&m.id==0x0f{exe09_tree_paint(i)?;return Ok(0);}
     if tree&&(0x1100..=0x11ff).contains(&m.id){return exe09_tree_message(i,m);}
+    let listview=name.eq_ignore_ascii_case(b"SysListView32");
+    if listview{if let Some(result)=direct_listview_message(i,m){return result;}}
     let status=name.eq_ignore_ascii_case(b"msctls_statusbar32");
     let tab=name.eq_ignore_ascii_case(b"SysTabControl32");
     let toolbar=name.eq_ignore_ascii_case(b"ToolbarWindow32");
@@ -11467,6 +11469,70 @@ unsafe fn direct_common_message(m:DirectMessage,wide:bool)->Result<u64,u32>{
         0x0005|0x0018|0x0046|0x0047|0x031a=>Ok(0),
         _=>{serial::write("H5K: DIRECT_COMMON_UNSUPPORTED_CLASS|");serial::line(core::str::from_utf8(name).unwrap_or("?"));serial::metric("H5K: DIRECT_COMMON_UNSUPPORTED_HWND=",m.hwnd);serial::metric("H5K: DIRECT_COMMON_UNSUPPORTED_WPARAM=",m.wparam);serial::metric("H5K: DIRECT_COMMON_UNSUPPORTED_LPARAM=",m.lparam);serial::metric("H5K: DIRECT_COMMON_MESSAGE_UNSUPPORTED=",m.id as u64);Err(120)}
     }
+}
+// List-view image associations and initial display properties. The list
+// borrows valid image-list handles; zero detaches a slot. Row/column and
+// owner-data notifications are separate services, not silently accepted.
+unsafe fn direct_listview_message(i:usize,m:DirectMessage)->Option<Result<u64,u32>>{
+    if !matches!(m.id,0x1000|0x1001|0x1002|0x1003|0x1023|0x1024|0x1025|0x1026|0x1036|0x1037){return None;}
+    let c=&mut (*ptr::addr_of_mut!(DIRECT_COMMON_WINDOWS))[i];
+    let result=match m.id{
+        0x1002|0x1003=>{
+            if m.wparam>2{direct_set_error(87);Ok(0)}
+            else if m.id==0x1003&&m.lparam!=0&&!(&*ptr::addr_of!(DIRECT_IMAGE_LISTS)).valid(m.lparam){direct_set_error(6);Ok(0)}
+            else{
+                let slot=&mut c.list_images[m.wparam as usize];let old=*slot;
+                if m.id==0x1003{*slot=m.lparam;serial::metric("H5K: EXE29H_LISTVIEW_IMAGE_SET=",m.lparam);}
+                Ok(old)
+            }
+        },
+        0x1036=>{let old=c.list_ex;let mask=m.wparam as u32;let value=m.lparam as u32;c.list_ex=if mask==0{value}else{(old&!mask)|(value&mask)};Ok(old as u64)},
+        0x1037=>Ok(c.list_ex as u64),
+        0x1000=>Ok(c.list_background as u64),
+        0x1001=>{c.list_background=m.lparam as u32;Ok(1)},
+        0x1023=>Ok(c.list_text_color as u64),
+        0x1024=>{c.list_text_color=m.lparam as u32;Ok(1)},
+        0x1025=>Ok(c.list_text_background as u64),
+        0x1026=>{c.list_text_background=m.lparam as u32;Ok(1)},
+        _=>Err(120)
+    };Some(result)
+}
+unsafe fn direct_listview_fixture()->bool{
+    let saved=DIRECT_API_CALLS;
+    let result=(||->Result<bool,u32>{
+        direct_common_init(1)?;
+        let atom=(&*ptr::addr_of!(DIRECT_DESKTOP)).atom(b"SysListView32").ok_or(1407u32)?;
+        let h=direct_common_create(atom,[0,0,160,100],0,0x10000000,0,0,0)?;
+        let h2=direct_common_create(atom,[0,0,160,100],0,0x10000000,0,0,0)?;
+        let msg=|id,wparam,lparam|DirectMessage{hwnd:h,id,wparam,lparam};
+        let other=|id,wparam,lparam|DirectMessage{hwnd:h2,id,wparam,lparam};
+        let a=direct_image_list(526,16,16,0x21,2,1)?;
+        let b=direct_image_list(526,32,32,0x21,2,1)?;
+        let mut ok=direct_common_message(msg(0x1003,1,a),true)==Ok(0)
+            &&direct_common_message(msg(0x1003,0,b),true)==Ok(0)
+            &&direct_common_message(msg(0x1002,1,0),true)==Ok(a)
+            &&direct_common_message(msg(0x1002,0,0),true)==Ok(b)
+            &&direct_common_message(other(0x1002,1,0),true)==Ok(0)
+            &&direct_common_message(msg(0x1003,1,0),true)==Ok(a)
+            &&direct_common_message(msg(0x1002,1,0),true)==Ok(0)
+            &&direct_common_message(msg(0x1003,2,0xdead),true)==Ok(0)
+            &&direct_common_message(msg(0x1002,2,0),true)==Ok(0)
+            &&direct_common_message(msg(0x1036,0,3),true)==Ok(0)
+            &&direct_common_message(msg(0x1036,1,0),true)==Ok(3)
+            &&direct_common_message(msg(0x1037,0,0),true)==Ok(2)
+            &&direct_common_message(other(0x1037,0,0),true)==Ok(0)
+            &&direct_common_message(msg(0x1001,0,0x123456),true)==Ok(1)
+            &&direct_common_message(msg(0x1000,0,0),true)==Ok(0x123456)
+            &&direct_common_message(msg(0x1024,0,0x223344),true)==Ok(1)
+            &&direct_common_message(msg(0x1023,0,0),true)==Ok(0x223344)
+            &&direct_common_message(msg(0x1026,0,0x334455),true)==Ok(1)
+            &&direct_common_message(msg(0x1025,0,0),true)==Ok(0x334455);
+        ok&=direct_image_list(527,b,0,0,0,0)==Ok(1)&&direct_common_message(msg(0x1002,0,0),true)==Ok(0);
+        ok&=direct_image_list(527,a,0,0,0,0)==Ok(1);
+        Ok(ok)
+    })();
+    direct_user_reset();DIRECT_API_CALLS=saved;direct_set_error(0);
+    if result==Ok(true){serial::line("H5K: EXE29H_LISTVIEW_FIXTURE_OK");true}else{false}
 }
 unsafe fn direct_common_fixture(entry:u64)->bool{
     let at=STACK+0x2100;let Some(p)=phys(at,128,true)else{return false;};ptr::write_bytes(p,0,128);
@@ -17559,8 +17625,15 @@ unsafe fn direct_shell_file_info(path:u64,attrs:u32,out:u64,cb:u32,flags:u32)->R
     const SUPPORTED:u32=0x100|0x200|0x400|0x800|0x4000|0x1|0x2|0x8|0x10|0x20000;
     if flags&!SUPPORTED!=0||cb<696||flags&8!=0&&flags&0x10!=0{return Err(50);}
     let p=phys(out,696,true).ok_or(998u32)?;
-    let path=if flags&8!=0{full100_pidl_path(path)?}else{direct_path(path,true).ok_or(123u32)?};
-    let attrs=if flags&0x10!=0{attrs}else{fs().attrs(path)?};
+    let path=if flags&8!=0{Some(full100_pidl_path(path)?)}else{
+        let resolved=direct_path(path,true);
+        // Attribute-only icon queries may use a synthetic name or empty string.
+        // Validate the guest string, but never resolve it to a real file when
+        // SHGFI_USEFILEATTRIBUTES is set and no display name is requested.
+        if resolved.is_none(){let mut raw=[0u8;97];if flags&0x10==0||flags&0x200!=0||read_ascii(path,true,&mut raw).is_none(){return Err(123);}}
+        resolved
+    };
+    let attrs=if flags&0x10!=0{attrs}else{fs().attrs(path.ok_or(123u32)?)?};
     let folder=attrs&16!=0;
     let index=folder as usize;
     let mut result=1;
@@ -17587,7 +17660,7 @@ unsafe fn direct_shell_file_info(path:u64,attrs:u32,out:u64,cb:u32,flags:u32)->R
         let mask=0x40000000u32|if folder{0x20000000}else{0};
         ptr::write_unaligned(p.add(12).cast::<u32>(),mask);
     }
-    let name=path.bytes().rsplit(|&b|b==b'\\').next().unwrap_or(b"");
+    let name=path.as_ref().and_then(|v|v.bytes().rsplit(|&b|b==b'\\').next()).unwrap_or(b"");
     let name=if name.is_empty(){b"C:\\".as_slice()}else{name};
     if flags&0x200!=0{for(i,&c)in name.iter().take(259).enumerate(){ptr::write_unaligned(p.add(16+i*2).cast::<u16>(),c as u16);}}
     let kind=if folder{b"File folder".as_slice()}else{b"File".as_slice()};
@@ -17612,6 +17685,8 @@ unsafe fn direct_shell_info_fixture()->bool{
     let mut ok=file.is_ok()&&file==folder&&ptr::read_unaligned(q.add(40).cast::<i32>())==1;
     if let Ok(h)=folder{ok&=(&*ptr::addr_of!(DIRECT_IMAGE_LISTS)).count(h)==Some(2);}
     ok&=direct_shell_file_info(p,16,p+32,695,0x4211).is_err();
+    ok&=write32(p+760,0)&&direct_shell_file_info(p+760,0x80,p+32,696,0x4011)==file
+        &&direct_shell_file_info(p+760,0x80,p+32,696,0x4001).is_err();
     if let Some(ft)=fields_time([2026,12,0,13,14,15,16,0]){
         ok&=write64(p+736,ft)&&direct_dos_datetime(p+736,p+744,p+746)==Ok(1)
             &&ptr::read_unaligned(q.add(744).cast::<u16>())==((46<<9)|(12<<5)|13)
@@ -18539,7 +18614,7 @@ unsafe fn direct_dispatch(f:&mut Frame){
         },
         1045=>{if let Some(n)=direct_bstr_len(x){f.rax=n;true}else{false}},
         1046=>{
-            let r=match arg(f,40){Some(flags)=>direct_shell_file_info(x,f.rdx as u32,f.r8,f.r9 as u32,flags as u32),None=>Err(998)};
+            let r=match arg(f,40){Some(flags)=>{serial::metric("H5K: EXE29H_SHELL_INFO_FLAGS=",flags);direct_shell_file_info(x,f.rdx as u32,f.r8,f.r9 as u32,flags as u32)},None=>Err(998)};
             match r{Ok(v)=>{f.rax=v;serial::metric("H5K: EXE29F_SHELL_INFO_RESULT=",v);},Err(e)=>{direct_set_error(e);serial::metric("H5K: EXE29F_SHELL_INFO_ERROR=",e as u64);}}true
         },
         1047=>{match direct_dos_datetime(x,f.rdx,f.r8){Ok(v)=>f.rax=v,Err(e)=>direct_set_error(e)}true},
@@ -20431,6 +20506,7 @@ fn copied_exe_attempt_inner(file:&[u8],source:Option<(crate::hi5fs::Fs,crate::di
         serial::line("H5K: EXE29E_SHARED_BATCH_FIXTURE_OK");
         if !direct_shell_info_fixture(){return Err("Shared shell info/date fixture failed");}
         serial::line("H5K: EXE29F_SHELL_INFO_FIXTURE_OK");
+        if !direct_listview_fixture(){return Err("Shared list-view fixture failed");}
         if !direct_variant_fixture(){return Err("Shared automation variant fixture failed");}
         serial::line("H5K: EXE29G_VARIANT_FIXTURE_OK");
         if !exe05_winsock_fixture(){return Err("Offline Winsock fixture failed");}
