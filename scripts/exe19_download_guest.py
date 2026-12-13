@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Direct HTTPS download through Hi5Browser; no transfer media or host proxy."""
-import contextlib,hashlib,json,os,pathlib,shutil,socket,struct,subprocess,sys,tempfile,time,zlib
+import contextlib,hashlib,json,os,pathlib,shutil,socket,struct,subprocess,sys,tempfile,time,zlib,zipfile
 from PIL import Image
 from smoke import ROOT,firmware,validate
 URL="https://tinyurl.com/455jy6x2"
@@ -32,7 +32,7 @@ def capture_frame(call,filename,stage):
         manifest.write(json.dumps(entry)+"\n")
     print("REAL_GUEST_FRAME_CAPTURED",png.name,width,height,stage,flush=True)
     return png
-def verify_disk(data):
+def verify_disk(data,archive_bytes):
     with data.open("rb") as file:
         def read(lba,n):
             file.seek(lba*512)
@@ -77,6 +77,12 @@ def verify_disk(data):
         print("EXE27_NATIVE_REGISTRY_VERIFIED",nk,"keys",nv,"values",flush=True)
         install=next((i for i,r in entries.items() if struct.unpack_from("<I",r,4)[0]==5 and r[40:40+r[10]].lower()==b"7-zip"),None)
         assert install is not None,"Actual installer did not create a native 7-Zip directory"
+        fixture=[r for r in entries.values() if struct.unpack_from("<I",r,4)[0]==install and r[8]==2 and r[40:40+r[10]].lower()==b"00probe.zip"]
+        assert len(fixture)==1,"Native imported ZIP fixture missing"
+        length,start,crc=struct.unpack_from("<3I",fixture[0],12)
+        content=read(32769+514+start,length)
+        assert zlib.crc32(content)==crc and content==archive_bytes,"ZIP fixture altered or not actually persisted"
+        print("EXE29V_RAW_ZIP_VERIFIED",hashlib.sha256(content).hexdigest(),flush=True)
         def under(i):
             for _ in range(12):
                 if i==install:return True
@@ -129,18 +135,31 @@ def main():
     with tempfile.TemporaryDirectory(prefix="hi5-exe19-") as td:
         t=pathlib.Path(td);data=t/"data.img";vars=t/"vars.fd";qmp=t/"qmp.sock"
         subprocess.run([sys.executable,str(ROOT/"scripts/data_image.py"),str(data),"--large","--catalogue-v3"],check=True)
+        # Deterministic test input only, imported through the native Explorer.
+        # Never populate the guest archive view or extract its contents on host.
+        archive=t/"00probe.zip";transfer=t/"archive-transfer.img"
+        with zipfile.ZipFile(archive,"w") as z:
+            for name,body in [("probe-a.txt",b"Hi5OS archive fixture alpha\n"*8),("probe-b.txt",b"Hi5OS archive fixture beta\n"*5)]:
+                entry=zipfile.ZipInfo(name,date_time=(2026,1,1,0,0,0))
+                entry.compress_type=zipfile.ZIP_DEFLATED
+                z.writestr(entry,body)
+        archive_bytes=archive.read_bytes()
+        with transfer.open("wb") as f:f.truncate(64*1024*1024)
+        subprocess.run(["mkfs.fat","-F","32","-s","1","-n","HI5TRANSFER",str(transfer)],check=True)
+        subprocess.run(["mcopy","-i",str(transfer),str(archive),"::00PROBE.ZIP"],check=True)
         shutil.copyfile(var,vars)
         proc=subprocess.Popen(["qemu-system-x86_64","-machine","q35,accel=tcg","-cpu","max,+rdrand","-m","1024","-smp","1",
             "-drive",f"if=pflash,format=raw,readonly=on,file={code}","-drive",f"if=pflash,format=raw,file={vars}",
             "-drive",f"if=none,id=os,format=raw,readonly=on,file={DIST/'hi5os-v0.3.4.img'}","-device","qemu-xhci","-device","usb-storage,drive=os,bootindex=1",
             "-drive",f"if=none,id=data,format=raw,file={data}","-device","ide-hd,bus=ide.1,drive=data,bootindex=2",
+            "-drive",f"if=none,id=transfer,format=raw,readonly=on,file={transfer}","-device","ide-hd,bus=ide.2,drive=transfer",
             "-netdev","user,id=n0","-device","e1000,netdev=n0,mac=52:54:00:12:34:56","-vga","std","-monitor","none","-no-reboot","-serial",f"file:{log}","-display","none","-qmp",f"unix:{qmp},server=on,wait=off"])
         def wait(marker,seconds=120,prior=0):
             deadline=time.monotonic()+seconds
             while time.monotonic()<deadline:
                 b=log.read_bytes() if log.exists() else b""
                 if marker in b[prior:]:return b[prior:]
-                if proc.poll() is not None or any(x in b[prior:] for x in (b"H5K: PANIC",b"H5K: FAIL ",b"H5K: EXE19_DOWNLOAD_ERROR|",b"H5K: HTTP_DOWNLOAD_FAILED",b"H5K: COPIED_EXE_ERROR|",b"H5K: EXE14_INPUT_ERROR|")):raise RuntimeError(b[-4000:].decode(errors="replace"))
+                if proc.poll() is not None or any(x in b[prior:] for x in (b"H5K: PANIC",b"H5K: FAIL ",b"H5K: EXE19_DOWNLOAD_ERROR|",b"H5K: HTTP_DOWNLOAD_FAILED",b"H5K: COPIED_EXE_ERROR|",b"H5K: EXE14_INPUT_ERROR|",b"H5K: TRANSFER_ERROR|")):raise RuntimeError(b[-4000:].decode(errors="replace"))
                 time.sleep(.15)
             raise RuntimeError(f"Missing {marker!r}: {b[-4000:]!r}")
         try:
@@ -161,7 +180,7 @@ def main():
                 def key(k):
                     call("human-monitor-command",{"command-line":"sendkey "+k});time.sleep(.25)
                 def type_text(s):
-                    for ch in s:key({":":"shift-semicolon","/":"slash",".":"dot","-":"minus"," ":"spc"}.get(ch,ch))
+                    for ch in s:key({":":"shift-semicolon","/":"slash",".":"dot","-":"minus"," ":"spc",";":"semicolon"}.get(ch,ch))
                 call("qmp_capabilities")
                 key("f2");wait(b"GUI_FILES_OPEN");key("ctrl-h");wait(b"HI5FS_EXPLORER")
                 type_text("init");key("ret");wait(b"HI5FS_VOLUME_VERSION=0x0000000000000003")
@@ -276,6 +295,14 @@ def main():
                 off=log.stat().st_size
                 type_text("cd /users/local/7-zip");key("ret")
                 wait(b"HI5FS_DIRECTORY_OPEN",30,off)
+                # Place a small test ZIP alongside the installed application in
+                # this disposable CI volume; it is not part of the vendor payload.
+                off=log.stat().st_size
+                type_text("getmedia 00probe.zip; 00probe.zip");key("ret")
+                imported=wait(b"TRANSFER_IMPORTED",60,off)
+                assert b"HW8_TRANSFER_BYTES=0x%016x"%len(archive_bytes) in imported
+                print("EXE29V_NATIVE_ZIP_IMPORTED",hashlib.sha256(archive_bytes).hexdigest(),flush=True)
+                off=log.stat().st_size
                 # Use actual extended Page Down keys, not a typed command.
                 # Each page publishes fresh visible row coordinates and scroll.
                 page_off=off
@@ -410,9 +437,23 @@ def main():
                     # intermediate step, not sufficient to qualify Hi5FS.
                     kind,row=select_report_row()
                 else:raise AssertionError("Did not reach a known Hi5FS file directory")
-                # A contained first import fault is diagnostic, not a GUI pass.
+                assert exe20_metric(b"EXE29U_LIST_FIXTURE_MASK")&0x200,"Imported ZIP not displayed by genuine 7-Zip"
+                kind,row=select_report_row()
+                assert kind==9,("ZIP row not visible",kind,row)
+                off=log.stat().st_size
+                key("ret")
+                opened=wait(b"EXE14_NATIVE_REPAINT",90,off)
+                print(opened[-18000:].decode(errors="replace"),flush=True)
+                assert b"EXE29T_ACTIVATE_ROW=0x%016x"%row in opened
+                assert b"EXE29T_LIST_NOTICE_RETURNED" in opened and b"EXE29S_DISPINFO_RETURNED" in opened
+                assert b"EXE14_INPUT_ERROR|" not in opened
+                mask=exe20_metric(b"EXE29U_LIST_FIXTURE_MASK")
+                assert mask==0xc20 or mask==0xc00,("Archive must display both known internal files, not its containing directory",mask)
+                assert exe20_metric(b"EXE29U_LIST_COUNT") in (2,3)
+                capture_frame(call,"7zip-archive-open.ppm","genuine-zip-archive-contents")
+                print("EXE29V_GENUINE_ZIP_OPEN_QUALIFIED",flush=True)
                 call("quit")
-            proc.wait(timeout=20);verify_disk(data)
+            proc.wait(timeout=20);verify_disk(data,archive_bytes)
         except Exception:
             # Preserve the actual desktop on failure, even before download.
             if proc.poll() is None and qmp.exists():

@@ -11869,6 +11869,9 @@ fn exe29u_fixture_kind(row:&Exe29mListRow)->u64{
     else if name.eq_ignore_ascii_case("7zFM.exe"){6}
     else if name.eq_ignore_ascii_case("7z.dll"){7}
     else if name.eq_ignore_ascii_case("7z2606-x64.exe"){8}
+    else if name.eq_ignore_ascii_case("00probe.zip"){9}
+    else if name.eq_ignore_ascii_case("probe-a.txt"){10}
+    else if name.eq_ignore_ascii_case("probe-b.txt"){11}
     else{0}
 }
 pub fn copied_report_target()->Option<(usize,usize)>{unsafe{
@@ -11892,11 +11895,11 @@ pub fn copied_report_target()->Option<(usize,usize)>{unsafe{
                 &&[-4,0,4].iter().all(|&dx|[-7,0,7].iter().all(|&dy|
                     direct_manual_hit(d,root,[q[0]+x+dx,q[1]+y+dy])==Some(h))){
                 let kind=if DIRECT_COPIED_INSTALLED{exe29u_fixture_kind(&rows[row])}else{0};
-                let rank=if (1..=5).contains(&kind){kind}else{99};
+                let rank=if kind==9{0}else if (1..=5).contains(&kind){kind}else{99};
                 if best.as_ref().is_none_or(|(old,_,_,_,_)|rank<*old){
                     best=Some((rank,kind,row,((q[0]+x-r[0])as usize,(q[1]+y-r[1])as usize),h));
                 }
-                if rank==1{break;}
+                if rank==0||rank==1{break;}
             }
         }
         if DIRECT_COPIED_INSTALLED{
