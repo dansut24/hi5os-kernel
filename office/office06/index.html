@@ -93,5 +93,5 @@ $('#saveNow').onclick=saveDocument;
 document.addEventListener('keydown',e=>{if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='s'){e.preventDefault();saveDocument()}});
 document.addEventListener('paste',e=>{if(e.target.isContentEditable){e.preventDefault();document.execCommand('insertText',false,e.clipboardData.getData('text/plain'));markDirty()}});
 window.addEventListener('beforeunload',e=>{if(Object.values(states).includes('Unsaved changes')){e.preventDefault();e.returnValue=''}});
-restoreDocuments();switchApp('word');
+restoreDocuments();switchApp('word');if(document.title!=='Hi5Office — Restored')document.title='Hi5Office — Ready';
 </script></body></html>
