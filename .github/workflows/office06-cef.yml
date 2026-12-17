@@ -1,7 +1,7 @@
-name: OFFICE06 — CEF workspace visual qualification
+name: OFFICE07 — Persistent CEF document workspace
 on:
   push:
-    branches: [ci/office06-cef]
+    branches: [ci/office07-persistence]
     paths: [.github/workflows/office06-cef.yml, 'office/office06/**']
   workflow_dispatch:
 permissions:
@@ -20,7 +20,7 @@ jobs:
           CHROME_PATH="$(command -v google-chrome)" node office/office06/render-ci.mjs
       - uses: actions/upload-artifact@v4
         with:
-          name: office06-chromium-preview
+          name: office07-chromium-preview
           path: screenshots/*.png
   native-cef:
     runs-on: ubuntu-24.04
@@ -69,9 +69,28 @@ jobs:
           xdotool mousemove 1722 23 click 1
           sleep 2
           import -window root native-screenshots/Hi5Office-CEF-Second.png
+          xdotool mousemove 850 540 click 1 key ctrl+End
+          xdotool type --clearmodifiers " OFFICE07 native persistence fixture"
+          xdotool key ctrl+s
+          for i in $(seq 1 15); do grep -q HI5OFFICE_LOCAL_SAVE_PASS native-screenshots/native.log && break; sleep 1; done
+          grep -q HI5OFFICE_LOCAL_SAVE_PASS native-screenshots/native.log
+          wmctrl -c Hi5Office
+          for i in $(seq 1 20); do kill -0 "$app" 2>/dev/null || break; sleep 1; done
+          if kill -0 "$app" 2>/dev/null; then echo "Native app did not close"; exit 1; fi
+          wait "$app"
+          /opt/hi5cef/hi5office >native-screenshots/reopen.log 2>&1 &
+          app=$!
+          trap "kill $app 2>/dev/null || true" EXIT
+          for i in $(seq 1 30); do grep -q HI5OFFICE_LOCAL_RESTORE_PASS native-screenshots/reopen.log && break; sleep 1; done
+          grep -q HI5OFFICE_LOCAL_RESTORE_PASS native-screenshots/reopen.log
+          wmctrl -r Hi5Office -b add,maximized_vert,maximized_horz
+          sleep 2
+          import -window root native-screenshots/Hi5Office-CEF-Reopened.png
+          echo "PASS: native CEF save and cold reopen"
+
           '
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: office06-native-cef-evidence
+          name: office07-native-cef-evidence
           path: native-screenshots/
