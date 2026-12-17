@@ -1,0 +1,28 @@
+name: CHROMIUM-CI01
+on:
+  push:
+    branches: [ci/chromium-ci01]
+    paths: [.github/workflows/chromium-ci01.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  preflight:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Measure native runner capacity
+        shell: bash
+        run: |
+          set -euo pipefail
+          lscpu | grep -E '^(CPU\(s\)|Architecture):'
+          free -h
+          df -h "$RUNNER_TEMP" "$GITHUB_WORKSPACE"
+          for tool in git python3 clang ninja; do command -v "$tool" || true; done
+          available=$(df -B1 --output=avail "$GITHUB_WORKSPACE" | tail -1)
+          echo "Available workspace bytes: $available"
+          if (( available < 100 * 1024 * 1024 * 1024 )); then
+            echo "Full Chromium checkout/build storage target not met; preflight only."
+          else
+            echo "Storage target met; full build remains unqualified."
+          fi
