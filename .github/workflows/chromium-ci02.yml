@@ -45,6 +45,7 @@ jobs:
           apt-get -y --no-install-recommends build-dep "chromium=$v"
           apt-get clean
           cd /work/src
+          echo '0731a4eff024121bef63aa5d598bdde12e4d8d9f5f216a5f984442218761873b  /work/compact-caption.patch' | sha256sum -c
           git apply --check /work/compact-caption.patch
           git apply /work/compact-caption.patch
           export DEB_BUILD_OPTIONS="parallel=4 nocheck nodoc terse"
@@ -65,9 +66,9 @@ jobs:
           --- a/chrome/browser/ui/views/frame/opaque_browser_frame_view.cc
           +++ b/chrome/browser/ui/views/frame/opaque_browser_frame_view.cc
           @@ -576,6 +576,19 @@
-            const auto info = GetClientFrameElementInfo();
-            const auto frame_height = FrameBorderInsets(false).top();
-            const auto top_height = layout_->NonClientTopHeight(false);
+             const auto info = GetClientFrameElementInfo();
+             const auto frame_height = FrameBorderInsets(false).top();
+             const auto top_height = layout_->NonClientTopHeight(false);
           +#if BUILDFLAG(IS_LINUX)
           +  // Hi5Word's native PWA tab strip and caption controls share one row.
           +  // Do not add the standalone app titlebar height to its tab height.
@@ -81,9 +82,9 @@ jobs:
           +                     frame_height + info.tabstrip_preferred_height});
           +  }
           +#endif
-            return std::max(
-                frame_height + info.toolbar_minimum_height,
-                top_height + info.tabstrip_preferred_height -
+             return std::max(
+                 frame_height + info.toolbar_minimum_height,
+                 top_height + info.tabstrip_preferred_height -
           PATCH
           cat >"$work/debian-component.mk" <<'CONFIG'
           include debian/rules
