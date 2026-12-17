@@ -1,0 +1,77 @@
+name: OFFICE06 — CEF workspace visual qualification
+on:
+  push:
+    branches: [ci/office06-cef]
+    paths: [.github/workflows/office06-cef.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  visual-preview:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Render actual workspace in preinstalled Chromium
+        run: |
+          cd office/office06
+          npm install --no-save playwright
+          cd ../..
+          CHROME_PATH="$(command -v google-chrome)" node office/office06/render-ci.mjs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: office06-chromium-preview
+          path: screenshots/*.png
+  native-cef:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - name: Prepare pinned prebuilt CEF SDK
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libgtk-3-dev libx11-dev libnss3 libasound2t64 xvfb xauth openbox wmctrl xdotool imagemagick
+          cd "$RUNNER_TEMP"
+          file='cef_binary_156.0.35+gee5e2fa+chromium-156.0.8078.149_linux64_minimal.tar.xz'
+          curl --fail --location --retry 2 -o "$file" "https://cef-builds.spotifycdn.com/$file"
+          echo "97cfc0203daef493db706a177155d45ff086f6f34c6cf7dda9869c11f8cae663  $file" | sha256sum -c
+          tar -xf "$file"
+          sdk="$RUNNER_TEMP/${file%.tar.xz}"
+          echo "CEF_SDK=$sdk" >> "$GITHUB_ENV"
+      - name: Build small native application, not Chromium
+        run: |
+          cmake -S office/office06 -B "$RUNNER_TEMP/office-build" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCEF_ROOT="$CEF_SDK" -DHI5_X11_LIB=/usr/lib/x86_64-linux-gnu/libX11.so
+          cmake --build "$RUNNER_TEMP/office-build" --parallel 3
+          cp "$RUNNER_TEMP/office-build/hi5office" "$CEF_SDK/Release/"
+          cp -a "$CEF_SDK/Resources/." "$CEF_SDK/Release/"
+          sudo ln -s "$CEF_SDK/Release" /opt/hi5cef
+          sudo chown root:root "$CEF_SDK/Release/chrome-sandbox"
+          sudo chmod 4755 "$CEF_SDK/Release/chrome-sandbox"
+      - name: Capture actual native CEF window
+        run: |
+          mkdir -p native-screenshots
+          xvfb-run -a -s "-screen 0 1920x1080x24" bash -c '
+          set -euo pipefail
+          openbox >/tmp/hi5-openbox.log 2>&1 &
+          /opt/hi5cef/hi5office >native-screenshots/native.log 2>&1 &
+          app=$!
+          trap "kill $app 2>/dev/null || true" EXIT
+          for i in $(seq 1 45); do
+            if ! kill -0 "$app" 2>/dev/null; then cat native-screenshots/native.log; exit 1; fi
+            if wmctrl -l | grep -q Hi5Office && grep -q HI5OFFICE_CEF_FRAME_READY native-screenshots/native.log; then break; fi
+            sleep 1
+          done
+          grep -q HI5OFFICE_CEF_FRAME_READY native-screenshots/native.log
+          wmctrl -r Hi5Office -b add,maximized_vert,maximized_horz
+          sleep 3
+          import -window root native-screenshots/Hi5Office-CEF-Light.png
+          xdotool mousemove 1722 23 click 1
+          sleep 2
+          import -window root native-screenshots/Hi5Office-CEF-Second.png
+          '
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: office06-native-cef-evidence
+          path: native-screenshots/
