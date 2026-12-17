@@ -2,7 +2,7 @@ name: OFFICE06 — CEF workspace visual qualification
 on:
   push:
     branches: [ci/office06-cef]
-    paths: [.github/workflows/office06-cef.yml]
+    paths: [.github/workflows/office06-cef.yml, 'office/office06/**']
   workflow_dispatch:
 permissions:
   contents: read
