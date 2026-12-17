@@ -1,3 +1,6 @@
 # OFFICE06 — Hi5Office independent CEF workspace
 An original unified office shell with three sample documents, light/dark appearance, editable content, ribbon and properties. The 46px frameless title row is part of the application rather than a Chromium PWA native tab/titlebar combination; the ribbon directly follows its 42px navigation row. No patch to libcef or complete Chromium rebuild.
 The CEF host serves only the embedded workspace, blocks external navigation, requires non-root execution, keeps sandbox enabled and exposes only three window commands from a user-gesture on the trusted main frame. Native dragging, minimise/maximise/close and resizing require guest qualification. Word, Sheet and Slides use prototype in-memory editing; production formats, save, detachment, native Office engine integration and accessibility qualification remain outstanding.
+
+## OFFICE07 — Local document persistence
+Each of the three sample documents can be explicitly saved and reopened independently using a private, per-user CEF profile. Ctrl+S, dirty status, bounded and sanitised document storage and reload regression tests are included. This is still a local draft format, not DOCX/XLSX/PPTX, nor integration with the existing native Office engine. External file import/export and production document-format support remain separate gates.
