@@ -1,7 +1,7 @@
-name: OFFICE07 — Persistent CEF document workspace
+name: OFFICE07-R1 — Native HTML rendering and persistence
 on:
   push:
-    branches: [ci/office07-persistence]
+    branches: [ci/office07-r1]
     paths: [.github/workflows/office06-cef.yml, 'office/office06/**']
   workflow_dispatch:
 permissions:
@@ -59,10 +59,11 @@ jobs:
           trap "kill $app 2>/dev/null || true" EXIT
           for i in $(seq 1 45); do
             if ! kill -0 "$app" 2>/dev/null; then cat native-screenshots/native.log; exit 1; fi
-            if wmctrl -l | grep -q Hi5Office && grep -q HI5OFFICE_CEF_FRAME_READY native-screenshots/native.log; then break; fi
+            if wmctrl -l | grep -q Hi5Office && grep -q HI5OFFICE_RENDER_READY native-screenshots/native.log; then break; fi
             sleep 1
           done
           grep -q HI5OFFICE_CEF_FRAME_READY native-screenshots/native.log
+          grep -q HI5OFFICE_RENDER_READY native-screenshots/native.log
           wmctrl -r Hi5Office -b add,maximized_vert,maximized_horz
           sleep 3
           import -window root native-screenshots/Hi5Office-CEF-Light.png
