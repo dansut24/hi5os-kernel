@@ -1,0 +1,107 @@
+name: CHROMIUM-CI02
+on:
+  push:
+    branches: [ci/chromium-ci01]
+    paths: [.github/workflows/chromium-ci02.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native-compile:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    steps:
+      - name: Prepare disposable runner
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc
+          df -h "$RUNNER_TEMP"
+          free -h
+      - name: Stage and build exact Debian Chromium
+        shell: bash
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/hi5-chromium"
+          mkdir -p "$work"
+          cat >"$work/compile.sh" <<'BUILD'
+          #!/bin/bash
+          set -euo pipefail
+          export DEBIAN_FRONTEND=noninteractive
+          v='156.0.8078.149-1~deb13u1'
+          apt-get -o APT::Update::Error-Mode=any update
+          apt-get -y --no-install-recommends install ca-certificates git dpkg-dev xz-utils
+          printf 'deb-src https://security.debian.org/debian-security trixie-security main\ndeb-src https://deb.debian.org/debian trixie main\n' >/etc/apt/sources.list.d/hi5-source.list
+          apt-get -o APT::Update::Error-Mode=any update
+          cd /work
+          apt-get source --download-only "chromium=$v"
+          sha256sum -c <<'HASHES'
+          1350b1e65c1909034bd45e22c3dcf6096528b8af5376e48e97135fa4ada4c6ac  chromium_156.0.8078.149-1~deb13u1.dsc
+          c03f51d46342a8135bac49c2ace4fff6857732d34767868feb140c547826a808  chromium_156.0.8078.149.orig-pre-gen.tar.xz
+          320606ae0427bd0dc670a59125520aa3b7fb85716899797b66993454d6fa2942  chromium_156.0.8078.149.orig.tar.xz
+          817e456ca4235c1640aaa4d9d0d6df5eba7ea1afb4f2e30d6b0a6e43713b589a  chromium_156.0.8078.149-1~deb13u1.debian.tar.xz
+          HASHES
+          dpkg-source -x "chromium_$v.dsc" src
+          apt-get -y --no-install-recommends build-dep "chromium=$v"
+          apt-get clean
+          cd /work/src
+          git apply --check /work/compact-caption.patch
+          git apply /work/compact-caption.patch
+          export DEB_BUILD_OPTIONS="parallel=4 nocheck nodoc terse"
+          export COMPONENT_BUILD_ARCHS=amd64
+          export HOME=/tmp/hi5-builder
+          install -d -o nobody -g nogroup "$HOME"
+          chown -R nobody:nogroup /work/src
+          runuser -u nobody --preserve-environment -- make -f debian/rules override_dh_auto_configure
+          runuser -u nobody --preserve-environment -- make -f /work/debian-component.mk hi5-office-configure
+          echo HI5_STAGE_GN_PASS
+          runuser -u nobody --preserve-environment -- ninja -j4 -C out/Release chrome chrome_sandbox
+          test -x out/Release/chrome
+          test -x out/Release/chrome_sandbox
+          runuser -u nobody --preserve-environment -- out/Release/chrome --version
+          echo HI5_STAGE_COMPILE_PASS
+          BUILD
+          cat >"$work/compact-caption.patch" <<'PATCH'
+          --- a/chrome/browser/ui/views/frame/opaque_browser_frame_view.cc
+          +++ b/chrome/browser/ui/views/frame/opaque_browser_frame_view.cc
+          @@ -576,6 +576,19 @@
+            const auto info = GetClientFrameElementInfo();
+            const auto frame_height = FrameBorderInsets(false).top();
+            const auto top_height = layout_->NonClientTopHeight(false);
+          +#if BUILDFLAG(IS_LINUX)
+          +  // Hi5Word's native PWA tab strip and caption controls share one row.
+          +  // Do not add the standalone app titlebar height to its tab height.
+          +  const auto* app_controller =
+          +      web_app::AppBrowserController::From(GetBrowserView()->browser());
+          +  if (app_controller && app_controller->AppUsesTabbed() &&
+          +      app_controller->app_id() == "mdjbodlgealdbiggeehcemhakapikekc" &&
+          +      info.tabstrip_preferred_height > 0) {
+          +    return std::max({top_height,
+          +                     frame_height + info.toolbar_minimum_height,
+          +                     frame_height + info.tabstrip_preferred_height});
+          +  }
+          +#endif
+            return std::max(
+                frame_height + info.toolbar_minimum_height,
+                top_height + info.tabstrip_preferred_height -
+          PATCH
+          cat >"$work/debian-component.mk" <<'CONFIG'
+          include debian/rules
+          .PHONY: hi5-office-configure
+          hi5-office-configure: out/Release/gn
+          	./out/Release/gn gen out/Release --args="$(defines)"
+          	test ! -d pre-gen || python3 debian/deb_pre_gen.py -C out/Release add-ninja-hooks
+          CONFIG
+          docker run --rm --name hi5-ci02 --memory=12g --memory-swap=14g --cpus=4 -v "$work:/work" debian@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 /bin/bash /work/compile.sh &
+          job=$!
+          trap 'docker stop -t 10 hi5-ci02 >/dev/null 2>&1 || true' EXIT
+          while kill -0 "$job" 2>/dev/null; do
+            avail=$(df -B1 --output=avail "$work" | tail -1)
+            if (( avail < 10 * 1024 * 1024 * 1024 )); then
+              echo "STOP: runner disk reserve reached"
+              docker stop -t 10 hi5-ci02
+              exit 1
+            fi
+            sleep 30
+          done
+          wait "$job"
