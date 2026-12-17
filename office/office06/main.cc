@@ -18,6 +18,15 @@
 namespace {
 #include "page.h"
 constexpr char kURL[]="hi5office://workspace/";
+class HtmlResponse final : public CefStreamResourceHandler {
+ public:
+ HtmlResponse(CefResponse::HeaderMap headers):CefStreamResourceHandler(200,"OK","text/html",headers,CefStreamReader::CreateForData(const_cast<char*>(kPage),std::strlen(kPage))){}
+ void GetResponseHeaders(CefRefPtr<CefResponse> response,int64_t& length,CefString& redirect) override {
+  CefStreamResourceHandler::GetResponseHeaders(response,length,redirect);
+  response->SetMimeType("text/html");response->SetCharset("utf-8");length=std::strlen(kPage);
+ }
+ private: IMPLEMENT_REFCOUNTING(HtmlResponse);
+};
 class Scheme final : public CefSchemeHandlerFactory {
  public:
  CefRefPtr<CefResourceHandler> Create(CefRefPtr<CefBrowser>,CefRefPtr<CefFrame>,const CefString&,CefRefPtr<CefRequest> r) override {
@@ -26,7 +35,7 @@ class Scheme final : public CefSchemeHandlerFactory {
   headers.emplace("Content-Security-Policy","default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'");
   headers.emplace("X-Content-Type-Options","nosniff");
   headers.emplace("Cache-Control","no-store");
-  return new CefStreamResourceHandler(200,"OK","text/html; charset=utf-8",headers,CefStreamReader::CreateForData(const_cast<char*>(kPage),std::strlen(kPage)));
+  return new HtmlResponse(headers);
  }
  private: IMPLEMENT_REFCOUNTING(Scheme);
 };
@@ -37,6 +46,7 @@ class Client final : public CefClient,public CefRequestHandler,public CefDragHan
  CefRefPtr<CefDisplayHandler> GetDisplayHandler() override {return this;}
  void OnTitleChange(CefRefPtr<CefBrowser> browser,const CefString& title) override {
   if(browser->GetMainFrame()->GetURL()!=kURL)return;
+  if(title.ToString()=="Hi5Office — Ready")std::fprintf(stderr,"HI5OFFICE_RENDER_READY\n");
   if(title.ToString()=="Hi5Office — Saved")std::fprintf(stderr,"HI5OFFICE_LOCAL_SAVE_PASS\n");
   if(title.ToString()=="Hi5Office — Restored")std::fprintf(stderr,"HI5OFFICE_LOCAL_RESTORE_PASS\n");
  }
