@@ -8,6 +8,10 @@
 #include "include/views/cef_browser_view.h"
 #include "include/views/cef_window.h"
 #include "include/views/cef_fill_layout.h"
+#include "include/cef_display_handler.h"
+#include <filesystem>
+#include <pwd.h>
+#include <sys/stat.h>
 #include <cstdio>
 #include <cstring>
 #include <unistd.h>
@@ -27,9 +31,15 @@ class Scheme final : public CefSchemeHandlerFactory {
  private: IMPLEMENT_REFCOUNTING(Scheme);
 };
 CefRefPtr<CefWindow> Window(CefRefPtr<CefBrowser> b){auto v=CefBrowserView::GetForBrowser(b);return v?v->GetWindow():nullptr;}
-class Client final : public CefClient,public CefRequestHandler,public CefDragHandler {
+class Client final : public CefClient,public CefRequestHandler,public CefDragHandler,public CefDisplayHandler {
  public:
  CefRefPtr<CefRequestHandler> GetRequestHandler() override {return this;}
+ CefRefPtr<CefDisplayHandler> GetDisplayHandler() override {return this;}
+ void OnTitleChange(CefRefPtr<CefBrowser> browser,const CefString& title) override {
+  if(browser->GetMainFrame()->GetURL()!=kURL)return;
+  if(title.ToString()=="Hi5Office — Saved")std::fprintf(stderr,"HI5OFFICE_LOCAL_SAVE_PASS\n");
+  if(title.ToString()=="Hi5Office — Restored")std::fprintf(stderr,"HI5OFFICE_LOCAL_RESTORE_PASS\n");
+ }
  CefRefPtr<CefDragHandler> GetDragHandler() override {return this;}
  bool OnBeforeBrowse(CefRefPtr<CefBrowser> browser,CefRefPtr<CefFrame> frame,CefRefPtr<CefRequest> req,bool gesture,bool) override {
   auto u=req->GetURL().ToString();
@@ -82,7 +92,11 @@ class App final : public CefApp,public CefBrowserProcessHandler {
 int main(int argc,char**argv){
  if(getuid()==0){std::fprintf(stderr,"Hi5Office must not run as root\n");return 1;}
  CefMainArgs args(argc,argv);CefRefPtr<App> app(new App());int code=CefExecuteProcess(args,app,nullptr);if(code>=0)return code;
- CefSettings settings;settings.no_sandbox=false;settings.command_line_args_disabled=true;
+ // Private, per-user persistent CEF profile; no privileged filesystem bridge.
+ const auto* pw=getpwuid(getuid());if(!pw||!pw->pw_dir||pw->pw_dir[0]!='/')return 1;
+ std::filesystem::path profile=std::filesystem::path(pw->pw_dir)/".local/share/hi5office/cef";
+ std::error_code ec;umask(0077);std::filesystem::create_directories(profile,ec);if(ec||std::filesystem::is_symlink(profile,ec)||ec)return 1;std::filesystem::permissions(profile,std::filesystem::perms::owner_all,std::filesystem::perm_options::replace,ec);if(ec)return 1;
+ CefSettings settings;CefString(&settings.root_cache_path)=profile.string();CefString(&settings.cache_path)=profile.string();settings.no_sandbox=false;settings.command_line_args_disabled=true;
  CefString(&settings.resources_dir_path)="/opt/hi5cef";CefString(&settings.locales_dir_path)="/opt/hi5cef/locales";
  if(!CefInitialize(args,settings,app,nullptr))return CefGetExitCode();
  CefRunMessageLoop();CefShutdown();return 0;
