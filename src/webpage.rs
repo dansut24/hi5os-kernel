@@ -25,8 +25,8 @@ const PIX_W:usize=320;const PIX_H:usize=180;const PIX_CAP:usize=PIX_W*PIX_H*3;
 const NO_PHOTO:Photo=Photo{w:0,h:0,bytes:[0;PIX_CAP]};
 static mut PHOTOS:[Photo;BASE_IMAGES]=[NO_PHOTO;BASE_IMAGES];
 #[link(name="hi5image",kind="static")]extern "C"{fn hi5_image_decode(data:*const u8,len:usize,out:*mut u8,cap:usize,w:*mut u32,h:*mut u32)->i32;}
-#[derive(Clone,Copy)]struct Rule{selector:[u8;96],len:usize,style:Block,spec:u16,important:bool,order:u32,deferred:u32}
-const EMPTY_RULE:Rule=Rule{selector:[0;96],len:0,style:EMPTY,spec:0,important:false,order:0,deferred:0};
+#[derive(Clone,Copy)]struct Rule{selector:[u8;256],len:usize,style:Block,spec:u16,important:bool,order:u32,deferred:u32}
+const EMPTY_RULE:Rule=Rule{selector:[0;256],len:0,style:EMPTY,spec:0,important:false,order:0,deferred:0};
 const RULE_CAP:usize=3072;
 static mut RULES:[Rule;RULE_CAP]=[EMPTY_RULE;RULE_CAP];
 const TEXT:usize=192;
@@ -188,7 +188,7 @@ fn style(b:&mut Block,s:&[u8],important:bool,vars:Option<&[CssVar]>){
         let bit=if k.eq_ignore_ascii_case(b"color"){if let Some(c)=rgb(v){b.color=Some(c);COLOR}else{0}}
         else if k.eq_ignore_ascii_case(b"background-color")||k.eq_ignore_ascii_case(b"background"){if v==b"transparent"||v==b"none"{b.bg=None;BG}else if let Some(c)=background(v){b.bg=Some(c);BG}else{0}}
         else if k.eq_ignore_ascii_case(b"font-weight"){if matches!(v,b"bold"|b"bolder"|b"600"|b"700"|b"800"|b"900"){b.font_bold=Some(true);FONT_WEIGHT}else if matches!(v,b"normal"|b"lighter"|b"100"|b"200"|b"300"|b"400"|b"500"){b.font_bold=Some(false);FONT_WEIGHT}else{0}}
-        else if k.eq_ignore_ascii_case(b"font-size"){if let Some(n)=length(v).filter(|n|*n>0){b.font_px=n.clamp(8,48)as u8;FONT_SIZE}else{0}}
+        else if k.eq_ignore_ascii_case(b"font-size"){if let Some(n)=length(v).filter(|n|*n>0){b.font_px=n.clamp(8,36)as u8;FONT_SIZE}else{0}}
         else if k.eq_ignore_ascii_case(b"text-align"){if matches!(v,b"left"|b"start"|b"center"|b"right"|b"end"){b.align_set=true;b.align=if v==b"center"{1}else if matches!(v,b"right"|b"end"){2}else{0};ALIGN}else{0}}
         else if k.eq_ignore_ascii_case(b"text-decoration")||k.eq_ignore_ascii_case(b"text-decoration-line"){if matches!(v,b"none"|b"underline"){b.underline=Some(v==b"underline");DECORATION}else{0}}
         else if k.eq_ignore_ascii_case(b"position"){if matches!(v,b"static"|b"relative"|b"absolute"|b"fixed"|b"sticky"){b.abs_pos=matches!(v,b"absolute"|b"fixed");POSITION}else{0}}
@@ -208,7 +208,7 @@ fn style(b:&mut Block,s:&[u8],important:bool,vars:Option<&[CssVar]>){
         else if k.eq_ignore_ascii_case(b"float"){if matches!(v,b"left"|b"right"){b.float_pack=true;FLOAT}else if v==b"none"{b.float_pack=false;FLOAT}else{0}}
         else if k.eq_ignore_ascii_case(b"visibility"){if matches!(v,b"hidden"|b"collapse"){b.vis_hidden=true;VISIBILITY}else if v==b"visible"{b.vis_hidden=false;VISIBILITY}else{0}}
         else if k.eq_ignore_ascii_case(b"opacity"){let v=v.strip_suffix(b"%").unwrap_or(v);if !v.is_empty()&&v.iter().all(|c|c.is_ascii_digit()||*c==b'.'){b.opacity_zero=!v.iter().any(|c|(b'1'..=b'9').contains(c));OPACITY}else{0}}
-        else if k.eq_ignore_ascii_case(b"display"){if v==b"none"{b.display=Some(false);b.layout=0;b.inline_display=false;DISPLAY}else if [b"block".as_slice(),b"inline",b"inline-block",b"flex",b"inline-flex",b"grid",b"inline-grid",b"table",b"list-item",b"contents"].contains(&v){b.display=Some(true);b.inline_display=matches!(v,b"inline"|b"inline-block"|b"inline-flex"|b"inline-grid");b.layout=if matches!(v,b"flex"|b"inline-flex"){1}else if matches!(v,b"grid"|b"inline-grid"){2}else{0};DISPLAY}else{0}}
+        else if k.eq_ignore_ascii_case(b"display"){if v==b"none"{b.display=Some(false);b.layout=0;b.inline_display=false;DISPLAY}else if [b"block".as_slice(),b"inline",b"inline-block",b"flex",b"inline-flex",b"grid",b"inline-grid",b"table",b"list-item",b"contents"].contains(&v){b.display=Some(true);b.inline_display=matches!(v,b"inline"|b"inline-block"|b"inline-flex"|b"inline-grid");b.layout=if matches!(v,b"flex"|b"inline-flex"){1}else if matches!(v,b"grid"|b"inline-grid"){2}else if v==b"contents"{4}else{0};DISPLAY}else{0}}
         else{0};b.declared|=bit;
     }
 }
@@ -383,7 +383,7 @@ impl Page{
             if tag.eq_ignore_ascii_case(b"a"){next.link=attr(a,b"href").and_then(|v|url(base,v)).map_or(0,|l|self.intern_link(l));}
             // Match once; custom properties inherit and cascade before normal declarations.
             let mut matched=CssVec::new();
-            for (i,rule) in rules[..nr].iter().enumerate(){if selector_match(&rule.selector[..rule.len],tag,a,src,dom,parents[depth-1]){matched.push(i);}}
+            for (i,rule) in rules[..nr].iter().enumerate(){if selector_match(&rule.selector[..rule.len],tag,a,src,dom,node){matched.push(i);}}
             let mut vars=variable_scopes[depth-1].clone();
             for important in [false,true]{
                 for &i in &matched{let rule=&rules[i];if rule.important==important&&rule.deferred>0{css_var_declarations(&mut vars,&deferred[rule.deferred as usize-1],important);}}
@@ -398,7 +398,7 @@ impl Page{
                 }
                 if let Some(v)=attr(a,b"style"){let mut st=EMPTY;style(&mut st,v,important,Some(&vars));merge_style(&mut next,&st);}
             }
-            if next.layout==1&&next.flex_column{next.layout=3;}if next.inline_display{next.flow=parent.flow;}else if next.display==Some(true)&&!void{next.flow=node as u16;}
+            if next.layout==1&&next.flex_column{next.layout=3;}if next.layout==4{next.layout=parent.layout;next.columns=parent.columns;next.tracks=parent.tracks;next.gap=parent.gap;next.flex_column=parent.flex_column;next.flow=parent.flow;}else if next.inline_display{next.flow=parent.flow;}else if next.display==Some(true)&&!void{next.flow=if inline_tag(tag)&&next.layout==0&&(parent.float_pack||parent.inline_display){parent.flow}else{node as u16};}
             if let Some(v)=attr(a,b"id"){let n=v.len().min(32);next.id[..n].copy_from_slice(&v[..n]);next.id_len=n;}
             // aria-hidden affects accessibility, not visual display. An ancestor display:none cannot be overridden by a descendant.
             next.gone=computed[depth-1].gone||next.display==Some(false)||attr(a,b"hidden").is_some()||(next.abs_pos&&(next.clip_hidden||(next.width_px==1&&next.min_h==1)));next.hidden=next.gone||next.vis_hidden||next.opacity_zero;
@@ -896,13 +896,13 @@ Object.defineProperty(document,'location',{get:()=>__h5location,set:__h5navigate
         true
     }
     fn cols(b:&Block,width:usize)->usize{if matches!(b.kind,3|4){return TEXT;}(width.saturating_sub((b.padding as usize+b.margin as usize)*2)/if b.kind==1{14}else{9}).clamp(8,TEXT)}
-    fn font_size(b:&Block)->u32{if b.font_px>0{(b.font_px as u32).clamp(8,48)}else if b.kind==1{24}else{16}}
+    fn font_size(b:&Block)->u32{if b.font_px>0{(b.font_px as u32).clamp(8,36)}else if b.kind==1{24}else{16}}
     fn font_bold(b:&Block)->bool{b.font_bold.unwrap_or(b.kind==1)}
     fn text_width(b:&Block,t:&[u8])->usize{crate::web_text::measure(t,Self::font_size(b),Self::font_bold(b))}
     fn height(b:&Block)->usize{(if matches!(b.kind,3|4){38}else if b.font_px>0{(2*Self::font_size(b) as usize).max(12)}else if b.kind==1{30}else{22})+(2*(b.padding as usize+b.margin as usize)).min(28)}
     fn box_width(b:&Block,w:usize)->usize{let mut n=w;if b.width_px>0{n=n.min(b.width_px as usize);}else if b.width_pct>0{n=n.min(w*b.width_pct as usize/100);}if b.max_px>0{n=n.min(b.max_px as usize);}else if b.max_pct>0{n=n.min(w*b.max_pct as usize/100);}n.max(1)}
     fn photo(b:&Block)->Option<PhotoView<'static>>{let i=(b.image as usize).checked_sub(1)?;if i<BASE_IMAGES{let p=unsafe{&(*core::ptr::addr_of!(PHOTOS))[i]};(p.w>0&&p.h>0).then_some(PhotoView{w:p.w,h:p.h,bytes:&p.bytes})}else{let p=unsafe{(&*core::ptr::addr_of!(EXTRA_PHOTOS)).get(i-BASE_IMAGES)?.as_deref()?};Some(PhotoView{w:p.w,h:p.h,bytes:&p.bytes})}}
-    fn image_size(b:&Block,p:&PhotoView<'_>,width:usize)->(usize,usize){let max=width.saturating_sub(8).max(1);let desired=if b.width_px!=0||b.width_pct!=0{max.min(600)}else{p.w.min(max)};let w=desired.min(480*p.w/p.h).max(1);(w,(w*p.h/p.w).max(1))}
+    fn image_size(b:&Block,p:&PhotoView<'_>,width:usize)->(usize,usize){let max=width.saturating_sub(8).max(1);let desired=if b.width_px!=0||b.width_pct!=0{max.min(600)}else{p.w.min(max)};let w=desired.min(480*p.w/p.h).min(260*p.w/p.h).max(1);(w,(w*p.h/p.w).max(1))}
     fn cell_height(b:&Block,width:usize)->usize{Self::photo(b).map_or(Self::height(b),|p|Self::image_size(b,&p,width).1+8)}
     fn line_end(b:&Block,width:usize,off:usize)->usize{
         if Self::photo(b).is_some()||matches!(b.kind,3|4){return b.len;}
@@ -926,7 +926,7 @@ Object.defineProperty(document,'location',{get:()=>__h5location,set:__h5navigate
         while *index<end_index&&self.blocks[*index].len==0{*index+=1;*offset=0;}if *index>=end_index{return None;}let b=&self.blocks[*index];let group=Self::group_at(b,level);let mut row=LayoutRow{cells:[Cell{index:*index,start:*offset,end:b.len,x:0,w:width,last:0};FLOW_CELLS],len:1,h:Self::cell_height(b,width)};
         if *offset==0&&level<GROUP_DEPTH&&group.id!=0&&group.cols>=2&&width>=160{
             let limit=(group.cols as usize).min(FLOW_CELLS);let mut starts=[0usize;FLOW_CELLS];let mut ends=[0usize;FLOW_CELLS];let mut count=0;let mut at=*index;
-            while count<limit&&at<end_index{let v=Self::group_at(&self.blocks[at],level);if v.id!=group.id||v.item==0{break;}let item=v.item;let begin=at;while at<end_index{let v=Self::group_at(&self.blocks[at],level);if v.id!=group.id||v.item!=item{break;}at+=1;}starts[count]=begin;ends[count]=at;count+=1;}
+            while count<limit&&at<end_index{while at<end_index&&self.blocks[at].len==0{at+=1;}if at>=end_index{break;}let v=Self::group_at(&self.blocks[at],level);if v.id!=group.id||v.item==0{break;}let item=v.item;let begin=at;while at<end_index{let v=Self::group_at(&self.blocks[at],level);if v.id!=group.id||v.item!=item{break;}at+=1;}starts[count]=begin;ends[count]=at;count+=1;}
             let gap=group.gap as usize;let explicit=group.tracks[0]!=0;let flex=group.cols as usize==FLOW_CELLS;let tracks=if flex{count}else if explicit||group.cols<4{group.cols as usize}else{count};
             if flex&&count>1{
                 // Intrinsic-width text-only flex items can share one navigation row.
@@ -936,7 +936,7 @@ Object.defineProperty(document,'location',{get:()=>__h5location,set:__h5navigate
                     // Intrinsic item width is its widest text block; multi-block
                     // items (li>a+span) stack inside the cell via card draw.
                     let mut cw=0usize;let mut ok=true;
-                    for i in starts[j]..ends[j]{let v=&self.blocks[i];if v.kind>=2||v.len==0||v.width_px!=0||v.width_pct!=0{ok=false;break;}
+                    for i in starts[j]..ends[j]{let v=&self.blocks[i];if v.len==0{continue;}if v.kind>=2||v.width_px!=0||v.width_pct!=0{ok=false;break;}
                         cw=cw.max(Self::text_width(v,&v.buf[..v.len])+2*(v.padding as usize+v.margin as usize+4));}
                     if !ok||cw==0||x+cw>width{break;}
                     let cell=Cell{index:starts[j],start:0,end:self.blocks[starts[j]].len,x,w:cw,last:if ends[j]==starts[j]+1{0}else{ends[j]}};
@@ -959,20 +959,49 @@ Object.defineProperty(document,'location',{get:()=>__h5location,set:__h5navigate
         // or floated items (ul>li>a nav) whose blocks sit in different flows.
         // Padding/margin/background are honoured per cell; a centred row
         // (inherited text-align:center) is centred as a unit, not per item.
-        let packable=|v:&Block|v.width_px==0&&v.width_pct==0&&v.max_px==0&&v.max_pct==0&&v.kind==0&&v.len>0&&v.align<=1;
-        if *offset==0&&group.id==0&&packable(b)&&(b.flow!=0||b.float_pack){
-            let mut count=0;let mut used=0usize;
-            while count<FLOW_CELLS&&*index+count<end_index{let v=&self.blocks[*index+count];
-                if !packable(v)||Self::group_at(v,level).id!=0||v.align!=b.align||!(v.flow==b.flow||(v.float_pack&&b.float_pack)){break;}
+        // Batch 2: packing is also the fallthrough when a flex/grid group
+        // produced no row (single-item ancestor trap: header flex > nav >
+        // floated li, display:contents wrappers, narrow widths). Candidates
+        // must share b's group+item so packing never crosses flex/grid items.
+        // Short headings, width/max-width:100%, any alignment (centred only
+        // when every item is centred, right only when every item is right)
+        // and len0 id placeholders inside the run no longer break packing.
+        let packable=|v:&Block|v.width_px==0&&(v.width_pct==0||v.width_pct>=100)&&v.max_px==0&&(v.max_pct==0||v.max_pct>=100)&&(v.kind==0||(v.kind==1&&v.len<=40))&&v.len>0;
+        if *offset==0&&packable(b)&&(b.flow!=0||b.float_pack){
+            let mut count=0;let mut used=0usize;let mut at=*index;
+            let mut all_center=true;let mut all_right=true;
+            while count<FLOW_CELLS&&at<end_index{
+                if self.blocks[at].len==0{at+=1;continue;}
+                let v=&self.blocks[at];let g=Self::group_at(v,level);
+                let same_group=if group.id==0{g.id==0}else{g.id==group.id&&g.item==group.item};
+                if !packable(v)||!same_group||!(v.flow==b.flow||(v.float_pack&&b.float_pack)){break;}
                 let cw=Self::text_width(v,&v.buf[..v.len])+2*(v.padding as usize+v.margin as usize+3)+2;
-                if used+cw>width{break;}row.cells[count]=Cell{index:*index+count,start:0,end:v.len,x:used,w:cw,last:0};used+=cw;count+=1;
-            }if count>1{if b.align==1{let shift=width.saturating_sub(used)/2;for cell in &mut row.cells[..count]{cell.x+=shift;}}
-                row.len=count;row.h=(0..count).map(|j|Self::height(&self.blocks[*index+j])).max().unwrap_or(22);*index+=count;return Some(row);}
+                if used+cw>width{break;}
+                all_center&=v.align==1;all_right&=v.align==2;
+                row.cells[count]=Cell{index:at,start:0,end:v.len,x:used,w:cw,last:0};used+=cw;count+=1;at+=1;
+            }if count>1{let shift=if all_center{width.saturating_sub(used)/2}else if all_right{width.saturating_sub(used)}else{0};for cell in &mut row.cells[..count]{cell.x+=shift;}
+                row.len=count;row.h=(0..count).map(|j|Self::height(&self.blocks[row.cells[j].index])).max().unwrap_or(22);*index=at;return Some(row);}
             row.cells[0]=Cell{index:*index,start:*offset,end:b.len,x:0,w:width,last:0};
         }
         let bw=Self::box_width(b,width);let bx=if b.auto_margin||(b.align==1&&matches!(b.kind,2|3|4)){width.saturating_sub(bw)/2}else{0};row.cells[0].x=bx;row.cells[0].w=bw;row.h=Self::cell_height(b,bw);
         let end=Self::line_end(b,bw,*offset);if *offset==0&&end==b.len{row.h=row.h.max((b.min_h as usize).min(if b.kind<=1{60}else{180}));}
         row.cells[0].end=end;if end>=b.len{*index+=1;*offset=0;}else{*offset=end;}Some(row)
+    }
+    // Batch 2 diagnostics: packed per-block layout sample for serial diag.
+    // kind | align<<4 | float<<8 | grouped<<9 | inline<<10 | len<<16 |
+    // width_pct<<24 | max_pct<<32 | font_px<<40 | padding<<48 | margin<<56
+    pub fn diag_block(&self,i:usize)->u64{
+        let Some(b)=self.blocks[..self.count].get(i)else{return u64::MAX;};
+        u64::from(b.kind)|u64::from(b.align)<<4|u64::from(b.float_pack)<<8
+            |u64::from(b.group!=0)<<9|u64::from(b.inline_display)<<10
+            |(b.len.min(255) as u64)<<16|u64::from(b.width_pct)<<24
+            |u64::from(b.max_pct)<<32|u64::from(b.font_px)<<40
+            |u64::from(b.padding)<<48|u64::from(b.margin)<<56
+    }
+    pub fn diag_image_stats(&self)->(usize,usize){
+        let mut n=0;let mut first=self.count;
+        for (i,b) in self.blocks[..self.count].iter().enumerate(){if b.kind==2{n+=1;if first==self.count{first=i;}}}
+        (n,first)
     }
     pub fn rows(&self,width:usize)->usize{let(mut i,mut off,mut n)=(0,0,0);while self.next_row(width,&mut i,&mut off).is_some(){n+=1;}n}
     pub fn control_hit_xy(&self,width:usize,y:usize,floor:usize,scroll:usize,x:usize,click:usize)->u8{self.cell_hit(width,y,floor,scroll,x,click).map_or(0,|b|if matches!(b.kind,3|4){b.kind}else{0})}
@@ -1077,12 +1106,66 @@ fn attribute_matches(actual:&[u8],op:u8,value:&[u8])->bool{
         b'^'=>!value.is_empty()&&actual.starts_with(value),b'$'=>!value.is_empty()&&actual.ends_with(value),
         b'*'=>!value.is_empty()&&actual.windows(value.len()).any(|v|v==value),_=>false}
 }
-fn compound_spec(s:&[u8],element:Option<(&[u8],&[u8])>)->Option<u16>{compound_spec_depth(s,element,0)}
-fn compound_spec_depth(s:&[u8],element:Option<(&[u8],&[u8])>,depth:usize)->Option<u16>{
+// Batch 2 selector survival: dynamic pseudo-classes (:hover/:focus/...)
+// and pseudo-elements (::before/...) keep their rule but never match a
+// static element instead of dropping the whole rule; structural
+// pseudo-classes (:first-child/:nth-child(2n+1)/:nth-of-type/:empty/...)
+// match against the DOM sibling chain; + and ~ sibling combinators match
+// previous element siblings. Unknown pseudos still drop the rule.
+#[derive(Clone,Copy)]struct SelCtx<'a>{tag:&'a[u8],attrs:&'a[u8],src:&'a[u8],dom:&'a coreweb::Tree,node:usize}
+fn node_tag_attrs<'a>(src:&'a[u8],dom:&coreweb::Tree,node:usize)->Option<(&'a[u8],&'a[u8])>{
+    let n=dom.nodes.get(node)?;if n.text||node==0{return None;}
+    let raw=trim(src.get(n.start+1..n.start+n.len.saturating_sub(1))?);
+    let raw=raw.strip_prefix(b"/").map_or(raw,trim);
+    let k=raw.iter().position(|v|v.is_ascii_whitespace()||*v==b'/').unwrap_or(raw.len());
+    if k==0{None}else{Some((&raw[..k],&raw[k..]))}
+}
+fn sibling_pos(ctx:SelCtx,of_type:bool)->Option<(usize,usize)>{
+    if ctx.node==0||ctx.node>=ctx.dom.len{return None;}
+    let parent=ctx.dom.nodes[ctx.node].parent as usize;
+    let mut child=ctx.dom.nodes.get(parent)?.first as usize;
+    let(mut pos,mut total,mut seen)=(0usize,0usize,false);
+    while child!=0&&child<ctx.dom.len{
+        let n=ctx.dom.nodes[child];
+        if !n.text&&(!of_type||node_tag_attrs(ctx.src,ctx.dom,child).is_some_and(|(t,_)|t.eq_ignore_ascii_case(ctx.tag))){
+            total+=1;if child==ctx.node{pos=total;seen=true;}
+        }
+        child=n.next as usize;
+    }
+    seen.then_some((pos,total))
+}
+fn nth_parse(arg:&[u8])->Option<(i32,i32)>{
+    let mut buf=[0u8;24];let mut n=0usize;
+    for &b in arg{if b.is_ascii_whitespace(){continue;}if n==buf.len(){return None;}buf[n]=b.to_ascii_lowercase();n+=1;}
+    let a=&buf[..n];
+    if a==b"odd"{return Some((2,1));}if a==b"even"{return Some((2,0));}
+    let int=|t:&[u8]|->Option<i32>{if t.is_empty(){return None;}let (sign,digits)=match t[0]{b'-'=>(-1i32,&t[1..]),b'+'=>(1,&t[1..]),_=> (1,t)};if digits.is_empty()||digits.len()>6||!digits.iter().all(u8::is_ascii_digit){return None;}let mut v=0i32;for &d in digits{v=v*10+(d-48)as i32;}Some(sign*v)};
+    if let Some(at)=a.iter().position(|b|*b==b'n'){
+        let coef=match &a[..at]{b""|b"+"=>1,b"-"=>-1,t=>int(t)?};
+        let rest=&a[at+1..];
+        // `of <selector>` nth syntax is not modelled; reject rather than guess.
+        if rest.windows(2).any(|w|w==b"of"){return None;}
+        let b=if rest.is_empty(){0}else{int(rest)?};
+        Some((coef,b))
+    }else{Some((0,int(a)?))}
+}
+fn nth_matches((a,b):(i32,i32),pos:usize)->bool{
+    let pos=pos as i32;if a==0{return pos==b;}
+    let diff=pos-b;diff%a==0&&diff/a>=0
+}
+fn compound_spec(s:&[u8],element:Option<SelCtx>)->Option<u16>{compound_spec_depth(s,element,0)}
+fn compound_spec_depth(s:&[u8],element:Option<SelCtx>,depth:usize)->Option<u16>{
     if depth>4{return None;}
-    let mut score=0u16;let mut i=0;if s.first()==Some(&b'*'){i=1;}else if s.first().is_some_and(|b|ident(*b)){i=s.iter().position(|b|!ident(*b)).unwrap_or(s.len());if element.is_some_and(|(tag,_)|!tag.eq_ignore_ascii_case(&s[..i])){return None;}score+=1;}
+    let mut score=0u16;let mut i=0;if s.first()==Some(&b'*'){i=1;}else if s.first().is_some_and(|b|ident(*b)){i=s.iter().position(|b|!ident(*b)).unwrap_or(s.len());if element.is_some_and(|el|!el.tag.eq_ignore_ascii_case(&s[..i])){return None;}score+=1;}
     while i<s.len(){let k=s[i];i+=1;
-        if k==b'['{let e=i+s[i..].iter().position(|b|*b==b']')?;let (name,op,value)=selector_attribute(&s[i..e])?;if let Some((_,attrs))=element{let actual=attr(attrs,name)?;if value.is_some_and(|v|!attribute_matches(actual,op,v)){return None;}}i=e+1;score=score.saturating_add(16);continue;}
+        if k==b'['{let e=i+s[i..].iter().position(|b|*b==b']')?;let (name,op,value)=selector_attribute(&s[i..e])?;if let Some(el)=element{let actual=attr(el.attrs,name)?;if value.is_some_and(|v|!attribute_matches(actual,op,v)){return None;}}i=e+1;score=score.saturating_add(16);continue;}
+        if k==b':'&&s.get(i)==Some(&b':'){
+            // Pseudo-element: generated content is not modelled, so the
+            // rule survives cascade accounting but never matches.
+            i+=1;let e=s[i..].iter().position(|b|!ident(*b)).map_or(s.len(),|n|i+n);if e==i{return None;}
+            i=e;if s.get(i)==Some(&b'('){let mut nesting=0usize;while i<s.len(){match s[i]{b'('=>nesting+=1,b')'=>{nesting-=1;if nesting==0{i+=1;break;}},_=>{}}i+=1;}if nesting!=0{return None;}}
+            if element.is_some(){return None;}score=score.saturating_add(1);continue;
+        }
         if !matches!(k,b'.'|b'#'|b':'){return None;}let e=s[i..].iter().position(|b|!ident(*b)).map_or(s.len(),|n|i+n);if e==i{return None;}let v=&s[i..e];
         if k==b':'&&matches!(v,b"is"|b"where"|b"not")&&s.get(e)==Some(&b'('){
             let start=e+1;let mut p=start;let mut nesting=1usize;let mut quote=0u8;let mut escaped=false;
@@ -1097,44 +1180,167 @@ fn compound_spec_depth(s:&[u8],element:Option<(&[u8],&[u8])>,depth:usize)->Optio
             if count==0{return None;}if element.is_some()&&((v==b"not"&&any)||(v!=b"not"&&!any)){return None;}
             if v!=b"where"{score=score.saturating_add(max);}i=p+1;continue;
         }
-        if k==b':'{if !matches!(v,b"root"|b"link"|b"any-link"){return None;}if let Some((tag,attrs))=element{if v==b"root"{if !tag.eq_ignore_ascii_case(b"html"){return None;}}else if !tag.eq_ignore_ascii_case(b"a")||attr(attrs,b"href").is_none(){return None;}}}
-        else if let Some((_,attrs))=element{if k==b'.'{if !attr(attrs,b"class").is_some_and(|a|a.split(|b|b.is_ascii_whitespace()).any(|x|x==v)){return None;}}else if attr(attrs,b"id")!=Some(v){return None;}}
+        if k==b':'{
+            let nth=matches!(v,b"nth-child"|b"nth-last-child"|b"nth-of-type"|b"nth-last-of-type");
+            if nth{
+                if s.get(e)!=Some(&b'('){return None;}
+                let close=e+1+s[e+1..].iter().position(|b|*b==b')')?;
+                let formula=nth_parse(&s[e+1..close])?;
+                if let Some(el)=element{
+                    // Styles match during the single parse pass, before
+                    // later siblings exist: nth-last-* cannot be decided
+                    // yet and must never match rather than match everything
+                    // as if it were last. nth-child depends only on the
+                    // already-parsed previous siblings, so it is exact.
+                    if v.starts_with(b"nth-last"){return None;}
+                    let (pos,_)=sibling_pos(el,v.ends_with(b"of-type"))?;
+                    if !nth_matches(formula,pos){return None;}
+                }
+                score=score.saturating_add(16);i=close+1;continue;
+            }
+            if matches!(v,b"first-child"|b"last-child"|b"only-child"|b"first-of-type"|b"last-of-type"|b"only-of-type"|b"empty"){
+                if let Some(el)=element{
+                    // As nth-last-*: last/only/empty depend on unparsed
+                    // siblings/children, so they never match in this pass.
+                    if !matches!(v,b"first-child"|b"first-of-type"){return None;}
+                    let (pos,_)=sibling_pos(el,v.ends_with(b"of-type"))?;
+                    if pos!=1{return None;}
+                }
+                score=score.saturating_add(16);i=e;continue;
+            }
+            if matches!(v,b"root"|b"link"|b"any-link"){
+                if let Some(el)=element{if v==b"root"{if !el.tag.eq_ignore_ascii_case(b"html"){return None;}}else if !el.tag.eq_ignore_ascii_case(b"a")||attr(el.attrs,b"href").is_none(){return None;}}
+                score=score.saturating_add(16);i=e;continue;
+            }
+            // Dynamic/state pseudo-classes never match a static render.
+            if matches!(v,b"hover"|b"focus"|b"active"|b"visited"|b"focus-visible"|b"focus-within"|b"target"|b"checked"|b"disabled"|b"enabled"|b"required"|b"optional"|b"read-only"|b"read-write"|b"placeholder-shown"|b"autofill"|b"valid"|b"invalid"|b"user-valid"|b"user-invalid"|b"in-range"|b"out-of-range"|b"indeterminate"|b"default"|b"fullscreen"|b"modal"|b"paused"|b"playing"|b"muted"|b"locked"|b"open"|b"closed"|b"defined"|b"host"|b"scope"|b"current"|b"past"|b"future"){
+                if element.is_some(){return None;}
+                score=score.saturating_add(16);i=e;continue;
+            }
+            return None;
+        }
+        else if let Some(el)=element{if k==b'.'{if !attr(el.attrs,b"class").is_some_and(|a|a.split(|b|b.is_ascii_whitespace()).any(|x|x==v)){return None;}}else if attr(el.attrs,b"id")!=Some(v){return None;}}
         score=score.saturating_add(if k==b'#'{256}else{16});i=e;
     }(!s.is_empty()).then_some(score)
 }
-fn compound(s:&[u8],tag:&[u8],attrs:&[u8])->bool{compound_spec(s,Some((tag,attrs))).is_some()}
-fn selector_parts(s:&[u8])->Option<([&[u8];8],[bool;8],usize)>{
-    let mut parts=[b"".as_slice();8];let mut direct=[false;8];let mut n=0;let mut p=0;let mut child=false;
+// Combinators before each part: 0 descendant, 1 child, 2 adjacent, 3 general sibling.
+fn selector_parts(s:&[u8])->Option<([&[u8];8],[u8;8],usize)>{
+    let mut parts=[b"".as_slice();8];let mut comb=[0u8;8];let mut n=0;let mut p=0;let mut pending:Option<u8>=None;
     while p<s.len(){while p<s.len()&&s[p].is_ascii_whitespace(){p+=1;}if p==s.len(){break;}
-        if s[p]==b'>'{if n==0||child{return None;}child=true;p+=1;continue;}
+        if matches!(s[p],b'>'|b'+'|b'~'){if n==0||pending.is_some(){return None;}pending=Some(match s[p]{b'>'=>1,b'+'=>2,_=>3});p+=1;continue;}
         if n==parts.len(){return None;}let start=p;let(mut bracket,mut quote,mut parens)=(false,0u8,0usize);
-        while p<s.len(){let v=s[p];if quote!=0{if v==quote{quote=0;}}else if bracket{if matches!(v,b'\''|b'"'){quote=v;}else if v==b']'{bracket=false;}}else if v==b'['{bracket=true;}else if v==b'(' {parens+=1;}else if v==b')'{parens=parens.checked_sub(1)?;}else if parens==0&&(v.is_ascii_whitespace()||v==b'>'){break;}p+=1;}
-        if bracket||quote!=0||parens!=0||p==start{return None;}parts[n]=&s[start..p];direct[n]=child;n+=1;child=false;
-    }if n==0||child{None}else{Some((parts,direct,n))}
+        while p<s.len(){let v=s[p];if quote!=0{if v==quote{quote=0;}}else if bracket{if matches!(v,b'\''|b'"'){quote=v;}else if v==b']'{bracket=false;}}else if v==b'['{bracket=true;}else if v==b'(' {parens+=1;}else if v==b')'{parens=parens.checked_sub(1)?;}else if parens==0&&(v.is_ascii_whitespace()||matches!(v,b'>'|b'+'|b'~')){break;}p+=1;}
+        if bracket||quote!=0||parens!=0||p==start{return None;}parts[n]=&s[start..p];comb[n]=pending.take().unwrap_or(0);n+=1;
+    }if n==0||pending.is_some(){None}else{Some((parts,comb,n))}
 }
 fn selector_spec(s:&[u8])->Option<u16>{
     let (parts,_,n)=selector_parts(s)?;let mut score=0u16;for part in &parts[..n]{score=score.saturating_add(compound_spec(part,None)?);}Some(score)
 }
-fn selector_match(s:&[u8],tag:&[u8],attrs:&[u8],src:&[u8],dom:&coreweb::Tree,mut parent:usize)->bool{
-    let Some((parts,direct,n))=selector_parts(s)else{return false;};if !compound(parts[n-1],tag,attrs){return false;}
-    for i in (0..n-1).rev(){let mut found=false;while parent>0&&parent<dom.len{let node=dom.nodes[parent];parent=node.parent as usize;
-        if let Some(raw)=src.get(node.start+1..node.start+node.len.saturating_sub(1)){let raw=trim(raw);let n=raw.iter().position(|v|v.is_ascii_whitespace()||*v==b'/').unwrap_or(raw.len());if compound(parts[i],&raw[..n],&raw[n..]){found=true;break;}}
-        if direct[i+1]{break;}
-    }if !found{return false;}}true
+fn selector_match(s:&[u8],tag:&[u8],attrs:&[u8],src:&[u8],dom:&coreweb::Tree,node:usize)->bool{
+    let Some((parts,comb,n))=selector_parts(s)else{return false;};
+    if compound_spec(parts[n-1],Some(SelCtx{tag:tag,attrs:attrs,src,dom,node:node})).is_none(){return false;}
+    let mut current=node;
+    for i in (0..n-1).rev(){
+        let mut found=None;
+        match comb[i+1]{
+            1=>{
+                let parent=dom.nodes.get(current).map_or(0,|v|v.parent as usize);
+                if let Some((t,a))=node_tag_attrs(src,dom,parent){if compound_spec(parts[i],Some(SelCtx{tag:t,attrs:a,src,dom,node:parent})).is_some(){found=Some(parent);}}
+            }
+            2|3=>{
+                // Previous element siblings via the parent's child chain.
+                let parent=dom.nodes.get(current).map_or(0,|v|v.parent as usize);
+                let mut child=dom.nodes.get(parent).map_or(0,|v|v.first as usize);
+                let mut prev=0usize;
+                while child!=0&&child<dom.len&&child!=current{
+                    if !dom.nodes[child].text{
+                        if comb[i+1]==3{
+                            if let Some((t,a))=node_tag_attrs(src,dom,child){if compound_spec(parts[i],Some(SelCtx{tag:t,attrs:a,src,dom,node:child})).is_some(){found=Some(child);}}
+                        }
+                        prev=child;
+                    }
+                    child=dom.nodes[child].next as usize;
+                }
+                if comb[i+1]==2&&prev!=0{
+                    if let Some((t,a))=node_tag_attrs(src,dom,prev){if compound_spec(parts[i],Some(SelCtx{tag:t,attrs:a,src,dom,node:prev})).is_some(){found=Some(prev);}}
+                }
+            }
+            _=>{
+                let mut ancestor=dom.nodes.get(current).map_or(0,|v|v.parent as usize);
+                while ancestor!=0&&ancestor<dom.len{
+                    if let Some((t,a))=node_tag_attrs(src,dom,ancestor){if compound_spec(parts[i],Some(SelCtx{tag:t,attrs:a,src,dom,node:ancestor})).is_some(){found=Some(ancestor);break;}}
+                    ancestor=dom.nodes[ancestor].parent as usize;
+                }
+            }
+        }
+        let Some(next)=found else{return false;};current=next;
+    }true
 }
 fn inline_tag(t:&[u8])->bool{[b"a".as_slice(),b"span",b"em",b"strong",b"b",b"i",b"small",b"label",b"abbr",b"code",b"u",b"time"].iter().any(|v|t.eq_ignore_ascii_case(v))}
-fn media_feature(s:&[u8],width:usize)->bool{
-    let Some(i)=s.iter().position(|b|*b==b':')else{return false;};let key=trim(&s[..i]);let v=trim(&s[i+1..]);if !(v.ends_with(b"px")||v.ends_with(b"em")){return false;}let Some(n)=length(v).map(usize::from)else{return false;};
-    match key{b"min-width"=>width>=n,b"max-width"=>width<=n,b"width"=>width==n,_=>false}
+// Batch 2 media robustness: rem/em/px widths, range syntax
+// ((width >= 600px), (400px <= width <= 800px)), leading `not`, and
+// unknown features (hover, prefers-*, orientation, height, ...) ignored
+// rather than clause-killing when a width feature decides the clause.
+// A clause with only unknown features still does not apply (so a dark
+// colour-scheme block is not applied unconditionally); `not` negates.
+fn media_length(v:&[u8])->Option<usize>{let v=trim(v);if !(v.ends_with(b"px")||v.ends_with(b"em")){return None;}length(v).map(usize::from)}
+fn media_cmp(op:&[u8],lhs:usize,rhs:usize)->bool{match op{b">="=>lhs>=rhs,b"<="=>lhs<=rhs,b">"=>lhs>rhs,b"<"=>lhs<rhs,_=>lhs==rhs}}
+// None = feature does not decide this clause (unknown/unsupported).
+fn media_feature(s:&[u8],width:usize)->Option<bool>{
+    let s=trim(s);
+    // Range syntax: operands separated by <, <=, >, >= or =.
+    if s.windows(2).any(|w|matches!(w,b">="|b"<="))||s.contains(&b'>')||s.contains(&b'<'){
+        let mut parts:[&[u8];3]=[b"";3];let mut ops:[&[u8];2]=[b"";2];let mut n=0usize;let mut at=0usize;let mut i=0usize;
+        while i<s.len(){
+            if matches!(s[i],b'<'|b'>'|b'='){
+                if n>=2{return None;}
+                let two=i+1<s.len()&&s[i+1]==b'='&&s[i]!=b'=';
+                parts[n]=trim(&s[at..i]);ops[n]=&s[i..i+if two{2}else{1}];n+=1;i+=if two{2}else{1};at=i;
+            }else{i+=1;}
+        }
+        if n==0||n>2{return None;}parts[n]=trim(&s[at..]);
+        let value=|t:&[u8]|if trim(t)==b"width"{Some(width)}else{media_length(t)};
+        let mut ok=true;
+        for j in 0..n{ok&=media_cmp(ops[j],value(parts[j])?,value(parts[j+1])?);}
+        // A range over a non-width feature is unknown, not false.
+        if !(0..=n).any(|j|trim(parts[j])==b"width"){return None;}
+        return Some(ok);
+    }
+    let Some(i)=s.iter().position(|b|*b==b':')else{return None;};
+    let key=trim(&s[..i]);let v=trim(&s[i+1..]);
+    match key{
+        b"min-width"=>media_length(v).map(|n|width>=n),
+        b"max-width"=>media_length(v).map(|n|width<=n),
+        b"width"=>media_length(v).map(|n|width==n),
+        _=>None,
+    }
 }
 fn media_clause(s:&[u8],width:usize)->bool{
-    let mut q=trim(s);if let Some(v)=q.strip_prefix(b"only "){q=trim(v);}
+    let mut q=trim(s);let mut negate=false;
+    if let Some(v)=q.strip_prefix(b"not "){negate=true;q=trim(v);}
+    if let Some(v)=q.strip_prefix(b"only "){q=trim(v);}
+    let mut decided=false;
     if !q.starts_with(b"("){
         let end=q.iter().position(|b|b.is_ascii_whitespace()).unwrap_or(q.len());
-        if !matches!(&q[..end],b"screen"|b"all"){return false;}q=trim(&q[end..]);if q.is_empty(){return true;}
+        let kind=&q[..end];
+        if !matches!(kind,b"screen"|b"all"){
+            // print/speech/etc never match this renderer; `not print` does.
+            return negate&&kind.iter().all(|b|ident(*b));
+        }
+        decided=true;q=trim(&q[end..]);if q.is_empty(){return !negate;}
         let Some(v)=q.strip_prefix(b"and")else{return false;};q=trim(v);
     }
-    for _ in 0..8{let Some(v)=q.strip_prefix(b"(")else{return false;};let Some(end)=v.iter().position(|b|*b==b')')else{return false;};if !media_feature(trim(&v[..end]),width){return false;}q=trim(&v[end+1..]);if q.is_empty(){return true;}let Some(v)=q.strip_prefix(b"and")else{return false;};q=trim(v);}false
+    for _ in 0..8{
+        let Some(v)=q.strip_prefix(b"(")else{return false;};
+        let Some(end)=v.iter().position(|b|*b==b')')else{return false;};
+        match media_feature(trim(&v[..end]),width){
+            Some(true)=>decided=true,
+            Some(false)=>return negate,
+            None=>{},
+        }
+        q=trim(&v[end+1..]);if q.is_empty(){return decided!=negate;}
+        let Some(v)=q.strip_prefix(b"and")else{return false;};q=trim(v);
+    }false
 }
 fn media_applies(s:&[u8],width:usize)->bool{s.split(|b|*b==b',').take(8).any(|q|media_clause(q,width))}
  // Leading CSS imports only; preserve source order and evaluate supported media conditions.
@@ -1213,7 +1419,7 @@ fn css_rules(mut css:&[u8],out:&mut[Rule],count:&mut usize,viewport:usize,level:
         let raw=if has_vars&&body.len()<=65536&&deferred.len()<4096&&deferred_bytes.saturating_add(body.len())<=1024*1024{*deferred_bytes+=body.len();deferred.push(body.to_vec());deferred.len()as u32}else{0};
         for important in [false,true]{
             let mut b=EMPTY;style(&mut b,body,important,None);if b.declared==0&&raw==0{if !important{diag[2]+=1;}continue;}
-            for s in css_parts(sel,b','){let s=trim(s);if s.len()>96{if !important{diag[0]+=1;}continue;}if *count>=out.len(){continue;}let Some(spec)=selector_spec(s)else{if !important{diag[0]+=1;}continue;};let mut r=EMPTY_RULE;r.selector[..s.len()].copy_from_slice(s);r.len=s.len();r.spec=spec;r.important=important;r.style=b;r.order=*count as u32;r.deferred=raw;out[*count]=r;*count+=1;}
+            for s in css_parts(sel,b','){let s=trim(s);if s.len()>256{if !important{diag[0]+=1;}continue;}if *count>=out.len(){continue;}let Some(spec)=selector_spec(s)else{if !important{diag[0]+=1;}continue;};let mut r=EMPTY_RULE;r.selector[..s.len()].copy_from_slice(s);r.len=s.len();r.spec=spec;r.important=important;r.style=b;r.order=*count as u32;r.deferred=raw;out[*count]=r;*count+=1;}
         }
     }
 }
@@ -1464,7 +1670,7 @@ pub fn self_test()->bool{
     p.parse(b"<div style='flex-direction:column;display:flex'><p>A</p><p>B</p></div><div style='display:flex;flex-direction:row'><p>C</p><p>D</p></div>");
     let flex_ok=p.count==4&&p.rows(600)==3&&p.blocks[0].group==0&&p.blocks[2].group!=0;
     p.parse_at_width(b"<html><body><p data-mode='news card'>News</p><p data-mode='other'>Other</p></body></html>",b"https://example.test/",b"@charset \"UTF-8\"; :root {color:#112233} @media(min-width:30em){p[data-mode='news card']{color:#123456;padding:0.5rem}}",600);
-    let modern_ok=p.count==2&&p.blocks[0].color==Some([18,52,86])&&p.blocks[0].padding==8&&p.blocks[1].color==Some([17,34,51])&&length(b"1.5rem")==Some(24)&&selector_spec(b"a:hover").is_none();
+    let modern_ok=p.count==2&&p.blocks[0].color==Some([18,52,86])&&p.blocks[0].padding==8&&p.blocks[1].color==Some([17,34,51])&&length(b"1.5rem")==Some(24)&&selector_spec(b"a:hover").is_some();
     p.parse_at(b"<div><a class='nav' href='/one'>One</a><a class='nav' href='/two'>Two</a><p data-label='a,b'>Three</p></div>",b"https://example.test/",b"/* before */ .nav {display:inline; background-image:url('a;b'); /* color */ color:#123456} p[data-label='a,b']{color:#223344;padding:2px 8px}");
     let lexical_ok=p.count==3&&p.blocks[0].color==Some([18,52,86])&&p.blocks[1].color==Some([18,52,86])&&p.blocks[2].color==Some([34,51,68])&&p.blocks[2].padding==8&&p.rows(600)==2;
     let images_ok=if image_cap()>BASE_IMAGES{
@@ -1517,12 +1723,12 @@ pub fn self_test()->bool{
     let nav_ok=p.count==6&&p.rows(800)==1&&{let(mut i,mut off)=(0,0);p.next_row(800,&mut i,&mut off).is_some_and(|r|r.len==6&&p.hit_xy(800,0,200,0,r.cells[5].x+2,5).is_some_and(|l|&l.url[..l.len]==b"https://example.test/f"))};
     crate::serial::line(if var_ok&&nav_ok{"H5K: BROWSER_SCOPED_VARS_NAV_OK"}else{"H5K: BROWSER_SCOPED_VARS_NAV_FAILED"});
     p.parse_at_width(b"<section class='area'><p class='news'>News</p><p class='sports disabled'>Disabled</p><p class='sports'>Sports</p></section>",b"https://example.test/",b":where(.area) p{color:#111111} .area p:is(.news, .sports):not(.disabled){color:#123456}",600);
-    let pseudo_ok=p.count==3&&p.blocks[0].color==Some([18,52,86])&&p.blocks[1].color==Some([17,17,17])&&p.blocks[2].color==Some([18,52,86])&&selector_spec(b":where(#one)")==Some(0)&&selector_spec(b":is(p,#one)")==Some(256)&&selector_spec(b"p:hover").is_none();
+    let pseudo_ok=p.count==3&&p.blocks[0].color==Some([18,52,86])&&p.blocks[1].color==Some([17,17,17])&&p.blocks[2].color==Some([18,52,86])&&selector_spec(b":where(#one)")==Some(0)&&selector_spec(b":is(p,#one)")==Some(256)&&selector_spec(b"p:hover").is_some();
     crate::serial::line(if pseudo_ok{"H5K: BROWSER_FUNCTIONAL_SELECTORS_OK"}else{"H5K: BROWSER_FUNCTIONAL_SELECTORS_FAILED"});
     p.parse_at_width(b"<div style='display:grid;grid-template-columns:1fr 1fr;gap:10px'><section><h3>Left</h3><nav style='display:flex;gap:4px'><a href='/one'>One</a><a href='/two'>Two</a></nav></section><section><h3>Right</h3><a href='/three'>Three</a></section></div>",b"https://example.test/",&[],600);
     let nested_ok=p.count==5&&p.rows(600)==1&&p.blocks[1].outer_len==1&&p.hit_xy(600,0,200,0,8,35).is_some_and(|l|&l.url[..l.len]==b"https://example.test/one")&&p.hit_xy(600,0,200,0,310,35).is_some_and(|l|&l.url[..l.len]==b"https://example.test/three")&&{let(mut i,mut off)=(1,0);p.next_row_in(295,&mut i,&mut off,3,1).is_some_and(|r|r.len==2&&p.hit_xy(600,0,200,0,r.cells[1].x+2,35).is_some_and(|l|&l.url[..l.len]==b"https://example.test/two"))};
     let mut sized=EMPTY;sized.width_pct=100;let photo=PhotoView{w:320,h:180,bytes:&[]};
-    let picture_ok=Page::image_size(&sized,&photo,500)==(492,276)&&Page::image_size(&EMPTY,&photo,500)==(320,180);
+    let picture_ok=Page::image_size(&sized,&photo,500)==(462,259)&&Page::image_size(&EMPTY,&photo,500)==(320,180);
     crate::serial::line(if nested_ok&&picture_ok{"H5K: BROWSER_NESTED_LAYOUT_IMAGES_OK"}else{"H5K: BROWSER_NESTED_LAYOUT_IMAGES_FAILED"});
     // BBC failure modes (Build 347): floated/padded/centred nav stacked,
     // @supports/@layer dropped, template/noscript duplicates, height inflation.
@@ -1538,8 +1744,48 @@ pub fn self_test()->bool{
     let bbc_srcset_ok=p.image_count==1&&&p.image_urls[0].url[..p.image_urls[0].len]==b"https://example.test/mid.jpg";
     p.parse_at(b"<nav style='display:flex;gap:4px'><span><a href='/a'>Home</a><em>!</em></span><span><a href='/b'>News</a><em>?</em></span></nav>",b"https://example.test/",&[]);
     let bbc_flex_ok=p.count==4&&{let(mut i,mut off)=(0,0);p.next_row(600,&mut i,&mut off).is_some_and(|r|r.len==2&&r.cells[1].x<200)};
-    let bbc_ok=bbc_nav_ok&&bbc_at_ok&&bbc_hidden_ok&&bbc_height_ok&&bbc_srcset_ok&&bbc_flex_ok;
-    crate::serial::metric("H5K: BROWSER_BBC_LAYOUT_DETAIL=",(bbc_nav_ok as u64)|((bbc_at_ok as u64)<<1)|((bbc_hidden_ok as u64)<<2)|((bbc_height_ok as u64)<<3)|((bbc_srcset_ok as u64)<<4)|((bbc_flex_ok as u64)<<5));
+    // Batch 2 (Build 352): nav still stacked centred on real BBC while
+    // headlines/images rendered. Single-item flex ancestor trap: header
+    // flex with one nav child holding floated items must pack.
+    p.parse_at_width(b"<style>header{display:flex}ul{list-style:none;text-align:center}li{float:left;padding:8px 12px}</style><header><nav><ul><li><a href='/home'>Home</a></li><li><a href='/news'>News</a></li><li><a href='/sport'>Sport</a></li><li><a href='/weather'>Weather</a></li><li><a href='/iplayer'>iPlayer</a></li></ul></nav></header><h1>Welcome</h1>",b"https://example.test/",&[],503);
+    let b2_trap_ok=p.count==6&&p.rows(503)==2&&{let(mut i,mut off)=(0,0);p.next_row(503,&mut i,&mut off).is_some_and(|r|r.len==5&&r.cells[0].x>0&&p.hit_xy(503,0,200,0,r.cells[4].x+2,5).is_some_and(|l|&l.url[..l.len]==b"https://example.test/iplayer"))};
+    // display:contents children join the flex parent's layout.
+    p.parse_at_width(b"<nav style='display:flex;gap:4px'><div style='display:contents'><a href='/a'>Home</a><a href='/b'>News</a><a href='/c'>Sport</a></div></nav><p>After</p>",b"https://example.test/",&[],503);
+    let b2_contents_ok=p.count==4&&p.rows(503)==2&&p.hit_xy(503,0,200,0,120,5).is_some_and(|l|&l.url[..l.len]==b"https://example.test/c");
+    // a{display:block} inside inline-block li inherits the li flow; short
+    // strong (kind 1), width:100% and right/mixed alignment still pack;
+    // a len0 id placeholder between items does not break the run.
+    p.parse_at_width(b"<style>ul{list-style:none}li{display:inline-block}li a{display:block;padding:4px 8px}</style><ul><li><a href='/a'>Home</a></li><li id='slot'></li><li><a href='/b'>News</a></li><li><a href='/c'>Sport</a></li></ul>",b"https://example.test/",&[],503);
+    let b2_block_a_ok=p.blocks[..p.count].iter().filter(|b|b.len>0).count()==3&&{let(mut i,mut off)=(0,0);p.next_row(503,&mut i,&mut off).is_some_and(|r|r.len==3)};
+    p.parse_at_width(b"<div style='text-align:right'><strong>Home</strong><span style='width:100%'>News</span><span style='text-align:left'>Sport</span></div>",b"https://example.test/",&[],503);
+    let b2_pack_ok=p.count==3&&{let(mut i,mut off)=(0,0);p.next_row(503,&mut i,&mut off).is_some_and(|r|r.len==3&&r.cells[0].x==0)};
+    // Media: rem, range, not, unknown features ignored when width decides;
+    // unknown-only clause still does not apply.
+    let b2_media_ok=media_applies(b"(min-width: 37.5rem)",600)&&!media_applies(b"(min-width: 37.5rem)",503)
+        &&media_applies(b"(width >= 600px) and (hover: hover)",700)
+        &&media_applies(b"(400px <= width <= 800px)",503)&&!media_applies(b"(400px <= width <= 800px)",900)
+        &&media_applies(b"screen and (min-width:400px) and (prefers-reduced-motion: reduce)",503)
+        &&!media_applies(b"(prefers-color-scheme: dark)",503)
+        &&media_applies(b"not print",503)&&media_applies(b"not screen and (min-width: 900px)",503)
+        &&!media_applies(b"screen and (min-width:900px) and (hover:hover)",503);
+    // Selectors: hover/pseudo-element rules survive but never match;
+    // nth-child/first/last and sibling combinators match; long selector.
+    p.parse_at(b"<style>li{color:#111111}li:first-child{color:#123456}li:nth-child(3){color:#234567}li:nth-child(4){color:#345678}li:last-child{color:#ff0000}a:hover{color:#ff0000}li::before{color:#ff0000}h1 + p{color:#456789}h1 ~ span{color:#56789a}</style><h1>Head</h1><p>Intro</p><span>Tail</span><ul><li>One</li><li>Two</li><li>Three</li><li>Four</li></ul>",b"https://example.test/",&[]);
+    let b2_selector_ok=p.count==7&&p.blocks[1].color==Some([0x45,0x67,0x89])&&p.blocks[2].color==Some([0x56,0x78,0x9a])
+        &&p.blocks[3].color==Some([0x12,0x34,0x56])&&p.blocks[4].color==Some([0x11,0x11,0x11])
+        &&p.blocks[5].color==Some([0x23,0x45,0x67])&&p.blocks[6].color==Some([0x34,0x56,0x78])
+        &&selector_spec(b"div.a-very-long-class-name-for-a-navigation-container ul li a.navigation-link-with-a-long-name:hover").is_some();
+    crate::serial::metric("H5K: BROWSER_BBC_SELECTOR_DETAIL=",(p.count as u64)
+        |u64::from(p.blocks[1].color==Some([0x45,0x67,0x89]))<<8
+        |u64::from(p.blocks[2].color==Some([0x56,0x78,0x9a]))<<9
+        |u64::from(p.blocks[3].color==Some([0x12,0x34,0x56]))<<10
+        |u64::from(p.blocks[4].color==Some([0x11,0x11,0x11]))<<11
+        |u64::from(p.blocks[5].color==Some([0x23,0x45,0x67]))<<12
+        |u64::from(p.blocks[6].color==Some([0x34,0x56,0x78]))<<13
+        |u64::from(selector_spec(b"div.a-very-long-class-name-for-a-navigation-container ul li a.navigation-link-with-a-long-name:hover").is_some())<<14);
+    let bbc_ok=bbc_nav_ok&&bbc_at_ok&&bbc_hidden_ok&&bbc_height_ok&&bbc_srcset_ok&&bbc_flex_ok
+        &&b2_trap_ok&&b2_contents_ok&&b2_block_a_ok&&b2_pack_ok&&b2_media_ok&&b2_selector_ok;
+    crate::serial::metric("H5K: BROWSER_BBC_LAYOUT_DETAIL=",(bbc_nav_ok as u64)|((bbc_at_ok as u64)<<1)|((bbc_hidden_ok as u64)<<2)|((bbc_height_ok as u64)<<3)|((bbc_srcset_ok as u64)<<4)|((bbc_flex_ok as u64)<<5)|((b2_trap_ok as u64)<<6)|((b2_contents_ok as u64)<<7)|((b2_block_a_ok as u64)<<8)|((b2_pack_ok as u64)<<9)|((b2_media_ok as u64)<<10)|((b2_selector_ok as u64)<<11));
     crate::serial::line(if bbc_ok{"H5K: BROWSER_BBC_LAYOUT_OK"}else{"H5K: BROWSER_BBC_LAYOUT_FAILED"});
     let hi5script_ok=hi5script_page_fixture(p)&&isolated_page_fixture(p);p.clear();bbc_ok&&nested_ok&&picture_ok&&pseudo_ok&&var_ok&&nav_ok&&typography_ok&&modern_grid_ok&&percentage_max_ok&&long_ok&&margin_ok&&expanded&&hi5script_ok&&images_ok&&lexical_ok&&modern_ok&&cascade_ok&&inline_ok&&flex_ok&&mixed_grid_ok&&media_ok&&tracks_ok&&ok&&css_ok&&form_ok&&result_ok&&interstitial_ok&&empty_ok&&layout_ok&&script_ok&&responsive_ok&&wide_ok&&box_ok&&child_ok&&grid_ok&&entity_ok&&rgb_ok&&coreweb::self_test()&&Bitmap::parse(b"BM").is_none()
 }

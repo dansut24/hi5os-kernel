@@ -505,7 +505,10 @@ def main():
                         actual=getattr(server,"browser_paths",[])[requests_before:]
                         assert "/"+path in actual,f"Requested /{path}, server received {actual!r}"
                         prior=len(log.read_bytes());key("ctrl-j");deadline=time.monotonic()+90
-                        while b"WEB_CORE_JS_EXECUTED=" not in log.read_bytes()[prior:] and time.monotonic()<deadline:time.sleep(.1)
+                        # Wait for the terminal metric of the JS report block:
+                        # capturing at EXECUTED races the following
+                        # DOM_UPDATES/ERRORS lines in the serial log.
+                        while b"WEB_CORE_JS_SKIPPED_BUDGET=" not in log.read_bytes()[prior:] and time.monotonic()<deadline:time.sleep(.1)
                         assert b"WEB_CORE_JS_EXECUTED=0x0000000000000001" in log.read_bytes()[prior:],"Event document did not initialise"
                         return log.read_bytes()[prior:]
                     event_click(1)
