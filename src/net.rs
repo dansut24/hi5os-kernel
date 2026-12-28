@@ -1,5 +1,6 @@
-//! Hi5Net: experimental polled E1000 and restricted single-connection HTTP/1.0.
-//! DHCP, DNS A lookup and IPv4 routing. Bounded HTTP preview, no TLS.
+//! Hi5Net: experimental polled E1000 with a TCP connection table and RX
+//! demultiplexing (M2b stage 1: still one active fetch, behaviour-preserving).
+//! DHCP, DNS A lookup and IPv4 routing. Bounded HTTP preview.
 use crate::{platform as p,serial};
 use core::{ptr,sync::atomic::{fence,Ordering}};
 const N:usize=16;
@@ -49,7 +50,19 @@ fn dns_store(entries:&mut[DnsEntry],host:&[u8],ip:[u8;4],ttl:u32,now:u64){
 // static BearSSL client, so a parked secure connection is only valid until
 // the next fresh TLS handshake; get_once and rmm_request invalidate it then.
 struct CachedConn{host:[u8;253],host_len:usize,port:u16,secure:bool,mac:[u8;6],ip:[u8;4],local_port:u16,seq:u32,remote:u32,stash:[u8;B],stash_pos:usize,stash_len:usize,left:[u8;B],left_len:usize,expires:u64}
-pub struct Nic{dns_cache:[DnsEntry;DNS_CACHE_CAP],cached:Option<CachedConn>,base:usize,mac:[u8;6],rx:usize,tx:usize,seq:u32,port:u16,ip:[u8;4],mask:[u8;4],gateway:[u8;4],dns:[u8;4],until:u64,fetch_seq:u64,t_dns:u64,t_dns_hit:bool,t_arp:u64,t_tcp:u64}
+// M2b stage 1 connection table. Conn is plain state with no borrow of Nic;
+// Nic::poll() is the only reader of the RX ring and demultiplexes segments
+// by (local_port, remote_ip, remote_port) into per-connection buffers.
+// Tcp is an index handle into this table. Still one active fetch: the
+// scheduler that drives several table entries at once is M2b stage 2, and
+// the parked keep-alive connection stays in CachedConn until stage 6.
+const MAX_CONN:usize=4;
+const RX_CAP:usize=8192;
+#[derive(Clone,Copy,PartialEq)]enum ConnState{Closed,SynSent,Established,FinWait}
+struct Conn{state:ConnState,local_port:u16,remote_ip:[u8;4],remote_port:u16,mac:[u8;6],seq:u32,remote:u32,peer_fin:bool,fin_acked:bool,rst:bool,synack:bool,ack_failed:bool,rx:[u8;RX_CAP],rx_pos:usize,rx_len:usize}
+const EMPTY_CONN:Conn=Conn{state:ConnState::Closed,local_port:0,remote_ip:ZERO,remote_port:0,mac:[0;6],seq:0,remote:0,peer_fin:false,fin_acked:false,rst:false,synack:false,ack_failed:false,rx:[0;RX_CAP],rx_pos:0,rx_len:0};
+fn conn_index(conns:&[Conn;MAX_CONN],local_port:u16,ip:[u8;4],port:u16)->Option<usize>{conns.iter().position(|c|c.state!=ConnState::Closed&&c.local_port==local_port&&c.remote_ip==ip&&c.remote_port==port)}
+pub struct Nic{dns_cache:[DnsEntry;DNS_CACHE_CAP],cached:Option<CachedConn>,conns:[Conn;MAX_CONN],base:usize,mac:[u8;6],rx:usize,tx:usize,next_seq:u32,next_port:u16,ip:[u8;4],mask:[u8;4],gateway:[u8;4],dns:[u8;4],until:u64,fetch_seq:u64,t_dns:u64,t_dns_hit:bool,t_arp:u64,t_tcp:u64}
 impl Nic{
     pub fn open()->Option<Self>{
         for d in 0..32u32{for f in 0..8u32{
@@ -90,7 +103,7 @@ impl Nic{
             wr(base+0x410,0x0060200a);
             wr(base+0x400,2|8|(0x10<<4)|(0x40<<12)); // TCTL
             wr(base+0x100,2|(1<<15)|(1<<26)); // RCTL: 2048 buffers, broadcast, strip CRC
-            serial::line("H5K: E1000_READY");serial::line(if rd(base+8)&2!=0{"H5K: E1000_LINK_UP"}else{"H5K: E1000_LINK_DOWN"});return Some(Self{dns_cache:[EMPTY_DNS;DNS_CACHE_CAP],cached:None,base,mac,rx:0,tx:0,seq:0x48350000,port:49152,ip:ZERO,mask:ZERO,gateway:ZERO,dns:ZERO,until:0,fetch_seq:0,t_dns:0,t_dns_hit:false,t_arp:0,t_tcp:0});
+            serial::line("H5K: E1000_READY");serial::line(if rd(base+8)&2!=0{"H5K: E1000_LINK_UP"}else{"H5K: E1000_LINK_DOWN"});return Some(Self{dns_cache:[EMPTY_DNS;DNS_CACHE_CAP],cached:None,conns:core::array::from_fn(|_|EMPTY_CONN),base,mac,rx:0,tx:0,next_seq:0x48350000,next_port:49152,ip:ZERO,mask:ZERO,gateway:ZERO,dns:ZERO,until:0,fetch_seq:0,t_dns:0,t_dns_hit:false,t_arp:0,t_tcp:0});
         }}None
     }
     fn send(&mut self,b:&[u8])->bool{
@@ -129,19 +142,89 @@ impl Nic{
         if r.len()<42||be16(r,12)!=0x806||be16(r,14)!=1||be16(r,16)!=0x800||r[18]!=6||r[19]!=4||be16(r,20)!=1||r[38..42]!=self.ip||r[6..12]!=r[22..28]{return;}
         let mut a=[0u8;42];a[..6].copy_from_slice(&r[22..28]);a[6..12].copy_from_slice(&self.mac);put16(&mut a,12,0x806);put16(&mut a,14,1);put16(&mut a,16,0x800);a[18]=6;a[19]=4;put16(&mut a,20,2);a[22..28].copy_from_slice(&self.mac);a[28..32].copy_from_slice(&self.ip);a[32..42].copy_from_slice(&r[22..32]);let _=self.send(&a);
     }
-    fn packet(&mut self,mac:[u8;6],ip:[u8;4],port:u16,seq:u32,ack:u32,flags:u8,data:&[u8])->bool{
+    fn packet(&mut self,mac:[u8;6],ip:[u8;4],port:u16,local_port:u16,seq:u32,ack:u32,flags:u8,data:&[u8])->bool{
         if data.len()>1000{return false;}let mut b=[0u8;1054];let n=54+data.len();b[..6].copy_from_slice(&mac);b[6..12].copy_from_slice(&self.mac);put16(&mut b,12,0x800);
         b[14]=0x45;put16(&mut b,16,(40+data.len())as u16);put16(&mut b,20,0x4000);b[22]=64;b[23]=6;b[26..30].copy_from_slice(&self.ip);b[30..34].copy_from_slice(&ip);let cs=fold(sum(&b[14..34]));put16(&mut b,24,cs);
-        put16(&mut b,34,self.port);put16(&mut b,36,port);put32(&mut b,38,seq);put32(&mut b,42,ack);b[46]=0x50;b[47]=flags;put16(&mut b,48,4096);b[54..n].copy_from_slice(data);
+        put16(&mut b,34,local_port);put16(&mut b,36,port);put32(&mut b,38,seq);put32(&mut b,42,ack);b[46]=0x50;b[47]=flags;put16(&mut b,48,4096);b[54..n].copy_from_slice(data);
         let cs=tcp_sum(self.ip,ip,&b[34..n]);put16(&mut b,50,cs);self.send(&b[..n])
     }
-    fn segment<'a>(&mut self,r:&'a[u8],ip:[u8;4],port:u16)->Option<(u32,u32,u8,&'a[u8])>{
-        if r.len()<54||r[..6]!=self.mac||be16(r,12)!=0x800||r[14]>>4!=4||r[23]!=6||r[26..30]!=ip||r[30..34]!=self.ip||be16(r,20)&0x3fff!=0{return None;}
+    // Validate one inbound TCP segment and report its demultiplexing key
+    // (source ip/port, destination local port) plus seq/ack/flags and the
+    // payload range within the frame. Same checks the old per-connection
+    // segment() applied, minus the tuple match, which conn_index now does.
+    fn parse_tcp(&self,r:&[u8])->Option<([u8;4],u16,u16,u32,u32,u8,usize,usize)>{
+        if r.len()<54||r[..6]!=self.mac||be16(r,12)!=0x800||r[14]>>4!=4||r[23]!=6||r[30..34]!=self.ip||be16(r,20)&0x3fff!=0{return None;}
         let ih=(r[14]&15)as usize*4;let total=be16(r,16)as usize;
         if ih<20||total<ih+20||14+total>r.len()||fold(sum(&r[14..14+ih]))!=0{return None;}
+        let src:[u8;4]=r[26..30].try_into().ok()?;
         let t=&r[14+ih..14+total];let h=(t[12]>>4)as usize*4;
-        if h<20||h>t.len()||be16(t,0)!=port||be16(t,2)!=self.port||tcp_sum(ip,self.ip,t)!=0{return None;}
-        Some((be32(t,4),be32(t,8),t[13],&t[h..]))
+        if h<20||h>t.len()||tcp_sum(src,self.ip,t)!=0{return None;}
+        Some((src,be16(t,0),be16(t,2),be32(t,4),be32(t,8),t[13],14+ih+h,total-ih-h))
+    }
+    // Drain the RX ring once (bounded by the ring depth), answer ARP and
+    // demultiplex TCP segments into connection-table entries. Callers
+    // never read the ring directly. Segments matching no entry are dropped
+    // with no reply, as before. Stops early when an established entry's
+    // buffer is nearly full so its reader can drain before more is taken
+    // off the ring; the rest stays queued in the ring.
+    fn poll(&mut self)->bool{
+        let mut any=false;let mut r=[0;B];
+        for _ in 0..N{
+            if self.conns.iter().any(|c|c.state==ConnState::Established&&c.rx_len-c.rx_pos>RX_CAP-B){break;}
+            let n=self.recv(&mut r);if n==0{break;}any=true;
+            self.answer_arp(&r[..n]);
+            if let Some((src,src_port,dst_port,seq,ack,flags,off,len))=self.parse_tcp(&r[..n]){
+                if let Some(i)=conn_index(&self.conns,dst_port,src,src_port){
+                    let mut data=[0;B];data[..len].copy_from_slice(&r[off..off+len]);
+                    self.process(i,seq,ack,flags,&data[..len]);
+                }
+            }
+        }any
+    }
+    // Per-connection segment handling with the pre-M2b semantics: in-order
+    // data only, dup-ACK on a gap while established, established data must
+    // acknowledge everything sent so far, close-wait data is discarded.
+    fn process(&mut self,i:usize,s:u32,a:u32,f:u8,data:&[u8]){
+        let c=&mut self.conns[i];
+        let (mac,ip,port,local)=(c.mac,c.remote_ip,c.remote_port,c.local_port);
+        match c.state{
+            ConnState::SynSent=>{
+                if f&4!=0&&f&16!=0&&a==c.seq.wrapping_add(1){c.rst=true;}
+                else if f&0x12==0x12&&a==c.seq.wrapping_add(1){c.remote=s.wrapping_add(1);c.synack=true;c.state=ConnState::Established;}
+            },
+            ConnState::Established|ConnState::FinWait=>{
+                if f&4!=0{
+                    if c.state==ConnState::FinWait||(f&16!=0&&a==c.seq){c.rst=true;}
+                    return;
+                }
+                if c.state==ConnState::FinWait&&f&16!=0&&a==c.seq{c.fin_acked=true;}
+                if c.state==ConnState::Established&&(f&16==0||a!=c.seq){return;}
+                if s!=c.remote{
+                    if c.state==ConnState::Established{let (seq,remote)=(c.seq,c.remote);let _=self.packet(mac,ip,port,local,seq,remote,0x10,&[]);}
+                    return;
+                }
+                if c.peer_fin{return;}
+                let fin=f&1!=0;
+                if data.is_empty()&&!fin{return;}
+                if c.state==ConnState::Established{
+                    if c.rx_pos>0{c.rx.copy_within(c.rx_pos..c.rx_len,0);c.rx_len-=c.rx_pos;c.rx_pos=0;}
+                    if data.len()>RX_CAP-c.rx_len{
+                        let (seq,remote)=(c.seq,c.remote);let _=self.packet(mac,ip,port,local,seq,remote,0x10,&[]);return;
+                    }
+                    c.rx[c.rx_len..c.rx_len+data.len()].copy_from_slice(data);c.rx_len+=data.len();
+                }
+                c.remote=c.remote.wrapping_add(data.len()as u32);
+                if fin{c.remote=c.remote.wrapping_add(1);c.peer_fin=true;}
+                let (seq,remote)=(c.seq,c.remote);
+                if !self.packet(mac,ip,port,local,seq,remote,0x10,&[]){self.conns[i].ack_failed=true;}
+            },
+            ConnState::Closed=>{},
+        }
+    }
+    fn alloc_conn(&mut self,state:ConnState,local_port:u16,mac:[u8;6],ip:[u8;4],port:u16,seq:u32,remote:u32)->Option<usize>{
+        let i=self.conns.iter().position(|c|c.state==ConnState::Closed)?;
+        self.conns[i]=Conn{state,local_port,remote_ip:ip,remote_port:port,mac,seq,remote,..EMPTY_CONN};
+        Some(i)
     }
     pub fn link_up(&self)->bool{rd(self.base+8)&2!=0}
     pub fn config(&self)->([u8;4],[u8;4],[u8;4]){(self.ip,self.gateway,self.dns)}
@@ -166,7 +249,7 @@ impl Nic{
     }
     pub fn configure(&mut self)->Result<(),&'static str>{
         if self.ip!=ZERO&&before(self.until){return Ok(());}
-        self.ip=ZERO;self.mask=ZERO;self.gateway=ZERO;self.dns=ZERO;self.dns_cache=[EMPTY_DNS;DNS_CACHE_CAP];self.cached=None;
+        self.ip=ZERO;self.mask=ZERO;self.gateway=ZERO;self.dns=ZERO;self.dns_cache=[EMPTY_DNS;DNS_CACHE_CAP];self.cached=None;for c in &mut self.conns{*c=EMPTY_CONN;}
         let xid=0x48354448^(p::ticks()as u32).rotate_left(9)^u32::from_be_bytes([self.mac[2],self.mac[3],self.mac[4],self.mac[5]]);
         let mut offer=None;for _ in 0..2{if !self.dhcp_send(xid,None){return Err("DHCP send failed");}if let Some(v)=self.dhcp_wait(xid,2,None){offer=Some(v);break;}}
         let o=offer.ok_or("DHCP offer timeout")?;serial::line("H5K: DHCP_OFFER_OK");
@@ -184,7 +267,7 @@ impl Nic{
         let dns=self.dns;if !valid(dns){return Err("No DHCP DNS server");}
         if let Some(ip)=dns_cached(&self.dns_cache,host,p::ticks()){self.t_dns_hit=true;serial::line("H5K: DNS_CACHE_HIT");return Ok(ip);}
         let hop=self.hop(dns).ok_or("No DNS route")?;let mac=self.arp(hop).ok_or("DNS ARP timeout")?;
-        let id=(p::ticks()as u16).wrapping_add(self.port);let sp=53000+id%1000;
+        let id=(p::ticks()as u16).wrapping_add(self.next_port);let sp=53000+id%1000;
         let mut q=[0;272];put16(&mut q,0,id);put16(&mut q,2,0x100);put16(&mut q,4,1);let mut end=12;
         for label in host.split(|b|*b==b'.'){if label.is_empty()||label.len()>63||end+label.len()+6>q.len(){return Err("Invalid DNS name");}q[end]=label.len()as u8;end+=1;q[end..end+label.len()].copy_from_slice(label);end+=label.len();}
         end+=1;put16(&mut q,end,1);put16(&mut q,end+2,1);end+=4;
@@ -203,21 +286,32 @@ impl Nic{
         self.t_dns=p::ticks().saturating_sub(dns_start);
         if !valid(ip)||ip==self.ip||(public_only&&!public_resource_ip(ip)){return Err("Unsupported destination");}
         let hop=self.hop(ip).ok_or("No route to destination")?;
-        self.port=if self.port==65535{49152}else{self.port+1};self.seq=self.seq.wrapping_add(0x10001);
+        if !self.conns.iter().any(|c|c.state==ConnState::Closed){return Err("TCP connection table full");}
+        self.next_port=if self.next_port==65535{49152}else{self.next_port+1};self.next_seq=self.next_seq.wrapping_add(0x10001);
+        let (local_port,seq)=(self.next_port,self.next_seq);
         let arp_start=p::ticks();let mac=self.arp(hop).ok_or("ARP timeout")?;self.t_arp=p::ticks().saturating_sub(arp_start);serial::line("H5K: NET_ARP_OK");
         let tcp_start=p::ticks();
-        let mut rx=[0;B];let mut remote=0;let mut connected=false;
-        for _ in 0..2{if !self.packet(mac,ip,port,self.seq,0,2,&[]){return Err("TX timeout");}
+        let idx=self.alloc_conn(ConnState::SynSent,local_port,mac,ip,port,seq,0).ok_or("TCP connection table full")?;
+        let mut connected=false;
+        for _ in 0..2{
+            if !self.packet(mac,ip,port,local_port,seq,0,2,&[]){self.conns[idx]=EMPTY_CONN;return Err("TX timeout");}
             let end=p::ticks()+200;
-            while before(end){let n=self.recv(&mut rx);if n==0{p::wait_tick();continue;}self.answer_arp(&rx[..n]);if let Some((s,a,f,_))=self.segment(&rx[..n],ip,port){if f&4!=0&&f&16!=0&&a==self.seq.wrapping_add(1){return Err("TCP reset");}if f&0x12==0x12&&a==self.seq.wrapping_add(1){remote=s.wrapping_add(1);connected=true;break;}}}if connected{break;}
+            while before(end){
+                if self.conns[idx].rst{self.conns[idx]=EMPTY_CONN;return Err("TCP reset");}
+                if self.conns[idx].synack{connected=true;break;}
+                if !self.poll(){p::wait_tick();}
+            }
+            if self.conns[idx].synack{connected=true;}
+            if connected{break;}
         }
-        if !connected{return Err("TCP connect timeout");}
-        self.seq=self.seq.wrapping_add(1);if !self.packet(mac,ip,port,self.seq,remote,0x10,&[]){return Err("ACK failed");}
+        if !connected{self.conns[idx]=EMPTY_CONN;return Err("TCP connect timeout");}
+        self.conns[idx].seq=seq.wrapping_add(1);let remote=self.conns[idx].remote;
+        if !self.packet(mac,ip,port,local_port,seq.wrapping_add(1),remote,0x10,&[]){self.conns[idx]=EMPTY_CONN;return Err("ACK failed");}
         self.t_tcp=p::ticks().saturating_sub(tcp_start);serial::line("H5K: NET_TCP_OK");
         // Per-phase fetch timings (10 ms ticks). Emitted here because the
         // returned Tcp borrows the Nic; corpus groups markers by FETCH_SEQ.
         serial::metric("H5K: FETCH_DNS_TICKS=",self.t_dns);serial::metric("H5K: FETCH_DNS_CACHE_HIT=",self.t_dns_hit as u64);serial::metric("H5K: FETCH_ARP_TICKS=",self.t_arp);serial::metric("H5K: FETCH_TCP_TICKS=",self.t_tcp);
-        Ok(Tcp{nic:self,mac,ip,port,remote,closed:false,peer_fin:false})
+        Ok(Tcp{nic:self,conn:idx,closed:false})
     }
 
     // Private RMM transport, separate from browser state. Exact HTTPS origin,
@@ -244,6 +338,13 @@ impl Nic{
         }})();crate::account::wipe(&mut buf);stream.finish();result
     }
 
+    // Re-enter a parked keep-alive connection into the table. Allocators
+    // resume from its local port/seq, as they did when Nic owned them.
+    fn tcp_from_cached(&mut self,c:&CachedConn)->Option<Tcp<'_>>{
+        self.next_port=c.local_port;self.next_seq=c.seq;
+        let idx=self.alloc_conn(ConnState::Established,c.local_port,c.mac,c.ip,c.port,c.seq,c.remote)?;
+        Some(Tcp{nic:self,conn:idx,closed:false})
+    }
     fn take_cached(&mut self,host:&[u8],port:u16,secure:bool)->Option<CachedConn>{
         let c=self.cached.take()?;
         if c.secure==secure&&c.port==port&&c.host[..c.host_len].eq_ignore_ascii_case(host)&&before(c.expires){Some(c)}
@@ -299,8 +400,7 @@ impl Nic{
         let mut stream=match pooled{
             Some(c)=>{
                 reused=true;initial=c.left_len;response[..initial].copy_from_slice(&c.left[..initial]);
-                self.port=c.local_port;self.seq=c.seq;
-                let tcp=Tcp{nic:self,mac:c.mac,ip:c.ip,port:c.port,remote:c.remote,closed:false,peer_fin:false};
+                let tcp=self.tcp_from_cached(&c).ok_or("Hi5 stale pooled connection")?;
                 let mut s=if c.secure{WebStream::Secure(TlsSocket{tcp,stash:c.stash,pos:c.stash_pos,len:c.stash_len,deadline:p::ticks()+budget})}else{WebStream::Plain(tcp)};
                 if s.write_all(&req[..k],p::ticks()+budget).is_err(){return Err("Hi5 stale pooled connection");}
                 serial::line("H5K: HTTP_CONN_REUSED");
@@ -405,62 +505,78 @@ fn park_conn(stream:&mut WebStream,host:&[u8],port:u16,secure:bool,left:&[u8]){
     let mut c=CachedConn{host:[0;253],host_len:host.len(),port,secure,mac:[0;6],ip:ZERO,local_port:0,seq:0,remote:0,stash:[0;B],stash_pos:0,stash_len:0,left:[0;B],left_len:left.len(),expires:p::ticks()+3000};
     c.host[..host.len()].copy_from_slice(host);c.left[..left.len()].copy_from_slice(left);
     match stream{
-        WebStream::Plain(t)=>{c.mac=t.mac;c.ip=t.ip;c.remote=t.remote;c.local_port=t.nic.port;c.seq=t.nic.seq;t.closed=true;t.nic.cached=Some(c);},
-        WebStream::Secure(s)=>{c.mac=s.tcp.mac;c.ip=s.tcp.ip;c.remote=s.tcp.remote;c.local_port=s.tcp.nic.port;c.seq=s.tcp.nic.seq;c.stash=s.stash;c.stash_pos=s.pos;c.stash_len=s.len;s.tcp.closed=true;s.tcp.nic.cached=Some(c);},
+        WebStream::Plain(t)=>{let e=&t.nic.conns[t.conn];c.mac=e.mac;c.ip=e.remote_ip;c.remote=e.remote;c.local_port=e.local_port;c.seq=e.seq;t.closed=true;t.nic.cached=Some(c);},
+        WebStream::Secure(s)=>{let e=&s.tcp.nic.conns[s.tcp.conn];c.mac=e.mac;c.ip=e.remote_ip;c.remote=e.remote;c.local_port=e.local_port;c.seq=e.seq;c.stash=s.stash;c.stash_pos=s.pos;c.stash_len=s.len;s.tcp.closed=true;s.tcp.nic.cached=Some(c);},
     }
     serial::line("H5K: HTTP_CONN_POOLED");
 }
-/// Bounded, single-outstanding-write transport. Not yet a general TCP socket:
-/// no congestion control, write retransmission, partial ACKs or reassembly.
-pub struct Tcp<'a>{nic:&'a mut Nic,mac:[u8;6],ip:[u8;4],port:u16,remote:u32,closed:bool,peer_fin:bool}
+/// Bounded, single-outstanding-write transport handle: an index into the
+/// Nic connection table. Not yet a general TCP socket: no congestion
+/// control, write retransmission, partial ACKs or reassembly. The borrow
+/// of Nic remains until the stage 2 scheduler drives several handles.
+pub struct Tcp<'a>{nic:&'a mut Nic,conn:usize,closed:bool}
 impl Tcp<'_>{
     pub fn write_request(&mut self,data:&[u8])->Result<(),&'static str>{
         if self.closed||data.is_empty()||data.len()>1000{return Err("TCP write bounds");}
-        if !self.nic.packet(self.mac,self.ip,self.port,self.nic.seq,self.remote,0x18,data){return Err("Request failed");}
-        self.nic.seq=self.nic.seq.wrapping_add(data.len()as u32);Ok(())
+        let c=&self.nic.conns[self.conn];
+        let (mac,ip,port,local,seq,remote)=(c.mac,c.remote_ip,c.remote_port,c.local_port,c.seq,c.remote);
+        if !self.nic.packet(mac,ip,port,local,seq,remote,0x18,data){return Err("Request failed");}
+        self.nic.conns[self.conn].seq=seq.wrapping_add(data.len()as u32);Ok(())
     }
     // Complete a normal HTTP connection instead of unconditionally resetting it.
     // Bound the close wait; no close failure can manufacture a successful HTTP body.
     fn finish(&mut self){
         if self.closed{return;}
-        let seq=self.nic.seq;
-        if !self.nic.packet(self.mac,self.ip,self.port,seq,self.remote,0x11,&[]){return;}
-        self.nic.seq=seq.wrapping_add(1);
-        let end=p::ticks()+100;let mut rx=[0;B];let mut acked=false;
-        while before(end){
-            let n=self.nic.recv(&mut rx);if n==0{p::wait_tick();continue;}self.nic.answer_arp(&rx[..n]);
-            if let Some((s,a,f,data))=self.nic.segment(&rx[..n],self.ip,self.port){
-                if f&4!=0{self.closed=true;return;}
-                if f&16!=0&&a==self.nic.seq{acked=true;}
-                if s==self.remote&&!self.peer_fin{
-                    self.remote=self.remote.wrapping_add(data.len()as u32);
-                    if f&1!=0{self.remote=self.remote.wrapping_add(1);self.peer_fin=true;}
-                    if !data.is_empty()||f&1!=0{let _=self.nic.packet(self.mac,self.ip,self.port,self.nic.seq,self.remote,0x10,&[]);}
-                }
-                if acked&&self.peer_fin{self.closed=true;serial::line("H5K: NET_TCP_CLOSE_OK");return;}
-            }
+        let c=&self.nic.conns[self.conn];
+        let (mac,ip,port,local,seq,remote)=(c.mac,c.remote_ip,c.remote_port,c.local_port,c.seq,c.remote);
+        self.nic.conns[self.conn].state=ConnState::FinWait;
+        if !self.nic.packet(mac,ip,port,local,seq,remote,0x11,&[]){return;}
+        self.nic.conns[self.conn].seq=seq.wrapping_add(1);
+        let end=p::ticks()+100;
+        loop{
+            let c=&self.nic.conns[self.conn];
+            if c.rst{self.closed=true;return;}
+            if c.fin_acked&&c.peer_fin{self.closed=true;serial::line("H5K: NET_TCP_CLOSE_OK");return;}
+            if !before(end){break;}
+            if !self.nic.poll(){p::wait_tick();}
         }
         serial::line("H5K: NET_TCP_CLOSE_TIMEOUT");
         // Drop sends an abort only if graceful close did not complete.
     }
     pub fn read(&mut self,out:&mut[u8;B],overall:u64)->Result<(usize,bool),&'static str>{
-        if self.closed||self.peer_fin{return Ok((0,true));}
-        let end=p::ticks()+1000;let mut rx=[0;B];
-        while before(end)&&before(overall){
-            let n=self.nic.recv(&mut rx);if n==0{p::wait_tick();continue;}self.nic.answer_arp(&rx[..n]);
-            if let Some((s,a,f,data))=self.nic.segment(&rx[..n],self.ip,self.port){
-                if f&0x10==0||a!=self.nic.seq{continue;}if f&4!=0{return Err("TCP reset");}
-                if s!=self.remote{let _=self.nic.packet(self.mac,self.ip,self.port,self.nic.seq,self.remote,0x10,&[]);continue;}
-                let fin=f&1!=0;if data.is_empty()&&!fin{continue;}
-                out[..data.len()].copy_from_slice(data);self.remote=self.remote.wrapping_add(data.len()as u32);
-                if fin{self.remote=self.remote.wrapping_add(1);self.peer_fin=true;}
-                if !self.nic.packet(self.mac,self.ip,self.port,self.nic.seq,self.remote,0x10,&[]){return Err("TCP ACK failed");}
-                return Ok((data.len(),fin));
+        if self.closed{return Ok((0,true));}
+        let end=p::ticks()+1000;
+        loop{
+            {
+                let c=&mut self.nic.conns[self.conn];
+                if c.rx_pos<c.rx_len{
+                    let n=(c.rx_len-c.rx_pos).min(B);
+                    out[..n].copy_from_slice(&c.rx[c.rx_pos..c.rx_pos+n]);
+                    c.rx_pos+=n;
+                    let fin=c.peer_fin&&c.rx_pos==c.rx_len;
+                    if c.rx_pos==c.rx_len{c.rx_pos=0;c.rx_len=0;}
+                    return Ok((n,fin));
+                }
+                if c.ack_failed{return Err("TCP ACK failed");}
+                if c.rst{return Err("TCP reset");}
+                if c.peer_fin{return Ok((0,true));}
             }
-        }Err("TCP read timeout")
+            if !before(end)||!before(overall){return Err("TCP read timeout");}
+            if !self.nic.poll(){p::wait_tick();}
+        }
     }
 }
-impl Drop for Tcp<'_>{fn drop(&mut self){if !self.closed{let _=self.nic.packet(self.mac,self.ip,self.port,self.nic.seq,self.remote,0x14,&[]);self.closed=true;}}}
+impl Drop for Tcp<'_>{
+    fn drop(&mut self){
+        let c=&self.nic.conns[self.conn];
+        let (mac,ip,port,local,seq,remote)=(c.mac,c.remote_ip,c.remote_port,c.local_port,c.seq,c.remote);
+        // Allocators resume from this connection, as when Nic owned seq/port.
+        self.nic.next_port=local;self.nic.next_seq=seq;
+        self.nic.conns[self.conn]=EMPTY_CONN;
+        if !self.closed{let _=self.nic.packet(mac,ip,port,local,seq,remote,0x14,&[]);}
+        self.closed=true;
+    }
+}
 
 #[derive(Clone,Copy)]struct Lease{ip:[u8;4],mask:[u8;4],gateway:[u8;4],dns:[u8;4],server:[u8;4],seconds:u32}
 fn valid(ip:[u8;4])->bool{ip[0]!=0&&ip[0]!=127&&ip[0]<224}
@@ -525,7 +641,13 @@ pub fn self_test()->bool{
     let ok=dns_cached(&cache,b"LAB.TEST",11)==Some([192,0,2,77])&&dns_cached(&cache,b"lab.test",6010).is_none()&&dns_cached(&cache,b"other.test",11).is_none();
     dns_store(&mut cache,b"zero.test",[192,0,2,77],0,10);
     let ok=ok&&dns_cached(&cache,b"zero.test",11).is_none()&&dns_answer(&r[..o+ans.len()],q)==Some(([192,0,2,77],60))&&dns_answer(&r[..o+5],q).is_none();
-    if ok{serial::line("H5K: DNS_TTL_CACHE_OK");}ok
+    let mut conns:[Conn;MAX_CONN]=core::array::from_fn(|_|EMPTY_CONN);
+    conns[1]=Conn{state:ConnState::Established,local_port:49153,remote_ip:[192,0,2,1],remote_port:80,..EMPTY_CONN};
+    conns[3]=Conn{state:ConnState::SynSent,local_port:49154,remote_ip:[192,0,2,1],remote_port:443,..EMPTY_CONN};
+    let ok=ok&&conn_index(&conns,49153,[192,0,2,1],80)==Some(1)&&conn_index(&conns,49154,[192,0,2,1],443)==Some(3)
+        &&conn_index(&conns,49153,[192,0,2,1],443).is_none()&&conn_index(&conns,49153,[192,0,2,2],80).is_none()
+        &&conn_index(&conns,49155,[192,0,2,1],80).is_none();
+    if ok{serial::line("H5K: DNS_TTL_CACHE_OK");serial::line("H5K: NET_CONN_DEMUX_OK");}ok
 }
 
 // Native TLS transport: BearSSL owns record and X.509 processing. No proxy, no verification bypass.

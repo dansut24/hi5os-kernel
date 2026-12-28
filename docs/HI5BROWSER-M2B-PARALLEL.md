@@ -164,3 +164,33 @@ active fetch, behaviour-preserving. It is the enabling refactor,
 sized for one push, and its gate is "nothing changed" measured by
 existing fixture counts and timing-marker shape. Do not combine it
 with scheduler or TLS work.
+
+## Stage 1 status (2026-12-28)
+
+Implemented in `src/net.rs` after CI run #346 (build-and-boot green,
+overall failure only on the known public-browser google/images/
+default-bbc gate): `Nic` owns `conns: [Conn; MAX_CONN]` with
+`MAX_CONN = 4`; `Conn` is plain state (state, local/remote tuple, MAC,
+seq, remote ACK expectation, peer-FIN, 8 KiB in-order RX buffer);
+`Nic::poll()` is the only RX-ring reader and demultiplexes by
+(local_port, remote_ip, remote_port), answering ARP; `Tcp` is an index
+handle into the table. Still one active fetch, and the parked
+keep-alive connection stays in `CachedConn` until stage 6. Preserved
+semantics: local port/ISN allocation sequence, in-order-only data with
+dup-ACK on a gap, established data must acknowledge all bytes sent,
+close-wait discards data, completion marker after close/park, stale
+pooled GET retried once. `poll()` is bounded by the ring depth and
+stops early when an established buffer is nearly full so its reader
+drains first; segments matching no table entry are dropped unanswered,
+as before.
+
+Local qualification (pinned Rust 1.85.1): host tests 46/46, Hi5FS host
+PASS, full UEFI build exit 0, smoke 512 PASS (incl. new
+`NET_CONN_DEMUX_OK` self-test), network length PASS, network browse
+against a keep-alive+gzip fixture (keep-alive on every response, gzip
+on `/index.html`, fixture reverted after) PASS with counts identical
+to the pre-stage-1 fixture run: 53 fetches, pooled x51, reused x50,
+stale x0, gzip x8, download-ok x50, close-ok x2, close-timeout x0;
+`FETCH_*` marker shape (14 markers x53) and the fetch body-size
+sequence identical. No speed claim: this stage is behaviour-preserving
+by design. CI qualification is the next kernel.yml run on this branch.
