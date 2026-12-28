@@ -233,3 +233,40 @@ style/class mutation sync-back, background-image url() fetch, `<use>` /
 rows, cookies/storage/POST, picture/source, M2b stage 2+ / M2c cache /
 M4 incremental paint, video playback (programme-level). No real-site
 claim: BBC nav/logo/banner is Daniel's retest on the next UTM artifact.
+
+## Batch 4 (Build 354 retest): SVG icon sizing, use/text
+
+Daniel's Build 354 screenshots: banner improved to "JavaScript partial -
+deferred scripts stopped", hero black panel/headline/summary/Live render,
+but SVG nav icons rasterised enormous (red News / blue Sport shapes fill
+the viewport, each nav item a screen tall) and the BBC logo was three
+black squares with no letters.
+
+Root cause: `image_size()` treated any declared width as "fill the
+column" (`desired = max.min(600)`), and inline SVG blocks always carry
+`width_px` (CSS, attribute, or the raster size), so a 16px icon
+displayed at column width, capped only by the 480x260 hero caps.
+
+Fixes (`src/webpage.rs`, `src/web_text.rs`):
+- Declared CSS/attribute image size honoured exactly; percentage widths
+  resolve against the column; `max-width` caps apply; small intrinsic
+  images (<=96px, icons/logos) are never upscaled. Hero/card caps
+  (480x260) unchanged for large images.
+- Inline SVG want-size resolves `width:%` against the viewport and
+  honours `max-width` (px and %); em/rem already resolved via `length()`.
+- Small image blocks (<=64px) are packable inline items and flex
+  intrinsic items, so icon+label nav items pack in one row; packed row
+  height uses cell height.
+- SVG `<use href="#id">` same-document sprite references (symbol
+  viewBox honoured, x/y/width/height, depth-capped, external refs never
+  fetched) and bounded `<text>` (x/y, font-size, weight, fill,
+  text-anchor, glyph-mask raster via web_text). `rotate()` transforms.
+- Fixture: BBC-like header (logo blocks+letters via use/text, sign-in,
+  icon+label nav, search field) under BROWSER_BBC_LAYOUT_DETAIL bits
+  16-19 (0xfffff when all pass).
+
+Note: `src/web_text.rs` is outside the focused-CI allowlist and the next
+run number is a multiple of 5, so batch 4 CI is a full checkpoint.
+Deferred: SVG external sprite files, tspan positioning, textPath,
+fill-rule nonzero, background-image url(), positioning/box model,
+cookies/storage, video (programme).

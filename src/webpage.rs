@@ -448,7 +448,11 @@ impl Page{
                 let inner_end=if void{p}else{src[p..].windows(5).position(|v|v.eq_ignore_ascii_case(b"</svg")).map_or(src.len(),|e|p+e)};
                 let doc=&src[start..inner_end];
                 let mut pic=next;pic.kind=2;
-                let want_w=if pic.width_px>0{pic.width_px as usize}else{attr(a,b"width").and_then(dim).unwrap_or(0)as usize};
+                let mut want_w=if pic.width_px>0{pic.width_px as usize}
+                    else if pic.width_pct>0{self.viewport*pic.width_pct as usize/100}
+                    else{attr(a,b"width").and_then(dim).unwrap_or(0)as usize};
+                if pic.max_px>0&&want_w>0{want_w=want_w.min(pic.max_px as usize);}
+                if pic.max_pct>0&&want_w>0{want_w=want_w.min(self.viewport*pic.max_pct as usize/100);}
                 let want_h=if pic.min_h>0{pic.min_h as usize}else{attr(a,b"height").and_then(dim).unwrap_or(0)as usize};
                 let title=attr(a,b"aria-label").filter(|v|!trim(v).is_empty()).or_else(||svg_title(doc));
                 let mut rendered=false;
@@ -997,7 +1001,28 @@ Object.defineProperty(document,'location',{get:()=>__h5location,set:__h5navigate
     fn height(b:&Block)->usize{(if matches!(b.kind,3|4){38}else if b.font_px>0{(2*Self::font_size(b) as usize).max(12)}else if b.kind==1{30}else{22})+(2*(b.padding as usize+b.margin as usize)).min(28)}
     fn box_width(b:&Block,w:usize)->usize{let mut n=w;if b.width_px>0{n=n.min(b.width_px as usize);}else if b.width_pct>0{n=n.min(w*b.width_pct as usize/100);}if b.max_px>0{n=n.min(b.max_px as usize);}else if b.max_pct>0{n=n.min(w*b.max_pct as usize/100);}n.max(1)}
     fn photo(b:&Block)->Option<PhotoView<'static>>{let i=(b.image as usize).checked_sub(1)?;if i<BASE_IMAGES{let p=unsafe{&(*core::ptr::addr_of!(PHOTOS))[i]};(p.w>0&&p.h>0).then_some(PhotoView{w:p.w,h:p.h,bytes:&p.bytes})}else{let p=unsafe{(&*core::ptr::addr_of!(EXTRA_PHOTOS)).get(i-BASE_IMAGES)?.as_deref()?};Some(PhotoView{w:p.w,h:p.h,bytes:&p.bytes})}}
-    fn image_size(b:&Block,p:&PhotoView<'_>,width:usize)->(usize,usize){let max=width.saturating_sub(8).max(1);let desired=if b.width_px!=0||b.width_pct!=0{max.min(600)}else{p.w.min(max)};let w=desired.min(480*p.w/p.h).min(260*p.w/p.h).max(1);(w,(w*p.h/p.w).max(1))}
+    // Batch 4: declared CSS/attribute size is honoured exactly. The old
+    // code treated any declared width as "fill the column", so a 16px nav
+    // SVG icon (width_px set from CSS or from its raster) displayed at
+    // column width. Percentage widths resolve against the column, max-*
+    // caps apply, and small intrinsic images are never upscaled.
+    fn image_size(b:&Block,p:&PhotoView<'_>,width:usize)->(usize,usize){
+        let max=width.saturating_sub(8).max(1);
+        let mut desired=if b.width_px>0{(b.width_px as usize).min(max)}
+            else if b.width_pct>0{(max*b.width_pct as usize/100).max(1)}
+            else{p.w.min(max)};
+        if b.max_px>0{desired=desired.min(b.max_px as usize);}
+        if b.max_pct>0{desired=desired.min((max*b.max_pct as usize/100).max(1));}
+        // Hero/card images may upscale to the caps; icons/logos may not.
+        let cap_w=if p.w<=96&&p.h<=96{p.w}else{480};
+        let cap_h=if p.w<=96&&p.h<=96{p.h}else{260};
+        let w=desired.min(cap_w*p.w/p.h).min(cap_h*p.w/p.h).max(1);
+        (w,(w*p.h/p.w).max(1))
+    }
+    fn small_image(b:&Block)->bool{
+        b.kind==2&&Self::photo(b).is_some_and(|p|p.w<=64&&p.h<=64)
+            &&(b.width_px==0||b.width_px<=64)&&(b.width_pct==0||b.width_pct<=25)
+    }
     fn cell_height(b:&Block,width:usize)->usize{Self::photo(b).map_or(Self::height(b),|p|Self::image_size(b,&p,width).1+8)}
     fn line_end(b:&Block,width:usize,off:usize)->usize{
         if Self::photo(b).is_some()||matches!(b.kind,3|4){return b.len;}
@@ -1031,8 +1056,13 @@ Object.defineProperty(document,'location',{get:()=>__h5location,set:__h5navigate
                     // Intrinsic item width is its widest text block; multi-block
                     // items (li>a+span) stack inside the cell via card draw.
                     let mut cw=0usize;let mut ok=true;
-                    for i in starts[j]..ends[j]{let v=&self.blocks[i];if v.len==0{continue;}if v.kind>=2||v.width_px!=0||(v.width_pct!=0&&v.width_pct<100){ok=false;break;}
-                        cw=cw.max(Self::text_width(v,&v.buf[..v.len])+2*(v.padding as usize+v.margin as usize+4));}
+                    let mut sum=0usize;let mut has_icon=false;
+                    for i in starts[j]..ends[j]{let v=&self.blocks[i];if v.len==0{continue;}
+                        if Self::small_image(v){has_icon=true;let iw=Self::photo(v).map_or(16,|p|Self::image_size(v,&p,width).0);sum+=iw+6;continue;}
+                        if v.kind>=2||v.width_px!=0||(v.width_pct!=0&&v.width_pct<100){ok=false;break;}
+                        let tw=Self::text_width(v,&v.buf[..v.len])+2*(v.padding as usize+v.margin as usize+4);
+                        cw=cw.max(tw);sum+=tw;}
+                    if has_icon{cw=sum;}
                     if !ok||cw==0||x+cw>width{break;}
                     let cell=Cell{index:starts[j],start:0,end:self.blocks[starts[j]].len,x,w:cw,last:if ends[j]==starts[j]+1{0}else{ends[j]}};
                     let ih=if cell.last==0{Self::height(&self.blocks[starts[j]])}else{self.card_height(&cell,level+1)};
@@ -1061,7 +1091,7 @@ Object.defineProperty(document,'location',{get:()=>__h5location,set:__h5navigate
         // Short headings, width/max-width:100%, any alignment (centred only
         // when every item is centred, right only when every item is right)
         // and len0 id placeholders inside the run no longer break packing.
-        let packable=|v:&Block|v.width_px==0&&(v.width_pct==0||v.width_pct>=100)&&v.max_px==0&&(v.max_pct==0||v.max_pct>=100)&&(v.kind==0||(v.kind==1&&v.len<=40))&&v.len>0;
+        let packable=|v:&Block|Self::small_image(v)||(v.width_px==0&&(v.width_pct==0||v.width_pct>=100)&&v.max_px==0&&(v.max_pct==0||v.max_pct>=100)&&(v.kind==0||(v.kind==1&&v.len<=40))&&v.len>0);
         if *offset==0&&packable(b)&&(b.flow!=0||b.float_pack){
             // Batch 3 (P1): nav-shaped runs may pack across flex/grid items
             // of the same group (or same outer item) when the group row
@@ -1079,7 +1109,7 @@ Object.defineProperty(document,'location',{get:()=>__h5location,set:__h5navigate
                 let v=&self.blocks[at];let g=Self::group_at(v,level);
                 let same_group=if group.id==0{g.id==0}else{g.id==group.id&&g.item==group.item};
                 let same_flow=v.flow==b.flow||(v.float_pack&&b.float_pack);
-                let nav_shape=group.id!=0&&g.id==group.id&&v.len<=40&&b.len<=40;
+                let nav_shape=group.id!=0&&g.id==group.id&&(v.len<=40||Self::small_image(v))&&(b.len<=40||Self::small_image(b));
                 if !packable(v)||!(same_group||nav_shape)||!(same_flow||nav_shape){break;}
                 if !(same_group&&same_flow){
                     // One block per innermost item: at an outer level the
@@ -1089,13 +1119,13 @@ Object.defineProperty(document,'location',{get:()=>__h5location,set:__h5navigate
                     if item_key!=0&&seen_items[..count].contains(&item_key){break;}
                     nav_used=true;
                 }
-                let cw=Self::text_width(v,&v.buf[..v.len])+2*(v.padding as usize+v.margin as usize+3)+2;
+                let cw=if Self::small_image(v){Self::photo(v).map_or(16,|p|Self::image_size(v,&p,width).0)+6}else{Self::text_width(v,&v.buf[..v.len])+2*(v.padding as usize+v.margin as usize+3)+2};
                 if used+cw>width{break;}
                 all_center&=v.align==1;all_right&=v.align==2;
                 seen_items[count]=if v.item!=0{v.item}else{g.item};
                 row.cells[count]=Cell{index:at,start:0,end:v.len,x:used,w:cw,last:0};used+=cw;count+=1;at+=1;
             }if count>1&&(!nav_used||count>=3){let shift=if all_center{width.saturating_sub(used)/2}else if all_right{width.saturating_sub(used)}else{0};for cell in &mut row.cells[..count]{cell.x+=shift;}
-                row.len=count;row.h=(0..count).map(|j|Self::height(&self.blocks[row.cells[j].index])).max().unwrap_or(22);*index=at;return Some(row);}
+                row.len=count;row.h=(0..count).map(|j|Self::cell_height(&self.blocks[row.cells[j].index],row.cells[j].w)).max().unwrap_or(22);*index=at;return Some(row);}
             row.cells[0]=Cell{index:*index,start:*offset,end:b.len,x:0,w:width,last:0};
         }
         let bw=Self::box_width(b,width);let bx=if b.auto_margin||(b.align==1&&matches!(b.kind,2|3|4)){width.saturating_sub(bw)/2}else{0};row.cells[0].x=bx;row.cells[0].w=bw;row.h=Self::cell_height(b,bw);
@@ -1587,6 +1617,7 @@ fn literal(s:&[u8])->Option<(&[u8],&[u8])>{let q=*s.first()?;if q!=b'\''&&q!=b'"
 fn svg_floor(v:f32)->f32{let i=v as i32 as f32;if v<i{i-1.0}else{i}}
 fn svg_ceil(v:f32)->f32{let i=v as i32 as f32;if v>i{i+1.0}else{i}}
 fn svg_round(v:f32)->f32{svg_floor(v+0.5)}
+fn svg_sqrt(v:f32)->f32{if !(v>0.0){return 0.0;}let mut x=if v>1.0{v}else{1.0};for _ in 0..24{x=0.5*(x+v/x);}x}
 fn svg_num(s:&[u8])->Option<f32>{
     let s=trim(s);
     if s.is_empty()||s.len()>24{return None;}
@@ -1654,6 +1685,15 @@ fn svg_transform(v:&[u8])->Option<[f32;6]>{
             let sy=if nums.len()>1{nums[1]}else{nums[0]};
             if nums[0]==0.0||sy==0.0||nums[0].abs()>1000.0||sy.abs()>1000.0{return None;}
             [nums[0],0.0,0.0,sy,0.0,0.0]
+        }else if name.eq_ignore_ascii_case(b"rotate"){
+            if nums.is_empty()||nums.len()==2{return None;}
+            let rad=nums[0]*0.017453292519943295;
+            // sin/cos via Taylor after range reduction to [-pi,pi].
+            let mut r=rad;while r>3.14159265{r-=6.2831853;}while r< -3.14159265{r+=6.2831853;}
+            let sin=r-r*r*r/6.0+r*r*r*r*r/120.0-r*r*r*r*r*r*r/5040.0;
+            let cos=1.0-r*r/2.0+r*r*r*r/24.0-r*r*r*r*r*r/720.0;
+            let rot=[cos,sin,-sin,cos,0.0,0.0];
+            if nums.len()==3{svg_mul(svg_mul([1.0,0.0,0.0,1.0,nums[1],nums[2]],rot),[1.0,0.0,0.0,1.0,-nums[1],-nums[2]])}else{rot}
         }else if name.eq_ignore_ascii_case(b"matrix"){
             if nums.len()!=6{return None;}
             [nums[0],nums[1],nums[2],nums[3],nums[4],nums[5]]
@@ -1844,6 +1884,41 @@ fn svg_apply_attrs(ctx:&mut SvgCtx,a:&[u8],current:Color){
     if get(b"display").is_some_and(|v|trim(&v).eq_ignore_ascii_case(b"none")){ctx.alpha=0.0;}
 }
 pub fn svg_rasterize(doc:&[u8],want_w:usize,want_h:usize,bg:Color,current:Color)->Option<(usize,usize,alloc::vec::Vec<u8>)>{
+    svg_rasterize_depth(doc,want_w,want_h,bg,current,0)
+}
+fn svg_find_id<'a>(doc:&'a[u8],id:&[u8])->Option<&'a[u8]>{
+    // Find element with id="..." and return its outer XML (bounded).
+    let mut p=0usize;
+    while p<doc.len(){
+        let rel=doc[p..].iter().position(|b|*b==b'<')?;p+=rel;
+        let e=tag_end(&doc[p..])?;let raw=trim(&doc[p+1..p+e]);
+        if raw.first()==Some(&b'/')||raw.first()==Some(&b'!')||raw.first()==Some(&b'?'){p+=e+1;continue;}
+        let n=raw.iter().position(|b|b.is_ascii_whitespace()||*b==b'/').unwrap_or(raw.len());
+        let tag=&raw[..n];let attrs=&raw[n..];
+        if attr(attrs,b"id").is_some_and(|v|v==id){
+            if raw.ends_with(b"/"){return Some(&doc[p..p+e+1]);}
+            // Balance nested same-tag elements.
+            let mut depth=1usize;let mut q=p+e+1;
+            while q<doc.len(){
+                let r=doc[q..].iter().position(|b|*b==b'<')?;q+=r;
+                let ee=tag_end(&doc[q..])?;let rr=trim(&doc[q+1..q+ee]);
+                let closing=rr.first()==Some(&b'/');
+                let tt=if closing{trim(&rr[1..])}else{rr};
+                let nn=tt.iter().position(|b|b.is_ascii_whitespace()||*b==b'/').unwrap_or(tt.len());
+                if tt[..nn].eq_ignore_ascii_case(tag){
+                    if closing{depth-=1;if depth==0{return Some(&doc[p..q+ee+1]);}}
+                    else if !rr.ends_with(b"/"){depth+=1;}
+                }
+                q+=ee+1;
+            }
+            return None;
+        }
+        p+=e+1;
+    }
+    None
+}
+fn svg_rasterize_depth(doc:&[u8],want_w:usize,want_h:usize,bg:Color,current:Color,depth:usize)->Option<(usize,usize,alloc::vec::Vec<u8>)>{
+    if depth>4{return None;}
     if doc.len()>512*1024{return None;}
     // Locate the root <svg> tag for viewBox / intrinsic size.
     let root=doc.windows(4).position(|w|w.eq_ignore_ascii_case(b"<svg"))?;
@@ -1920,7 +1995,7 @@ pub fn svg_rasterize(doc:&[u8],want_w:usize,want_h:usize,bg:Color,current:Color)
             if stack.len()>1{stack.pop();}
             continue;
         }
-        let skip_tag=[b"defs".as_slice(),b"script",b"style",b"title",b"desc",b"text",b"use",b"image",b"foreignObject",b"clipPath",b"mask",b"pattern",b"linearGradient",b"radialGradient",b"filter",b"symbol",b"marker"].iter().any(|v|tag.eq_ignore_ascii_case(v));
+        let skip_tag=[b"defs".as_slice(),b"script",b"style",b"title",b"desc",b"image",b"foreignObject",b"clipPath",b"mask",b"pattern",b"linearGradient",b"radialGradient",b"filter",b"symbol",b"marker"].iter().any(|v|tag.eq_ignore_ascii_case(v));
         if skip_tag{
             if !self_closing{skip_depth=1;}
             continue;
@@ -1934,6 +2009,102 @@ pub fn svg_rasterize(doc:&[u8],want_w:usize,want_h:usize,bg:Color,current:Color)
             continue;
         }
         if ctx.alpha<=0.01{continue;}
+        if tag.eq_ignore_ascii_case(b"use"){
+            // Same-document sprite reference: <use href="#id" x y width height>.
+            // External references are never fetched.
+            let href=attr(attrs,b"href").or_else(||attr(attrs,b"xlink:href"));
+            if let Some(id)=href.and_then(|v|trim(v).strip_prefix(b"#")){
+                if let Some(el)=svg_find_id(doc,id){
+                    // Wrap referenced element; symbol viewBox wins, else
+                    // inherit the outer viewBox coordinate space.
+                    let mut sub=alloc::vec::Vec::new();
+                    let el_trim=trim(el);
+                    let is_symbol=el_trim.len()>7&&el_trim[1..7].eq_ignore_ascii_case(b"symbol");
+                    let use_w=attr(attrs,b"width").and_then(svg_len).unwrap_or(0.0);
+                    let use_h=attr(attrs,b"height").and_then(svg_len).unwrap_or(0.0);
+                    let scale_x=(ctx.m[0]*ctx.m[0]+ctx.m[1]*ctx.m[1]);
+                    let dev_scale=if scale_x>0.0{svg_sqrt(scale_x)}else{1.0};
+                    let (tw,th)=if use_w>0.0&&use_h>0.0{
+                        ((use_w*dev_scale)as usize,(use_h*dev_scale)as usize)
+                    }else if use_w>0.0{((use_w*dev_scale)as usize,0)}
+                    else if use_h>0.0{(0,(use_h*dev_scale)as usize)}
+                    else{(w,h)};
+                    if is_symbol{
+                        // <symbol viewBox=..>..</symbol> -> <svg viewBox=..>..</svg>
+                        sub.extend_from_slice(b"<svg");
+                        sub.extend_from_slice(&el_trim[7..]);
+                        if sub.len()>=8{let l=sub.len();sub[l-8..].copy_from_slice(b"</svg>  ");}
+                    }else{
+                        sub.extend_from_slice(alloc::format!("<svg viewBox='{} {} {} {}'>",min_x,min_y,vb_w,vb_h).as_bytes());
+                        sub.extend_from_slice(el);
+                        sub.extend_from_slice(b"</svg>");
+                    }
+                    if let Some((sw,sh,px))=svg_rasterize_depth(&sub,tw.min(PIX_W),th.min(PIX_H),bg,ctx.fill.unwrap_or(current),depth+1){
+                        shapes+=1;
+                        let ux=attr(attrs,b"x").and_then(svg_len).unwrap_or(0.0);
+                        let uy=attr(attrs,b"y").and_then(svg_len).unwrap_or(0.0);
+                        let (ox,oy)=(ctx.m[0]*ux+ctx.m[2]*uy+ctx.m[4],ctx.m[1]*ux+ctx.m[3]*uy+ctx.m[5]);
+                        for j in 0..sh{for i in 0..sw{
+                            let at=(j*sw+i)*3;let c=[px[at],px[at+1],px[at+2]];
+                            if c==bg{continue;}
+                            let (dx,dy)=(svg_round(ox+i as f32)as i32,svg_round(oy+j as f32)as i32);
+                            if dx>=0&&dy>=0{canvas.blend(dx as usize,dy as usize,c,ctx.alpha);}
+                        }}
+                    }
+                }
+            }
+            if !self_closing&&stack.len()<32{stack.push(ctx);}
+            continue;
+        }
+        if tag.eq_ignore_ascii_case(b"text"){
+            // Bounded <text>: single run, x/y, font-size, fill, anchor.
+            // Content is the raw text up to </text> (tspan flattened).
+            let close=doc[p..].windows(7).position(|v|v.eq_ignore_ascii_case(b"</text"));
+            if let Some(close)=close{
+                let inner=&doc[p..p+close];
+                let mut text=alloc::vec::Vec::new();let mut q=0usize;
+                while q<inner.len(){
+                    if inner[q]==b'<'{match tag_end(&inner[q..]){Some(e)=>q+=e+1,None=>break}}
+                    else if inner[q]==b'&'{while q<inner.len()&&inner[q]!=b';'{q+=1;}q+=1;text.push(b' ');}
+                    else{text.push(inner[q]);q+=1;}
+                    if text.len()>=64{break;}
+                }
+                let text=trim(&text).to_vec();
+                if !text.is_empty(){
+                    shapes+=1;
+                    let fs=attr(attrs,b"font-size").and_then(svg_len)
+                        .or_else(||attr(attrs,b"style").and_then(|st|svg_style_value(st,b"font-size")).and_then(|v|svg_len(&v)))
+                        .unwrap_or(16.0);
+                    let dev_scale=svg_sqrt(ctx.m[0]*ctx.m[0]+ctx.m[1]*ctx.m[1]).max(0.01);
+                    let px=((fs*dev_scale)as u32).clamp(6,64);
+                    let bold=attr(attrs,b"font-weight").is_some_and(|v|trim(v)==b"bold"||trim(v)==b"700"||trim(v)==b"600");
+                    let tx=attr(attrs,b"x").and_then(svg_len).unwrap_or(0.0);
+                    let ty=attr(attrs,b"y").and_then(svg_len).unwrap_or(0.0);
+                    let (mut ox,oy)=(ctx.m[0]*tx+ctx.m[2]*ty+ctx.m[4],ctx.m[1]*tx+ctx.m[3]*ty+ctx.m[5]);
+                    let tw=crate::web_text::measure(&text,px,bold) as f32;
+                    let anchor=attr(attrs,b"text-anchor").unwrap_or(b"start");
+                    if anchor.eq_ignore_ascii_case(b"middle"){ox-=tw/2.0;}
+                    else if anchor.eq_ignore_ascii_case(b"end"){ox-=tw;}
+                    let fill=ctx.fill.unwrap_or([0,0,0]);
+                    let mut cx=ox;
+                    for &b in &text{
+                        let Some((adv,gw,gh,left,top,mask))=crate::web_text::glyph_mask(px,bold,b)else{continue;};
+                        for j in 0..gh{for i in 0..gw{
+                            let a=mask[j*gw+i] as f32/255.0*ctx.alpha;
+                            if a<=0.01{continue;}
+                            let dx=svg_round(cx+left as f32+i as f32)as i32;
+                            let dy=svg_round(oy-px as f32+top as f32+j as f32)as i32;
+                            if dx>=0&&dy>=0{canvas.blend(dx as usize,dy as usize,fill,a);}
+                        }}
+                        cx+=adv as f32;
+                    }
+                }
+                // Skip to after </text>; context stack unchanged.
+                p=p+close;
+                if let Some(e)=tag_end(&doc[p..]){p+=e+1;}
+            }
+            continue;
+        }
         let xf=|ctx:&SvgCtx,x:f32,y:f32|(ctx.m[0]*x+ctx.m[2]*y+ctx.m[4],ctx.m[1]*x+ctx.m[3]*y+ctx.m[5]);
         let num=|key:&[u8]|attr(attrs,key).and_then(svg_len).unwrap_or(0.0);
         let mut polys:alloc::vec::Vec<(alloc::vec::Vec<(f32,f32)>,bool)>=alloc::vec::Vec::new();
@@ -2375,10 +2546,22 @@ pub fn self_test()->bool{
     let b3_svg_ok=b3_svg_inline&&b3_svg_external&&b3_svg_safe;
     p.parse_at(b"<div style='border:2px solid #123456;border-radius:8px;box-shadow:0 2px 4px #000000;background:linear-gradient(#112233,#445566)'>Card</div><p style='background-image:linear-gradient(90deg,rgb(1,2,3),#aabbcc)'>Grad</p>",b"https://example.test/",&[]);
     let b3_chrome_ok=p.count==2&&p.blocks[0].border_w==2&&p.blocks[0].border_color==Some([0x12,0x34,0x56])&&p.blocks[0].radius==8&&p.blocks[0].shadow&&p.blocks[0].bg==Some([0x11,0x22,0x33])&&p.blocks[0].bg2==Some([0x44,0x55,0x66])&&p.blocks[1].bg==Some([1,2,3])&&p.blocks[1].bg2==Some([0xaa,0xbb,0xcc]);
+
+    // Batch 4 (Build 354): SVG icons must display at declared size (the
+    // old image_size filled the column), <use>/<text> logo, icon+label
+    // nav packs in one row, search field present.
+    p.parse_at(b"<style>svg.ic{width:1em;height:1em}</style><p><svg class='ic' viewBox='0 0 32 32'><rect width='32' height='32' fill='#ff0000'/></svg>News</p>",b"https://example.test/",&[]);
+    let b4_size_ok=p.blocks[..p.count].iter().any(|b|b.kind==2&&Page::photo(b).is_some_and(|v|Page::image_size(b,&v,911)==(16,16)));
+    p.parse_at(b"<header><svg width='84' height='28' viewBox='0 0 84 28' role='img'><title>BBC</title><defs><symbol id='blk' viewBox='0 0 24 24'><rect width='24' height='24' fill='#000000'/><text x='12' y='18' fill='#ffffff' font-size='16' font-weight='bold' text-anchor='middle'>B</text></symbol></defs><use href='#blk' width='24' height='24'/><use href='#blk' x='28' width='24' height='24'/><use href='#blk' x='56' width='24' height='24'/></svg></header>",b"https://example.test/",&[]);
+    let b4_logo_ok=p.count>=1&&Page::photo(&p.blocks[0]).is_some_and(|v|v.w==84&&v.h==28&&v.bytes[0..3]==[0,0,0]&&v.bytes.chunks(3).any(|c|c[0]>200&&c[1]>200&&c[2]>200));
+    p.parse_at_width(b"<style>header{display:flex;gap:12px}ul{display:flex;list-style:none;gap:16px}li a{display:flex;gap:4px}svg.ic{width:1em;height:1em}</style><header><a href='/signin'>Sign in</a><nav><ul><li><a href='/news'><svg class='ic' viewBox='0 0 32 32'><rect width='32' height='32' fill='#eb0000'/></svg><span>News</span></a></li><li><a href='/sport'><svg class='ic' viewBox='0 0 32 32'><rect width='32' height='32' fill='#ffd230'/></svg><span>Sport</span></a></li><li><a href='/weather'><svg class='ic' viewBox='0 0 32 32'><rect width='32' height='32' fill='#149edc'/></svg><span>Weather</span></a></li><li><a href='/iplayer'><svg class='ic' viewBox='0 0 32 32'><rect width='32' height='32' fill='#f54997'/></svg><span>iPlayer</span></a></li></ul></nav><form action='/search'><input name='q' placeholder='Search BBC'></form></header><h1>Welcome to the BBC</h1>",b"https://example.test/",&[],911);
+    let b4_nav_ok=p.rows(911)<=4&&p.blocks[..p.count].iter().filter(|b|b.kind==2).count()==4
+        &&p.blocks[..p.count].iter().filter(|b|b.kind==2).all(|b|Page::photo(b).is_some_and(|v|Page::image_size(b,&v,911).1<=20));
+    let b4_search_ok=p.blocks[..p.count].iter().any(|b|&b.buf[..b.len]==b"Search BBC");
     let bbc_ok=bbc_nav_ok&&bbc_at_ok&&bbc_hidden_ok&&bbc_height_ok&&bbc_srcset_ok&&bbc_flex_ok
         &&b2_trap_ok&&b2_contents_ok&&b2_block_a_ok&&b2_pack_ok&&b2_media_ok&&b2_selector_ok
-        &&b3_nav_ok&&b3_media_ok&&b3_svg_ok&&b3_chrome_ok;
-    crate::serial::metric("H5K: BROWSER_BBC_LAYOUT_DETAIL=",(bbc_nav_ok as u64)|((bbc_at_ok as u64)<<1)|((bbc_hidden_ok as u64)<<2)|((bbc_height_ok as u64)<<3)|((bbc_srcset_ok as u64)<<4)|((bbc_flex_ok as u64)<<5)|((b2_trap_ok as u64)<<6)|((b2_contents_ok as u64)<<7)|((b2_block_a_ok as u64)<<8)|((b2_pack_ok as u64)<<9)|((b2_media_ok as u64)<<10)|((b2_selector_ok as u64)<<11)|((b3_nav_ok as u64)<<12)|((b3_media_ok as u64)<<13)|((b3_svg_ok as u64)<<14)|((b3_chrome_ok as u64)<<15));
+        &&b3_nav_ok&&b3_media_ok&&b3_svg_ok&&b3_chrome_ok&&b4_size_ok&&b4_logo_ok&&b4_nav_ok&&b4_search_ok;
+    crate::serial::metric("H5K: BROWSER_BBC_LAYOUT_DETAIL=",(bbc_nav_ok as u64)|((bbc_at_ok as u64)<<1)|((bbc_hidden_ok as u64)<<2)|((bbc_height_ok as u64)<<3)|((bbc_srcset_ok as u64)<<4)|((bbc_flex_ok as u64)<<5)|((b2_trap_ok as u64)<<6)|((b2_contents_ok as u64)<<7)|((b2_block_a_ok as u64)<<8)|((b2_pack_ok as u64)<<9)|((b2_media_ok as u64)<<10)|((b2_selector_ok as u64)<<11)|((b3_nav_ok as u64)<<12)|((b3_media_ok as u64)<<13)|((b3_svg_ok as u64)<<14)|((b3_chrome_ok as u64)<<15)|((b4_size_ok as u64)<<16)|((b4_logo_ok as u64)<<17)|((b4_nav_ok as u64)<<18)|((b4_search_ok as u64)<<19));
     crate::serial::line(if bbc_ok{"H5K: BROWSER_BBC_LAYOUT_OK"}else{"H5K: BROWSER_BBC_LAYOUT_FAILED"});
     let hi5script_ok=hi5script_page_fixture(p)&&isolated_page_fixture(p);p.clear();bbc_ok&&nested_ok&&picture_ok&&pseudo_ok&&var_ok&&nav_ok&&typography_ok&&modern_grid_ok&&percentage_max_ok&&long_ok&&margin_ok&&expanded&&hi5script_ok&&images_ok&&lexical_ok&&modern_ok&&cascade_ok&&inline_ok&&flex_ok&&mixed_grid_ok&&media_ok&&tracks_ok&&ok&&css_ok&&form_ok&&result_ok&&interstitial_ok&&empty_ok&&layout_ok&&script_ok&&responsive_ok&&wide_ok&&box_ok&&child_ok&&grid_ok&&entity_ok&&rgb_ok&&coreweb::self_test()&&Bitmap::parse(b"BM").is_none()
 }

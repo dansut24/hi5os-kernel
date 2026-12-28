@@ -16,6 +16,10 @@ fn glyph(px:u32,bold:bool,b:u8)->Option<Glyph>{
     let end=(g.offset as usize).checked_add((g.width as usize).checked_mul(g.height as usize)?)?;
     if end>ATLAS.len()||g.advance==0||g.advance>64||g.width>64||g.height>64{return None;}Some(g)
 }
+pub fn glyph_mask(px:u32,bold:bool,b:u8)->Option<(usize,usize,usize,i32,i32,&'static [u8])>{
+    let g=glyph(px,bold,b)?;
+    Some((g.advance as usize,g.width as usize,g.height as usize,g.left,g.top,&ATLAS[g.offset as usize..g.offset as usize+(g.width*g.height)as usize]))
+}
 pub fn measure(s:&[u8],px:u32,bold:bool)->usize{unsafe{hi5_web_measure(ATLAS.as_ptr(),ATLAS.len(),px,bold as u32,s.as_ptr(),s.len())}}
 pub fn fit(s:&[u8],px:u32,bold:bool,avail:usize)->usize{
     let n=unsafe{hi5_web_fit(ATLAS.as_ptr(),ATLAS.len(),px,bold as u32,s.as_ptr(),s.len(),avail)};
