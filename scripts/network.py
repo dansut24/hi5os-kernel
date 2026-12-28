@@ -19,6 +19,18 @@ MODE=sys.argv[1] if len(sys.argv)>1 else "length"
 assert MODE in ("length","close","chunked","large","sevenzip","msi","browse")
 PAYLOAD=pathlib.Path(sys.argv[2]).read_bytes() if MODE in ("sevenzip","msi") else fixture()+ (bytes(range(256))*4092 if MODE=="large" else b"")
 assert len(PAYLOAD)<=4*1024*1024
+
+# Stage timing + self-identifying failure annotation. CI step logs are not
+# visible signed-out, so a failure must name its stage/marker in an
+# annotation (visible on the run page) instead of only in the log tail.
+START=time.monotonic();STAGE="startup"
+def stage(name):
+    global STAGE;STAGE=name
+    print(f"[browse +{time.monotonic()-START:.1f}s] stage: {name}",flush=True)
+def annotate_failure(exc):
+    msg=f"network.py {MODE} failed at stage {STAGE!r} after {time.monotonic()-START:.1f}s: {type(exc).__name__}: {exc}"[:900]
+    msg=msg.replace("%","%25").replace("\r","%0D").replace("\n","%0A")
+    print(f"::error title=Hi5Browser browse harness::{msg}",flush=True)
 class Handler(http.server.BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     def do_GET(self):
@@ -163,6 +175,7 @@ def main():
                 time.sleep(.1)
             raise RuntimeError(f"Missing {marker!r}: {b!r}")
         try:
+            stage("boot to KERNEL_READY")
             validate(wait(b"H5K: KERNEL_READY",60))
             with socket.socket(socket.AF_UNIX) as sock:
                 sock.settimeout(5);sock.connect(str(qmp));stream=sock.makefile("rwb");json.loads(stream.readline())
@@ -200,6 +213,7 @@ def main():
                     def metric(name,n):return name+f"0x{n:016x}".encode()
                     rendered=b"HI5SCRIPT_BROWSER_RENDERED_COUNT="
                     restored=b"HI5SCRIPT_BROWSER_RESTORED_COUNT="
+                    stage("isolated worker tabs")
                     def demo():
                         key("ctrl-l")
                         for ch in "hi5:script":key({":":"shift-semicolon"}.get(ch,ch))
@@ -221,11 +235,13 @@ def main():
                     fresh(metric(rendered,4),lambda:key("ctrl-k"))
                     call("screendump",{"filename":str(ROOT/"dist"/"browser-isolated-worker-512m.ppm")})
                     print("PASS: live isolated browser worker, independent tab counts, reload and close")
+                    stage("auto.html automatic JS")
                     # Default-on JavaScript must execute without Ctrl+J.
                     key("ctrl-l")
                     for ch in f"http://10.0.2.2:{server.server_port}/auto.html":key({":":"shift-semicolon","/":"slash",".":"dot"}.get(ch,ch))
                     tail=fresh(b"WEB_CORE_JS_DOM_UPDATES=0x0000000000000001",lambda:key("ret"),45)
                     assert b"HI5SCRIPT_BROWSER_WORKER_CANCELLED" in tail,"Navigation leaked worker"
+                    stage("index.html progressive paint")
                     # Default-on HTML/CSS/script paint must precede the image stage.
                     key("ctrl-l")
                     for ch in f"http://10.0.2.2:{server.server_port}/index.html":key({":":"shift-semicolon","/":"slash",".":"dot"}.get(ch,ch))
@@ -236,6 +252,7 @@ def main():
                     wait(b"BROWSER_IMAGES_LOADED=0x0000000000000002",45)
                     call("screendump",{"filename":str(ROOT/"dist"/"browser-native-progressive-512m.ppm")})
                     print("PASS: native HTML/CSS paint and automatic JavaScript precede progressive images")
+                    stage("heavy.html early images")
                     # Heavy documents paint their initial unique images first.
                     before=len(getattr(server,"browser_paths",[]))
                     key("ctrl-l")
@@ -252,6 +269,7 @@ def main():
                     print("PASS: initial images before heavy script execution, duplicate resource sharing and timing")
                     key("ctrl-l")
                     for ch in f"http://10.0.2.2:{server.server_port}/queued.html":key({":":"shift-semicolon","/":"slash",".":"dot"}.get(ch,ch))
+                    stage("queued.html image queue scroll")
                     tail=fresh(b"BROWSER_IMAGE_QUEUE_PENDING=0x0000000000000007",lambda:key("ret"),90)
                     # Queued fixture images carry server latency (the client
                     # adds no artificial delay). Send real extended keyboard
@@ -265,6 +283,7 @@ def main():
                     wait(b"BROWSER_IMAGE_QUEUE_COMPLETE",45)
                     wait(b"BROWSER_IMAGES_LOADED=0x000000000000000a",45)
                     print("PASS: cooperative image queue processed actual scrolling input between requests and completed")
+                    stage("defer.html deferred script order")
                     # Defer scripts run after the image stage, essential first.
                     before=len(getattr(server,"browser_paths",[]))
                     key("ctrl-l")
@@ -277,12 +296,14 @@ def main():
                     assert b"WEB_CORE_JS_DOM_UPDATES=0x0000000000000002" in tail and b"WEB_CORE_JS_SKIPPED_BUDGET=0x0000000000000000" in tail,"Deferred DOM update or budget marker missing"
                     print("PASS: essential script, then images, then deferred script")
                     key("ctrl-l")
+                    stage("hi5:bench")
                     for ch in "hi5:bench":key("shift-semicolon" if ch==":" else ch)
                     tail=fresh(b"JS_BENCH_BROWSER_OK",lambda:key("ret"),90)
                     for marker in (b"JS_BENCH_NATIVE_TICKS=",b"JS_BENCH_WASM_SETUP_TICKS=",b"JS_BENCH_WASM_EVAL_TICKS=",b"JS_BENCH_WASM_REPEAT_SETUP_TICKS=",b"JS_BENCH_WASM_REPEAT_EVAL_TICKS="):
                         assert marker in tail,marker
                     call("screendump",{"filename":str(ROOT/"dist"/"browser-engine-benchmark-512m.ppm")})
                     print("PASS: actual browser local benchmark, native CPL3 and two fresh WASM realms")
+                    stage("settings toggles + slow.html pointer")
                     key("ctrl-s");key("2");wait(b"BROWSER_AUTO_SCRIPT=0x0000000000000000",5);key("1");wait(b"BROWSER_AUTO_GRAPHICS=0x0000000000000000",5);key("ctrl-s")
                     key("ctrl-l")
                     for ch in f"http://10.0.2.2:{server.server_port}/slow.html":key({":":"shift-semicolon","/":"slash",".":"dot"}.get(ch,ch))
@@ -302,6 +323,7 @@ def main():
                     for ch in f"http://10.0.2.2:{server.server_port}/index.html":key({":":"shift-semicolon","/":"slash",".":"dot"}.get(ch,ch))
                     prior=log.read_bytes().count(b"BROWSER_PAGE_RENDERED");key("ret");deadline=time.monotonic()+30
                     while log.read_bytes().count(b"BROWSER_PAGE_RENDERED")<=prior and time.monotonic()<deadline:time.sleep(.1)
+                    stage("manual graphics/script index.html")
                     assert log.read_bytes().count(b"BROWSER_PAGE_RENDERED")>prior,"Index document did not render"
                     wait(b"BROWSER_LINKS=0x0000000000000001",5)
                     wait(b"BROWSER_STYLE_BLOCKS=0x0000000000000001",5)
@@ -390,12 +412,14 @@ def main():
                     return
                 if MODE=="browse":
                     assert log.read_bytes().count(b"HTTP_DOWNLOAD_OK")>=2 and (log.read_bytes().count(b"NET_TCP_OK")>=3 or log.read_bytes().count(b"HTTP_CONN_REUSED")>=1),"Missing page, redirect or download fetch (independent or reused connection)"
+                stage("download save/reopen")
                 key("f9");wait(b"DOWNLOAD_SAVED",90 if MODE=="large" else 10)
                 wait(f"DOWNLOAD_SAVED_CRC=0x{zlib.crc32(PAYLOAD):016x}".encode(),2)
                 key("f10");wait(b"GUI_DOWNLOAD_REOPENED",90 if MODE=="large" else 5)
                 call("screendump",{"filename":str(ROOT/"dist"/f"browser-{MODE}-512m.ppm")})
                 if MODE=="browse":
                     key("ctrl-l")
+                    stage("bitmap/form/settings")
                     for ch in f"http://10.0.2.2:{server.server_port}/image.bmp":key({":":"shift-semicolon","/":"slash",".":"dot"}.get(ch,ch))
                     key("ret");wait(b"BROWSER_BITMAP_RENDERED",30)
                     call("screendump",{"filename":str(ROOT/"dist"/"browser-image-512m.ppm")})
@@ -423,6 +447,7 @@ def main():
                     key("ctrl-tab");wait(b"BROWSER_TAB_ACTIVE=0x0000000000000000",30)
                     key("ctrl-tab");wait(b"BROWSER_TAB_CACHE_RESTORED",30)
                     key("ctrl-l")
+                    stage("dynamic.html manual JS")
                     for ch in f"http://10.0.2.2:{server.server_port}/dynamic.html":key({":":"shift-semicolon","/":"slash",".":"dot"}.get(ch,ch))
                     prior=log.read_bytes().count(b"BROWSER_PAGE_RENDERED");key("ret")
                     deadline=time.monotonic()+30
@@ -436,6 +461,7 @@ def main():
                     assert getattr(server,"script_received",False),"External script request missing"
                     call("screendump",{"filename":str(ROOT/"dist"/"browser-dynamic-512m.ppm")})
                     key("ctrl-l")
+                    stage("module.html")
                     for ch in f"http://10.0.2.2:{server.server_port}/module.html":key({":":"shift-semicolon","/":"slash",".":"dot"}.get(ch,ch))
                     prior=log.read_bytes().count(b"BROWSER_PAGE_RENDERED");key("ret")
                     deadline=time.monotonic()+30
@@ -448,6 +474,7 @@ def main():
                     assert getattr(server,"module_received",0)==2,"Module resources not downloaded"
                     call("screendump",{"filename":str(ROOT/"dist"/"browser-module-512m.ppm")})
                     key("ctrl-l")
+                    stage("events/timers/api/layout/js-nav/long")
                     for ch in f"http://10.0.2.2:{server.server_port}/events.html":key({":":"shift-semicolon","/":"slash",".":"dot"}.get(ch,ch))
                     prior=log.read_bytes().count(b"BROWSER_PAGE_RENDERED");key("ret")
                     deadline=time.monotonic()+30
@@ -595,6 +622,7 @@ def main():
                         key("ctrl-l")
                         for ch in f"http://10.0.2.2:{server.server_port}"+path:key({":":"shift-semicolon","/":"slash",".":"dot"}.get(ch,ch))
                         key("ret")
+                    stage("photos save/reopen")
                     enter_url("/photos.html");key("ctrl-shift-m");wait(b"BROWSER_IMAGE_CONTEXT",20)
                     key("3");wait(b"BROWSER_PHOTO_SAVED=web-image-1.png",30);wait(b"BROWSER_PHOTO_REOPENED",30);wait(b"NATIVE_APP_OPEN=Hi5Photos",10)
                     call("screendump",{"filename":str(ROOT/"dist"/"browser-photo-open-512m.ppm")})
@@ -637,4 +665,7 @@ def main():
                 # Preserve final CPU exception/reset context rather than flooding the job log.
                 with debug.open("rb") as fh:fh.seek(max(0,debug.stat().st_size-12000));print(fh.read().decode(errors="replace"))
             server.shutdown()
-if __name__=="__main__":main()
+if __name__=="__main__":
+    try:main()
+    except BaseException as exc:
+        annotate_failure(exc);raise
