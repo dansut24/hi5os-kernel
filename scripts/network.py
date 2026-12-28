@@ -309,16 +309,28 @@ def main():
                     # whole-log waits return while the synchronous CSS/image stage
                     # is still busy, losing the Ctrl+Shift+J keystroke. Wait for
                     # this load's pipeline to finish before sending it.
-                    graphics_prior=len(log.read_bytes());key("ctrl-i")
-                    graphics_deadline=time.monotonic()+90
+                    graphics_prior=len(log.read_bytes())
+                    graphics_deadline=time.monotonic()+120
                     graphics_markers=(b"BROWSER_EXTERNAL_CSS_PARSE_BEGIN",b"BROWSER_EXTERNAL_CSS_PARSE_END",b"BROWSER_STYLESHEETS_LOADED=0x0000000000000001",b"BROWSER_IMAGES_LOADED=0x0000000000000002",b"BROWSER_STYLE_BLOCKS=0x0000000000000002",b"BROWSER_NATIVE_TOTAL_ASSET_TICKS=")
+                    # CI runners lost the single Ctrl+I/Ctrl+Shift+J keystrokes
+                    # while the guest was busy (runs #348/#349) although the
+                    # same fixture passes locally. Re-send until the guest
+                    # acknowledges each stage; assertions are unchanged.
+                    graphics_tail=b"";next_ctrl_i=0
                     while time.monotonic()<graphics_deadline:
                         graphics_tail=log.read_bytes()[graphics_prior:]
                         if all(m in graphics_tail for m in graphics_markers):break
+                        if time.monotonic()>=next_ctrl_i:
+                            key("ctrl-i");next_ctrl_i=time.monotonic()+10
                         time.sleep(.1)
                     assert all(m in graphics_tail for m in graphics_markers),f"Manual graphics stage incomplete: {graphics_tail[-2000:]!r}"
                     assert "/style.css?"+"x"*1800 in server.browser_paths,"Long stylesheet request was not received byte-exact"
-                    key("ctrl-shift-j");wait(b"BROWSER_LITERAL_UPDATES=0x0000000000000001",5)
+                    literal_prior=len(log.read_bytes());literal_deadline=time.monotonic()+60;next_literal=0
+                    while b"BROWSER_LITERAL_UPDATES=0x0000000000000001" not in log.read_bytes()[literal_prior:] and time.monotonic()<literal_deadline:
+                        if time.monotonic()>=next_literal:
+                            key("ctrl-shift-j");next_literal=time.monotonic()+5
+                        time.sleep(.1)
+                    assert b"BROWSER_LITERAL_UPDATES=0x0000000000000001" in log.read_bytes()[literal_prior:],"Manual script stage did not produce literal updates"
                     call("screendump",{"filename":str(ROOT/"dist"/"browser-page-512m.ppm")})
                     key("ctrl-1");wait(b"BROWSER_LINK_OPENED",5);wait(b"HTTP_REDIRECT_FOLLOWED",30)
                 else:key("ret")
