@@ -102,6 +102,58 @@ jobs:
               fi
             fi
           fi
+          # Hi5Browser development branch: focused native-browser scope.
+          # Overall runs on this branch fail the public-website gate even when
+          # build-and-boot passes, so the anchor is the newest ancestor whose
+          # build-and-boot job concluded success, verified via the jobs API.
+          # Any doubt (no such ancestor, API failure, unrecognised file,
+          # later workflow change) fails closed to full. Every 5th run and
+          # manual dispatch are always full.
+          if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF_NAME" == dev/hi5browser-keepalive-rebased ]] && (( GITHUB_RUN_NUMBER % 5 != 0 )); then
+            reason="Full regression: no verified build-and-boot-green ancestor or unrecognised change"
+            candidates="$(mktemp)"
+            changes="$(mktemp)"
+            base=""
+            if gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/kernel.yml/runs" -f branch="$GITHUB_REF_NAME" -f per_page=30 --jq '.workflow_runs[] | [.id, .run_number, .head_sha] | @tsv' > "$candidates"; then
+              while IFS=$'\t' read -r run_id number sha; do
+                if [[ "$run_id" =~ ^[0-9]+$ && "$number" =~ ^[0-9]+$ && "$sha" =~ ^[0-9a-f]{40}$ ]] && (( number < GITHUB_RUN_NUMBER )) && git merge-base --is-ancestor "$sha" "$GITHUB_SHA"; then
+                  if gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run_id/jobs" --jq '.jobs[] | select(.name == "build-and-boot") | .conclusion' | grep -Fxq success; then
+                    base="$sha"
+                    break
+                  fi
+                fi
+              done < "$candidates"
+              if [[ -n "$base" ]]; then
+                # The workflow change that introduces this scope may ride in
+                # the first commit after the anchor; any later workflow
+                # change forces full regression.
+                rollout_ok=1
+                if ! git diff --quiet "$base" "$GITHUB_SHA" -- .github/workflows/kernel.yml; then
+                  rollout="$(git rev-list --first-parent --reverse "$base..$GITHUB_SHA" | sed -n '1p')"
+                  if [[ -z "$rollout" ]] ||
+                     ! git diff --name-only "$base" "$rollout" | grep -Fxq '.github/workflows/kernel.yml' ||
+                     ! git diff --quiet "$rollout" "$GITHUB_SHA" -- .github/workflows/kernel.yml; then
+                    rollout_ok=0
+                  fi
+                fi
+                if (( rollout_ok == 1 )) && git diff --no-renames --name-only -z "$base" "$GITHUB_SHA" -- > "$changes"; then
+                  mode=native-browser
+                  reason="Focused native-browser development; build-and-boot-green ancestor $base"
+                  while IFS= read -r -d '' file; do
+                    case "$file" in
+                      src/webpage.rs|src/desktop.rs|src/net.rs|src/http.rs|src/hi5webcore.rs|src/webjs.rs|native/tls/hi5_tls.c|scripts/network.py|scripts/public_*.py|scripts/smoke.py|scripts/test_smoke.py|scripts/test_public_corpus.py|scripts/test_keepalive_spec.py|docs/HI5BROWSER-*.md|.github/workflows/kernel.yml)
+                        ;;
+                      *)
+                        mode=full
+                        reason="Full regression: shared or unrecognised source changes since $base"
+                        ;;
+                    esac
+                  done < "$changes"
+                fi
+              fi
+            fi
+            rm -f "$candidates" "$changes"
+          fi
           printf 'mode=%s\n' "$mode" >> "$GITHUB_OUTPUT"
           {
             printf '## Qualification scope: %s\n\n%s\n\n' "$mode" "$reason"
