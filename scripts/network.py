@@ -305,7 +305,18 @@ def main():
                     assert log.read_bytes().count(b"BROWSER_PAGE_RENDERED")>prior,"Index document did not render"
                     wait(b"BROWSER_LINKS=0x0000000000000001",5)
                     wait(b"BROWSER_STYLE_BLOCKS=0x0000000000000001",5)
-                    key("ctrl-i");wait(b"BROWSER_EXTERNAL_CSS_PARSE_BEGIN",45);wait(b"BROWSER_EXTERNAL_CSS_PARSE_END",45);wait(b"BROWSER_STYLESHEETS_LOADED=0x0000000000000001",45);wait(b"BROWSER_IMAGES_LOADED=0x0000000000000002",45);wait(b"BROWSER_STYLE_BLOCKS=0x0000000000000002",5)
+                    # Fresh offset: these markers also occur on earlier loads, and
+                    # whole-log waits return while the synchronous CSS/image stage
+                    # is still busy, losing the Ctrl+Shift+J keystroke. Wait for
+                    # this load's pipeline to finish before sending it.
+                    graphics_prior=len(log.read_bytes());key("ctrl-i")
+                    graphics_deadline=time.monotonic()+90
+                    graphics_markers=(b"BROWSER_EXTERNAL_CSS_PARSE_BEGIN",b"BROWSER_EXTERNAL_CSS_PARSE_END",b"BROWSER_STYLESHEETS_LOADED=0x0000000000000001",b"BROWSER_IMAGES_LOADED=0x0000000000000002",b"BROWSER_STYLE_BLOCKS=0x0000000000000002",b"BROWSER_NATIVE_TOTAL_ASSET_TICKS=")
+                    while time.monotonic()<graphics_deadline:
+                        graphics_tail=log.read_bytes()[graphics_prior:]
+                        if all(m in graphics_tail for m in graphics_markers):break
+                        time.sleep(.1)
+                    assert all(m in graphics_tail for m in graphics_markers),f"Manual graphics stage incomplete: {graphics_tail[-2000:]!r}"
                     assert "/style.css?"+"x"*1800 in server.browser_paths,"Long stylesheet request was not received byte-exact"
                     key("ctrl-shift-j");wait(b"BROWSER_LITERAL_UPDATES=0x0000000000000001",5)
                     call("screendump",{"filename":str(ROOT/"dist"/"browser-page-512m.ppm")})
