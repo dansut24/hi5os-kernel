@@ -35,9 +35,9 @@ const TEXT:usize=192;
 #[derive(Clone,Copy)]struct LayoutGroup{id:u16,item:u16,cols:u8,tracks:[u16;4],gap:u8}
 const NO_GROUP:LayoutGroup=LayoutGroup{id:0,item:0,cols:0,tracks:[0;4],gap:0};
 const GROUP_DEPTH:usize=3;
-#[derive(Clone,Copy)]struct Block{buf:[u8;TEXT],len:usize,kind:u8,color:Option<Color>,bg:Option<Color>,id:[u8;32],id_len:usize,link:u16,image:u8,align:u8,padding:u8,margin:u8,hidden:bool,display:Option<bool>,align_set:bool,layout:u8,columns:u8,tracks:[u16;4],gap:u8,group:u16,item:u16,group_cols:u8,group_tracks:[u16;4],group_gap:u8,outer:[LayoutGroup;GROUP_DEPTH-1],outer_len:u8,flow:u16,node:u16,width_px:u16,width_pct:u8,max_px:u16,max_pct:u8,min_h:u16,auto_margin:bool,list_none:bool,abs_pos:bool,clip_hidden:bool,button:bool,declared:u32,flex_column:bool,inline_display:bool,underline:Option<bool>,font_px:u8,font_bold:Option<bool>}
-const EMPTY:Block=Block{buf:[0;TEXT],len:0,kind:0,color:None,bg:None,id:[0;32],id_len:0,link:0,image:0,align:0,padding:0,margin:0,hidden:false,display:None,align_set:false,layout:0,columns:0,tracks:[0;4],gap:0,group:0,item:0,group_cols:0,group_tracks:[0;4],group_gap:0,outer:[NO_GROUP;GROUP_DEPTH-1],outer_len:0,flow:0,node:0,width_px:0,width_pct:0,max_px:0,max_pct:0,min_h:0,auto_margin:false,list_none:false,abs_pos:false,clip_hidden:false,button:false,declared:0,flex_column:false,inline_display:false,underline:None,font_px:0,font_bold:None};
-#[derive(Clone,Copy)]pub struct Page{viewport:usize,links:[(u32,u16);PAGE_LINK_CAP],link_count:usize,link_bytes:[u8;PAGE_URL_BYTES],link_used:usize,blocks:[Block;MAX],pub count:usize,pub styled:usize,pub css_rules:usize,pub images:usize,pub scripts:usize,pub stylesheets:[Link;CSS_LIMIT],pub stylesheet_count:usize,pub image_urls:[Link;IMAGE_LIMIT],pub image_count:usize,pub loaded_images:usize,pub dom_nodes:usize,pub requires_js:bool,pub empty_document:bool,pub truncated:bool,pub form:Form,pub form_focus:bool,title:[u8;96],title_len:usize}
+#[derive(Clone,Copy)]struct Block{buf:[u8;TEXT],len:usize,kind:u8,color:Option<Color>,bg:Option<Color>,id:[u8;32],id_len:usize,link:u16,image:u8,align:u8,padding:u8,margin:u8,hidden:bool,display:Option<bool>,align_set:bool,layout:u8,columns:u8,tracks:[u16;4],gap:u8,group:u16,item:u16,group_cols:u8,group_tracks:[u16;4],group_gap:u8,outer:[LayoutGroup;GROUP_DEPTH-1],outer_len:u8,flow:u16,node:u16,width_px:u16,width_pct:u8,max_px:u16,max_pct:u8,min_h:u16,auto_margin:bool,list_none:bool,abs_pos:bool,clip_hidden:bool,button:bool,declared:u32,flex_column:bool,inline_display:bool,underline:Option<bool>,font_px:u8,font_bold:Option<bool>,float_pack:bool,vis_hidden:bool,opacity_zero:bool,gone:bool}
+const EMPTY:Block=Block{buf:[0;TEXT],len:0,kind:0,color:None,bg:None,id:[0;32],id_len:0,link:0,image:0,align:0,padding:0,margin:0,hidden:false,display:None,align_set:false,layout:0,columns:0,tracks:[0;4],gap:0,group:0,item:0,group_cols:0,group_tracks:[0;4],group_gap:0,outer:[NO_GROUP;GROUP_DEPTH-1],outer_len:0,flow:0,node:0,width_px:0,width_pct:0,max_px:0,max_pct:0,min_h:0,auto_margin:false,list_none:false,abs_pos:false,clip_hidden:false,button:false,declared:0,flex_column:false,inline_display:false,underline:None,font_px:0,font_bold:None,float_pack:false,vis_hidden:false,opacity_zero:false,gone:false};
+#[derive(Clone,Copy)]pub struct Page{viewport:usize,links:[(u32,u16);PAGE_LINK_CAP],link_count:usize,link_bytes:[u8;PAGE_URL_BYTES],link_used:usize,blocks:[Block;MAX],pub count:usize,pub styled:usize,pub css_rules:usize,pub images:usize,pub scripts:usize,pub stylesheets:[Link;CSS_LIMIT],pub stylesheet_count:usize,pub image_urls:[Link;IMAGE_LIMIT],pub image_count:usize,pub loaded_images:usize,pub dom_nodes:usize,pub requires_js:bool,pub empty_document:bool,pub truncated:bool,pub form:Form,pub form_focus:bool,title:[u8;96],title_len:usize,pub diag_dropped_selector:usize,pub diag_dropped_at:usize,pub diag_dropped_decl:usize,pub diag_hidden_dropped:usize,pub diag_first_heading:usize}
 pub static mut PAGE:Page=Page::new();
 // Cache storage has no initial Page value. Keep multi-MiB tab snapshots in
 // zero-fill/uninitialised PE storage rather than four prebuilt .data images.
@@ -113,7 +113,7 @@ fn track_widths(width:usize,gap:usize,count:usize,tracks:[u16;4])->Option<[usize
 const COLOR:u32=1<<0;const BG:u32=1<<1;const FONT:u32=1<<2;const ALIGN:u32=1<<3;
 const POSITION:u32=1<<4;const CLIP:u32=1<<5;const WIDTH:u32=1<<6;const MAX_WIDTH:u32=1<<7;
 const HEIGHT:u32=1<<8;const LIST:u32=1<<9;const PADDING:u32=1<<10;const MARGIN:u32=1<<11;
-const GAP:u32=1<<12;const GRID:u32=1<<13;const DIRECTION:u32=1<<14;const DISPLAY:u32=1<<15;const DECORATION:u32=1<<16;const FONT_SIZE:u32=1<<17;const FONT_WEIGHT:u32=1<<18;
+const GAP:u32=1<<12;const GRID:u32=1<<13;const DIRECTION:u32=1<<14;const DISPLAY:u32=1<<15;const DECORATION:u32=1<<16;const FONT_SIZE:u32=1<<17;const FONT_WEIGHT:u32=1<<18;const FLOAT:u32=1<<19;const VISIBILITY:u32=1<<20;const OPACITY:u32=1<<21;
 fn css_delimiter(s:&[u8],wanted:u8)->Option<usize>{
     let(mut quote,mut escaped,mut parens,mut brackets)=(0u8,false,0usize,0usize);
     for(i,&b)in s.iter().enumerate(){if quote!=0{if escaped{escaped=false;}else if b==b'\\'{escaped=true;}else if b==quote{quote=0;}continue;}if matches!(b,b'\''|b'"'){quote=b;continue;}
@@ -205,6 +205,9 @@ fn style(b:&mut Block,s:&[u8],important:bool,vars:Option<&[CssVar]>){
         else if k.eq_ignore_ascii_case(b"grid-template-columns"){if v==b"none"{b.columns=0;b.tracks=[0;4];GRID}else if let Some((n,t))=grid_tracks(v){b.columns=n;b.tracks=t;GRID}else{0}}
         else if k.eq_ignore_ascii_case(b"flex-direction"){if matches!(v,b"row"|b"column"){b.flex_column=v==b"column";DIRECTION}else{0}}
         else if k.eq_ignore_ascii_case(b"flex-flow"){if let Some(dir)=v.split(|c|c.is_ascii_whitespace()).find(|p|matches!(*p,b"row"|b"column")){b.flex_column=dir==b"column";DIRECTION}else{0}}
+        else if k.eq_ignore_ascii_case(b"float"){if matches!(v,b"left"|b"right"){b.float_pack=true;FLOAT}else if v==b"none"{b.float_pack=false;FLOAT}else{0}}
+        else if k.eq_ignore_ascii_case(b"visibility"){if matches!(v,b"hidden"|b"collapse"){b.vis_hidden=true;VISIBILITY}else if v==b"visible"{b.vis_hidden=false;VISIBILITY}else{0}}
+        else if k.eq_ignore_ascii_case(b"opacity"){let v=v.strip_suffix(b"%").unwrap_or(v);if !v.is_empty()&&v.iter().all(|c|c.is_ascii_digit()||*c==b'.'){b.opacity_zero=!v.iter().any(|c|(b'1'..=b'9').contains(c));OPACITY}else{0}}
         else if k.eq_ignore_ascii_case(b"display"){if v==b"none"{b.display=Some(false);b.layout=0;b.inline_display=false;DISPLAY}else if [b"block".as_slice(),b"inline",b"inline-block",b"flex",b"inline-flex",b"grid",b"inline-grid",b"table",b"list-item",b"contents"].contains(&v){b.display=Some(true);b.inline_display=matches!(v,b"inline"|b"inline-block"|b"inline-flex"|b"inline-grid");b.layout=if matches!(v,b"flex"|b"inline-flex"){1}else if matches!(v,b"grid"|b"inline-grid"){2}else{0};DISPLAY}else{0}}
         else{0};b.declared|=bit;
     }
@@ -216,30 +219,45 @@ fn merge_style(b:&mut Block,s:&Block){
     if f&WIDTH!=0{b.width_px=s.width_px;b.width_pct=s.width_pct;}if f&MAX_WIDTH!=0{b.max_px=s.max_px;b.max_pct=s.max_pct;}if f&HEIGHT!=0{b.min_h=s.min_h;}
     if f&LIST!=0{b.list_none=s.list_none;}if f&PADDING!=0{b.padding=s.padding;}if f&MARGIN!=0{b.margin=s.margin;b.auto_margin=s.auto_margin;}
     if f&GAP!=0{b.gap=s.gap;}if f&GRID!=0{b.columns=s.columns;b.tracks=s.tracks;}if f&DIRECTION!=0{b.flex_column=s.flex_column;}
-    if f&DECORATION!=0{b.underline=s.underline;}if f&FONT_SIZE!=0{b.font_px=s.font_px;}if f&FONT_WEIGHT!=0{b.font_bold=s.font_bold;}if f&DISPLAY!=0{b.display=s.display;b.layout=s.layout;b.inline_display=s.inline_display;}b.declared|=f;
+    if f&DECORATION!=0{b.underline=s.underline;}if f&FONT_SIZE!=0{b.font_px=s.font_px;}if f&FONT_WEIGHT!=0{b.font_bold=s.font_bold;}if f&DISPLAY!=0{b.display=s.display;b.layout=s.layout;b.inline_display=s.inline_display;}if f&FLOAT!=0{b.float_pack=s.float_pack;}if f&VISIBILITY!=0{b.vis_hidden=s.vis_hidden;}if f&OPACITY!=0{b.opacity_zero=s.opacity_zero;}b.declared|=f;
 }
 #[derive(Clone,Copy)]struct Cell{index:usize,start:usize,end:usize,x:usize,w:usize,last:usize}
 const FLOW_CELLS:usize=12;
 struct LayoutRow{cells:[Cell;FLOW_CELLS],len:usize,h:usize}
-#[derive(Default)]pub struct JsReport{pub executed:usize,pub skipped:usize,pub errors:usize,pub external:usize,pub changes:usize,pub modules:usize,pub module_errors:usize}
+#[derive(Default)]pub struct JsReport{pub executed:usize,pub skipped:usize,pub errors:usize,pub external:usize,pub changes:usize,pub modules:usize,pub module_errors:usize,pub skipped_budget:usize,pub slice_exceeded:usize,pub exec_ticks:u64}
+// Total JavaScript execution budget per page: 6000 PIT ticks = 60s of eval
+// plus Promise-job time (fetch time excluded). Essential (non-deferred)
+// classics and lifecycle events are exempt; once the budget is spent,
+// remaining defer/async/module scripts are skipped, not fetched or run.
+pub const JS_EXEC_BUDGET_TICKS:u64=6000;
+// Script kinds in document order: 0 essential classic, 1 defer, 2 async,
+// 3 module. Defer/async/module scripts run after the image stage.
+pub enum JsStep{Pending,AwaitingImages,Done(JsReport,Option<LivePage>)}
 // Active-document initial script pipeline. Each step performs at most one
 // script fetch/registration, classic evaluation or module evaluation.
+// Phases: 6 DOM bootstrap, 1 essential classics, 7 paused for images,
+// 0 module preload, 8 defer/async classics, 2 module execution,
+// 3 DOMContentLoaded, 4 load, 5 DOM sync.
 pub struct PendingJs{
     session:Option<crate::webjs::Session>,targets:alloc::vec::Vec<usize>,
-    snippets:alloc::vec::Vec<(usize,usize,Link,bool)>,report:JsReport,
+    snippets:alloc::vec::Vec<(usize,usize,Link,u8)>,report:JsReport,
     total:usize,external:usize,module_keys:alloc::vec::Vec<alloc::vec::Vec<u8>>,
     phase:u8,index:usize,stage_start:u64,work:u8,checkpoint:crate::webjs::JobCheckpoint,
+    exec_ticks:u64,script_start:u64,
 }
 impl PendingJs{
     pub fn worker_slice(&self)->bool{self.phase==6||self.work!=0}
     pub fn progress(&self)->(usize,usize){(self.index,if self.phase==2{self.module_keys.len()}else{self.snippets.len()})}
-    pub fn status(&self)->&'static str{match self.phase{6=>"Preparing JavaScript DOM - Esc to stop",0=>"Loading JavaScript modules - Esc to stop",1=>"Running page scripts - Esc to stop",2=>"Executing JavaScript modules - Esc to stop",_=>"Finalising JavaScript - Esc to stop"}}
+    pub fn status(&self)->&'static str{match self.phase{6=>"Preparing JavaScript DOM - Esc to stop",1=>"Running page scripts - Esc to stop",7=>"Loading images before deferred scripts - Esc to stop",0=>"Loading JavaScript modules - Esc to stop",8=>"Running deferred scripts - Esc to stop",2=>"Executing JavaScript modules - Esc to stop",_=>"Finalising JavaScript - Esc to stop"}}
+    pub fn has_deferred(&self)->bool{self.snippets.iter().any(|s|s.3!=0)}
+    pub fn resume_after_images(&mut self){if self.phase==7{self.phase=0;self.index=0;self.stage_start=crate::platform::ticks();}}
 }
+fn js_slice_dead(e:&str)->bool{matches!(e,"JavaScript time slice exceeded"|"JavaScript Promise checkpoint time budget exceeded"|"Promise job budget exhausted"|"Native JavaScript worker stopped")}
 pub struct LivePage{session:crate::webjs::Session,targets:alloc::vec::Vec<usize>,added:[Option<usize>;8],next_timer:Option<u64>,api_pending:bool,navigation:Option<Link>}
 impl LivePage{pub fn timer_due(&self,now:u64)->bool{self.next_timer.is_some_and(|t|now>=t)}pub fn api_pending(&self)->bool{self.api_pending}pub fn take_navigation(&mut self)->Option<Link>{self.navigation.take()}}
 impl Page{
-    pub const fn new()->Self{Self{viewport:1024,links:[(0,0);PAGE_LINK_CAP],link_count:0,link_bytes:[0;PAGE_URL_BYTES],link_used:0,blocks:[EMPTY;MAX],count:0,styled:0,css_rules:0,images:0,scripts:0,stylesheets:[EMPTY_LINK;CSS_LIMIT],stylesheet_count:0,image_urls:[EMPTY_LINK;IMAGE_LIMIT],image_count:0,loaded_images:0,dom_nodes:0,requires_js:false,empty_document:false,truncated:false,form:Form::new(),form_focus:false,title:[0;96],title_len:0}}
-    pub fn clear(&mut self){self.link_count=0;self.link_used=0;self.count=0;self.styled=0;self.css_rules=0;self.images=0;self.scripts=0;self.title_len=0;self.stylesheet_count=0;self.image_count=0;self.loaded_images=0;self.dom_nodes=0;self.requires_js=false;self.empty_document=false;self.truncated=false;self.form=Form::new();self.form_focus=false;unsafe{for p in (&mut *core::ptr::addr_of_mut!(PHOTOS)).iter_mut(){p.w=0;p.h=0;}*core::ptr::addr_of_mut!(EXTRA_PHOTOS)=empty_extras();}}
+    pub const fn new()->Self{Self{viewport:1024,links:[(0,0);PAGE_LINK_CAP],link_count:0,link_bytes:[0;PAGE_URL_BYTES],link_used:0,blocks:[EMPTY;MAX],count:0,styled:0,css_rules:0,images:0,scripts:0,stylesheets:[EMPTY_LINK;CSS_LIMIT],stylesheet_count:0,image_urls:[EMPTY_LINK;IMAGE_LIMIT],image_count:0,loaded_images:0,dom_nodes:0,requires_js:false,empty_document:false,truncated:false,form:Form::new(),form_focus:false,title:[0;96],title_len:0,diag_dropped_selector:0,diag_dropped_at:0,diag_dropped_decl:0,diag_hidden_dropped:0,diag_first_heading:usize::MAX}}
+    pub fn clear(&mut self){self.diag_dropped_selector=0;self.diag_dropped_at=0;self.diag_dropped_decl=0;self.diag_hidden_dropped=0;self.diag_first_heading=usize::MAX;self.link_count=0;self.link_used=0;self.count=0;self.styled=0;self.css_rules=0;self.images=0;self.scripts=0;self.title_len=0;self.stylesheet_count=0;self.image_count=0;self.loaded_images=0;self.dom_nodes=0;self.requires_js=false;self.empty_document=false;self.truncated=false;self.form=Form::new();self.form_focus=false;unsafe{for p in (&mut *core::ptr::addr_of_mut!(PHOTOS)).iter_mut(){p.w=0;p.h=0;}*core::ptr::addr_of_mut!(EXTRA_PHOTOS)=empty_extras();}}
     pub fn cache_save(&self,slot:usize){
         if slot>=4{return;}
         unsafe{
@@ -289,7 +307,7 @@ impl Page{
     }
     fn resolve_link(&self,id:u16)->Option<Link>{let i=usize::from(id).checked_sub(1)?;let &(off,len)=self.links[..self.link_count].get(i)?;let len=len as usize;let mut l=EMPTY_LINK;l.url[..len].copy_from_slice(self.link_bytes.get(off as usize..off as usize+len)?);l.len=len;Some(l)}
     pub fn title(&self)->&str{core::str::from_utf8(&self.title[..self.title_len]).unwrap_or("")}
-    fn push(&mut self,b:&mut Block){if b.len>0&&trim(&b.buf[..b.len]).len()>0&&!b.hidden&&self.count<MAX{if b.color.is_some()||b.bg.is_some(){self.styled+=1;}self.blocks[self.count]=*b;self.count+=1;}*b=EMPTY;}
+    fn push(&mut self,b:&mut Block){if b.len>0&&trim(&b.buf[..b.len]).len()>0&&b.hidden{self.diag_hidden_dropped+=1;}if b.len>0&&trim(&b.buf[..b.len]).len()>0&&!b.hidden&&self.count<MAX{if b.color.is_some()||b.bg.is_some(){self.styled+=1;}if b.kind==1&&self.diag_first_heading==usize::MAX{self.diag_first_heading=self.count;}self.blocks[self.count]=*b;self.count+=1;}*b=EMPTY;}
     fn text(&mut self,b:&mut Block,t:&[u8]){
         let mut i=0;while i<t.len()&&self.count<MAX{let mut ch=t[i];let mut step=1;if ch==b'&'{if let Some((v,n))=numeric_entity(&t[i..]){ch=v;step=n;}else{for(s,v)in[(b"&amp;".as_slice(),b'&'),(b"&lt;",b'<'),(b"&gt;",b'>'),(b"&quot;",b'"'),(b"&#39;",b'\''),(b"&nbsp;",b' '),(b"&copy;",b'c')]{if t[i..].starts_with(s){ch=v;step=s.len();break;}}}}
             if ch.is_ascii_whitespace(){ch=b' ';if b.len==0||b.buf[b.len-1]==b' '{i+=step;continue;}}
@@ -300,37 +318,48 @@ impl Page{
     pub fn parse(&mut self,src:&[u8]){self.parse_at(src,b"http://example.test/",&[]);}
     pub fn parse_at(&mut self,src:&[u8],base:&[u8],css:&[u8]){self.parse_at_width(src,base,css,1024);}
     pub fn parse_at_width(&mut self,src:&[u8],base:&[u8],css:&[u8],viewport:usize){
-        self.clear();self.viewport=viewport;self.requires_js=src.windows(b"/httpservice/retry/enablejs".len()).any(|v|v.eq_ignore_ascii_case(b"/httpservice/retry/enablejs"));let mut extra=alloc::vec::Vec::new();let cap=rule_cap();let rules:&mut[Rule]=if cap>RULE_CAP&&extra.try_reserve_exact(cap).is_ok(){extra.resize(cap,EMPTY_RULE);&mut extra[..]}else{unsafe{&mut *core::ptr::addr_of_mut!(RULES)}};let mut nr=0;let mut deferred:CssVec<CssVec<u8>>=CssVec::new();let mut deferred_bytes=0usize;let cleaned=without_comments(css);css_rules(&cleaned,rules,&mut nr,viewport,0,&mut deferred,&mut deferred_bytes);drop(cleaned);
+        self.clear();self.viewport=viewport;self.requires_js=src.windows(b"/httpservice/retry/enablejs".len()).any(|v|v.eq_ignore_ascii_case(b"/httpservice/retry/enablejs"));let mut extra=alloc::vec::Vec::new();let cap=rule_cap();let rules:&mut[Rule]=if cap>RULE_CAP&&extra.try_reserve_exact(cap).is_ok(){extra.resize(cap,EMPTY_RULE);&mut extra[..]}else{unsafe{&mut *core::ptr::addr_of_mut!(RULES)}};let mut nr=0;let mut deferred:CssVec<CssVec<u8>>=CssVec::new();let mut deferred_bytes=0usize;let mut diag=[0usize;3];let cleaned=without_comments(css);css_rules(&cleaned,rules,&mut nr,viewport,0,&mut deferred,&mut deferred_bytes,&mut diag);drop(cleaned);
         // Collect embedded stylesheet blocks and external stylesheet references.
         let mut scan=0;while scan<src.len(){crate::desktop::browser_poll();
             let Some(e)=src[scan..].iter().position(|v|*v==b'<')else{break;};scan+=e;if src[scan..].starts_with(b"<!--"){if let Some(end)=src[scan+4..].windows(3).position(|v|v==b"-->"){scan+=end+7;continue;}break;}
             let Some(e)=tag_end(&src[scan..])else{break;};let raw=trim(&src[scan+1..scan+e]);scan+=e+1;
             let n=raw.iter().position(|v|v.is_ascii_whitespace()||*v==b'/').unwrap_or(raw.len());let t=&raw[..n];let a=&raw[n..];
             if raw.starts_with(b"!--"){if let Some(e)=src[scan..].windows(3).position(|v|v==b"-->"){scan+=e+3;}continue;}
+            if t.eq_ignore_ascii_case(b"template")||t.eq_ignore_ascii_case(b"noscript"){
+                let stop=if t.eq_ignore_ascii_case(b"template"){b"</template".as_slice()}else{b"</noscript".as_slice()};
+                if let Some(end)=src[scan..].windows(stop.len()).position(|v|v.eq_ignore_ascii_case(stop)){scan+=end;continue;}break;
+            }
             if t.eq_ignore_ascii_case(b"script")||t.eq_ignore_ascii_case(b"style"){
                 let stop=if t.eq_ignore_ascii_case(b"style"){b"</style".as_slice()}else{b"</script".as_slice()};
                 let Some(end)=src[scan..].windows(stop.len()).position(|v|v.eq_ignore_ascii_case(stop))else{break;};
-                if t.eq_ignore_ascii_case(b"style"){let cleaned=without_comments(&src[scan..scan+end]);css_rules(&cleaned,rules,&mut nr,viewport,0,&mut deferred,&mut deferred_bytes);}scan+=end;continue;
+                if t.eq_ignore_ascii_case(b"style"){let cleaned=without_comments(&src[scan..scan+end]);css_rules(&cleaned,rules,&mut nr,viewport,0,&mut deferred,&mut deferred_bytes,&mut diag);}scan+=end;continue;
             }
             if t.eq_ignore_ascii_case(b"link")&&self.stylesheet_count<css_link_cap()&&attr(a,b"rel").is_some_and(|v|v.split(|c|c.is_ascii_whitespace()).any(|x|x.eq_ignore_ascii_case(b"stylesheet")))&&attr(a,b"media").map_or(true,|v|trim(v).is_empty()||media_applies(v,viewport)){
                 if let Some(h)=attr(a,b"href"){if let Some(l)=url(base,h){if !self.stylesheets[..self.stylesheet_count].iter().any(|v|v.url[..v.len]==l.url[..l.len]){self.stylesheets[self.stylesheet_count]=l;self.stylesheet_count+=1;}}else{crate::serial::line("H5K: BROWSER_STYLESHEET_URL_REJECTED");}}
             }
         }
-        self.css_rules=nr;
+        self.css_rules=nr;self.diag_dropped_selector=diag[0];self.diag_dropped_at=diag[1];self.diag_dropped_decl=diag[2];
         // Source-order key makes the in-place O(n log n) sort stable in cascade semantics.
         rules[..nr].sort_unstable_by_key(|r|(r.important,r.spec,r.order));
         let mut p=0;let mut b=EMPTY;let mut skip=0u8;let mut active=0u16;
         let dom=unsafe{&mut *core::ptr::addr_of_mut!(coreweb::DOM)};dom.clear();let mut parents=[0usize;coreweb::DEPTH];// Allocate the fixed-depth cascade scratch in the heap, not on the shared kernel stack.
         let mut computed=alloc::vec::Vec::new();if computed.try_reserve_exact(coreweb::DEPTH).is_err(){self.truncated=true;return;}computed.resize(coreweb::DEPTH,EMPTY);let mut variable_scopes:CssVec<CssVars>=CssVec::new();variable_scopes.resize_with(coreweb::DEPTH,CssVars::new);let mut tags=[(0usize,0usize);coreweb::DEPTH];let mut depth=1usize;let mut overflow=0usize;let mut in_form=false;let mut submit=false;let mut placeholders=0usize;
         while p<src.len()&&self.count<MAX{crate::desktop::browser_poll();
-            if src[p]!=b'<'{let e=src[p..].iter().position(|v|*v==b'<').unwrap_or(src.len()-p);if skip==0&&overflow==0{if e>0&&src[p..p+e].iter().any(|v|!v.is_ascii_whitespace()){let _=dom.append(parents[depth-1],p,e,true);}b.link=active;if !b.hidden{self.text(&mut b,&src[p..p+e]);}}else if skip==4{let t=trim(&src[p..p+e]);let n=t.len().min(96);self.title[..n].copy_from_slice(&t[..n]);self.title_len=n;}p+=e;continue;}
+            if src[p]!=b'<'{let e=src[p..].iter().position(|v|*v==b'<').unwrap_or(src.len()-p);if skip==0&&overflow==0{if e>0&&src[p..p+e].iter().any(|v|!v.is_ascii_whitespace()){let _=dom.append(parents[depth-1],p,e,true);}b.link=active;if !b.hidden{self.text(&mut b,&src[p..p+e]);}else if src[p..p+e].iter().any(|v|!v.is_ascii_whitespace()){self.diag_hidden_dropped+=1;}}else if skip==4{let t=trim(&src[p..p+e]);let n=t.len().min(96);self.title[..n].copy_from_slice(&t[..n]);self.title_len=n;}p+=e;continue;}
             if src[p..].starts_with(b"<!--"){if let Some(e)=src[p+4..].windows(3).position(|v|v==b"-->"){p+=e+7;continue;}break;}
             let Some(e)=tag_end(&src[p..])else{break;};let start=p;let raw=trim(&src[p+1..p+e]);p+=e+1;
             let closing=raw.first()==Some(&b'/');let t=if closing{trim(&raw[1..])}else{raw};let n=t.iter().position(|v|v.is_ascii_whitespace()||*v==b'/').unwrap_or(t.len());let tag=&t[..n];let a=&t[n..];
             let group=if tag.eq_ignore_ascii_case(b"script"){1}else if tag.eq_ignore_ascii_case(b"style"){2}else if tag.eq_ignore_ascii_case(b"head"){3}else if tag.eq_ignore_ascii_case(b"title"){4}else{0};
             if matches!(group,1|2)&&!closing{if group==1{self.scripts+=1;}let stop=if group==1{b"</script".as_slice()}else{b"</style".as_slice()};if let Some(e)=src[p..].windows(stop.len()).position(|v|v.eq_ignore_ascii_case(stop)){let pos=p+e;if let Some(end)=tag_end(&src[pos..]){p=pos+end+1;continue;}}break;}
             if skip==3&&group==4&&!closing{skip=4;continue;}if skip==4&&group==4&&closing{skip=3;continue;}if skip!=0{if group==skip&&closing{skip=0;}continue;}if group!=0&&!closing{if group==1{self.scripts+=1;}skip=group;continue;}
-            if tag.is_empty()||tag[0]==b'!'{continue;}if !closing&&tag.eq_ignore_ascii_case(b"svg")&&!raw.ends_with(b"/"){if let Some(e)=src[p..].windows(5).position(|v|v.eq_ignore_ascii_case(b"</svg")){let at=p+e;if let Some(end)=tag_end(&src[at..]){p=at+end+1;continue;}}}
+            if tag.is_empty()||tag[0]==b'!'{continue;}
+            if !closing&&(tag.eq_ignore_ascii_case(b"template")||tag.eq_ignore_ascii_case(b"noscript"))&&!raw.ends_with(b"/"){
+                self.push(&mut b);self.diag_hidden_dropped+=1;
+                let stop=if tag.eq_ignore_ascii_case(b"template"){b"</template".as_slice()}else{b"</noscript".as_slice()};
+                if let Some(e)=src[p..].windows(stop.len()).position(|v|v.eq_ignore_ascii_case(stop)){let at=p+e;if let Some(end)=tag_end(&src[at..]){p=at+end+1;continue;}}
+                break;
+            }
+            if !closing&&tag.eq_ignore_ascii_case(b"svg")&&!raw.ends_with(b"/"){if let Some(e)=src[p..].windows(5).position(|v|v.eq_ignore_ascii_case(b"</svg")){let at=p+e;if let Some(end)=tag_end(&src[at..]){p=at+end+1;continue;}}}
             let void=coreweb::void_tag(tag)||raw.ends_with(b"/");
             if overflow>0{if closing{overflow-=1;}else if !void{overflow=overflow.saturating_add(1);}continue;}
             let heading=[b"h1".as_slice(),b"h2",b"h3",b"h4"].iter().any(|v|tag.eq_ignore_ascii_case(v));
@@ -343,7 +372,7 @@ impl Page{
             if depth>=coreweb::DEPTH&&!void{self.push(&mut b);overflow=1;continue;}
             // Keep each source element with explicit parent/child/sibling relationships.
             let node=dom.append(parents[depth-1],start,p-start,false).unwrap_or(parents[depth-1]);
-            let mut next=computed[depth-1];next.len=0;next.id_len=0;next.image=0;next.node=node as u16;next.padding=0;next.margin=0;next.display=None;next.align_set=false;next.declared=0;next.flex_column=false;next.inline_display=false;next.layout=0;next.columns=0;next.tracks=[0;4];next.gap=0;next.width_px=0;next.width_pct=0;next.max_px=0;next.max_pct=0;next.auto_margin=false;next.min_h=0;next.abs_pos=false;next.clip_hidden=false;next.button=tag.eq_ignore_ascii_case(b"button");if !void&&!inline_tag(tag){next.flow=node as u16;}let parent=computed[depth-1];if parent.layout==1||parent.layout==2{
+            let mut next=computed[depth-1];next.len=0;next.id_len=0;next.image=0;next.node=node as u16;next.padding=0;next.margin=0;next.display=None;next.align_set=false;next.declared=0;next.flex_column=false;next.inline_display=false;next.layout=0;next.columns=0;next.tracks=[0;4];next.gap=0;next.width_px=0;next.width_pct=0;next.max_px=0;next.max_pct=0;next.auto_margin=false;next.min_h=0;next.abs_pos=false;next.clip_hidden=false;next.opacity_zero=false;next.button=tag.eq_ignore_ascii_case(b"button");if !void&&!inline_tag(tag){next.flow=node as u16;}let parent=computed[depth-1];if parent.layout==1||parent.layout==2{
                 if parent.group!=0&&parent.group!=parent.node{
                     if (next.outer_len as usize)<next.outer.len(){let n=next.outer_len as usize;next.outer[n]=LayoutGroup{id:parent.group,item:parent.item,cols:parent.group_cols,tracks:parent.group_tracks,gap:parent.group_gap};next.outer_len+=1;}
                 }
@@ -372,7 +401,7 @@ impl Page{
             if next.layout==1&&next.flex_column{next.layout=3;}if next.inline_display{next.flow=parent.flow;}else if next.display==Some(true)&&!void{next.flow=node as u16;}
             if let Some(v)=attr(a,b"id"){let n=v.len().min(32);next.id[..n].copy_from_slice(&v[..n]);next.id_len=n;}
             // aria-hidden affects accessibility, not visual display. An ancestor display:none cannot be overridden by a descendant.
-            next.hidden=computed[depth-1].hidden||next.display==Some(false)||attr(a,b"hidden").is_some()||(next.abs_pos&&(next.clip_hidden||(next.width_px==1&&next.min_h==1)));
+            next.gone=computed[depth-1].gone||next.display==Some(false)||attr(a,b"hidden").is_some()||(next.abs_pos&&(next.clip_hidden||(next.width_px==1&&next.min_h==1)));next.hidden=next.gone||next.vis_hidden||next.opacity_zero;
             if tag.eq_ignore_ascii_case(b"form")&&!self.form.ready&&!in_form&&!next.hidden{
                 let method=attr(a,b"method").unwrap_or(b"get");let action=match attr(a,b"action"){None|Some(b"")=>url(base,base),Some(v)=>url(base,v)};
                 if method.eq_ignore_ascii_case(b"get"){if let Some(l)=action{if coreweb::same_origin(base,&l.url[..l.len])||(base.starts_with(b"https://")&&l.url[..l.len].starts_with(b"https://")){self.form=Form::new();self.form.action=l;in_form=true;submit=false;}}}
@@ -386,7 +415,7 @@ impl Page{
             if tag.eq_ignore_ascii_case(b"textarea"){if let Some(e)=src[p..].windows(10).position(|v|v.eq_ignore_ascii_case(b"</textarea")){let at=p+e;if let Some(end)=tag_end(&src[at..]){p=at+end+1;}}b=computed[depth-1];active=b.link;continue;}
             if tag.eq_ignore_ascii_case(b"button")&&in_form&&self.form.ready&&!submit&&!next.hidden&&attr(a,b"type").map_or(true,|v|v.eq_ignore_ascii_case(b"submit")){next.kind=4;submit=true;}
             if tag.eq_ignore_ascii_case(b"img"){
-                let mut pic=next;pic.kind=2;if pic.width_px==0&&pic.width_pct==0{pic.width_px=attr(a,b"width").and_then(dim).unwrap_or(0); }if !pic.hidden{self.images+=1;if let Some(l)=attr(a,b"src").and_then(|v|url(base,v)).or_else(||attr(a,b"data-src").and_then(|v|url(base,v))).or_else(||attr(a,b"srcset").and_then(|v|v.split(|c|*c==b',').next()).and_then(|v|trim(v).split(|c|c.is_ascii_whitespace()).next()).and_then(|v|url(base,v))){
+                let mut pic=next;pic.kind=2;if pic.width_px==0&&pic.width_pct==0{pic.width_px=attr(a,b"width").and_then(dim).unwrap_or(0); }if !pic.hidden{self.images+=1;if let Some(l)=attr(a,b"src").filter(|v|!v.windows(11).any(|w|w.eq_ignore_ascii_case(b"placeholder"))).and_then(|v|url(base,v)).or_else(||attr(a,b"data-src").and_then(|v|url(base,v))).or_else(||attr(a,b"srcset").and_then(|v|srcset_url(base,v))){
                     // Share exact URL resources within this document. Each element
                     // still owns its layout/alt/link; only network and decoded pixels are shared.
                     if let Some(i)=self.image_urls[..self.image_count].iter().position(|v|v.url[..v.len]==l.url[..l.len]){pic.image=(i+1)as u8;}
@@ -422,34 +451,45 @@ impl Page{
         match self.begin_js(src,base,ram_mib)?{
             Err(report)=>Ok((report,None)),
             Ok(mut pending)=>loop{
-                if let Some((r,live))=self.step_js(&mut pending,src,base,ram_mib,&mut fetch)?{return Ok((r,Some(live)));}
+                match self.step_js(&mut pending,src,base,ram_mib,&mut fetch)?{
+                    JsStep::Pending=>{},
+                    // No image stage in this synchronous path: resume at once.
+                    JsStep::AwaitingImages=>pending.resume_after_images(),
+                    JsStep::Done(r,live)=>return Ok((r,live)),
+                }
             }
         }
     }
     pub fn begin_js(&mut self,src:&[u8],base:&[u8],ram_mib:u64)->Result<Result<PendingJs,JsReport>,&'static str>{
         use alloc::vec::Vec;
-        let mut snippets=alloc::vec::Vec::new();let cap=crate::webjs::script_candidates();snippets.try_reserve_exact(cap).map_err(|_|"script list allocation")?;snippets.resize(cap,(0usize,0usize,EMPTY_LINK,false));let mut script_count=0usize;let mut pos=0usize;let mut report=JsReport::default();
+        let mut snippets=alloc::vec::Vec::new();let cap=crate::webjs::script_candidates();snippets.try_reserve_exact(cap).map_err(|_|"script list allocation")?;snippets.resize(cap,(0usize,0usize,EMPTY_LINK,0u8));let mut script_count=0usize;let mut pos=0usize;let mut report=JsReport::default();
         while pos<src.len()&&script_count<snippets.len(){
             let Some(i)=src[pos..].iter().position(|b|*b==b'<')else{break;};pos+=i;
             if src[pos..].starts_with(b"<!--"){if let Some(end)=src[pos+4..].windows(3).position(|v|v==b"-->"){pos+=end+7;continue;}break;}
             let Some(e)=tag_end(&src[pos..])else{break;};let raw=trim(&src[pos+1..pos+e]);pos+=e+1;
             let k=raw.iter().position(|b|b.is_ascii_whitespace()||*b==b'/').unwrap_or(raw.len());let tag=&raw[..k];
             if tag.eq_ignore_ascii_case(b"style"){if let Some(end)=src[pos..].windows(7).position(|v|v.eq_ignore_ascii_case(b"</style")){pos+=end;continue;}break;}
+            if tag.eq_ignore_ascii_case(b"template")||tag.eq_ignore_ascii_case(b"noscript"){
+                let stop=if tag.eq_ignore_ascii_case(b"template"){b"</template".as_slice()}else{b"</noscript".as_slice()};
+                if let Some(end)=src[pos..].windows(stop.len()).position(|v|v.eq_ignore_ascii_case(stop)){pos+=end;continue;}break;
+            }
             if !tag.eq_ignore_ascii_case(b"script"){continue;}
             let Some(end)=src[pos..].windows(8).position(|v|v.eq_ignore_ascii_case(b"</script"))else{break;};
             let a=&raw[k..];let module=attr(a,b"type").is_some_and(|v|v.eq_ignore_ascii_case(b"module"));let classic=attr(a,b"type").map_or(true,|v|[b"".as_slice(),b"text/javascript",b"application/javascript"].iter().any(|t|v.eq_ignore_ascii_case(t)));
+            // defer/async only apply to external classics; async wins if both.
+            let kind=if module{3}else if attr(a,b"src").is_some()&&attr(a,b"async").is_some(){2}else if attr(a,b"src").is_some()&&attr(a,b"defer").is_some(){1}else{0};
             if classic||module{
                 if classic&&attr(a,b"nomodule").is_some(){report.skipped+=1;}
                 else if let Some(href)=attr(a,b"src"){
                     // Integrity-bearing resources require an SRI verifier; credentials are never sent.
                     if attr(a,b"integrity").is_some()||attr(a,b"crossorigin").is_some_and(|v|v.eq_ignore_ascii_case(b"use-credentials")){report.skipped+=1;}
-                    else if let Some(l)=url(base,href).filter(|l|coreweb::script_allowed(base,&l.url[..l.len])){snippets[script_count]=(0,0,l,module);script_count+=1;}else{report.skipped+=1;}
-                }else if end>0{if end>crate::webjs::source_cap(){report.skipped+=1;}else{snippets[script_count]=(pos,end,EMPTY_LINK,module);script_count+=1;}}
+                    else if let Some(l)=url(base,href).filter(|l|coreweb::script_allowed(base,&l.url[..l.len])){snippets[script_count]=(0,0,l,kind);script_count+=1;}else{report.skipped+=1;}
+                }else if end>0{if end>crate::webjs::source_cap(){report.skipped+=1;}else{snippets[script_count]=(pos,end,EMPTY_LINK,kind);script_count+=1;}}
             }
             pos+=end;
         }
         if script_count==snippets.len()&&pos<src.len(){report.skipped+=1;}if script_count==0{return Ok(Err(report));}
-        let mut session=crate::webjs::Session::for_page(ram_mib,snippets[..script_count].iter().any(|s|s.3))?;
+        let mut session=crate::webjs::Session::for_page(ram_mib,snippets[..script_count].iter().any(|s|s.3==3))?;
         let mut bootstrap=Vec::with_capacity(8192);
         bootstrap.extend_from_slice(br#"globalThis.window=globalThis;globalThis.self=globalThis;
 const __h5nodes=Object.create(null),__h5bound=[],__h5added=[],__h5events=[],__h5tree=[];
@@ -584,104 +624,226 @@ Object.defineProperty(document,'location',{get:()=>__h5location,set:__h5navigate
         crate::serial::metric("H5K: WEB_CORE_JS_HIERARCHY_NODES=",tree_count as u64);
         crate::serial::metric("H5K: WEB_CORE_JS_BOUND_BLOCKS=",target_count as u64);
         if bootstrap.len()>crate::webjs::source_cap(){return Err("DOM bootstrap exceeds budget");}
-        let phase=if session.is_native(){session.start_initial_eval(&bootstrap)?;6}else{session.exec(&bootstrap)?;session.exec(alloc::format!("__h5advance({})",crate::platform::ticks()).as_bytes())?;0};
+        let phase=if session.is_native(){session.start_initial_eval(&bootstrap)?;6}else{session.exec(&bootstrap)?;session.exec(alloc::format!("__h5advance({})",crate::platform::ticks()).as_bytes())?;1};
         snippets.truncate(script_count);
-        Ok(Ok(PendingJs{session:Some(session),targets:targets[..target_count].to_vec(),snippets,report,total:0,external:0,module_keys:Vec::new(),phase,index:0,stage_start:crate::platform::ticks(),work:0,checkpoint:crate::webjs::JobCheckpoint::new(crate::platform::ticks(),false)}))
+        Ok(Ok(PendingJs{session:Some(session),targets:targets[..target_count].to_vec(),snippets,report,total:0,external:0,module_keys:Vec::new(),phase,index:0,stage_start:crate::platform::ticks(),work:0,checkpoint:crate::webjs::JobCheckpoint::new(crate::platform::ticks(),false),exec_ticks:0,script_start:0}))
     }
-    pub fn step_js(&mut self,p:&mut PendingJs,src:&[u8],base:&[u8],ram_mib:u64,mut fetch:impl FnMut(&Link)->Option<alloc::vec::Vec<u8>>)->Result<Option<(JsReport,LivePage)>,&'static str>{
+    // A time-slice kill destroys the native worker, so no further script or
+    // DOM sync is possible. Finish degraded: the static page (and the image
+    // stage, if it has not run yet) still completes cleanly.
+    fn js_degraded(p:&mut PendingJs)->JsStep{
+        p.report.slice_exceeded+=1;p.report.exec_ticks=p.exec_ticks;
+        crate::serial::metric("H5K: WEB_CORE_JS_SLICE_EXCEEDED=",p.report.slice_exceeded as u64);
+        crate::serial::metric("H5K: WEB_CORE_JS_EXEC_TICKS=",p.exec_ticks);
+        JsStep::Done(core::mem::take(&mut p.report),None)
+    }
+    fn js_script_done(p:&mut PendingJs){
+        let ticks=crate::platform::ticks().saturating_sub(p.script_start);
+        p.exec_ticks=p.exec_ticks.saturating_add(ticks);
+        crate::serial::metric("H5K: WEB_CORE_JS_SCRIPT_TICKS=",ticks);
+    }
+    // Shared native classic eval + Promise-job work states (phases 1 and 8).
+    // Returns Some(step) when the caller must return it, None to continue.
+    fn js_classic_work(p:&mut PendingJs)->Result<Option<JsStep>,&'static str>{
+        let session=p.session.as_mut().ok_or("JavaScript pipeline already completed")?;
+        match p.work{
+            1=>{match session.poll_initial_eval(){
+                Ok(false)=>{},
+                Ok(true)=>{p.report.executed+=1;p.checkpoint=crate::webjs::JobCheckpoint::new(crate::platform::ticks(),false);p.work=2;},
+                Err("JavaScript exception - unsupported API or syntax")=>{p.report.errors+=1;Self::js_script_done(p);p.work=0;},
+                Err(e)if js_slice_dead(e)=>{Self::js_script_done(p);return Ok(Some(Self::js_degraded(p)));},
+                Err(e)=>return Err(e),
+            }Ok(Some(JsStep::Pending))}
+            2=>{match session.start_job_batch(&mut p.checkpoint){
+                Ok(())=>{p.work=3;Ok(Some(JsStep::Pending))},
+                Err(e)if js_slice_dead(e)=>{Self::js_script_done(p);Ok(Some(Self::js_degraded(p)))},
+                Err(e)=>Err(e),
+            }}
+            3=>{match session.poll_job_batch(&mut p.checkpoint){
+                Ok(Some(true))=>{p.work=2;Ok(Some(JsStep::Pending))},
+                Ok(Some(false))=>{Self::js_script_done(p);p.work=0;Ok(Some(JsStep::Pending))},
+                Ok(None)=>Ok(Some(JsStep::Pending)),
+                Err(e)if js_slice_dead(e)=>{Self::js_script_done(p);Ok(Some(Self::js_degraded(p)))},
+                Err(e)=>Err(e),
+            }}
+            _=>Ok(None),
+        }
+    }
+    pub fn step_js(&mut self,p:&mut PendingJs,src:&[u8],base:&[u8],ram_mib:u64,mut fetch:impl FnMut(&Link)->Option<alloc::vec::Vec<u8>>)->Result<JsStep,&'static str>{
         use alloc::vec::Vec;
         if crate::desktop::browser_poll(){return Err("JavaScript cancelled");}
-        let session=p.session.as_mut().ok_or("JavaScript pipeline already completed")?;
+        if p.session.is_none(){return Err("JavaScript pipeline already completed");}
         match p.phase{
-            6=>{if session.poll_initial_eval()?{session.exec(alloc::format!("__h5advance({})",crate::platform::ticks()).as_bytes())?;p.phase=0;p.stage_start=crate::platform::ticks();}return Ok(None);}
-            0=>{
-                while p.index<p.snippets.len(){
-                    let ordinal=p.index;let (start,len,link,module)=p.snippets[ordinal];p.index+=1;
-                    if !module{continue;}
-                    let mut key=Vec::new();let source=if link.len>0{
-                        key.extend_from_slice(&link.url[..link.len]);
-                        if p.module_keys.iter().any(|k|k==&key){crate::serial::line("H5K: WEB_CORE_JS_MODULE_REUSED");return Ok(None);}
-                        if p.external>=crate::webjs::external_cap(ram_mib){p.report.skipped+=1;return Ok(None);}p.external+=1;
-                        match fetch(&link){Some(v)=>{p.report.external+=1;v},None=>{p.report.skipped+=1;return Ok(None);}}
-                    }else{key.extend_from_slice(base.split(|v|*v==b'#').next().unwrap_or(base));key.extend_from_slice(b"#h5inline");key.extend_from_slice(alloc::format!("{:03}",ordinal).as_bytes());src.get(start..start.saturating_add(len)).ok_or("Stale script document")?.to_vec()};
-                    if source.len()>crate::webjs::source_cap()||source.len()>crate::webjs::document_source_cap().saturating_sub(p.total){p.report.skipped+=1;return Ok(None);}p.total+=source.len();
-                    if session.add_module(&key,source){p.module_keys.push(key);}else{p.report.skipped+=1;}
-                    return Ok(None);
+            6=>{
+                let session=p.session.as_mut().unwrap();
+                match session.poll_initial_eval(){
+                    Ok(false)=>return Ok(JsStep::Pending),
+                    Ok(true)=>{
+                        match session.exec(alloc::format!("__h5advance({})",crate::platform::ticks()).as_bytes()){
+                            Ok(())=>{p.phase=1;p.index=0;p.stage_start=crate::platform::ticks();},
+                            Err(e)if js_slice_dead(e)=>return Ok(Self::js_degraded(p)),
+                            Err(e)=>return Err(e),
+                        }
+                    },
+                    Err(e)if js_slice_dead(e)=>return Ok(Self::js_degraded(p)),
+                    Err(e)=>return Err(e),
                 }
-                crate::serial::metric("H5K: WEB_CORE_JS_PRELOAD_TICKS=",crate::platform::ticks().saturating_sub(p.stage_start));p.phase=1;p.index=0;p.stage_start=crate::platform::ticks();
+                return Ok(JsStep::Pending);
             }
-            1=>{
+            7=>return Ok(JsStep::AwaitingImages),
+            1|8=>{
                 // Native classic eval and its Promise checkpoint yield the CPU
                 // between actual guest runtime dispatches, not just between scripts.
-                match p.work{
-                    1=>{match session.poll_initial_eval(){
-                        Ok(false)=>return Ok(None),
-                        Ok(true)=>{p.report.executed+=1;p.checkpoint=crate::webjs::JobCheckpoint::new(crate::platform::ticks(),false);p.work=2;},
-                        Err("JavaScript exception - unsupported API or syntax")=>{p.report.errors+=1;p.work=0;},
+                if let Some(step)=Self::js_classic_work(p)?{return Ok(step);}
+                let deferred=p.phase==8;
+                while p.index<p.snippets.len(){
+                    let (start,len,link,kind)=p.snippets[p.index];
+                    if deferred&&!matches!(kind,1|2){p.index+=1;continue;}
+                    if !deferred&&kind!=0{p.index+=1;continue;}
+                    if deferred&&p.exec_ticks>=JS_EXEC_BUDGET_TICKS{
+                        // Budget spent: skip every remaining defer/async script.
+                        let remaining=p.snippets[p.index..].iter().filter(|s|matches!(s.3,1|2)).count();
+                        p.report.skipped_budget+=remaining;
+                        crate::serial::metric("H5K: WEB_CORE_JS_SKIPPED_BUDGET=",p.report.skipped_budget as u64);
+                        p.index=p.snippets.len();break;
+                    }
+                    p.index+=1;
+                    let downloaded;let source=if link.len>0{
+                        if p.external>=crate::webjs::external_cap(ram_mib){p.report.skipped+=1;return Ok(JsStep::Pending);}p.external+=1;
+                        downloaded=match fetch(&link){Some(v)=>v,None=>{p.report.skipped+=1;return Ok(JsStep::Pending);}};p.report.external+=1;downloaded.as_slice()
+                    }else{src.get(start..start.saturating_add(len)).ok_or("Stale script document")?};
+                    if source.len()>crate::webjs::source_cap()||source.len()>crate::webjs::document_source_cap().saturating_sub(p.total)||core::str::from_utf8(source).is_err(){p.report.skipped+=1;return Ok(JsStep::Pending);}p.total+=source.len();
+                    crate::serial::metric("H5K: WEB_CORE_JS_SCRIPT_ORDINAL=",(p.report.executed+p.report.errors)as u64);crate::serial::metric("H5K: WEB_CORE_JS_SCRIPT_BYTES=",source.len()as u64);
+                    let session=p.session.as_mut().unwrap();
+                    if !session.is_native(){crate::serial::metric("H5K: WEB_CORE_JS_FUEL_USED=",session.fuel_used());}
+                    p.script_start=crate::platform::ticks();
+                    if session.is_native(){
+                        match session.start_initial_eval(source){
+                            Ok(())=>{p.work=1;crate::serial::line("H5K: BROWSER_JS_NATIVE_EVAL_QUEUED");},
+                            Err(e)if js_slice_dead(e)=>return Ok(Self::js_degraded(p)),
+                            Err(e)=>return Err(e),
+                        }
+                        return Ok(JsStep::Pending);
+                    }
+                    match session.exec(source){
+                        Ok(())=>{p.report.executed+=1;match session.drain_jobs(){Ok(())=>{},Err(e)if js_slice_dead(e)=>{Self::js_script_done(p);return Ok(Self::js_degraded(p));},Err(e)=>return Err(e)}},
+                        Err("JavaScript exception - unsupported API or syntax")=>p.report.errors+=1,
+                        Err(e)if js_slice_dead(e)=>{Self::js_script_done(p);return Ok(Self::js_degraded(p));},
                         Err(e)=>return Err(e),
-                    }return Ok(None);}
-                    2=>{session.start_job_batch(&mut p.checkpoint)?;p.work=3;return Ok(None);}
-                    3=>{if let Some(more)=session.poll_job_batch(&mut p.checkpoint)?{p.work=if more{2}else{0};}return Ok(None);}
-                    _=>{}
+                    }
+                    Self::js_script_done(p);
+                    return Ok(JsStep::Pending);
+                }
+                if deferred{
+                    crate::serial::metric("H5K: WEB_CORE_JS_DEFERRED_TICKS=",crate::platform::ticks().saturating_sub(p.stage_start));
+                    p.phase=2;p.index=0;p.stage_start=crate::platform::ticks();
+                }else{
+                    crate::serial::metric("H5K: WEB_CORE_JS_CLASSIC_TICKS=",crate::platform::ticks().saturating_sub(p.stage_start));
+                    let session=p.session.as_mut().unwrap();
+                    match session.exec(b"document.readyState='interactive'"){
+                        Ok(())=>{},
+                        Err("JavaScript exception - unsupported API or syntax")=>p.report.errors+=1,
+                        Err(e)if js_slice_dead(e)=>return Ok(Self::js_degraded(p)),
+                        Err(e)=>return Err(e),
+                    }
+                    if p.has_deferred(){p.phase=7;return Ok(JsStep::AwaitingImages);}
+                    p.phase=3;p.index=0;p.stage_start=crate::platform::ticks();
+                }
+            }
+            0=>{
+                // Module preload happens in the deferred stage, after images,
+                // never before essential classics.
+                if p.exec_ticks>=JS_EXEC_BUDGET_TICKS{
+                    let remaining=p.snippets[p.index..].iter().filter(|s|s.3==3).count();
+                    if remaining>0{p.report.skipped_budget+=remaining;crate::serial::metric("H5K: WEB_CORE_JS_SKIPPED_BUDGET=",p.report.skipped_budget as u64);}
+                    p.index=p.snippets.len();
                 }
                 while p.index<p.snippets.len(){
-                    let (start,len,link,module)=p.snippets[p.index];p.index+=1;if module{continue;}
-                    let downloaded;let source=if link.len>0{
-                        if p.external>=crate::webjs::external_cap(ram_mib){p.report.skipped+=1;return Ok(None);}p.external+=1;
-                        downloaded=match fetch(&link){Some(v)=>v,None=>{p.report.skipped+=1;return Ok(None);}};p.report.external+=1;downloaded.as_slice()
-                    }else{src.get(start..start.saturating_add(len)).ok_or("Stale script document")?};
-                    if source.len()>crate::webjs::source_cap()||source.len()>crate::webjs::document_source_cap().saturating_sub(p.total)||core::str::from_utf8(source).is_err(){p.report.skipped+=1;return Ok(None);}p.total+=source.len();
-                    crate::serial::metric("H5K: WEB_CORE_JS_SCRIPT_ORDINAL=",(p.report.executed+p.report.errors)as u64);crate::serial::metric("H5K: WEB_CORE_JS_SCRIPT_BYTES=",source.len()as u64);if !session.is_native(){crate::serial::metric("H5K: WEB_CORE_JS_FUEL_USED=",session.fuel_used());}
-                    if session.is_native(){session.start_initial_eval(source)?;p.work=1;crate::serial::line("H5K: BROWSER_JS_NATIVE_EVAL_QUEUED");return Ok(None);}
-                    match session.exec(source){Ok(())=>{p.report.executed+=1;session.drain_jobs()?;},Err("JavaScript exception - unsupported API or syntax")=>p.report.errors+=1,Err(e)=>return Err(e)}
-                    return Ok(None);
+                    let ordinal=p.index;let (start,len,link,kind)=p.snippets[ordinal];p.index+=1;
+                    if kind!=3{continue;}
+                    let mut key=Vec::new();let source=if link.len>0{
+                        key.extend_from_slice(&link.url[..link.len]);
+                        if p.module_keys.iter().any(|k|k==&key){crate::serial::line("H5K: WEB_CORE_JS_MODULE_REUSED");return Ok(JsStep::Pending);}
+                        if p.external>=crate::webjs::external_cap(ram_mib){p.report.skipped+=1;return Ok(JsStep::Pending);}p.external+=1;
+                        match fetch(&link){Some(v)=>{p.report.external+=1;v},None=>{p.report.skipped+=1;return Ok(JsStep::Pending);}}
+                    }else{key.extend_from_slice(base.split(|v|*v==b'#').next().unwrap_or(base));key.extend_from_slice(b"#h5inline");key.extend_from_slice(alloc::format!("{:03}",ordinal).as_bytes());src.get(start..start.saturating_add(len)).ok_or("Stale script document")?.to_vec()};
+                    if source.len()>crate::webjs::source_cap()||source.len()>crate::webjs::document_source_cap().saturating_sub(p.total){p.report.skipped+=1;return Ok(JsStep::Pending);}p.total+=source.len();
+                    let session=p.session.as_mut().unwrap();
+                    if session.add_module(&key,source){p.module_keys.push(key);}else{p.report.skipped+=1;}
+                    return Ok(JsStep::Pending);
                 }
-                crate::serial::metric("H5K: WEB_CORE_JS_CLASSIC_TICKS=",crate::platform::ticks().saturating_sub(p.stage_start));
-                session.exec(b"document.readyState='interactive'")?;p.phase=2;p.index=0;p.stage_start=crate::platform::ticks();
+                crate::serial::metric("H5K: WEB_CORE_JS_PRELOAD_TICKS=",crate::platform::ticks().saturating_sub(p.stage_start));p.phase=8;p.index=0;p.stage_start=crate::platform::ticks();
             }
             2=>{
+                let session=p.session.as_mut().unwrap();
                 match p.work{
                     1=>{match session.poll_initial_eval(){
-                        Ok(false)=>return Ok(None),
+                        Ok(false)=>return Ok(JsStep::Pending),
                         Ok(true)=>{p.checkpoint=crate::webjs::JobCheckpoint::new(crate::platform::ticks(),false);p.work=2;},
-                        Err("JavaScript exception - unsupported API or syntax")=>{p.report.errors+=1;p.report.module_errors+=1;p.work=0;p.index+=1;},
+                        Err("JavaScript exception - unsupported API or syntax")=>{p.report.errors+=1;p.report.module_errors+=1;Self::js_script_done(p);p.work=0;p.index+=1;},
+                        Err(e)if js_slice_dead(e)=>{Self::js_script_done(p);return Ok(Self::js_degraded(p));},
                         Err(e)=>return Err(e)
-                    }return Ok(None);}
-                    2=>{session.start_job_batch(&mut p.checkpoint)?;p.work=3;return Ok(None);}
-                    3=>{if let Some(more)=session.poll_job_batch(&mut p.checkpoint)?{p.work=if more{2}else{4};}return Ok(None);}
-                    4=>{session.finish_initial_module()?;p.work=5;return Ok(None);}
-                    5=>{match session.poll_initial_eval(){Ok(false)=>return Ok(None),Ok(true)=>{p.report.executed+=1;p.report.modules+=1;},Err("JavaScript exception - unsupported API or syntax")=>{p.report.errors+=1;p.report.module_errors+=1;},Err(e)=>return Err(e)}
-                        p.work=0;p.index+=1;return Ok(None);}
+                    }return Ok(JsStep::Pending);}
+                    2=>{match session.start_job_batch(&mut p.checkpoint){Ok(())=>p.work=3,Err(e)if js_slice_dead(e)=>{Self::js_script_done(p);return Ok(Self::js_degraded(p));},Err(e)=>return Err(e)}return Ok(JsStep::Pending);}
+                    3=>{match session.poll_job_batch(&mut p.checkpoint){Ok(Some(more))=>p.work=if more{2}else{4},Ok(None)=>{},Err(e)if js_slice_dead(e)=>{Self::js_script_done(p);return Ok(Self::js_degraded(p));},Err(e)=>return Err(e)}return Ok(JsStep::Pending);}
+                    4=>{match session.finish_initial_module(){Ok(())=>p.work=5,Err(e)if js_slice_dead(e)=>{Self::js_script_done(p);return Ok(Self::js_degraded(p));},Err(e)=>return Err(e)}return Ok(JsStep::Pending);}
+                    5=>{match session.poll_initial_eval(){Ok(false)=>return Ok(JsStep::Pending),Ok(true)=>{p.report.executed+=1;p.report.modules+=1;},Err("JavaScript exception - unsupported API or syntax")=>{p.report.errors+=1;p.report.module_errors+=1;},Err(e)if js_slice_dead(e)=>{Self::js_script_done(p);return Ok(Self::js_degraded(p));},Err(e)=>return Err(e)}
+                        Self::js_script_done(p);p.work=0;p.index+=1;return Ok(JsStep::Pending);}
                     _=>{}
                 }
-                if let Some(key)=p.module_keys.get(p.index){
-                    if session.is_native(){crate::serial::metric("H5K: WEB_CORE_JS_MODULE_ORDINAL=",p.index as u64);session.start_initial_module(key)?;p.work=1;return Ok(None);}
-                    let start=crate::platform::ticks();let result=session.exec_module(key);
-                    crate::serial::metric("H5K: WEB_CORE_JS_MODULE_ORDINAL=",p.index as u64);crate::serial::metric("H5K: WEB_CORE_JS_MODULE_TICKS=",crate::platform::ticks().saturating_sub(start));p.index+=1;
-                    match result{Ok(())=>{p.report.executed+=1;p.report.modules+=1;},Err("JavaScript exception - unsupported API or syntax")=>{p.report.errors+=1;p.report.module_errors+=1;},Err(e)=>return Err(e)}
-                    return Ok(None);
+                if p.index<p.module_keys.len()&&p.exec_ticks>=JS_EXEC_BUDGET_TICKS{
+                    p.report.skipped_budget+=p.module_keys.len()-p.index;
+                    crate::serial::metric("H5K: WEB_CORE_JS_SKIPPED_BUDGET=",p.report.skipped_budget as u64);
+                    p.index=p.module_keys.len();
+                }
+                if let Some(key)=p.module_keys.get(p.index).cloned(){
+                    let session=p.session.as_mut().unwrap();
+                    crate::serial::metric("H5K: WEB_CORE_JS_MODULE_ORDINAL=",p.index as u64);
+                    p.script_start=crate::platform::ticks();
+                    if session.is_native(){
+                        match session.start_initial_module(&key){Ok(())=>p.work=1,Err(e)if js_slice_dead(e)=>return Ok(Self::js_degraded(p)),Err(e)=>return Err(e)}
+                        return Ok(JsStep::Pending);
+                    }
+                    let result=session.exec_module(&key);
+                    Self::js_script_done(p);p.index+=1;
+                    match result{Ok(())=>{p.report.executed+=1;p.report.modules+=1;},Err("JavaScript exception - unsupported API or syntax")=>{p.report.errors+=1;p.report.module_errors+=1;},Err(e)if js_slice_dead(e)=>return Ok(Self::js_degraded(p)),Err(e)=>return Err(e)}
+                    return Ok(JsStep::Pending);
                 }
                 crate::serial::metric("H5K: WEB_CORE_JS_MODULE_TOTAL_TICKS=",crate::platform::ticks().saturating_sub(p.stage_start));p.phase=3;p.index=0;
             }
             3|4=>{
+                let session=p.session.as_mut().unwrap();
                 if session.is_native(){match p.work{
-                    1=>{match session.poll_initial_eval(){Ok(false)=>return Ok(None),Ok(true)=>{p.work=2;p.checkpoint=crate::webjs::JobCheckpoint::new(crate::platform::ticks(),false);},Err("JavaScript exception - unsupported API or syntax")=>{p.report.errors+=1;p.work=0;p.phase+=1;},Err(e)=>return Err(e)}return Ok(None);},
-                    2=>{session.start_job_batch(&mut p.checkpoint)?;p.work=3;return Ok(None);},
-                    3=>{if let Some(more)=session.poll_job_batch(&mut p.checkpoint)?{if more{p.work=2;}else{p.work=0;p.phase+=1;}}return Ok(None);},_=>{}
+                    1=>{match session.poll_initial_eval(){Ok(false)=>return Ok(JsStep::Pending),Ok(true)=>{p.work=2;p.checkpoint=crate::webjs::JobCheckpoint::new(crate::platform::ticks(),false);},Err("JavaScript exception - unsupported API or syntax")=>{p.report.errors+=1;p.work=0;p.phase+=1;},Err(e)if js_slice_dead(e)=>return Ok(Self::js_degraded(p)),Err(e)=>return Err(e)}return Ok(JsStep::Pending);},
+                    2=>{match session.start_job_batch(&mut p.checkpoint){Ok(())=>p.work=3,Err(e)if js_slice_dead(e)=>return Ok(Self::js_degraded(p)),Err(e)=>return Err(e)}return Ok(JsStep::Pending);},
+                    3=>{match session.poll_job_batch(&mut p.checkpoint){Ok(Some(more))=>{if more{p.work=2;}else{p.work=0;p.phase+=1;}},Ok(None)=>{},Err(e)if js_slice_dead(e)=>return Ok(Self::js_degraded(p)),Err(e)=>return Err(e)}return Ok(JsStep::Pending);},_=>{}
                 }}
                 let code=if p.phase==3{b"document.readyState='interactive';__h5fire('DOMContentLoaded');".as_slice()}else{b"document.readyState='complete';__h5fire('load');".as_slice()};
-                if session.is_native(){session.start_initial_eval(code)?;p.work=1;return Ok(None);}
-                match session.exec(code){Ok(())=>session.drain_jobs()?,Err("JavaScript exception - unsupported API or syntax")=>p.report.errors+=1,Err(e)=>return Err(e)}p.phase+=1;
+                let session=p.session.as_mut().unwrap();
+                if session.is_native(){
+                    match session.start_initial_eval(code){Ok(())=>p.work=1,Err(e)if js_slice_dead(e)=>return Ok(Self::js_degraded(p)),Err(e)=>return Err(e)}
+                    return Ok(JsStep::Pending);
+                }
+                match session.exec(code){Ok(())=>match session.drain_jobs(){Ok(())=>{},Err(e)if js_slice_dead(e)=>return Ok(Self::js_degraded(p)),Err(e)=>return Err(e)},Err("JavaScript exception - unsupported API or syntax")=>p.report.errors+=1,Err(e)if js_slice_dead(e)=>return Ok(Self::js_degraded(p)),Err(e)=>return Err(e)}p.phase+=1;
             }
             5=>{
-                let mut count=[0u8;32];let n=session.eval(b"String(__h5eventErrors)",&mut count)?;
+                let session=p.session.as_mut().unwrap();
+                let mut count=[0u8;32];
+                let n=match session.eval(b"String(__h5eventErrors)",&mut count){Ok(n)=>n,Err(e)if js_slice_dead(e)=>return Ok(Self::js_degraded(p)),Err(e)=>return Err(e)};
                 let event_errors=core::str::from_utf8(&count[..n]).ok().and_then(|v|v.parse::<usize>().ok()).ok_or("Invalid event error count")?;
-                crate::serial::metric("H5K: WEB_CORE_JS_EVENT_ERRORS=",event_errors as u64);if !session.is_native(){crate::serial::metric("H5K: WEB_CORE_JS_FUEL_USED=",session.fuel_used());}p.report.errors+=session.job_errors()+event_errors;
+                crate::serial::metric("H5K: WEB_CORE_JS_EVENT_ERRORS=",event_errors as u64);
+                let session=p.session.as_mut().unwrap();
+                if !session.is_native(){crate::serial::metric("H5K: WEB_CORE_JS_FUEL_USED=",session.fuel_used());}
+                p.report.errors+=session.job_errors()+event_errors;
+                p.report.exec_ticks=p.exec_ticks;
+                crate::serial::metric("H5K: WEB_CORE_JS_EXEC_TICKS=",p.exec_ticks);
                 let mut live=LivePage{session:p.session.take().ok_or("JavaScript pipeline completed")?,targets:core::mem::take(&mut p.targets),added:[None;8],next_timer:None,api_pending:false,navigation:None};
-                p.report.changes=self.sync_live(&mut live)?;Self::refresh_timer(&mut live)?;return Ok(Some((core::mem::take(&mut p.report),live)));
+                p.report.changes=match self.sync_live(&mut live){Ok(n)=>n,Err(e)if js_slice_dead(e)=>return Ok(Self::js_degraded(p)),Err(e)=>return Err(e)};
+                match Self::refresh_timer(&mut live){Ok(())=>{},Err(e)if js_slice_dead(e)=>return Ok(Self::js_degraded(p)),Err(e)=>return Err(e)}
+                return Ok(JsStep::Done(core::mem::take(&mut p.report),Some(live)));
             }
             _=>return Err("Invalid JavaScript pipeline stage"),
-        }Ok(None)
+        }Ok(JsStep::Pending)
     }
     fn sync_live(&mut self,live:&mut LivePage)->Result<usize,&'static str>{
         use alloc::vec::Vec;
@@ -737,7 +899,7 @@ Object.defineProperty(document,'location',{get:()=>__h5location,set:__h5navigate
     fn font_size(b:&Block)->u32{if b.font_px>0{(b.font_px as u32).clamp(8,48)}else if b.kind==1{24}else{16}}
     fn font_bold(b:&Block)->bool{b.font_bold.unwrap_or(b.kind==1)}
     fn text_width(b:&Block,t:&[u8])->usize{crate::web_text::measure(t,Self::font_size(b),Self::font_bold(b))}
-    fn height(b:&Block)->usize{(if matches!(b.kind,3|4){38}else if b.font_px>0{(2*Self::font_size(b) as usize).max(12)}else if b.kind==1{30}else{22})+2*(b.padding as usize+b.margin as usize)}
+    fn height(b:&Block)->usize{(if matches!(b.kind,3|4){38}else if b.font_px>0{(2*Self::font_size(b) as usize).max(12)}else if b.kind==1{30}else{22})+(2*(b.padding as usize+b.margin as usize)).min(28)}
     fn box_width(b:&Block,w:usize)->usize{let mut n=w;if b.width_px>0{n=n.min(b.width_px as usize);}else if b.width_pct>0{n=n.min(w*b.width_pct as usize/100);}if b.max_px>0{n=n.min(b.max_px as usize);}else if b.max_pct>0{n=n.min(w*b.max_pct as usize/100);}n.max(1)}
     fn photo(b:&Block)->Option<PhotoView<'static>>{let i=(b.image as usize).checked_sub(1)?;if i<BASE_IMAGES{let p=unsafe{&(*core::ptr::addr_of!(PHOTOS))[i]};(p.w>0&&p.h>0).then_some(PhotoView{w:p.w,h:p.h,bytes:&p.bytes})}else{let p=unsafe{(&*core::ptr::addr_of!(EXTRA_PHOTOS)).get(i-BASE_IMAGES)?.as_deref()?};Some(PhotoView{w:p.w,h:p.h,bytes:&p.bytes})}}
     fn image_size(b:&Block,p:&PhotoView<'_>,width:usize)->(usize,usize){let max=width.saturating_sub(8).max(1);let desired=if b.width_px!=0||b.width_pct!=0{max.min(600)}else{p.w.min(max)};let w=desired.min(480*p.w/p.h).max(1);(w,(w*p.h/p.w).max(1))}
@@ -770,9 +932,16 @@ Object.defineProperty(document,'location',{get:()=>__h5location,set:__h5navigate
                 // Intrinsic-width text-only flex items can share one navigation row.
                 // Stop before overflowing; remaining siblings stay available for scrolling.
                 let mut x=0usize;let mut accepted=0usize;let mut h=0usize;
-                for j in 0..count{let v=&self.blocks[starts[j]];if ends[j]!=starts[j]+1||v.kind>=2||v.len==0||v.width_px!=0||v.width_pct!=0{break;}
-                    let cw=Self::text_width(v,&v.buf[..v.len])+2*(v.padding as usize+v.margin as usize+4);
-                    if x+cw>width{break;}row.cells[j]=Cell{index:starts[j],start:0,end:v.len,x,w:cw,last:0};h=h.max(Self::height(v));x+=cw+gap;accepted+=1;
+                for j in 0..count{
+                    // Intrinsic item width is its widest text block; multi-block
+                    // items (li>a+span) stack inside the cell via card draw.
+                    let mut cw=0usize;let mut ok=true;
+                    for i in starts[j]..ends[j]{let v=&self.blocks[i];if v.kind>=2||v.len==0||v.width_px!=0||v.width_pct!=0{ok=false;break;}
+                        cw=cw.max(Self::text_width(v,&v.buf[..v.len])+2*(v.padding as usize+v.margin as usize+4));}
+                    if !ok||cw==0||x+cw>width{break;}
+                    let cell=Cell{index:starts[j],start:0,end:self.blocks[starts[j]].len,x,w:cw,last:if ends[j]==starts[j]+1{0}else{ends[j]}};
+                    let ih=if cell.last==0{Self::height(&self.blocks[starts[j]])}else{self.card_height(&cell,level+1)};
+                    if ih>200{break;}row.cells[j]=cell;h=h.max(ih);x+=cw+gap;accepted+=1;
                 }
                 if accepted>=2{row.len=accepted;row.h=h;*index=ends[accepted-1];return Some(row);}
                 // Otherwise keep the legacy 4-column equal-track card fallback.
@@ -786,14 +955,23 @@ Object.defineProperty(document,'location',{get:()=>__h5location,set:__h5navigate
                 }if row.h<=200{*index=at;return Some(row);}row=LayoutRow{cells:[Cell{index:*index,start:*offset,end:b.len,x:0,w:width,last:0};FLOW_CELLS],len:1,h:Self::cell_height(b,width)};
             }}
         }
-        if *offset==0&&b.width_px==0&&b.width_pct==0&&b.max_px==0&&b.max_pct==0&&b.flow!=0&&group.id==0&&b.kind==0&&b.align==0&&b.bg.is_none()&&b.padding==0&&b.margin==0{
+        // Pack short text blocks into one row: inline siblings sharing a flow,
+        // or floated items (ul>li>a nav) whose blocks sit in different flows.
+        // Padding/margin/background are honoured per cell; a centred row
+        // (inherited text-align:center) is centred as a unit, not per item.
+        let packable=|v:&Block|v.width_px==0&&v.width_pct==0&&v.max_px==0&&v.max_pct==0&&v.kind==0&&v.len>0&&v.align<=1;
+        if *offset==0&&group.id==0&&packable(b)&&(b.flow!=0||b.float_pack){
             let mut count=0;let mut used=0usize;
-            while count<FLOW_CELLS&&*index+count<end_index{let v=&self.blocks[*index+count];if v.flow!=b.flow||v.width_px!=0||v.width_pct!=0||v.max_px!=0||v.max_pct!=0||Self::group_at(v,level).id!=0||v.kind!=0||v.align!=0||v.bg.is_some()||v.padding!=0||v.margin!=0||v.len==0{break;}
-                let cw=Self::text_width(v,&v.buf[..v.len])+8;if used+cw>width{break;}row.cells[count]=Cell{index:*index+count,start:0,end:v.len,x:used,w:cw,last:0};used+=cw;count+=1;
-            }if count>1{row.len=count;row.h=(0..count).map(|j|Self::height(&self.blocks[*index+j])).max().unwrap_or(22);*index+=count;return Some(row);}row.cells[0]=Cell{index:*index,start:*offset,end:b.len,x:0,w:width,last:0};
+            while count<FLOW_CELLS&&*index+count<end_index{let v=&self.blocks[*index+count];
+                if !packable(v)||Self::group_at(v,level).id!=0||v.align!=b.align||!(v.flow==b.flow||(v.float_pack&&b.float_pack)){break;}
+                let cw=Self::text_width(v,&v.buf[..v.len])+2*(v.padding as usize+v.margin as usize+3)+2;
+                if used+cw>width{break;}row.cells[count]=Cell{index:*index+count,start:0,end:v.len,x:used,w:cw,last:0};used+=cw;count+=1;
+            }if count>1{if b.align==1{let shift=width.saturating_sub(used)/2;for cell in &mut row.cells[..count]{cell.x+=shift;}}
+                row.len=count;row.h=(0..count).map(|j|Self::height(&self.blocks[*index+j])).max().unwrap_or(22);*index+=count;return Some(row);}
+            row.cells[0]=Cell{index:*index,start:*offset,end:b.len,x:0,w:width,last:0};
         }
         let bw=Self::box_width(b,width);let bx=if b.auto_margin||(b.align==1&&matches!(b.kind,2|3|4)){width.saturating_sub(bw)/2}else{0};row.cells[0].x=bx;row.cells[0].w=bw;row.h=Self::cell_height(b,bw);
-        let end=Self::line_end(b,bw,*offset);if *offset==0&&end==b.len{row.h=row.h.max((b.min_h as usize).min(180));}
+        let end=Self::line_end(b,bw,*offset);if *offset==0&&end==b.len{row.h=row.h.max((b.min_h as usize).min(if b.kind<=1{60}else{180}));}
         row.cells[0].end=end;if end>=b.len{*index+=1;*offset=0;}else{*offset=end;}Some(row)
     }
     pub fn rows(&self,width:usize)->usize{let(mut i,mut off,mut n)=(0,0,0);while self.next_row(width,&mut i,&mut off).is_some(){n+=1;}n}
@@ -832,7 +1010,7 @@ Object.defineProperty(document,'location',{get:()=>__h5location,set:__h5navigate
         if y+height>floor{return;}
         if let Ok(t)=core::str::from_utf8(trim(&b.buf[start..end])){let mut color=b.color.unwrap_or(if b.link!=0{[31,97,185]}else{ink});let bg=b.bg.unwrap_or(if b.kind==2{sub}else{[255,255,255]});let lum=|c:Color| (299*c[0]as i32+587*c[1]as i32+114*c[2]as i32)/1000;if (lum(color)-lum(bg)).abs()<45{color=if lum(bg)>128{[30,34,40]}else{[240,243,247]};}let inset=b.padding as usize+b.margin as usize+3;let tw=Self::text_width(b,t.as_bytes());let tx=if b.align==1{x+width.saturating_sub(tw)/2}else if b.align==2{right.saturating_sub(tw+inset).max(x)}else{x+inset};
             if matches!(b.kind,3|4){let cw=if b.kind==3{width.min(420)}else{width.min(180)};let ox=if b.align==1{x+(width-cw)/2}else{x};if cw<14{return;}c.round(ox+2,y+2,cw-4,height-4,5,if b.kind==3&&self.form_focus{[207,224,247]}else{[227,231,237]});let val=if b.kind==3&&self.form.len>0{core::str::from_utf8(&self.form.value[..self.form.len]).unwrap_or("")}else{t};c.text_limit(ox+10,y+10,val,[30,34,40],false,ox+cw-5);}
-            else{crate::web_text::draw(c,tx,y+inset,t.as_bytes(),Self::font_size(b),Self::font_bold(b),color,right,(y+height).min(floor));if b.underline.unwrap_or(b.link!=0)&&tx<right{c.rect(tx,y+height-3,tw.min(right-tx),1,color);}}
+            else{crate::web_text::draw(c,tx,y+inset.min(12),t.as_bytes(),Self::font_size(b),Self::font_bold(b),color,right,(y+height).min(floor));if b.underline.unwrap_or(b.link!=0)&&tx<right{c.rect(tx,y+height-3,tw.min(right-tx),1,color);}}
         }
     }
     fn draw_row(&self,c:&Canvas,r:&LayoutRow,x:usize,y:usize,floor:usize,ink:Color,sub:Color,level:usize){
@@ -868,6 +1046,20 @@ fn js_utf8_quote(out:&mut alloc::vec::Vec<u8>,s:&str){
 }
 fn js_text(s:&[u8],out:&mut[u8;TEXT])->usize{let mut n=0;for &b in s{if n==TEXT{break;}if b&0xc0==0x80{continue;}out[n]=if b.is_ascii_whitespace(){b' '}else if (32..127).contains(&b){b}else{b'?'};n+=1;}n}
 fn url(base:&[u8],href:&[u8])->Option<Link>{let mut decoded=[0u8;crate::http::URL_CAP];let(mut i,mut n)=(0,0);while i<href.len(){if n==decoded.len(){return None;}let mut consumed=1;let mut b=href[i];for ent in [b"&amp;".as_slice(),b"&#38;",b"&#x26;"]{if href[i..].starts_with(ent){b=b'&';consumed=ent.len();break;}}decoded[n]=b;n+=1;i+=consumed;}let mut l=EMPTY_LINK;l.len=crate::http::resolve_url(base,&decoded[..n],&mut l.url)?;if base.starts_with(b"https://")&&!l.url[..l.len].starts_with(b"https://"){return None;}Some(l)}
+fn srcset_url(base:&[u8],srcset:&[u8])->Option<Link>{
+    let mut best:Option<(u32,Link)>=None;let mut largest:Option<(u32,Link)>=None;
+    for cand in srcset.split(|c|*c==b','){
+        let cand=trim(cand);if cand.is_empty(){continue;}
+        let mut parts=cand.split(|c|c.is_ascii_whitespace()).filter(|v|!v.is_empty());
+        let Some(href)=parts.next()else{continue;};
+        let mut w=0u32;
+        if let Some(d)=parts.next(){if let Some(n)=d.strip_suffix(b"w"){for &c in n{if c.is_ascii_digit(){w=w.saturating_mul(10)+(c-48)as u32;}}}}
+        let Some(l)=url(base,href)else{continue;};
+        if largest.as_ref().is_none_or(|(lw,_)|w>*lw){largest=Some((w,l));}
+        if w>=320&&best.as_ref().is_none_or(|(bw,_)|w<*bw){best=Some((w,l));}
+    }
+    best.or(largest).map(|(_,l)|l)
+}
 fn tag_end(s:&[u8])->Option<usize>{let mut q=0;for(i,b)in s.iter().enumerate().skip(1){if q!=0{if *b==q{q=0;}}else if *b==b'\''||*b==b'"'{q=*b;}else if *b==b'>'{return Some(i);}}None}
 // Bounded compound and descendant selectors; unsupported syntax is rejected rather than partially matched.
 fn ident(b:u8)->bool{b.is_ascii_alphanumeric()||matches!(b,b'-'|b'_')}
@@ -965,7 +1157,39 @@ pub fn stylesheet_imports(css:&[u8],base:&[u8],viewport:usize)->alloc::vec::Vec<
         if let Some(l)=url(base,href){if out.len()==16{break;}out.push(l);}
     }out
 }
-fn css_rules(mut css:&[u8],out:&mut[Rule],count:&mut usize,viewport:usize,level:usize,deferred:&mut CssVec<CssVec<u8>>,deferred_bytes:&mut usize){
+// Bounded @supports: (property: value) tests joined by and/or, optional not.
+// A test passes only for properties this renderer actually implements; for
+// display the value must also be one the layout model understands.
+fn supports_decl(s:&[u8])->bool{
+    let s=trim(s);let Some(i)=css_delimiter(s,b':')else{return false;};
+    let k=trim(&s[..i]);let v=trim(&s[i+1..]);
+    if k.starts_with(b"--"){return true;}
+    if k.eq_ignore_ascii_case(b"display"){return [b"block".as_slice(),b"inline",b"inline-block",b"flex",b"inline-flex",b"grid",b"inline-grid",b"table",b"list-item",b"contents",b"none"].contains(&v);}
+    [b"color".as_slice(),b"background",b"background-color",b"font-weight",b"font-size",b"text-align",b"text-decoration",b"position",b"width",b"max-width",b"height",b"min-height",b"list-style",b"list-style-type",b"padding",b"padding-inline",b"padding-block",b"margin",b"margin-inline",b"gap",b"grid-gap",b"grid-template-columns",b"flex-direction",b"flex-flow",b"float",b"visibility",b"opacity",b"clip",b"clip-path"].iter().any(|p|k.eq_ignore_ascii_case(p))
+}
+fn supports_applies(mut q:&[u8])->bool{
+    let mut negate=false;
+    if let Some(v)=q.strip_prefix(b"not "){negate=true;q=trim(v);}
+    if q.starts_with(b"selector(")||q.starts_with(b"font-tech(")||q.starts_with(b"font-format("){return negate;}
+    // Split top-level and/or chains; mixed chains evaluate left to right.
+    let mut result:Option<bool>=None;let mut or_next=false;let mut rest=q;
+    loop{
+        rest=trim(rest);
+        let Some(inner)=rest.strip_prefix(b"(")else{return false;};
+        let mut depth=1usize;let mut end=None;
+        for(i,&c)in inner.iter().enumerate(){if c==b'(' {depth+=1;}else if c==b')'{depth-=1;if depth==0{end=Some(i);break;}}}
+        let Some(end)=end else{return false;};
+        let test=supports_decl(&inner[..end]);
+        result=Some(match result{None=>test,Some(r)=>if or_next{r||test}else{r&&test}});
+        rest=trim(&inner[end+1..]);
+        if rest.is_empty(){break;}
+        if let Some(v)=rest.strip_prefix(b"and "){or_next=false;rest=v;}
+        else if let Some(v)=rest.strip_prefix(b"or "){or_next=true;rest=v;}
+        else{return false;}
+    }
+    result.is_some_and(|r|r!=negate)
+}
+fn css_rules(mut css:&[u8],out:&mut[Rule],count:&mut usize,viewport:usize,level:usize,deferred:&mut CssVec<CssVec<u8>>,deferred_bytes:&mut usize,diag:&mut[usize;3]){
     while !css.is_empty()&&*count<out.len(){crate::desktop::browser_poll();
         css=trim(css);if css.starts_with(b"/*"){let Some(e)=css[2..].windows(2).position(|v|v==b"*/")else{break;};css=&css[e+4..];continue;}
         let Some(i)=css_delimiter(css,b'{')else{break;};
@@ -974,12 +1198,22 @@ fn css_rules(mut css:&[u8],out:&mut[Rule],count:&mut usize,viewport:usize,level:
         // Skip balanced nested rules (@media/@supports etc.) rather than treating inner selectors as global.
         let mut depth=1usize;let mut end=None;let mut quote=0u8;let mut escaped=false;
         for (j,&v) in css[i+1..].iter().enumerate(){if quote!=0{if escaped{escaped=false;}else if v==b'\\'{escaped=true;}else if v==quote{quote=0;}continue;}if matches!(v,b'\''|b'"'){quote=v;continue;}if v==b'{'{depth+=1;}else if v==b'}'{depth-=1;if depth==0{end=Some(i+1+j);break;}}}
-        let Some(j)=end else{break;};let sel=trim(&css[..i]);let body=&css[i+1..j];css=&css[j+1..];if sel.starts_with(b"@"){if level<4{if let Some(q)=sel.strip_prefix(b"@media"){if media_applies(q,viewport){css_rules(body,out,count,viewport,level+1,deferred,deferred_bytes);}}}continue;}
+        let Some(j)=end else{break;};let sel=trim(&css[..i]);let body=&css[i+1..j];css=&css[j+1..];
+        if sel.starts_with(b"@"){
+            // @layer applies in source order (layer precedence is not modelled);
+            // @supports applies only when every tested property is supported.
+            let apply=if let Some(q)=sel.strip_prefix(b"@media"){media_applies(q,viewport)}
+                else if sel==b"@layer"||sel.starts_with(b"@layer "){true}
+                else if let Some(q)=sel.strip_prefix(b"@supports"){supports_applies(trim(q))}
+                else{false};
+            if apply&&level<4{css_rules(body,out,count,viewport,level+1,deferred,deferred_bytes,diag);}else{diag[1]+=1;}
+            continue;
+        }
         let has_vars=body.windows(4).any(|w|w==b"var(")||css_parts(body,b';').any(|d|trim(d).starts_with(b"--"));
         let raw=if has_vars&&body.len()<=65536&&deferred.len()<4096&&deferred_bytes.saturating_add(body.len())<=1024*1024{*deferred_bytes+=body.len();deferred.push(body.to_vec());deferred.len()as u32}else{0};
         for important in [false,true]{
-            let mut b=EMPTY;style(&mut b,body,important,None);if b.declared==0&&raw==0{continue;}
-            for s in css_parts(sel,b','){let s=trim(s);if s.len()>96||*count>=out.len(){continue;}let Some(spec)=selector_spec(s)else{continue;};let mut r=EMPTY_RULE;r.selector[..s.len()].copy_from_slice(s);r.len=s.len();r.spec=spec;r.important=important;r.style=b;r.order=*count as u32;r.deferred=raw;out[*count]=r;*count+=1;}
+            let mut b=EMPTY;style(&mut b,body,important,None);if b.declared==0&&raw==0{if !important{diag[2]+=1;}continue;}
+            for s in css_parts(sel,b','){let s=trim(s);if s.len()>96{if !important{diag[0]+=1;}continue;}if *count>=out.len(){continue;}let Some(spec)=selector_spec(s)else{if !important{diag[0]+=1;}continue;};let mut r=EMPTY_RULE;r.selector[..s.len()].copy_from_slice(s);r.len=s.len();r.spec=spec;r.important=important;r.style=b;r.order=*count as u32;r.deferred=raw;out[*count]=r;*count+=1;}
         }
     }
 }
@@ -1207,7 +1441,7 @@ pub fn self_test()->bool{
     let s=b"<html><head><title>Hi5 test</title></head><body><h1 style='color:#112233'>Headline</h1><p id='demo'>Before</p><img alt='photo'><script>document.getElementById('demo').textContent = 'After';</script></body></html>";
     p.parse(s);let ok=p.count==3&&p.title()=="Hi5 test"&&p.styled==1&&p.images==1&&p.scripts==1&&p.blocks[0].kind==1&&p.literal_update(s)==1&&&p.blocks[1].buf[..p.blocks[1].len]==b"After"&&p.literal_update(b"<script>document.getElementById('demo').textContent = 'no';alert(1)</script>")==0;
     p.parse_at(b"<h1 class='headline'>A</h1><p><a href='/news'>News</a></p>",b"https://example.test/",b".headline { color: #123456; }");let css_ok=p.styled==1&&p.blocks[0].color==Some([18,52,86])&&p.blocks[1].link!=0&&p.hit(400,0,200,0,31).is_some_and(|l|&l.url[..l.len]==b"https://example.test/news");p.parse_at(b"<center><div style='color:#123456'><span>Nested</span></div><form action='/search'><input name='q'><input type='submit' value='Go'></form></center>",b"https://example.test/",&[]);let form_ok=p.dom_nodes>=7&&p.blocks[0].align==1&&p.blocks[0].color==Some([18,52,86])&&p.form.ready&&p.blocks[..p.count].iter().any(|v|v.kind==3)&&p.blocks[..p.count].iter().any(|v|v.kind==4);p.parse_at(b"<head><title>Search</title></head><body><style>div{display:none}.result{display:block}.result a.link{color:#123456} @media print {a{display:none}}</style><div class='result'><a class='link' href='/article?a=1&amp;b=2' aria-hidden='true'>Real result</a></div><div>Hidden</div></body>",b"https://example.test/",&[]);let result_ok=p.count==1&&p.blocks[0].color==Some([18,52,86])&&&p.blocks[0].buf[..p.blocks[0].len]==b"Real result"&&p.hit(400,0,200,0,10).is_some_and(|l|&l.url[..l.len]==b"https://example.test/article?a=1&b=2");
-    p.parse(b"<html><head><title>Google Search</title></head><body><noscript><style>div{display:none}</style><div style='display:block'>Enable JavaScript <a href='/httpservice/retry/enablejs'>here</a></div></noscript><script>void(0)</script></body></html>");let interstitial_ok=p.requires_js&&p.count>=3&&!p.empty_document;
+    p.parse(b"<html><head><title>Google Search</title></head><body><noscript><style>div{display:none}</style><div style='display:block'>Enable JavaScript <a href='/httpservice/retry/enablejs'>here</a></div></noscript><script>void(0)</script></body></html>");let interstitial_ok=p.requires_js&&p.count==2&&p.diag_hidden_dropped>=1;
     p.parse(b"<html><body><div hidden>Not visible</div><script>void(0)</script></body></html>");let empty_ok=p.empty_document&&p.count==2;
     p.parse_at(b"<div style='display:grid;grid-template-columns:1fr 1fr;gap:8px'><a href='/one'>One</a><a href='/two'>Two</a></div>",b"https://example.test/",&[]);let layout_ok=p.count==2&&p.rows(400)==1&&p.hit_xy(400,0,200,0,10,5).is_some_and(|l|&l.url[..l.len]==b"https://example.test/one")&&p.hit_xy(400,0,200,0,300,5).is_some_and(|l|&l.url[..l.len]==b"https://example.test/two");
     p.parse(b"<p id='demo'>Before</p>");let script_ok=p.literal_update(b"<script>document.getElementById('demo').textContent = 'Hi5' + 'Browser';</script>")==1&&&p.blocks[0].buf[..p.blocks[0].len]==b"Hi5Browser"&&p.literal_update(b"<script>document.getElementById('demo').textContent = 'a' + evil();</script>")==0;
@@ -1290,5 +1524,22 @@ pub fn self_test()->bool{
     let mut sized=EMPTY;sized.width_pct=100;let photo=PhotoView{w:320,h:180,bytes:&[]};
     let picture_ok=Page::image_size(&sized,&photo,500)==(492,276)&&Page::image_size(&EMPTY,&photo,500)==(320,180);
     crate::serial::line(if nested_ok&&picture_ok{"H5K: BROWSER_NESTED_LAYOUT_IMAGES_OK"}else{"H5K: BROWSER_NESTED_LAYOUT_IMAGES_FAILED"});
-    let hi5script_ok=hi5script_page_fixture(p)&&isolated_page_fixture(p);p.clear();nested_ok&&picture_ok&&pseudo_ok&&var_ok&&nav_ok&&typography_ok&&modern_grid_ok&&percentage_max_ok&&long_ok&&margin_ok&&expanded&&hi5script_ok&&images_ok&&lexical_ok&&modern_ok&&cascade_ok&&inline_ok&&flex_ok&&mixed_grid_ok&&media_ok&&tracks_ok&&ok&&css_ok&&form_ok&&result_ok&&interstitial_ok&&empty_ok&&layout_ok&&script_ok&&responsive_ok&&wide_ok&&box_ok&&child_ok&&grid_ok&&entity_ok&&rgb_ok&&coreweb::self_test()&&Bitmap::parse(b"BM").is_none()
+    // BBC failure modes (Build 347): floated/padded/centred nav stacked,
+    // @supports/@layer dropped, template/noscript duplicates, height inflation.
+    p.parse_at_width(b"<style>ul{list-style:none;text-align:center}li{float:left;padding:8px 12px;background:#123456}</style><ul><li><a href='/home'>Home</a></li><li><a href='/news'>News</a></li><li><a href='/sport'>Sport</a></li><li><a href='/weather'>Weather</a></li></ul><h1>Headline</h1>",b"https://example.test/",&[],503);
+    let bbc_nav_ok=p.count==5&&p.rows(503)==2&&p.diag_first_heading==4&&{let(mut i,mut off)=(0,0);p.next_row(503,&mut i,&mut off).is_some_and(|r|r.len==4&&r.cells[0].x>0&&p.hit_xy(503,0,200,0,r.cells[3].x+2,5).is_some_and(|l|&l.url[..l.len]==b"https://example.test/weather"))};
+    p.parse_at(b"<style>@layer base{p{color:#111111}} @supports (display:grid){.g{display:grid;grid-template-columns:1fr 1fr}} @supports (aspect-ratio:1){p{color:#ff0000}}</style><div class='g'><a href='/a'>One</a><a href='/b'>Two</a></div><p>Text</p>",b"https://example.test/",&[]);
+    let bbc_at_ok=p.count==3&&p.rows(400)==2&&p.blocks[2].color==Some([17,17,17])&&p.diag_dropped_at>=1;
+    p.parse(b"<p>Visible</p><template><p>Template text</p></template><noscript><p>Noscript text</p></noscript><p style='visibility:hidden'>Ghost</p><p style='opacity:0'>Faded</p><div style='visibility:hidden'><p style='visibility:visible'>Shown child</p></div>");
+    let bbc_hidden_ok=p.count==2&&&p.blocks[0].buf[..p.blocks[0].len]==b"Visible"&&&p.blocks[1].buf[..p.blocks[1].len]==b"Shown child"&&p.diag_hidden_dropped>=4;
+    p.parse(b"<p style='padding:40px;margin:40px;min-height:400px'>Tall</p><p>Next</p>");
+    let bbc_height_ok={let(mut i,mut off)=(0,0);p.next_row(503,&mut i,&mut off).is_some_and(|r|r.h<=60)};
+    p.parse_at(b"<img src='/placeholder.gif' srcset='/small.jpg 240w, /mid.jpg 480w, /big.jpg 960w' alt='x'>",b"https://example.test/",&[]);
+    let bbc_srcset_ok=p.image_count==1&&&p.image_urls[0].url[..p.image_urls[0].len]==b"https://example.test/mid.jpg";
+    p.parse_at(b"<nav style='display:flex;gap:4px'><span><a href='/a'>Home</a><em>!</em></span><span><a href='/b'>News</a><em>?</em></span></nav>",b"https://example.test/",&[]);
+    let bbc_flex_ok=p.count==4&&{let(mut i,mut off)=(0,0);p.next_row(600,&mut i,&mut off).is_some_and(|r|r.len==2&&r.cells[1].x<200)};
+    let bbc_ok=bbc_nav_ok&&bbc_at_ok&&bbc_hidden_ok&&bbc_height_ok&&bbc_srcset_ok&&bbc_flex_ok;
+    crate::serial::metric("H5K: BROWSER_BBC_LAYOUT_DETAIL=",(bbc_nav_ok as u64)|((bbc_at_ok as u64)<<1)|((bbc_hidden_ok as u64)<<2)|((bbc_height_ok as u64)<<3)|((bbc_srcset_ok as u64)<<4)|((bbc_flex_ok as u64)<<5));
+    crate::serial::line(if bbc_ok{"H5K: BROWSER_BBC_LAYOUT_OK"}else{"H5K: BROWSER_BBC_LAYOUT_FAILED"});
+    let hi5script_ok=hi5script_page_fixture(p)&&isolated_page_fixture(p);p.clear();bbc_ok&&nested_ok&&picture_ok&&pseudo_ok&&var_ok&&nav_ok&&typography_ok&&modern_grid_ok&&percentage_max_ok&&long_ok&&margin_ok&&expanded&&hi5script_ok&&images_ok&&lexical_ok&&modern_ok&&cascade_ok&&inline_ok&&flex_ok&&mixed_grid_ok&&media_ok&&tracks_ok&&ok&&css_ok&&form_ok&&result_ok&&interstitial_ok&&empty_ok&&layout_ok&&script_ok&&responsive_ok&&wide_ok&&box_ok&&child_ok&&grid_ok&&entity_ok&&rgb_ok&&coreweb::self_test()&&Bitmap::parse(b"BM").is_none()
 }

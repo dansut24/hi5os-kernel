@@ -89,6 +89,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if MODE=="browse" and self.path=="/dynamic.html":
             body=(b"<html><body><p id='demo' class='result'>Before</p><div id='empty'></div><p id='external'>Before external</p><p class='anonymous'>Before anonymous</p><script>/*"+b"x"*(513*1024)+b"*/</script><script>throw new Error('fixture');</script><script src='/dynamic.js'></script><script src='https://example.invalid/no.js'></script><script>/*"+b"x"*(40*1024)+b"*/let buffer=new Uint8Array(7*1024*1024);buffer[buffer.length-1]=9;if(buffer[buffer.length-1]!==9)throw new Error('heap fixture');let n=[1,2,3,4].reduce((a,b)=>a+b,0)+externalValue;document.addEventListener('DOMContentLoaded',e=>{const d=document.querySelector('p.result');if(e.type!=='DOMContentLoaded'||e.currentTarget!==document||document.readyState!=='interactive'||!d||document.querySelectorAll('.result').length!==1||d.getAttribute('class')!=='result'||location.pathname!=='/dynamic.html'||navigator.userAgent.indexOf('Hi5Browser')!==0)throw new Error('DOM API fixture');if(!d.parentElement||d.parentElement.tagName!=='BODY'||document.querySelector('body > p.result')!==d||!document.body.contains(d)||d.closest('body')!==document.body)throw new Error('hierarchy fixture');if(!d.classList.contains('result')||!d.classList.toggle('qualified',true)||document.querySelector('p.result.qualified')!==d)throw new Error('classList fixture');d.classList.remove('qualified');d.setAttribute('data-check','ok');if(d.getAttribute('data-check')!=='ok')throw new Error('attribute fixture');d.removeAttribute('data-check');if(d.hasAttribute('data-check')||typeof performance.now()!=='number'||performance.now()<0||!(Number.isFinite(performance.timeOrigin)))throw new Error('performance fixture');d.textContent='Calculated '+n;const anon=document.querySelector('p.anonymous');if(!anon||anon.id!==''||document.getElementsByClassName('anonymous').length!==1)throw new Error('Anonymous DOM fixture');anon.textContent='Anonymous updated';queueMicrotask(()=>{if(document.readyState!=='interactive')throw new Error('microtask lifecycle fixture');document.getElementById('empty').textContent='Empty node updated';});let p=document.createElement('p');p.textContent='Generated content';document.body.appendChild(p);});window.addEventListener('load',()=>{if(document.readyState!=='complete'||document.getElementById('empty').textContent!=='Empty node updated')throw new Error('load checkpoint fixture');});</script></body></html>")
             self.send_response(200);self.send_header("Content-Type","text/html");self.send_header("Content-Length",str(len(body)));self.send_header("Connection","close");self.end_headers();self.wfile.write(body);self.close_connection=True;return
+        if MODE=="browse" and self.path in ("/defer.html","/defer.js"):
+            if self.path=="/defer.js":
+                body=b"document.getElementById('b').textContent='Deferred ran';"
+                ctype="application/javascript"
+            else:
+                body=b"<html><body><p id='a'>Before</p><p id='b'>Before</p><img src='/photo.png'><script>document.getElementById('a').textContent='Essential ran';</script><script defer src='/defer.js'></script></body></html>"
+                ctype="text/html"
+            self.send_response(200);self.send_header("Content-Type",ctype);self.send_header("Content-Length",str(len(body)));self.send_header("Connection","close");self.end_headers();self.wfile.write(body);self.close_connection=True;return
         if MODE=="browse" and self.path=="/queued.html":
             body=(b"<html><body><h1>Queued images</h1>"+b"<p>Scrollable content before images</p>"*30+b"".join(f"<img src='/queued-photo{i}.png' alt='Photo'>".encode() for i in range(10))+b"<script>void 0;</script>"*8+b"</body></html>")
             self.send_response(200);self.send_header("Content-Type","text/html");self.send_header("Content-Length",str(len(body)));self.send_header("Connection","close");self.end_headers();self.wfile.write(body);self.close_connection=True;return
@@ -101,6 +109,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if MODE=="browse" and (self.path in ("/style.css","/photo.png","/photo.jpg") or self.path=="/style.css?"+"x"*1800 or self.path in tuple(f"/queued-photo{i}.png" for i in range(10))):
             if self.path.startswith("/style.css"):body=b".copy { color: #245678; }";ctype="text/css"
             else:
+                if self.path.startswith("/queued-photo"):
+                    # Server latency keeps the queue pending for the scroll
+                    # check now that the client adds no artificial delay.
+                    time.sleep(0.35)
                 import io
                 from PIL import Image
                 f=io.BytesIO();Image.new("RGB",(80,48),(230,50,70)).save(f,format="PNG" if self.path.endswith("png") else "JPEG");body=f.getvalue();ctype="image/png" if self.path.endswith("png") else "image/jpeg"
@@ -241,12 +253,29 @@ def main():
                     key("ctrl-l")
                     for ch in f"http://10.0.2.2:{server.server_port}/queued.html":key({":":"shift-semicolon","/":"slash",".":"dot"}.get(ch,ch))
                     tail=fresh(b"BROWSER_IMAGE_QUEUE_PENDING=0x0000000000000007",lambda:key("ret"),90)
-                    # The first scheduler gap is 500ms. Send real extended keyboard
+                    # Queued fixture images carry server latency (the client
+                    # adds no artificial delay). Send real extended keyboard
                     # input, require a changed scroll position before queue completion.
-                    tail=fresh(b"BROWSER_IMAGE_QUEUE_SCROLL_OK",lambda:key("pgdn"),15)
+                    # The queue now steps without artificial delay, so repeat
+                    # the scroll key until a scheduler gap processes it.
+                    scroll_prior=len(log.read_bytes());scroll_deadline=time.monotonic()+15
+                    while b"BROWSER_IMAGE_QUEUE_SCROLL_OK" not in log.read_bytes()[scroll_prior:] and time.monotonic()<scroll_deadline:
+                        key("pgdn");time.sleep(.5)
+                    assert b"BROWSER_IMAGE_QUEUE_SCROLL_OK" in log.read_bytes()[scroll_prior:],"Image queue scroll input not processed"
                     wait(b"BROWSER_IMAGE_QUEUE_COMPLETE",45)
                     wait(b"BROWSER_IMAGES_LOADED=0x000000000000000a",45)
                     print("PASS: cooperative image queue processed actual scrolling input between requests and completed")
+                    # Defer scripts run after the image stage, essential first.
+                    before=len(getattr(server,"browser_paths",[]))
+                    key("ctrl-l")
+                    for ch in f"http://10.0.2.2:{server.server_port}/defer.html":key({":":"shift-semicolon","/":"slash",".":"dot"}.get(ch,ch))
+                    tail=fresh(b"BROWSER_NATIVE_TOTAL_ASSET_TICKS=",lambda:key("ret"),90)
+                    markers=[b"BROWSER_JS_DEFERRED_AFTER_IMAGES",b"BROWSER_NATIVE_IMAGES_BEGIN",b"BROWSER_JS_DEFERRED_RESUMED",b"BROWSER_JS_QUEUE_FINISHED"]
+                    assert all(m in tail for m in markers) and [tail.index(m) for m in markers]==sorted(tail.index(m) for m in markers),"Deferred script stage order"
+                    actual=getattr(server,"browser_paths",[])[before:]
+                    assert "/photo.png" in actual and "/defer.js" in actual and actual.index("/photo.png")<actual.index("/defer.js"),f"Deferred script fetched before image: {actual}"
+                    assert b"WEB_CORE_JS_DOM_UPDATES=0x0000000000000002" in tail and b"WEB_CORE_JS_SKIPPED_BUDGET=0x0000000000000000" in tail,"Deferred DOM update or budget marker missing"
+                    print("PASS: essential script, then images, then deferred script")
                     key("ctrl-l")
                     for ch in "hi5:bench":key("shift-semicolon" if ch==":" else ch)
                     tail=fresh(b"JS_BENCH_BROWSER_OK",lambda:key("ret"),90)

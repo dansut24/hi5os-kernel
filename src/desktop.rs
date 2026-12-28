@@ -134,7 +134,7 @@ struct OfficePicker{mode:OfficeFile,folder:u32,name:alloc::string::String,replac
 struct PendingImages{next:usize,end:usize,start:u64,image_ticks:u64,next_tick:u64,status:&'static str}
 struct PendingBrowserJs{work:crate::webpage::PendingJs,start:u64,fetch_ticks:u64,fetch_count:u64}
 struct Exe20Approval{id:u32,path:alloc::string::String,data:alloc::vec::Vec<u8>,hash:alloc::string::String}
-struct Ui{exe20_approval:Option<Exe20Approval>,exe20_last_click:Option<(u32,u64)>,copied_window:Option<crate::trial::CopiedWindowSurface>,pending_js:Option<PendingBrowserJs>,deferred_graphics:Option<(usize,u64,u64)>,pending_images:Option<PendingImages>,native:[NativeState;16],menu_page:usize,menu_category:usize,pins:[Option<App>;6],pin_target:Option<App>,ribbon_hover:Option<(App,usize)>,office_menu:Option<u8>,native_tick:u64,picker:Option<OfficePicker>,office_zoom:[usize;4],ribbon_tab:[usize;4],slides:crate::office_pages::Pages,pdf:crate::office_pages::Pages,slides_native:Option<u32>,pdf_native:Option<u32>,slides_title:bool,pdf_title:bool,slides_present:bool,pages_msg:&'static str,rmm:crate::rmm_agent::Agent,power_menu:bool,power_pending:Option<crate::power::Action>,power_msg:&'static str,sheet_changed:bool,sheet_native:Option<u32>,update_info:Option<(crate::update_format::Payload,Option<crate::update_format::State>)>,update_hash:[u8;64],update_len:usize,update_msg:&'static str,update_rollback_pending:bool,runtime:crate::runtime::Runtime,rt_selected:Option<u32>,rt_scroll:usize,rt_msg:&'static str,rt_refresh:u64,hi5fs:Option<crate::hi5fs::Fs>,fs_view:bool,fs_cwd:u32,fs_selected:Option<u32>,fs_scroll:usize,fs_line:[u8;192],fs_len:usize,fs_msg:&'static str,fs_preview:alloc::vec::Vec<u8>,fs_confirm:Option<u32>,file_clip:Option<(u32,bool)>,word_native:Option<u32>,word_find:bool,word_query:[u8;64],word_query_len:usize,motion:Option<Motion>,explorer_grid:bool,file_search:[u8;32],file_search_len:usize,file_search_focus:bool,resize:Option<Resize>,outline:Option<Rect>,context:Option<(Rect,bool)>,image_context:Option<crate::http::Link>,notifications:bool,notices:[Option<&'static str>;6],task_switch:bool,alt:bool,alt_apps:[Option<App>;12],alt_index:usize,drag_layer:Option<crate::compositor::DragLayer>,drag_target:Option<(usize,usize)>,mode_preview:Option<(usize,usize,u64)>,net_status:&'static str,net_auto_done:bool,damage:Option<Rect>,alternate_wall:bool,settings_tab:usize,hardware:crate::hardware::Inventory,hardware_scroll:usize,hardware_capacity:Option<u64>,explorer_tab:usize,search:[u8;32],search_len:usize,search_focus:bool,shell_notice:Option<&'static str>,last_minute:u64,word_clip:alloc::vec::Vec<(u8,u8)>,word:crate::office::Word,word_slot:usize,word_loaded:bool,word_msg:&'static str,word_scroll:usize,auth:Auth,auto_graphics:bool,auto_script:bool,script_nav_depth:u8,browser_settings:bool,browser_diagnostics:bool,tabs:[crate::http::Link;4],tab_count:usize,tab_index:usize,page:&'static mut crate::webpage::Page,live_js:[Option<crate::webpage::LivePage>;4],hi5script:[Option<crate::webpage::IsolatedDemo>;4],live_used:[u64;4],live_clock:u64,history:[crate::http::Link;16],history_len:usize,history_pos:usize,history_replay:bool,web_status:u16,web_links:[crate::http::Link;8],web_link_count:usize,web_scroll:usize,web_text:bool,background:[Option<WindowSlot>;11],display_msg:&'static str,package_installed:bool,store_msg:&'static str,c:Canvas,app:Option<App>,minimized:bool,menu:bool,dark:bool,ram:u64,nics:u32,files:Files,tasks:Tasks,mx:usize,my:usize,mouse:bool,saved:[u32;256],saved_valid:bool,win:Rect,restore:Rect,maximized:bool,drag:Option<(usize,usize)>,term:Terminal,sheet:crate::sheet::Sheet,sheet_result:i64,sheet_cell:usize,sheet_edit:[u8;crate::sheet::INPUT],sheet_len:usize,sheet_msg:&'static str,pe_report:crate::imports::Report,rebase:crate::relocate::Report,store:Store,note:[u8;CAP],note_len:usize,dirty:bool,save_status:u8,ctrl:bool,file:usize,cache:[FileSlot;FILE_COUNT],nic:Option<Nic>,url:[u8;crate::http::URL_CAP],url_len:usize,web:&'static mut [u8;MAX_RESPONSE],source:[u8;crate::http::URL_CAP],source_len:usize,web_len:usize,web_photo:Option<Hi5Image>,web_ok:bool,web_msg:&'static str}
+struct Ui{exe20_approval:Option<Exe20Approval>,exe20_last_click:Option<(u32,u64)>,copied_window:Option<crate::trial::CopiedWindowSurface>,pending_js:Option<PendingBrowserJs>,deferred_graphics:Option<(usize,u64,u64,bool)>,pending_images:Option<PendingImages>,native:[NativeState;16],menu_page:usize,menu_category:usize,pins:[Option<App>;6],pin_target:Option<App>,ribbon_hover:Option<(App,usize)>,office_menu:Option<u8>,native_tick:u64,picker:Option<OfficePicker>,office_zoom:[usize;4],ribbon_tab:[usize;4],slides:crate::office_pages::Pages,pdf:crate::office_pages::Pages,slides_native:Option<u32>,pdf_native:Option<u32>,slides_title:bool,pdf_title:bool,slides_present:bool,pages_msg:&'static str,rmm:crate::rmm_agent::Agent,power_menu:bool,power_pending:Option<crate::power::Action>,power_msg:&'static str,sheet_changed:bool,sheet_native:Option<u32>,update_info:Option<(crate::update_format::Payload,Option<crate::update_format::State>)>,update_hash:[u8;64],update_len:usize,update_msg:&'static str,update_rollback_pending:bool,runtime:crate::runtime::Runtime,rt_selected:Option<u32>,rt_scroll:usize,rt_msg:&'static str,rt_refresh:u64,hi5fs:Option<crate::hi5fs::Fs>,fs_view:bool,fs_cwd:u32,fs_selected:Option<u32>,fs_scroll:usize,fs_line:[u8;192],fs_len:usize,fs_msg:&'static str,fs_preview:alloc::vec::Vec<u8>,fs_confirm:Option<u32>,file_clip:Option<(u32,bool)>,word_native:Option<u32>,word_find:bool,word_query:[u8;64],word_query_len:usize,motion:Option<Motion>,explorer_grid:bool,file_search:[u8;32],file_search_len:usize,file_search_focus:bool,resize:Option<Resize>,outline:Option<Rect>,context:Option<(Rect,bool)>,image_context:Option<crate::http::Link>,notifications:bool,notices:[Option<&'static str>;6],task_switch:bool,alt:bool,alt_apps:[Option<App>;12],alt_index:usize,drag_layer:Option<crate::compositor::DragLayer>,drag_target:Option<(usize,usize)>,mode_preview:Option<(usize,usize,u64)>,net_status:&'static str,net_auto_done:bool,damage:Option<Rect>,alternate_wall:bool,settings_tab:usize,hardware:crate::hardware::Inventory,hardware_scroll:usize,hardware_capacity:Option<u64>,explorer_tab:usize,search:[u8;32],search_len:usize,search_focus:bool,shell_notice:Option<&'static str>,last_minute:u64,word_clip:alloc::vec::Vec<(u8,u8)>,word:crate::office::Word,word_slot:usize,word_loaded:bool,word_msg:&'static str,word_scroll:usize,auth:Auth,auto_graphics:bool,auto_script:bool,script_nav_depth:u8,browser_settings:bool,browser_diagnostics:bool,tabs:[crate::http::Link;4],tab_count:usize,tab_index:usize,page:&'static mut crate::webpage::Page,live_js:[Option<crate::webpage::LivePage>;4],hi5script:[Option<crate::webpage::IsolatedDemo>;4],live_used:[u64;4],live_clock:u64,history:[crate::http::Link;16],history_len:usize,history_pos:usize,history_replay:bool,web_status:u16,web_links:[crate::http::Link;8],web_link_count:usize,web_scroll:usize,web_text:bool,background:[Option<WindowSlot>;11],display_msg:&'static str,package_installed:bool,store_msg:&'static str,c:Canvas,app:Option<App>,minimized:bool,menu:bool,dark:bool,ram:u64,nics:u32,files:Files,tasks:Tasks,mx:usize,my:usize,mouse:bool,saved:[u32;256],saved_valid:bool,win:Rect,restore:Rect,maximized:bool,drag:Option<(usize,usize)>,term:Terminal,sheet:crate::sheet::Sheet,sheet_result:i64,sheet_cell:usize,sheet_edit:[u8;crate::sheet::INPUT],sheet_len:usize,sheet_msg:&'static str,pe_report:crate::imports::Report,rebase:crate::relocate::Report,store:Store,note:[u8;CAP],note_len:usize,dirty:bool,save_status:u8,ctrl:bool,file:usize,cache:[FileSlot;FILE_COUNT],nic:Option<Nic>,url:[u8;crate::http::URL_CAP],url_len:usize,web:&'static mut [u8;MAX_RESPONSE],source:[u8;crate::http::URL_CAP],source_len:usize,web_len:usize,web_photo:Option<Hi5Image>,web_ok:bool,web_msg:&'static str}
 // Single-CPU cooperative input pump. Only called from the desktop or its
 // synchronous browser work, never from interrupt context. No nested UI actions.
 struct PointerPacket{bytes:[u8;3],pos:usize,down:bool,right:bool}
@@ -2191,8 +2191,8 @@ impl Ui{
     }
     fn script_report(&mut self,result:Result<(crate::webpage::JsReport,Option<crate::webpage::LivePage>),&'static str>){
         match result{Ok((r,live))=>{self.live_js[self.tab_index]=live;if self.live_js[self.tab_index].is_some(){self.touch_script(self.tab_index);}serial::metric("H5K: WEB_CORE_JS_LIVE_TABS=",self.live_js.iter().filter(|v|v.is_some()).count()as u64);
-            self.web_msg=if self.page.requires_js{"JavaScript pass - website browser APIs still incomplete"}else if r.errors>0||r.skipped>0{"JavaScript partial - unsupported or over-budget scripts skipped"}else if r.executed==0{"No supported JavaScript executed"}else{"JavaScript active - limited click and DOM bindings"};
-            serial::metric("H5K: WEB_CORE_JS_EXECUTED=",r.executed as u64);serial::metric("H5K: WEB_CORE_JS_DOM_UPDATES=",r.changes as u64);serial::metric("H5K: WEB_CORE_JS_EXTERNAL=",r.external as u64);serial::metric("H5K: WEB_CORE_JS_SKIPPED=",r.skipped as u64);serial::metric("H5K: WEB_CORE_JS_ERRORS=",r.errors as u64);serial::metric("H5K: WEB_CORE_JS_MODULES=",r.modules as u64);serial::metric("H5K: WEB_CORE_JS_MODULE_ERRORS=",r.module_errors as u64);
+            self.web_msg=if r.slice_exceeded>0{"JavaScript time slice exceeded - static page retained"}else if self.page.requires_js{"JavaScript pass - website browser APIs still incomplete"}else if r.errors>0||r.skipped>0||r.skipped_budget>0{"JavaScript partial - unsupported or over-budget scripts skipped"}else if r.executed==0{"No supported JavaScript executed"}else{"JavaScript active - limited click and DOM bindings"};
+            serial::metric("H5K: WEB_CORE_JS_EXECUTED=",r.executed as u64);serial::metric("H5K: WEB_CORE_JS_DOM_UPDATES=",r.changes as u64);serial::metric("H5K: WEB_CORE_JS_EXTERNAL=",r.external as u64);serial::metric("H5K: WEB_CORE_JS_SKIPPED=",r.skipped as u64);serial::metric("H5K: WEB_CORE_JS_ERRORS=",r.errors as u64);serial::metric("H5K: WEB_CORE_JS_MODULES=",r.modules as u64);serial::metric("H5K: WEB_CORE_JS_MODULE_ERRORS=",r.module_errors as u64);serial::metric("H5K: WEB_CORE_JS_SKIPPED_BUDGET=",r.skipped_budget as u64);serial::metric("H5K: WEB_CORE_JS_SLICE_EXCEEDED=",r.slice_exceeded as u64);serial::metric("H5K: WEB_CORE_JS_EXEC_TICKS=",r.exec_ticks);
         },Err(e)=>{self.web_msg=e;serial::line("H5K: WEB_CORE_JS_FAILED");serial::line(e);}}self.draw();
     }
     fn dynamic_preview(&mut self){
@@ -2209,7 +2209,7 @@ impl Ui{
         }
     }
     fn browser_js_tick(&mut self){
-        if self.pending_js.is_none()||self.auth.stage!=0||self.power_menu||self.rmm.entering||self.app!=Some(App::Browser)||self.minimized||!self.web_ok||!self.web_text||self.browser_settings||self.drag.is_some()||self.resize.is_some()||self.motion.is_some()||self.mode_preview.is_some()||self.context.is_some()||self.menu||self.notifications||self.task_switch||self.shell_notice.is_some(){return;}
+        if self.pending_js.is_none()||self.pending_images.is_some()||self.auth.stage!=0||self.power_menu||self.rmm.entering||self.app!=Some(App::Browser)||self.minimized||!self.web_ok||!self.web_text||self.browser_settings||self.drag.is_some()||self.resize.is_some()||self.motion.is_some()||self.mode_preview.is_some()||self.context.is_some()||self.menu||self.notifications||self.task_switch||self.shell_notice.is_some(){return;}
         let Some(mut pending)=self.pending_js.take()else{return;};
         let prior=pending.work.status();let busy=!pending.work.worker_slice();if busy{self.browser_busy_begin();}
         let base=&self.source[..self.source_len];let nic=&mut self.nic;let mut fetch_ticks=0u64;let mut fetch_count=0u64;
@@ -2220,15 +2220,39 @@ impl Ui{
             let mut out=alloc::vec::Vec::new();out.try_reserve_exact(n).ok()?;out.extend_from_slice(&buffer[..n]);Some(out)
         });
         let stopped=busy&&self.browser_busy_end();pending.fetch_ticks=pending.fetch_ticks.saturating_add(fetch_ticks);pending.fetch_count+=fetch_count;
-        if !stopped&&matches!(&result,Ok(None)){
+        if !stopped&&matches!(&result,Ok(crate::webpage::JsStep::Pending)){
             let status=pending.work.status();self.pending_js=Some(pending);
             if prior!=status{self.web_msg=status;self.draw();}return;
         }
+        if !stopped&&matches!(&result,Ok(crate::webpage::JsStep::AwaitingImages)){
+            // Essential scripts done; defer/async/module scripts wait until
+            // the remaining images have loaded.
+            serial::line("H5K: BROWSER_JS_DEFERRED_AFTER_IMAGES");
+            match self.deferred_graphics{
+                Some((early,start,image_ticks,false))=>{
+                    self.pending_js=Some(pending);
+                    self.start_remaining_images(early,start,image_ticks,"Loading deferred scripts - Esc to stop",true);
+                }
+                _=>{
+                    // Standalone JS run (no graphics stage): resume at once.
+                    pending.work.resume_after_images();self.pending_js=Some(pending);
+                }
+            }
+            return;
+        }
         serial::metric("H5K: BROWSER_NATIVE_SCRIPT_TICKS=",p::ticks().saturating_sub(pending.start));serial::metric("H5K: BROWSER_NATIVE_SCRIPT_FETCH_TICKS=",pending.fetch_ticks);serial::metric("H5K: BROWSER_NATIVE_SCRIPT_FETCH_COUNT=",pending.fetch_count);
-        if stopped{self.deferred_graphics=None;self.web_msg="JavaScript stopped - static page retained";self.draw();return;}
-        match result{Ok(Some((report,live)))=>self.script_report(Ok((report,Some(live)))),Err(e)=>self.script_report(Err(e)),Ok(None)=>{}}
+        if stopped{
+            self.web_msg="JavaScript stopped - static page retained";self.draw();
+            if let Some((early,start,image_ticks,false))=self.deferred_graphics.take(){self.start_remaining_images(early,start,image_ticks,"JavaScript stopped - static page retained",false);}
+            return;
+        }
+        match result{Ok(crate::webpage::JsStep::Done(report,live))=>self.script_report(Ok((report,live))),Err(e)=>self.script_report(Err(e)),_=>{}}
         serial::line("H5K: BROWSER_JS_QUEUE_FINISHED");
-        if let Some((early,start,image_ticks))=self.deferred_graphics.take(){let status=self.web_msg;self.finish_graphics_after_script(early,start,image_ticks,status);}
+        if let Some((early,start,image_ticks,images_done))=self.deferred_graphics.take(){
+            let status=self.web_msg;
+            if images_done{self.finish_image_stage(start,image_ticks,status,false);}
+            else{self.start_remaining_images(early,start,image_ticks,status,false);}
+        }
     }
     fn is_hi5script_demo(&self)->bool{
         self.web_ok&&self.web_text&& &self.source[..self.source_len]==b"hi5:script"&& &self.web[..self.web_len]==crate::webpage::HI5SCRIPT_DEMO_HTML
@@ -2415,11 +2439,11 @@ impl Ui{
         if self.pending_images.is_none()||self.auth.stage!=0||self.power_menu||self.rmm.entering||self.app!=Some(App::Browser)||self.minimized||!self.web_ok||!self.web_text||self.browser_settings||self.drag.is_some()||self.resize.is_some()||self.motion.is_some()||self.mode_preview.is_some()||self.context.is_some()||self.menu||self.notifications||self.task_switch||self.shell_notice.is_some(){return;}
         let now=p::ticks();if self.pending_images.as_ref().is_some_and(|q|now<q.next_tick){return;}
         let Some(mut q)=self.pending_images.take()else{return;};
-        if q.next>=q.end||q.end!=self.page.image_count||self.nic.is_none(){self.finish_image_stage(q.start,q.image_ticks,q.status,true);return;}
+        if q.next>=q.end||q.end!=self.page.image_count||self.nic.is_none(){self.image_stage_done(q.start,q.image_ticks,q.status,true);return;}
         let t=p::ticks();let stopped=self.load_page_image(q.next);q.image_ticks=q.image_ticks.saturating_add(p::ticks().saturating_sub(t));q.next+=1;
         self.draw();serial::metric("H5K: BROWSER_NATIVE_PAINT_IMAGES=",self.page.loaded_images as u64);
-        if stopped||q.next==q.end{serial::line(if stopped{"H5K: BROWSER_IMAGE_QUEUE_CANCELLED"}else{"H5K: BROWSER_IMAGE_QUEUE_COMPLETE"});self.finish_image_stage(q.start,q.image_ticks,q.status,stopped);}
-        else{q.next_tick=p::ticks().saturating_add(25);self.pending_images=Some(q);}
+        if stopped||q.next==q.end{serial::line(if stopped{"H5K: BROWSER_IMAGE_QUEUE_CANCELLED"}else{"H5K: BROWSER_IMAGE_QUEUE_COMPLETE"});self.image_stage_done(q.start,q.image_ticks,q.status,stopped);}
+        else{q.next_tick=p::ticks();self.pending_images=Some(q);}
     }
     fn load_graphics(&mut self){self.load_graphics_staged(false);}
     fn load_graphics_staged(&mut self,run_script:bool){
@@ -2441,6 +2465,13 @@ impl Ui{
         self.web_scroll=0;
         self.web_msg=if cancelled{"Graphics stopped - partial page retained"}else if run_script{"Styles applied - loading page scripts"}else{"Styles applied - loading images"};
         serial::metric("H5K: BROWSER_STYLESHEETS_DECLARED=",self.page.stylesheet_count as u64);serial::metric("H5K: BROWSER_CSS_RULES_ACCEPTED=",self.page.css_rules as u64);serial::metric("H5K: BROWSER_CSS_BYTES=",used as u64);serial::metric("H5K: BROWSER_STYLESHEETS_LOADED=",sheets as u64);serial::metric("H5K: BROWSER_STYLE_BLOCKS=",self.page.styled as u64);
+        serial::metric("H5K: BROWSER_DIAG_DROPPED_SELECTOR=",self.page.diag_dropped_selector as u64);
+        serial::metric("H5K: BROWSER_DIAG_DROPPED_AT_RULE=",self.page.diag_dropped_at as u64);
+        serial::metric("H5K: BROWSER_DIAG_DROPPED_DECL=",self.page.diag_dropped_decl as u64);
+        serial::metric("H5K: BROWSER_DIAG_HIDDEN_DROPPED=",self.page.diag_hidden_dropped as u64);
+        serial::metric("H5K: BROWSER_DIAG_FIRST_HEADING=",self.page.diag_first_heading.min(self.page.count) as u64);
+        serial::metric("H5K: BROWSER_DIAG_LAYOUT_BLOCKS=",self.page.count as u64);
+        serial::metric("H5K: BROWSER_DIAG_TOTAL_ROWS=",self.page.rows(self.win.w.saturating_sub(57)) as u64);
         self.draw();
         if cancelled{return;}
         serial::line("H5K: BROWSER_NATIVE_PAINT_CSS");serial::metric("H5K: BROWSER_NATIVE_CSS_TICKS=",crate::platform::ticks().saturating_sub(start));
@@ -2463,18 +2494,36 @@ impl Ui{
             serial::line(if early==0{"H5K: BROWSER_NATIVE_SCRIPT_BEFORE_IMAGES"}else{"H5K: BROWSER_NATIVE_SCRIPT_AFTER_EARLY_IMAGES"});
             self.dynamic_preview();
             if self.web_msg=="JavaScript stopped - static page retained"{return;}
-            if self.pending_js.is_some(){self.deferred_graphics=Some((early,start,image_ticks));return;}
+            if self.pending_js.is_some(){self.deferred_graphics=Some((early,start,image_ticks,false));return;}
         }
         let script_status=if run_script&&self.page.scripts>0{self.web_msg}else{"Graphics pass complete - limited CSS and images"};
-        self.finish_graphics_after_script(early,start,image_ticks,script_status);
+        self.start_remaining_images(early,start,image_ticks,script_status,false);
     }
-    fn finish_graphics_after_script(&mut self,early:usize,start:u64,mut image_ticks:u64,script_status:&'static str){
+    // Image stage finished: resume deferred scripts if they were waiting on
+    // it, otherwise close out the graphics pass.
+    fn image_stage_done(&mut self,start:u64,image_ticks:u64,status:&'static str,cancelled:bool){
+        if self.pending_js.is_some(){
+            if let Some((early,_,_,false))=self.deferred_graphics{
+                self.deferred_graphics=Some((early,start,image_ticks,true));
+                if let Some(pending)=&mut self.pending_js{pending.work.resume_after_images();}
+                serial::line("H5K: BROWSER_JS_DEFERRED_RESUMED");
+                self.web_msg="Loading deferred scripts - Esc to stop";self.draw();return;
+            }
+        }
+        self.finish_image_stage(start,image_ticks,status,cancelled);
+    }
+    fn start_remaining_images(&mut self,early:usize,start:u64,mut image_ticks:u64,script_status:&'static str,queue_always:bool){
         // Cooperative active-document queue: the existing NIC remains synchronous
         // per request, but each resource returns to the desktop scheduler.
-        if early>0&&self.page.image_count>early{
-            self.pending_images=Some(PendingImages{next:early,end:self.page.image_count,start,image_ticks,next_tick:p::ticks().saturating_add(50),status:script_status});
+        // No artificial delay between queued images.
+        if (early>0||queue_always)&&self.page.image_count>early{
+            self.pending_images=Some(PendingImages{next:early,end:self.page.image_count,start,image_ticks,next_tick:p::ticks(),status:script_status});
             self.web_msg="Loading remaining images - Esc to stop";self.draw();
             serial::line("H5K: BROWSER_NATIVE_IMAGES_BEGIN");serial::metric("H5K: BROWSER_IMAGE_QUEUE_PENDING=",(self.page.image_count-early)as u64);return;
+        }
+        if queue_always{
+            // Nothing left to load: deferred scripts resume immediately.
+            self.image_stage_done(start,image_ticks,script_status,false);return;
         }
         let mut cancelled=false;
         if self.page.image_count>0{
@@ -2489,7 +2538,7 @@ impl Ui{
             }
             image_ticks=image_ticks.saturating_add(crate::platform::ticks().saturating_sub(t));
         }
-        self.finish_image_stage(start,image_ticks,script_status,cancelled);
+        self.image_stage_done(start,image_ticks,script_status,cancelled);
     }
     fn tab_save(&mut self){self.tabs[self.tab_index]=crate::http::Link{url:self.url,len:self.url_len};unsafe{(*ptr::addr_of_mut!(TAB_HISTORIES))[self.tab_index]=BrowserHistory{links:self.history,len:self.history_len,pos:self.history_pos};}}
     fn tab_cache_save(&mut self){self.stop_pending_images();let i=self.tab_index;unsafe{(*ptr::addr_of_mut!(WEB_CACHE))[i]=EMPTY_WEB;}if !self.web_ok||!self.web_text||self.web_len>CACHE_CAP||self.source_len==0{crate::webpage::Page::cache_discard(i);self.cancel_hi5script(i);self.live_js[i]=None;self.live_used[i]=0;return;}self.page.cache_save(i);unsafe{ptr::copy_nonoverlapping(self.web.as_ptr(),ptr::addr_of_mut!(WEB_CACHE_BYTES).cast::<[u8;CACHE_CAP]>().add(i).cast::<u8>(),self.web_len);(*ptr::addr_of_mut!(WEB_CACHE))[i]=CachedWeb{valid:true,len:self.web_len,source:crate::http::Link{url:self.source,len:self.source_len},status:self.web_status,links:self.web_links,link_count:self.web_link_count,scroll:self.web_scroll,msg:self.web_msg};}}
