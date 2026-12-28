@@ -154,3 +154,82 @@ sibling combinators + long selector, under `BROWSER_BBC_LAYOUT_OK`
 (detail bits 6-11). No real-site claim: BBC nav/density is Daniel's
 retest on the next UTM artifact, ideally maximised-then-reloaded as
 well as at the new default size.
+
+## Batch 3 (Build 353 follow-up): visual identity + nav/JS fixes
+
+Daniel's Build 353 test: window near-full/maximised in both builds, nav
+still stacked centred, JS banner back to "time slice exceeded". Diagnosis
+(ranked code-path hypotheses, BBC HTML unavailable in sandbox): packing
+could not cross flex/grid items or differing flows (flex-item nav, not
+floated), batch 2 introduced a media bug (`screen and
+(prefers-color-scheme: dark)` applied unconditionally), first-open sizing
+was bypassed by maximised/parked windows and `reflow()` never included
+Browser, and the 60s JS budget did not bound a single script (30s eval +
+120s Promise checkpoint, essentials exempt).
+
+Changes:
+
+- Nav (P1/P5, `src/webpage.rs`): packing fallthrough now packs
+  nav-shaped runs across flex/grid items of the same group (or same outer
+  item): each item contributes exactly one short (<=40 chars) block, at
+  least three items, total intrinsic width fits; differing flows are
+  allowed for this case only. Multi-block items (cards) break the run on
+  their second block, so article cards do not pack. Flex intrinsic sizing
+  accepts `width:100%` items. Media clauses: a leading `screen`/`all` no
+  longer decides the clause; unknown features (prefers-*, orientation,
+  hover, ...) are ignored only when a width feature decides, an
+  unknown-only clause never applies, and `not` with a media type negates
+  the type test with features still required for a non-matching type
+  (`not print and (min-width:900px)` false at 503, true at 1000;
+  `not screen and (min-width:900px)` true at 503).
+- Window (W1/W2, `src/desktop.rs`): Browser first open is maximised
+  (`BROWSER_WINDOW_MAXIMISED_FIRST_OPEN`) with the Office default as the
+  restore rect, so the first parse viewport is the full desktop width.
+  `reflow()` (display/scale change) now includes Browser for the
+  foreground window and parked slots instead of resetting it to the
+  560px legacy rect. Parked-window restore still preserves a deliberate
+  size/maximised state (no user-sized flag yet).
+- JS (S1/S2, `src/webpage.rs`, `src/webjs.rs`): each script's slice is
+  capped by the remaining 60s page budget — defer/async/module
+  `min(30s, remaining)`, essential classics and bootstrap keep a 15s
+  floor, lifecycle/DOM-sync 5s — and eval + Promise checkpoint share the
+  cap (checkpoint budget is the remaining slice, not a fixed 120s).
+  Essential, bootstrap and lifecycle ticks count into `exec_ticks`.
+  Slice death records phase/kind/index/bytes
+  (`WEB_CORE_JS_SLICE_PHASE/KIND/INDEX/BYTES`, kind 0 essential, 1 defer,
+  2 async, 3 module, 4 bootstrap, 5 lifecycle, 6 sync) plus
+  `WEB_CORE_JS_ESSENTIALS_DONE` and per-script
+  `WEB_CORE_JS_SLICE_CAP_TICKS`. If the slice dies after essentials
+  completed, the banner degrades to "JavaScript partial - deferred
+  scripts stopped, static page retained" instead of implying total
+  failure. Worker restart after a slice kill is still deferred.
+- SVG subset (`src/webpage.rs`): inline `<svg>` and external `.svg`
+  images rasterise as image blocks. Bounded safe parser: rect, circle,
+  ellipse, line, polyline, polygon and path (M L H V C S Q T A Z,
+  absolute/relative, curves flattened, arcs as chords), fill/stroke with
+  inheritance and `currentColor`, opacity, viewBox scaling,
+  translate/scale/matrix transforms. No script, no external references,
+  no `<use>`/`<image>`/`<text>`; unknown elements are skipped. Caps:
+  512 KiB input, 1024 shapes, 20000 points, depth 32, raster <=320x180,
+  even-odd fill. Inline slots carry no URL, so the desktop image queue
+  does not fetch them. Nested `<svg>` truncates at the first `</svg>`.
+- Colour fidelity (`src/webpage.rs`): `border`/`border-*`/`outline`
+  (width/style/colour, one width+colour model), `border-radius`,
+  `box-shadow` presence (fixed offset shadow), and two-stop
+  `linear-gradient`/`radial-gradient` backgrounds including
+  `background-image: linear-gradient(...)` (vertical blend; direction
+  ignored). `background-image: url(...)` is still not fetched.
+
+Fixtures: webpage self-tests add the page-grid ancestor +
+`ul{display:flex} li>a>span` centred-label nav packing at 739px, the P5
+media cases, inline SVG logo pixels (rect/path/circle) + external SVG
+image + script-only SVG dropped, and border/radius/shadow/gradient
+fields, under `BROWSER_BBC_LAYOUT_OK` (detail bits 12-15, so
+`BROWSER_BBC_LAYOUT_DETAIL=0xffff` when all pass).
+
+Deferred, with reasons: JS worker restart + DOM re-bootstrap, JS
+style/class mutation sync-back, background-image url() fetch, `<use>` /
+`<text>` / arc-accurate SVG, per-side box model and positioning/overflow
+rows, cookies/storage/POST, picture/source, M2b stage 2+ / M2c cache /
+M4 incremental paint, video playback (programme-level). No real-site
+claim: BBC nav/logo/banner is Daniel's retest on the next UTM artifact.

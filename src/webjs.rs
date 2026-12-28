@@ -43,7 +43,10 @@ const CALL_TICKS:u64=1500;
 // watchdog even when an infinite chain keeps producing completed jobs.
 pub struct JobCheckpoint{start:u64,batch_start:u64,budget:u64,limit:u32,jobs:u64,batches:u64}
 impl JobCheckpoint{
-    pub fn new(now:u64,short:bool)->Self{Self{start:now,batch_start:now,budget:if short{100}else{12000},limit:32,jobs:0,batches:0}}
+    pub fn new(now:u64,short:bool)->Self{Self::with_budget(now,if short{100}else{12000})}
+    // Batch 3 (S1): checkpoint budget is the script's remaining slice,
+    // not a fixed 120s, so eval + Promise jobs share one per-script cap.
+    pub fn with_budget(now:u64,budget:u64)->Self{Self{start:now,batch_start:now,budget:budget.max(1),limit:32,jobs:0,batches:0}}
     fn check(&self,now:u64)->Result<(),&'static str>{if now.saturating_sub(self.start)>=self.budget{Err("JavaScript Promise checkpoint time budget exceeded")}else{Ok(())}}
     fn begin(&mut self,now:u64)->Result<u32,&'static str>{self.check(now)?;self.batch_start=now;Ok(self.limit)}
     fn accept(&mut self,now:u64,completed:u32,more:bool)->Result<bool,&'static str>{
@@ -84,7 +87,7 @@ fn module_cap()->usize{if crate::heap::capacity()>=512*1024*1024{8*1024*1024}els
 fn memory_budget(heap:usize)->(usize,i32){const M:usize=1024*1024;let(wasm,js)=if heap>=1024*M{(256,128)}else if heap>=768*M{(192,128)}else if heap>=512*M{(128,48)}else if heap>=256*M{(64,24)}else if heap>=192*M{(48,20)}else if heap>=128*M{(32,12)}else if heap>=96*M{(24,8)}else if heap>=40*M{(16,6)}else{(8,3)};(wasm*M,(js*M)as i32)}
 pub fn session_limit(heap:usize)->usize{if heap>=128*1024*1024{2}else{1}}
 struct Host{limits:StoreLimits,modules:Vec<(Vec<u8>,Vec<u8>)>,bytes:usize,deadline:u64,job_errors:usize}
-struct WasmSession{store:Store<Host>,instance:Instance,memory:Memory,call_ticks:u64,fuel_window:u64,fuel_granted:u64,fuel_ceiling:u64}
+struct WasmSession{store:Store<Host>,instance:Instance,memory:Memory,call_ticks:u64,slice_cap:u64,fuel_window:u64,fuel_granted:u64,fuel_ceiling:u64}
 impl WasmSession{
     pub fn new(ram_mib:u64)->Result<Self,&'static str>{
         let (memory_limit,js_limit)=memory_budget(crate::heap::capacity());
@@ -139,7 +142,7 @@ impl WasmSession{
         instance.get_typed_func::<i32,()>(&store,"qjs_set_module_loader").map_err(|_|"module loader export")?.call(&mut store,1).map_err(|_|"module loader init")?;
         instance.get_typed_func::<i32,()>(&store,"qjs_set_interrupt_handler").map_err(|_|"interrupt handler export")?.call(&mut store,1).map_err(|_|"interrupt handler init")?;
         crate::serial::metric("H5K: WEB_CORE_JS_SESSION_INIT_TICKS=",crate::platform::ticks().saturating_sub(started));
-        Ok(Self{store,instance,memory,call_ticks,fuel_window:fuel,fuel_granted:fuel,fuel_ceiling:if crate::heap::capacity()>=128*1024*1024{(fuel*8).min(2_000_000_000_000)}else{fuel}})
+        Ok(Self{store,instance,memory,call_ticks,slice_cap:u64::MAX,fuel_window:fuel,fuel_granted:fuel,fuel_ceiling:if crate::heap::capacity()>=128*1024*1024{(fuel*8).min(2_000_000_000_000)}else{fuel}})
     }
     fn alloc(&mut self,n:usize)->Result<i32,&'static str>{
         if n==0||n>source_cap()+1{return Err("WASM input limit");}
@@ -150,7 +153,7 @@ impl WasmSession{
     fn input(&mut self,b:&[u8])->Result<i32,&'static str>{let p=self.alloc(b.len()+1)?;self.memory.write(&mut self.store,p as usize,b).map_err(|_|"WASM write")?;self.memory.write(&mut self.store,p as usize+b.len(),&[0]).map_err(|_|"WASM write")?;Ok(p)}
     pub fn short_calls(&mut self,on:bool){self.call_ticks=if on{100}else{load_call_ticks(crate::heap::capacity())};}
     pub fn fuel_used(&self)->u64{self.store.fuel_consumed().unwrap_or(0)}
-    fn begin_call(&mut self)->Result<(),&'static str>{let deadline=crate::platform::ticks().saturating_add(self.call_ticks);self.store.data_mut().deadline=deadline;CALL_DEADLINE.store(deadline,Ordering::Relaxed);self.refill_call()
+    fn begin_call(&mut self)->Result<(),&'static str>{let deadline=crate::platform::ticks().saturating_add(self.call_ticks.min(self.slice_cap));self.store.data_mut().deadline=deadline;CALL_DEADLINE.store(deadline,Ordering::Relaxed);self.refill_call()
     }
     // Refill between completed jobs only. Do not extend the wall-clock deadline,
     // increase the window or replenish beyond the original session ceiling.
@@ -322,7 +325,7 @@ fn native_budget(cap:usize,free:usize)->Option<usize>{
     const M:usize=1024*1024;
     [(512,144,48),(512,80,24),(256,56,16),(192,40,12),(128,24,8),(32,12,4)].into_iter().find(|&(c,f,_)|cap>=c*M&&free>=f*M).map(|(_,_,b)|b*M)
 }
-struct NativeSession{rt:crate::runtime::Runtime,pid:u32,id:u32,short:bool,errors:usize,budget:usize,deferred:Option<u64>}
+struct NativeSession{rt:crate::runtime::Runtime,pid:u32,id:u32,short:bool,errors:usize,budget:usize,deferred:Option<u64>,slice_ms:u32}
 impl NativeSession{
     fn new()->Result<Self,&'static str>{
         let capacity=crate::heap::capacity();let free=capacity.saturating_sub(crate::heap::used_bytes());
@@ -330,7 +333,7 @@ impl NativeSession{
         crate::serial::metric("H5K: WEB_CORE_NATIVE_JS_ADMISSION_FREE=",free as u64);
         let mut rt=crate::runtime::Runtime::new();
         let pid=rt.spawn_quickjs_session(budget).ok_or("Native QuickJS worker unavailable")?;
-        let mut s=Self{rt,pid,id:0,short:false,errors:0,budget,deferred:None};
+        let mut s=Self{rt,pid,id:0,short:false,errors:0,budget,deferred:None,slice_ms:30000};
         if !s.call(0,b"")?.is_empty(){return Err("Native QuickJS handshake");}
         crate::serial::metric("H5K: WEB_CORE_NATIVE_JS_HEAP_LIMIT=",budget as u64);
         crate::serial::metric("H5K: WEB_CORE_NATIVE_JS_STACK_LIMIT=",768*1024);
@@ -385,7 +388,7 @@ impl NativeSession{
     }
     fn exchange(&mut self,op:u8,src:&[u8])->Result<Vec<u8>,&'static str>{
         if self.deferred.is_some(){return Err("Native JS request already active");}
-        let deadline=self.send_request(op,src,if self.short{1000}else{15000})?;
+        let deadline=self.send_request(op,src,if self.short{1000}else{15000}.min(self.slice_ms))?;
         loop{if let Some(reply)=self.poll_request(deadline)?{return Ok(reply);} }
     }
     // Real guest CPU preemption: one runtime dispatch per poll, retaining the
@@ -400,7 +403,7 @@ impl NativeSession{
                 actual=6;payload=b"";
             }
         }
-        self.deferred=Some(self.send_request(actual,payload,if matches!(op,1|10|12){30000}else if self.short{1000}else{15000})?);Ok(())
+        self.deferred=Some(self.send_request(actual,payload,if matches!(op,1|10|12){30000}else if self.short{1000}else{15000}.min(self.slice_ms))?);Ok(())
     }
     fn poll_deferred(&mut self)->Result<Option<Vec<u8>>,&'static str>{
         let deadline=self.deferred.ok_or("Native JS request not active")?;
@@ -462,7 +465,7 @@ impl NativeSession{
         cp.accept(crate::platform::ticks(),jobs,pending!=0).map(Some)
     }
     fn drain_jobs(&mut self)->Result<(),&'static str>{
-        let mut cp=JobCheckpoint::new(crate::platform::ticks(),self.short);
+        let mut cp=JobCheckpoint::with_budget(crate::platform::ticks(),if self.short{100}else{(self.slice_ms as u64/10).max(50)});
         loop{self.start_jobs(&mut cp)?;loop{if let Some(more)=self.poll_jobs(&mut cp)?{if !more{return Ok(());}break;}}}
     }
 
@@ -493,6 +496,10 @@ impl Session{
     pub fn start_job_batch(&mut self,cp:&mut JobCheckpoint)->Result<(),&'static str>{match &mut self.backend{Backend::Native(s)=>s.start_jobs(cp),_=>Err("Deferred jobs require native worker")}}
     pub fn poll_job_batch(&mut self,cp:&mut JobCheckpoint)->Result<Option<bool>,&'static str>{match &mut self.backend{Backend::Native(s)=>s.poll_jobs(cp),_=>Err("Deferred jobs require native worker")}}
     pub fn short_calls(&mut self,on:bool){match &mut self.backend{Backend::Wasm(s)=>s.short_calls(on),Backend::Native(s)=>s.short=on}}
+    // Batch 3 (S1): cap the next script's slice (100 Hz ticks) by the
+    // remaining page budget. Applies to native eval/module/job ops and
+    // to the WASM call deadline; short timer calls stay short.
+    pub fn set_slice_ticks(&mut self,ticks:u64){let ticks=ticks.clamp(50,3000);match &mut self.backend{Backend::Wasm(s)=>s.slice_cap=ticks,Backend::Native(s)=>s.slice_ms=(ticks*10)as u32}}
     pub fn fuel_used(&self)->u64{match &self.backend{Backend::Wasm(s)=>s.fuel_used(),Backend::Native(_)=>0}}
     pub fn job_errors(&self)->usize{match &self.backend{Backend::Wasm(s)=>s.job_errors(),Backend::Native(s)=>s.errors}}
     pub fn add_module(&mut self,name:&[u8],source:Vec<u8>)->bool{match &mut self.backend{Backend::Wasm(s)=>s.add_module(name,source),Backend::Native(s)=>s.add_module(name,source)}}

@@ -35,8 +35,8 @@ const TEXT:usize=192;
 #[derive(Clone,Copy)]struct LayoutGroup{id:u16,item:u16,cols:u8,tracks:[u16;4],gap:u8}
 const NO_GROUP:LayoutGroup=LayoutGroup{id:0,item:0,cols:0,tracks:[0;4],gap:0};
 const GROUP_DEPTH:usize=3;
-#[derive(Clone,Copy)]struct Block{buf:[u8;TEXT],len:usize,kind:u8,color:Option<Color>,bg:Option<Color>,id:[u8;32],id_len:usize,link:u16,image:u8,align:u8,padding:u8,margin:u8,hidden:bool,display:Option<bool>,align_set:bool,layout:u8,columns:u8,tracks:[u16;4],gap:u8,group:u16,item:u16,group_cols:u8,group_tracks:[u16;4],group_gap:u8,outer:[LayoutGroup;GROUP_DEPTH-1],outer_len:u8,flow:u16,node:u16,width_px:u16,width_pct:u8,max_px:u16,max_pct:u8,min_h:u16,auto_margin:bool,list_none:bool,abs_pos:bool,clip_hidden:bool,button:bool,declared:u32,flex_column:bool,inline_display:bool,underline:Option<bool>,font_px:u8,font_bold:Option<bool>,float_pack:bool,vis_hidden:bool,opacity_zero:bool,gone:bool}
-const EMPTY:Block=Block{buf:[0;TEXT],len:0,kind:0,color:None,bg:None,id:[0;32],id_len:0,link:0,image:0,align:0,padding:0,margin:0,hidden:false,display:None,align_set:false,layout:0,columns:0,tracks:[0;4],gap:0,group:0,item:0,group_cols:0,group_tracks:[0;4],group_gap:0,outer:[NO_GROUP;GROUP_DEPTH-1],outer_len:0,flow:0,node:0,width_px:0,width_pct:0,max_px:0,max_pct:0,min_h:0,auto_margin:false,list_none:false,abs_pos:false,clip_hidden:false,button:false,declared:0,flex_column:false,inline_display:false,underline:None,font_px:0,font_bold:None,float_pack:false,vis_hidden:false,opacity_zero:false,gone:false};
+#[derive(Clone,Copy)]struct Block{buf:[u8;TEXT],len:usize,kind:u8,color:Option<Color>,bg:Option<Color>,id:[u8;32],id_len:usize,link:u16,image:u8,align:u8,padding:u8,margin:u8,hidden:bool,display:Option<bool>,align_set:bool,layout:u8,columns:u8,tracks:[u16;4],gap:u8,group:u16,item:u16,group_cols:u8,group_tracks:[u16;4],group_gap:u8,outer:[LayoutGroup;GROUP_DEPTH-1],outer_len:u8,flow:u16,node:u16,width_px:u16,width_pct:u8,max_px:u16,max_pct:u8,min_h:u16,auto_margin:bool,list_none:bool,abs_pos:bool,clip_hidden:bool,button:bool,declared:u32,flex_column:bool,inline_display:bool,underline:Option<bool>,font_px:u8,font_bold:Option<bool>,float_pack:bool,vis_hidden:bool,opacity_zero:bool,gone:bool,bg2:Option<Color>,border_color:Option<Color>,border_w:u8,radius:u8,shadow:bool}
+const EMPTY:Block=Block{buf:[0;TEXT],len:0,kind:0,color:None,bg:None,id:[0;32],id_len:0,link:0,image:0,align:0,padding:0,margin:0,hidden:false,display:None,align_set:false,layout:0,columns:0,tracks:[0;4],gap:0,group:0,item:0,group_cols:0,group_tracks:[0;4],group_gap:0,outer:[NO_GROUP;GROUP_DEPTH-1],outer_len:0,flow:0,node:0,width_px:0,width_pct:0,max_px:0,max_pct:0,min_h:0,auto_margin:false,list_none:false,abs_pos:false,clip_hidden:false,button:false,declared:0,flex_column:false,inline_display:false,underline:None,font_px:0,font_bold:None,float_pack:false,vis_hidden:false,opacity_zero:false,gone:false,bg2:None,border_color:None,border_w:0,radius:0,shadow:false};
 #[derive(Clone,Copy)]pub struct Page{viewport:usize,links:[(u32,u16);PAGE_LINK_CAP],link_count:usize,link_bytes:[u8;PAGE_URL_BYTES],link_used:usize,blocks:[Block;MAX],pub count:usize,pub styled:usize,pub css_rules:usize,pub images:usize,pub scripts:usize,pub stylesheets:[Link;CSS_LIMIT],pub stylesheet_count:usize,pub image_urls:[Link;IMAGE_LIMIT],pub image_count:usize,pub loaded_images:usize,pub dom_nodes:usize,pub requires_js:bool,pub empty_document:bool,pub truncated:bool,pub form:Form,pub form_focus:bool,title:[u8;96],title_len:usize,pub diag_dropped_selector:usize,pub diag_dropped_at:usize,pub diag_dropped_decl:usize,pub diag_hidden_dropped:usize,pub diag_first_heading:usize}
 pub static mut PAGE:Page=Page::new();
 // Cache storage has no initial Page value. Keep multi-MiB tab snapshots in
@@ -58,7 +58,12 @@ fn rgb_function(s:&[u8])->Option<Color>{
     // Only opaque colors are returned; alpha compositing is not implemented.
     if let Some(a)=parts.next(){if !matches!(a,b"1"|b"1.0"|b"100%"){return None;}}if parts.next().is_some(){return None;}Some(c)
 }
-fn background(s:&[u8])->Option<Color>{if let Some(c)=rgb(s){return Some(c);}let s=trim(s);if s.starts_with(b"linear-gradient(")||s.starts_with(b"radial-gradient("){for token in s.split(|v|v.is_ascii_whitespace()||matches!(*v,b','|b'(' |b')')){if token.starts_with(b"#"){if let Some(c)=rgb(token){return Some(c);}}}}None}
+fn gradient_stops(s:&[u8])->Option<(Color,Option<Color>)>{let s=trim(s);if !(s.starts_with(b"linear-gradient(")||s.starts_with(b"radial-gradient(")){return None;}let mut first=None;let mut i=0;while i<s.len(){let c=if s[i]==b'#'&&i+7<=s.len(){rgb(&s[i..i+7]).map(|c|(c,7)).or_else(||if i+4<=s.len(){rgb(&s[i..i+4]).map(|c|(c,4))}else{None})}else if s[i..].starts_with(b"rgb(")||s[i..].starts_with(b"rgba("){s[i..].iter().position(|v|*v==b')').and_then(|e|rgb(&s[i..i+e+1]).map(|c|(c,e+1)))}else{None};match c{Some((c,n))=>{if first.is_none(){first=Some(c);}else if first!=Some(c){return Some((first.unwrap(),Some(c)));}i+=n;}None=>i+=1,}}first.map(|c|(c,None))}
+fn background(s:&[u8])->Option<Color>{rgb(s).or_else(||gradient_stops(s).map(|(c,_)|c))}
+// Border shorthand subset: width length, style keyword, colour token in any
+// order (rgb()/hex/named/currentColor). Per-side declarations share the one
+// width/colour model; the last side wins for colour, width is the maximum.
+fn border_decl(v:&[u8],cur:Option<Color>)->Option<(u8,Option<Color>)>{let mut w=None;let mut col=None;let mut i=0;while i<v.len(){if v[i]==b'#'&&i+7<=v.len(){if let Some(c)=rgb(&v[i..i+7]){col=Some(c);i+=7;continue;}}if v[i..].starts_with(b"rgb(")||v[i..].starts_with(b"rgba("){if let Some(e)=v[i..].iter().position(|x|*x==b')'){if let Some(c)=rgb(&v[i..i+e+1]){col=Some(c);i+=e+1;continue;}}}i+=1;}for t in v.split(|x|x.is_ascii_whitespace()||*x==b',').filter(|t|!t.is_empty()){if matches!(t,b"none"|b"hidden"){return Some((0,col));}if matches!(t,b"thin"){w=Some(1);}else if matches!(t,b"medium"){w=Some(2);}else if matches!(t,b"thick"){w=Some(3);}else if t.eq_ignore_ascii_case(b"currentColor"){col=cur;}else if let Some(c)=rgb(t){col=Some(c);}else if let Some(n)=length(t){w=Some(n.min(8)as u8);}}if w.is_none()&&col.is_none(){None}else{Some((w.unwrap_or(1),col))}}
 // Decimal CSS lengths in px and rem/em (16px reference size in this renderer).
 fn length(s:&[u8])->Option<u16>{
     let (v,scale)=if let Some(v)=s.strip_suffix(b"rem"){(v,16u32)}else if let Some(v)=s.strip_suffix(b"em"){(v,16)}else{(s.strip_suffix(b"px").unwrap_or(s),1)};
@@ -114,6 +119,9 @@ const COLOR:u32=1<<0;const BG:u32=1<<1;const FONT:u32=1<<2;const ALIGN:u32=1<<3;
 const POSITION:u32=1<<4;const CLIP:u32=1<<5;const WIDTH:u32=1<<6;const MAX_WIDTH:u32=1<<7;
 const HEIGHT:u32=1<<8;const LIST:u32=1<<9;const PADDING:u32=1<<10;const MARGIN:u32=1<<11;
 const GAP:u32=1<<12;const GRID:u32=1<<13;const DIRECTION:u32=1<<14;const DISPLAY:u32=1<<15;const DECORATION:u32=1<<16;const FONT_SIZE:u32=1<<17;const FONT_WEIGHT:u32=1<<18;const FLOAT:u32=1<<19;const VISIBILITY:u32=1<<20;const OPACITY:u32=1<<21;
+const BORDER:u32=1<<22;
+const RADIUS:u32=1<<23;
+const SHADOW:u32=1<<24;
 fn css_delimiter(s:&[u8],wanted:u8)->Option<usize>{
     let(mut quote,mut escaped,mut parens,mut brackets)=(0u8,false,0usize,0usize);
     for(i,&b)in s.iter().enumerate(){if quote!=0{if escaped{escaped=false;}else if b==b'\\'{escaped=true;}else if b==quote{quote=0;}continue;}if matches!(b,b'\''|b'"'){quote=b;continue;}
@@ -186,7 +194,8 @@ fn style(b:&mut Block,s:&[u8],important:bool,vars:Option<&[CssVar]>){
         if imp.is_some()!=important{continue;}if let Some(n)=imp{v=trim(&v[..n]);}
         let resolved;if v.windows(4).any(|w|w==b"var("){let Some(vars)=vars else{continue;};let Some(r)=substitute_vars(v,vars,&mut CssVec::new(),0)else{continue;};resolved=r;v=trim(&resolved);}
         let bit=if k.eq_ignore_ascii_case(b"color"){if let Some(c)=rgb(v){b.color=Some(c);COLOR}else{0}}
-        else if k.eq_ignore_ascii_case(b"background-color")||k.eq_ignore_ascii_case(b"background"){if v==b"transparent"||v==b"none"{b.bg=None;BG}else if let Some(c)=background(v){b.bg=Some(c);BG}else{0}}
+        else if k.eq_ignore_ascii_case(b"background-color"){if v==b"transparent"||v==b"none"{b.bg=None;b.bg2=None;BG}else if let Some(c)=rgb(v){b.bg=Some(c);b.bg2=None;BG}else{0}}
+        else if k.eq_ignore_ascii_case(b"background")||k.eq_ignore_ascii_case(b"background-image"){if v==b"transparent"||v==b"none"{b.bg=None;b.bg2=None;BG}else if let Some((c,c2))=gradient_stops(v){b.bg=Some(c);b.bg2=c2;BG}else if let Some(c)=rgb(v){b.bg=Some(c);b.bg2=None;BG}else{0}}
         else if k.eq_ignore_ascii_case(b"font-weight"){if matches!(v,b"bold"|b"bolder"|b"600"|b"700"|b"800"|b"900"){b.font_bold=Some(true);FONT_WEIGHT}else if matches!(v,b"normal"|b"lighter"|b"100"|b"200"|b"300"|b"400"|b"500"){b.font_bold=Some(false);FONT_WEIGHT}else{0}}
         else if k.eq_ignore_ascii_case(b"font-size"){if let Some(n)=length(v).filter(|n|*n>0){b.font_px=n.clamp(8,36)as u8;FONT_SIZE}else{0}}
         else if k.eq_ignore_ascii_case(b"text-align"){if matches!(v,b"left"|b"start"|b"center"|b"right"|b"end"){b.align_set=true;b.align=if v==b"center"{1}else if matches!(v,b"right"|b"end"){2}else{0};ALIGN}else{0}}
@@ -208,27 +217,37 @@ fn style(b:&mut Block,s:&[u8],important:bool,vars:Option<&[CssVar]>){
         else if k.eq_ignore_ascii_case(b"float"){if matches!(v,b"left"|b"right"){b.float_pack=true;FLOAT}else if v==b"none"{b.float_pack=false;FLOAT}else{0}}
         else if k.eq_ignore_ascii_case(b"visibility"){if matches!(v,b"hidden"|b"collapse"){b.vis_hidden=true;VISIBILITY}else if v==b"visible"{b.vis_hidden=false;VISIBILITY}else{0}}
         else if k.eq_ignore_ascii_case(b"opacity"){let v=v.strip_suffix(b"%").unwrap_or(v);if !v.is_empty()&&v.iter().all(|c|c.is_ascii_digit()||*c==b'.'){b.opacity_zero=!v.iter().any(|c|(b'1'..=b'9').contains(c));OPACITY}else{0}}
+        else if k.eq_ignore_ascii_case(b"border")||k.eq_ignore_ascii_case(b"border-top")||k.eq_ignore_ascii_case(b"border-bottom")||k.eq_ignore_ascii_case(b"border-left")||k.eq_ignore_ascii_case(b"border-right")||k.eq_ignore_ascii_case(b"outline"){if let Some((w,c))=border_decl(v,b.color){b.border_w=if k.eq_ignore_ascii_case(b"border")||k.eq_ignore_ascii_case(b"outline"){w}else{b.border_w.max(w)};if c.is_some(){b.border_color=c;}BORDER}else{0}}
+        else if k.eq_ignore_ascii_case(b"border-width"){if let Some(n)=spacing(v){b.border_w=n.min(8);BORDER}else{0}}
+        else if k.eq_ignore_ascii_case(b"border-color"){if let Some(c)=rgb(v){b.border_color=Some(c);if b.border_w==0{b.border_w=1;}BORDER}else{0}}
+        else if k.eq_ignore_ascii_case(b"border-style"){if matches!(v,b"none"|b"hidden"){b.border_w=0;BORDER}else if matches!(v,b"solid"|b"dashed"|b"dotted"|b"double"){if b.border_w==0{b.border_w=1;}BORDER}else{0}}
+        else if k.eq_ignore_ascii_case(b"border-radius"){let t=v.split(|x|x.is_ascii_whitespace()||*x==b'/').find(|t|!t.is_empty());match t{Some(t)if t.ends_with(b"%")=>{let n=dim(&t[..t.len()-1]).unwrap_or(0);b.radius=if n>=50{24}else{(n/2).min(24)as u8};RADIUS}Some(t)=>match length(t){Some(n)=>{b.radius=n.min(24)as u8;RADIUS}None=>0}None=>0}}
+        else if k.eq_ignore_ascii_case(b"box-shadow"){if v==b"none"{b.shadow=false;SHADOW}else{b.shadow=true;SHADOW}}
         else if k.eq_ignore_ascii_case(b"display"){if v==b"none"{b.display=Some(false);b.layout=0;b.inline_display=false;DISPLAY}else if [b"block".as_slice(),b"inline",b"inline-block",b"flex",b"inline-flex",b"grid",b"inline-grid",b"table",b"list-item",b"contents"].contains(&v){b.display=Some(true);b.inline_display=matches!(v,b"inline"|b"inline-block"|b"inline-flex"|b"inline-grid");b.layout=if matches!(v,b"flex"|b"inline-flex"){1}else if matches!(v,b"grid"|b"inline-grid"){2}else if v==b"contents"{4}else{0};DISPLAY}else{0}}
         else{0};b.declared|=bit;
     }
 }
 fn merge_style(b:&mut Block,s:&Block){
     let f=s.declared;
-    if f&COLOR!=0{b.color=s.color;}if f&BG!=0{b.bg=s.bg;}if f&FONT!=0{b.kind=s.kind;}
+    if f&COLOR!=0{b.color=s.color;}if f&BG!=0{b.bg=s.bg;b.bg2=s.bg2;}if f&FONT!=0{b.kind=s.kind;}
     if f&ALIGN!=0{b.align=s.align;b.align_set=true;}if f&POSITION!=0{b.abs_pos=s.abs_pos;}if f&CLIP!=0{b.clip_hidden=s.clip_hidden;}
     if f&WIDTH!=0{b.width_px=s.width_px;b.width_pct=s.width_pct;}if f&MAX_WIDTH!=0{b.max_px=s.max_px;b.max_pct=s.max_pct;}if f&HEIGHT!=0{b.min_h=s.min_h;}
     if f&LIST!=0{b.list_none=s.list_none;}if f&PADDING!=0{b.padding=s.padding;}if f&MARGIN!=0{b.margin=s.margin;b.auto_margin=s.auto_margin;}
     if f&GAP!=0{b.gap=s.gap;}if f&GRID!=0{b.columns=s.columns;b.tracks=s.tracks;}if f&DIRECTION!=0{b.flex_column=s.flex_column;}
-    if f&DECORATION!=0{b.underline=s.underline;}if f&FONT_SIZE!=0{b.font_px=s.font_px;}if f&FONT_WEIGHT!=0{b.font_bold=s.font_bold;}if f&DISPLAY!=0{b.display=s.display;b.layout=s.layout;b.inline_display=s.inline_display;}if f&FLOAT!=0{b.float_pack=s.float_pack;}if f&VISIBILITY!=0{b.vis_hidden=s.vis_hidden;}if f&OPACITY!=0{b.opacity_zero=s.opacity_zero;}b.declared|=f;
+    if f&DECORATION!=0{b.underline=s.underline;}if f&FONT_SIZE!=0{b.font_px=s.font_px;}if f&FONT_WEIGHT!=0{b.font_bold=s.font_bold;}if f&DISPLAY!=0{b.display=s.display;b.layout=s.layout;b.inline_display=s.inline_display;}if f&FLOAT!=0{b.float_pack=s.float_pack;}if f&VISIBILITY!=0{b.vis_hidden=s.vis_hidden;}if f&OPACITY!=0{b.opacity_zero=s.opacity_zero;}if f&BORDER!=0{b.border_w=s.border_w;b.border_color=s.border_color;}if f&RADIUS!=0{b.radius=s.radius;}if f&SHADOW!=0{b.shadow=s.shadow;}b.declared|=f;
 }
 #[derive(Clone,Copy)]struct Cell{index:usize,start:usize,end:usize,x:usize,w:usize,last:usize}
 const FLOW_CELLS:usize=12;
 struct LayoutRow{cells:[Cell;FLOW_CELLS],len:usize,h:usize}
-#[derive(Default)]pub struct JsReport{pub executed:usize,pub skipped:usize,pub errors:usize,pub external:usize,pub changes:usize,pub modules:usize,pub module_errors:usize,pub skipped_budget:usize,pub slice_exceeded:usize,pub exec_ticks:u64}
+#[derive(Default)]pub struct JsReport{pub executed:usize,pub skipped:usize,pub errors:usize,pub external:usize,pub changes:usize,pub modules:usize,pub module_errors:usize,pub skipped_budget:usize,pub slice_exceeded:usize,pub exec_ticks:u64,pub slice_phase:usize,pub slice_kind:usize,pub slice_index:usize,pub slice_bytes:usize,pub essentials_done:bool}
 // Total JavaScript execution budget per page: 6000 PIT ticks = 60s of eval
-// plus Promise-job time (fetch time excluded). Essential (non-deferred)
-// classics and lifecycle events are exempt; once the budget is spent,
+// plus Promise-job time (fetch time excluded). Batch 3 (S1): every
+// script's slice is capped by the remaining budget (essential classics
+// and bootstrap keep a 15s floor, lifecycle/sync 5s), essential and
+// lifecycle ticks count into exec_ticks, and once the budget is spent
 // remaining defer/async/module scripts are skipped, not fetched or run.
+// Slice kind codes for diagnostics (S2): 0 essential, 1 defer, 2 async,
+// 3 module, 4 bootstrap, 5 lifecycle, 6 DOM sync.
 pub const JS_EXEC_BUDGET_TICKS:u64=6000;
 // Script kinds in document order: 0 essential classic, 1 defer, 2 async,
 // 3 module. Defer/async/module scripts run after the image stage.
@@ -243,7 +262,7 @@ pub struct PendingJs{
     snippets:alloc::vec::Vec<(usize,usize,Link,u8)>,report:JsReport,
     total:usize,external:usize,module_keys:alloc::vec::Vec<alloc::vec::Vec<u8>>,
     phase:u8,index:usize,stage_start:u64,work:u8,checkpoint:crate::webjs::JobCheckpoint,
-    exec_ticks:u64,script_start:u64,
+    exec_ticks:u64,script_start:u64,slice_cap:u64,slice_kind:u8,slice_index:usize,slice_bytes:usize,essentials_done:bool,module_bytes:alloc::vec::Vec<usize>,
 }
 impl PendingJs{
     pub fn worker_slice(&self)->bool{self.phase==6||self.work!=0}
@@ -359,7 +378,6 @@ impl Page{
                 if let Some(e)=src[p..].windows(stop.len()).position(|v|v.eq_ignore_ascii_case(stop)){let at=p+e;if let Some(end)=tag_end(&src[at..]){p=at+end+1;continue;}}
                 break;
             }
-            if !closing&&tag.eq_ignore_ascii_case(b"svg")&&!raw.ends_with(b"/"){if let Some(e)=src[p..].windows(5).position(|v|v.eq_ignore_ascii_case(b"</svg")){let at=p+e;if let Some(end)=tag_end(&src[at..]){p=at+end+1;continue;}}}
             let void=coreweb::void_tag(tag)||raw.ends_with(b"/");
             if overflow>0{if closing{overflow-=1;}else if !void{overflow=overflow.saturating_add(1);}continue;}
             let heading=[b"h1".as_slice(),b"h2",b"h3",b"h4"].iter().any(|v|tag.eq_ignore_ascii_case(v));
@@ -372,7 +390,7 @@ impl Page{
             if depth>=coreweb::DEPTH&&!void{self.push(&mut b);overflow=1;continue;}
             // Keep each source element with explicit parent/child/sibling relationships.
             let node=dom.append(parents[depth-1],start,p-start,false).unwrap_or(parents[depth-1]);
-            let mut next=computed[depth-1];next.len=0;next.id_len=0;next.image=0;next.node=node as u16;next.padding=0;next.margin=0;next.display=None;next.align_set=false;next.declared=0;next.flex_column=false;next.inline_display=false;next.layout=0;next.columns=0;next.tracks=[0;4];next.gap=0;next.width_px=0;next.width_pct=0;next.max_px=0;next.max_pct=0;next.auto_margin=false;next.min_h=0;next.abs_pos=false;next.clip_hidden=false;next.opacity_zero=false;next.button=tag.eq_ignore_ascii_case(b"button");if !void&&!inline_tag(tag){next.flow=node as u16;}let parent=computed[depth-1];if parent.layout==1||parent.layout==2{
+            let mut next=computed[depth-1];next.len=0;next.id_len=0;next.image=0;next.node=node as u16;next.padding=0;next.margin=0;next.display=None;next.align_set=false;next.declared=0;next.flex_column=false;next.inline_display=false;next.layout=0;next.columns=0;next.tracks=[0;4];next.gap=0;next.width_px=0;next.width_pct=0;next.max_px=0;next.max_pct=0;next.auto_margin=false;next.min_h=0;next.abs_pos=false;next.clip_hidden=false;next.opacity_zero=false;next.border_w=0;next.border_color=None;next.radius=0;next.shadow=false;next.button=tag.eq_ignore_ascii_case(b"button");if !void&&!inline_tag(tag){next.flow=node as u16;}let parent=computed[depth-1];if parent.layout==1||parent.layout==2{
                 if parent.group!=0&&parent.group!=parent.node{
                     if (next.outer_len as usize)<next.outer.len(){let n=next.outer_len as usize;next.outer[n]=LayoutGroup{id:parent.group,item:parent.item,cols:parent.group_cols,tracks:parent.group_tracks,gap:parent.group_gap};next.outer_len+=1;}
                 }
@@ -421,6 +439,39 @@ impl Page{
                     if let Some(i)=self.image_urls[..self.image_count].iter().position(|v|v.url[..v.len]==l.url[..l.len]){pic.image=(i+1)as u8;}
                     else if self.image_count<image_cap(){self.image_urls[self.image_count]=l;self.image_count+=1;pic.image=self.image_count as u8;}
                 }self.text(&mut pic,b"[Image] ");if let Some(v)=attr(a,b"alt"){self.text(&mut pic,v);}self.push(&mut pic);}
+            }
+            if tag.eq_ignore_ascii_case(b"svg"){
+                // Inline SVG (batch 3): capture the subtree (first </svg>
+                // closes; nested svg is a bounded-subset limitation) and
+                // rasterise it as an image block in place. The slot carries
+                // no URL, so the desktop image queue skips fetching it.
+                let inner_end=if void{p}else{src[p..].windows(5).position(|v|v.eq_ignore_ascii_case(b"</svg")).map_or(src.len(),|e|p+e)};
+                let doc=&src[start..inner_end];
+                let mut pic=next;pic.kind=2;
+                let want_w=if pic.width_px>0{pic.width_px as usize}else{attr(a,b"width").and_then(dim).unwrap_or(0)as usize};
+                let want_h=if pic.min_h>0{pic.min_h as usize}else{attr(a,b"height").and_then(dim).unwrap_or(0)as usize};
+                let title=attr(a,b"aria-label").filter(|v|!trim(v).is_empty()).or_else(||svg_title(doc));
+                let mut rendered=false;
+                if !pic.hidden{
+                    self.images+=1;
+                    if self.image_count<image_cap(){
+                        let slot=self.image_count;
+                        self.image_urls[slot]=EMPTY_LINK;self.image_count+=1;pic.image=(slot+1)as u8;
+                        if let Some((w,h,px))=svg_rasterize(doc,want_w,want_h,pic.bg.unwrap_or([255,255,255]),pic.color.unwrap_or([0,0,0])){
+                            rendered=self.store_photo(slot,w,h,&px);
+                            if pic.width_px==0&&pic.width_pct==0{pic.width_px=w as u16;}
+                        }
+                    }
+                    if rendered||title.is_some(){
+                        self.text(&mut pic,b"[Image] ");
+                        if let Some(v)=title{self.text(&mut pic,v);}
+                        self.push(&mut pic);
+                    }
+                }
+                if !void{
+                    p=if inner_end<src.len(){tag_end(&src[inner_end..]).map_or(src.len(),|end|inner_end+end+1)}else{src.len()};
+                }
+                b=computed[depth-1];active=b.link;continue;
             }
             if !void{
                 tags[depth]=(tag.as_ptr() as usize-src.as_ptr() as usize,tag.len());parents[depth]=node;computed[depth]=next;variable_scopes[depth]=vars;depth+=1;b=next;active=b.link;
@@ -624,18 +675,42 @@ Object.defineProperty(document,'location',{get:()=>__h5location,set:__h5navigate
         crate::serial::metric("H5K: WEB_CORE_JS_HIERARCHY_NODES=",tree_count as u64);
         crate::serial::metric("H5K: WEB_CORE_JS_BOUND_BLOCKS=",target_count as u64);
         if bootstrap.len()>crate::webjs::source_cap(){return Err("DOM bootstrap exceeds budget");}
-        let phase=if session.is_native(){session.start_initial_eval(&bootstrap)?;6}else{session.exec(&bootstrap)?;session.exec(alloc::format!("__h5advance({})",crate::platform::ticks()).as_bytes())?;1};
+        session.set_slice_ticks(3000);let phase=if session.is_native(){session.start_initial_eval(&bootstrap)?;6}else{session.exec(&bootstrap)?;session.exec(alloc::format!("__h5advance({})",crate::platform::ticks()).as_bytes())?;1};
         snippets.truncate(script_count);
-        Ok(Ok(PendingJs{session:Some(session),targets:targets[..target_count].to_vec(),snippets,report,total:0,external:0,module_keys:Vec::new(),phase,index:0,stage_start:crate::platform::ticks(),work:0,checkpoint:crate::webjs::JobCheckpoint::new(crate::platform::ticks(),false),exec_ticks:0,script_start:0}))
+        Ok(Ok(PendingJs{session:Some(session),targets:targets[..target_count].to_vec(),snippets,report,total:0,external:0,module_keys:Vec::new(),phase,index:0,stage_start:crate::platform::ticks(),work:0,checkpoint:crate::webjs::JobCheckpoint::new(crate::platform::ticks(),false),exec_ticks:0,script_start:crate::platform::ticks(),slice_cap:3000,slice_kind:4,slice_index:0,slice_bytes:bootstrap.len(),essentials_done:false,module_bytes:Vec::new()}))
     }
     // A time-slice kill destroys the native worker, so no further script or
     // DOM sync is possible. Finish degraded: the static page (and the image
     // stage, if it has not run yet) still completes cleanly.
     fn js_degraded(p:&mut PendingJs)->JsStep{
         p.report.slice_exceeded+=1;p.report.exec_ticks=p.exec_ticks;
+        p.report.slice_phase=p.phase as usize;p.report.slice_kind=p.slice_kind as usize;
+        p.report.slice_index=p.slice_index;p.report.slice_bytes=p.slice_bytes;
+        p.report.essentials_done=p.essentials_done;
         crate::serial::metric("H5K: WEB_CORE_JS_SLICE_EXCEEDED=",p.report.slice_exceeded as u64);
+        crate::serial::metric("H5K: WEB_CORE_JS_SLICE_PHASE=",p.phase as u64);
+        crate::serial::metric("H5K: WEB_CORE_JS_SLICE_KIND=",p.slice_kind as u64);
+        crate::serial::metric("H5K: WEB_CORE_JS_SLICE_INDEX=",p.slice_index as u64);
+        crate::serial::metric("H5K: WEB_CORE_JS_SLICE_BYTES=",p.slice_bytes as u64);
+        crate::serial::metric("H5K: WEB_CORE_JS_ESSENTIALS_DONE=",p.essentials_done as u64);
         crate::serial::metric("H5K: WEB_CORE_JS_EXEC_TICKS=",p.exec_ticks);
         JsStep::Done(core::mem::take(&mut p.report),None)
+    }
+    // S1 slice cap in ticks: remaining budget, with a floor for essential
+    // work so a heavy essential phase cannot starve itself to zero.
+    fn js_slice_cap(p:&PendingJs,floor:u64)->u64{
+        let remaining=JS_EXEC_BUDGET_TICKS.saturating_sub(p.exec_ticks);
+        remaining.max(floor).min(3000)
+    }
+    fn js_arm_slice(p:&mut PendingJs,kind:u8,index:usize,bytes:usize,floor:u64){
+        p.slice_kind=kind;p.slice_index=index;p.slice_bytes=bytes;
+        p.slice_cap=Self::js_slice_cap(p,floor);p.script_start=crate::platform::ticks();
+        if let Some(session)=p.session.as_mut(){session.set_slice_ticks(p.slice_cap);}
+        crate::serial::metric("H5K: WEB_CORE_JS_SLICE_CAP_TICKS=",p.slice_cap);
+    }
+    fn js_checkpoint(p:&PendingJs)->crate::webjs::JobCheckpoint{
+        let elapsed=crate::platform::ticks().saturating_sub(p.script_start);
+        crate::webjs::JobCheckpoint::with_budget(crate::platform::ticks(),p.slice_cap.saturating_sub(elapsed).max(50))
     }
     fn js_script_done(p:&mut PendingJs){
         let ticks=crate::platform::ticks().saturating_sub(p.script_start);
@@ -649,7 +724,7 @@ Object.defineProperty(document,'location',{get:()=>__h5location,set:__h5navigate
         match p.work{
             1=>{match session.poll_initial_eval(){
                 Ok(false)=>{},
-                Ok(true)=>{p.report.executed+=1;p.checkpoint=crate::webjs::JobCheckpoint::new(crate::platform::ticks(),false);p.work=2;},
+                Ok(true)=>{p.report.executed+=1;p.checkpoint=Self::js_checkpoint(p);p.work=2;},
                 Err("JavaScript exception - unsupported API or syntax")=>{p.report.errors+=1;Self::js_script_done(p);p.work=0;},
                 Err(e)if js_slice_dead(e)=>{Self::js_script_done(p);return Ok(Some(Self::js_degraded(p)));},
                 Err(e)=>return Err(e),
@@ -680,7 +755,7 @@ Object.defineProperty(document,'location',{get:()=>__h5location,set:__h5navigate
                     Ok(false)=>return Ok(JsStep::Pending),
                     Ok(true)=>{
                         match session.exec(alloc::format!("__h5advance({})",crate::platform::ticks()).as_bytes()){
-                            Ok(())=>{p.phase=1;p.index=0;p.stage_start=crate::platform::ticks();},
+                            Ok(())=>{Self::js_script_done(p);p.phase=1;p.index=0;p.stage_start=crate::platform::ticks();},
                             Err(e)if js_slice_dead(e)=>return Ok(Self::js_degraded(p)),
                             Err(e)=>return Err(e),
                         }
@@ -716,7 +791,8 @@ Object.defineProperty(document,'location',{get:()=>__h5location,set:__h5navigate
                     crate::serial::metric("H5K: WEB_CORE_JS_SCRIPT_ORDINAL=",(p.report.executed+p.report.errors)as u64);crate::serial::metric("H5K: WEB_CORE_JS_SCRIPT_BYTES=",source.len()as u64);
                     let session=p.session.as_mut().unwrap();
                     if !session.is_native(){crate::serial::metric("H5K: WEB_CORE_JS_FUEL_USED=",session.fuel_used());}
-                    p.script_start=crate::platform::ticks();
+                    Self::js_arm_slice(p,kind,p.index-1,source.len(),if deferred{100}else{1500});
+                    let session=p.session.as_mut().unwrap();
                     if session.is_native(){
                         match session.start_initial_eval(source){
                             Ok(())=>{p.work=1;crate::serial::line("H5K: BROWSER_JS_NATIVE_EVAL_QUEUED");},
@@ -746,7 +822,7 @@ Object.defineProperty(document,'location',{get:()=>__h5location,set:__h5navigate
                         Err(e)if js_slice_dead(e)=>return Ok(Self::js_degraded(p)),
                         Err(e)=>return Err(e),
                     }
-                    if p.has_deferred(){p.phase=7;return Ok(JsStep::AwaitingImages);}
+                    p.essentials_done=true;if p.has_deferred(){p.phase=7;return Ok(JsStep::AwaitingImages);}
                     p.phase=3;p.index=0;p.stage_start=crate::platform::ticks();
                 }
             }
@@ -769,7 +845,7 @@ Object.defineProperty(document,'location',{get:()=>__h5location,set:__h5navigate
                     }else{key.extend_from_slice(base.split(|v|*v==b'#').next().unwrap_or(base));key.extend_from_slice(b"#h5inline");key.extend_from_slice(alloc::format!("{:03}",ordinal).as_bytes());src.get(start..start.saturating_add(len)).ok_or("Stale script document")?.to_vec()};
                     if source.len()>crate::webjs::source_cap()||source.len()>crate::webjs::document_source_cap().saturating_sub(p.total){p.report.skipped+=1;return Ok(JsStep::Pending);}p.total+=source.len();
                     let session=p.session.as_mut().unwrap();
-                    if session.add_module(&key,source){p.module_keys.push(key);}else{p.report.skipped+=1;}
+                    let source_len=source.len();if session.add_module(&key,source){p.module_keys.push(key);p.module_bytes.push(source_len);}else{p.report.skipped+=1;}
                     return Ok(JsStep::Pending);
                 }
                 crate::serial::metric("H5K: WEB_CORE_JS_PRELOAD_TICKS=",crate::platform::ticks().saturating_sub(p.stage_start));p.phase=8;p.index=0;p.stage_start=crate::platform::ticks();
@@ -779,7 +855,7 @@ Object.defineProperty(document,'location',{get:()=>__h5location,set:__h5navigate
                 match p.work{
                     1=>{match session.poll_initial_eval(){
                         Ok(false)=>return Ok(JsStep::Pending),
-                        Ok(true)=>{p.checkpoint=crate::webjs::JobCheckpoint::new(crate::platform::ticks(),false);p.work=2;},
+                        Ok(true)=>{p.checkpoint=Self::js_checkpoint(p);p.work=2;},
                         Err("JavaScript exception - unsupported API or syntax")=>{p.report.errors+=1;p.report.module_errors+=1;Self::js_script_done(p);p.work=0;p.index+=1;},
                         Err(e)if js_slice_dead(e)=>{Self::js_script_done(p);return Ok(Self::js_degraded(p));},
                         Err(e)=>return Err(e)
@@ -797,9 +873,9 @@ Object.defineProperty(document,'location',{get:()=>__h5location,set:__h5navigate
                     p.index=p.module_keys.len();
                 }
                 if let Some(key)=p.module_keys.get(p.index).cloned(){
-                    let session=p.session.as_mut().unwrap();
                     crate::serial::metric("H5K: WEB_CORE_JS_MODULE_ORDINAL=",p.index as u64);
-                    p.script_start=crate::platform::ticks();
+                    Self::js_arm_slice(p,3,p.index,p.module_bytes.get(p.index).copied().unwrap_or(0),100);
+                    let session=p.session.as_mut().unwrap();
                     if session.is_native(){
                         match session.start_initial_module(&key){Ok(())=>p.work=1,Err(e)if js_slice_dead(e)=>return Ok(Self::js_degraded(p)),Err(e)=>return Err(e)}
                         return Ok(JsStep::Pending);
@@ -814,11 +890,12 @@ Object.defineProperty(document,'location',{get:()=>__h5location,set:__h5navigate
             3|4=>{
                 let session=p.session.as_mut().unwrap();
                 if session.is_native(){match p.work{
-                    1=>{match session.poll_initial_eval(){Ok(false)=>return Ok(JsStep::Pending),Ok(true)=>{p.work=2;p.checkpoint=crate::webjs::JobCheckpoint::new(crate::platform::ticks(),false);},Err("JavaScript exception - unsupported API or syntax")=>{p.report.errors+=1;p.work=0;p.phase+=1;},Err(e)if js_slice_dead(e)=>return Ok(Self::js_degraded(p)),Err(e)=>return Err(e)}return Ok(JsStep::Pending);},
+                    1=>{match session.poll_initial_eval(){Ok(false)=>return Ok(JsStep::Pending),Ok(true)=>{p.work=2;p.checkpoint=Self::js_checkpoint(p);},Err("JavaScript exception - unsupported API or syntax")=>{p.report.errors+=1;p.work=0;p.phase+=1;},Err(e)if js_slice_dead(e)=>return Ok(Self::js_degraded(p)),Err(e)=>return Err(e)}return Ok(JsStep::Pending);},
                     2=>{match session.start_job_batch(&mut p.checkpoint){Ok(())=>p.work=3,Err(e)if js_slice_dead(e)=>return Ok(Self::js_degraded(p)),Err(e)=>return Err(e)}return Ok(JsStep::Pending);},
-                    3=>{match session.poll_job_batch(&mut p.checkpoint){Ok(Some(more))=>{if more{p.work=2;}else{p.work=0;p.phase+=1;}},Ok(None)=>{},Err(e)if js_slice_dead(e)=>return Ok(Self::js_degraded(p)),Err(e)=>return Err(e)}return Ok(JsStep::Pending);},_=>{}
+                    3=>{match session.poll_job_batch(&mut p.checkpoint){Ok(Some(more))=>{if more{p.work=2;}else{Self::js_script_done(p);p.work=0;p.phase+=1;}},Ok(None)=>{},Err(e)if js_slice_dead(e)=>return Ok(Self::js_degraded(p)),Err(e)=>return Err(e)}return Ok(JsStep::Pending);},_=>{}
                 }}
                 let code=if p.phase==3{b"document.readyState='interactive';__h5fire('DOMContentLoaded');".as_slice()}else{b"document.readyState='complete';__h5fire('load');".as_slice()};
+                Self::js_arm_slice(p,5,if p.phase==3{0}else{1},code.len(),500);
                 let session=p.session.as_mut().unwrap();
                 if session.is_native(){
                     match session.start_initial_eval(code){Ok(())=>p.work=1,Err(e)if js_slice_dead(e)=>return Ok(Self::js_degraded(p)),Err(e)=>return Err(e)}
@@ -827,6 +904,7 @@ Object.defineProperty(document,'location',{get:()=>__h5location,set:__h5navigate
                 match session.exec(code){Ok(())=>match session.drain_jobs(){Ok(())=>{},Err(e)if js_slice_dead(e)=>return Ok(Self::js_degraded(p)),Err(e)=>return Err(e)},Err("JavaScript exception - unsupported API or syntax")=>p.report.errors+=1,Err(e)if js_slice_dead(e)=>return Ok(Self::js_degraded(p)),Err(e)=>return Err(e)}p.phase+=1;
             }
             5=>{
+                Self::js_arm_slice(p,6,0,0,500);
                 let session=p.session.as_mut().unwrap();
                 let mut count=[0u8;32];
                 let n=match session.eval(b"String(__h5eventErrors)",&mut count){Ok(n)=>n,Err(e)if js_slice_dead(e)=>return Ok(Self::js_degraded(p)),Err(e)=>return Err(e)};
@@ -834,7 +912,7 @@ Object.defineProperty(document,'location',{get:()=>__h5location,set:__h5navigate
                 crate::serial::metric("H5K: WEB_CORE_JS_EVENT_ERRORS=",event_errors as u64);
                 let session=p.session.as_mut().unwrap();
                 if !session.is_native(){crate::serial::metric("H5K: WEB_CORE_JS_FUEL_USED=",session.fuel_used());}
-                p.report.errors+=session.job_errors()+event_errors;
+                p.report.errors+=session.job_errors()+event_errors;p.report.essentials_done=p.essentials_done;
                 p.report.exec_ticks=p.exec_ticks;
                 crate::serial::metric("H5K: WEB_CORE_JS_EXEC_TICKS=",p.exec_ticks);
                 let mut live=LivePage{session:p.session.take().ok_or("JavaScript pipeline completed")?,targets:core::mem::take(&mut p.targets),added:[None;8],next_timer:None,api_pending:false,navigation:None};
@@ -886,14 +964,31 @@ Object.defineProperty(document,'location',{get:()=>__h5location,set:__h5navigate
         live.session.drain_jobs()?;let changed=self.sync_live(live)?;Self::refresh_timer(live)?;Ok((true,changed))
     }
 
+    fn store_photo(&mut self,i:usize,w:usize,h:usize,bytes:&[u8])->bool{
+        if w==0||h==0||w>PIX_W||h>PIX_H||bytes.len()<w*h*3{return false;}
+        let len=w*h*3;
+        if i<BASE_IMAGES{let photo=unsafe{&mut (*core::ptr::addr_of_mut!(PHOTOS))[i]};if photo.w==0{self.loaded_images+=1;}photo.bytes[..len].copy_from_slice(&bytes[..len]);photo.w=w;photo.h=h;}
+        else{let mut data=alloc::vec::Vec::new();if data.try_reserve_exact(len).is_err(){return false;}data.extend_from_slice(&bytes[..len]);let slot=unsafe{&mut (*core::ptr::addr_of_mut!(EXTRA_PHOTOS))[i-BASE_IMAGES]};if slot.is_none(){self.loaded_images+=1;}*slot=Some(alloc::rc::Rc::new(ExtraPhoto{w,h,bytes:data}));}
+        true
+    }
     pub fn load_image(&mut self,i:usize,bytes:&[u8])->bool{
         if i>=self.image_count||i>=image_cap(){return false;}
+        // External SVG (batch 3): sniff the root element, rasterise with
+        // the referencing block's declared size / background / colour.
+        let head=&bytes[..bytes.len().min(1024)];
+        if head.windows(4).any(|w|w.eq_ignore_ascii_case(b"<svg")){
+            let block=self.blocks[..self.count].iter().find(|b|b.image as usize==i+1).copied().unwrap_or(EMPTY);
+            let want_w=block.width_px as usize;
+            let want_h=block.min_h as usize;
+            return match svg_rasterize(bytes,want_w,want_h,block.bg.unwrap_or([255,255,255]),block.color.unwrap_or([0,0,0])){
+                Some((w,h,px))=>self.store_photo(i,w,h,&px),
+                None=>false,
+            };
+        }
         let scratch=unsafe{&mut *core::ptr::addr_of_mut!(IMAGE_SCRATCH)};let mut w=0u32;let mut h=0u32;
         if unsafe{hi5_image_decode(bytes.as_ptr(),bytes.len(),scratch.as_mut_ptr(),PIX_CAP,&mut w,&mut h)}!=1||w==0||h==0||w as usize>PIX_W||h as usize>PIX_H{return false;}
-        let(w,h)=(w as usize,h as usize);let len=w*h*3;
-        if i<BASE_IMAGES{let photo=unsafe{&mut (*core::ptr::addr_of_mut!(PHOTOS))[i]};if photo.w==0{self.loaded_images+=1;}photo.bytes[..len].copy_from_slice(&scratch[..len]);photo.w=w;photo.h=h;}
-        else{let mut data=alloc::vec::Vec::new();if data.try_reserve_exact(len).is_err(){return false;}data.extend_from_slice(&scratch[..len]);let slot=unsafe{&mut (*core::ptr::addr_of_mut!(EXTRA_PHOTOS))[i-BASE_IMAGES]};if slot.is_none(){self.loaded_images+=1;}*slot=Some(alloc::rc::Rc::new(ExtraPhoto{w,h,bytes:data}));}
-        true
+        let(w,h)=(w as usize,h as usize);
+        self.store_photo(i,w,h,&scratch[..w*h*3])
     }
     fn cols(b:&Block,width:usize)->usize{if matches!(b.kind,3|4){return TEXT;}(width.saturating_sub((b.padding as usize+b.margin as usize)*2)/if b.kind==1{14}else{9}).clamp(8,TEXT)}
     fn font_size(b:&Block)->u32{if b.font_px>0{(b.font_px as u32).clamp(8,36)}else if b.kind==1{24}else{16}}
@@ -936,7 +1031,7 @@ Object.defineProperty(document,'location',{get:()=>__h5location,set:__h5navigate
                     // Intrinsic item width is its widest text block; multi-block
                     // items (li>a+span) stack inside the cell via card draw.
                     let mut cw=0usize;let mut ok=true;
-                    for i in starts[j]..ends[j]{let v=&self.blocks[i];if v.len==0{continue;}if v.kind>=2||v.width_px!=0||v.width_pct!=0{ok=false;break;}
+                    for i in starts[j]..ends[j]{let v=&self.blocks[i];if v.len==0{continue;}if v.kind>=2||v.width_px!=0||(v.width_pct!=0&&v.width_pct<100){ok=false;break;}
                         cw=cw.max(Self::text_width(v,&v.buf[..v.len])+2*(v.padding as usize+v.margin as usize+4));}
                     if !ok||cw==0||x+cw>width{break;}
                     let cell=Cell{index:starts[j],start:0,end:self.blocks[starts[j]].len,x,w:cw,last:if ends[j]==starts[j]+1{0}else{ends[j]}};
@@ -968,18 +1063,38 @@ Object.defineProperty(document,'location',{get:()=>__h5location,set:__h5navigate
         // and len0 id placeholders inside the run no longer break packing.
         let packable=|v:&Block|v.width_px==0&&(v.width_pct==0||v.width_pct>=100)&&v.max_px==0&&(v.max_pct==0||v.max_pct>=100)&&(v.kind==0||(v.kind==1&&v.len<=40))&&v.len>0;
         if *offset==0&&packable(b)&&(b.flow!=0||b.float_pack){
+            // Batch 3 (P1): nav-shaped runs may pack across flex/grid items
+            // of the same group (or same outer item) when the group row
+            // former rejected: each item contributes exactly one short
+            // block, at least three items, total intrinsic width fits.
+            // This rescues ul{display:flex} li>a>span centred labels under
+            // a page-grid/header ancestor, where flows differ per li and
+            // items differ per label. Multi-block items (cards) break the
+            // run on their second block, so article cards do not pack.
             let mut count=0;let mut used=0usize;let mut at=*index;
             let mut all_center=true;let mut all_right=true;
+            let mut nav_used=false;let mut seen_items=[0u16;FLOW_CELLS];
             while count<FLOW_CELLS&&at<end_index{
                 if self.blocks[at].len==0{at+=1;continue;}
                 let v=&self.blocks[at];let g=Self::group_at(v,level);
                 let same_group=if group.id==0{g.id==0}else{g.id==group.id&&g.item==group.item};
-                if !packable(v)||!same_group||!(v.flow==b.flow||(v.float_pack&&b.float_pack)){break;}
+                let same_flow=v.flow==b.flow||(v.float_pack&&b.float_pack);
+                let nav_shape=group.id!=0&&g.id==group.id&&v.len<=40&&b.len<=40;
+                if !packable(v)||!(same_group||nav_shape)||!(same_flow||nav_shape){break;}
+                if !(same_group&&same_flow){
+                    // One block per innermost item: at an outer level the
+                    // level item is the shared header, so key on v.item
+                    // (the li) rather than g.item.
+                    let item_key=if v.item!=0{v.item}else{g.item};
+                    if item_key!=0&&seen_items[..count].contains(&item_key){break;}
+                    nav_used=true;
+                }
                 let cw=Self::text_width(v,&v.buf[..v.len])+2*(v.padding as usize+v.margin as usize+3)+2;
                 if used+cw>width{break;}
                 all_center&=v.align==1;all_right&=v.align==2;
+                seen_items[count]=if v.item!=0{v.item}else{g.item};
                 row.cells[count]=Cell{index:at,start:0,end:v.len,x:used,w:cw,last:0};used+=cw;count+=1;at+=1;
-            }if count>1{let shift=if all_center{width.saturating_sub(used)/2}else if all_right{width.saturating_sub(used)}else{0};for cell in &mut row.cells[..count]{cell.x+=shift;}
+            }if count>1&&(!nav_used||count>=3){let shift=if all_center{width.saturating_sub(used)/2}else if all_right{width.saturating_sub(used)}else{0};for cell in &mut row.cells[..count]{cell.x+=shift;}
                 row.len=count;row.h=(0..count).map(|j|Self::height(&self.blocks[row.cells[j].index])).max().unwrap_or(22);*index=at;return Some(row);}
             row.cells[0]=Cell{index:*index,start:*offset,end:b.len,x:0,w:width,last:0};
         }
@@ -1034,8 +1149,14 @@ Object.defineProperty(document,'location',{get:()=>__h5location,set:__h5navigate
     }
     fn draw_line(&self,c:&Canvas,b:&Block,x:usize,y:usize,width:usize,start:usize,end:usize,floor:usize,ink:Color,sub:Color){
         if y>=floor{return;}let right=x+width;let height=Self::cell_height(b,width);let visible=height.min(floor-y);
-        if let Some(p)=Self::photo(b){let(w,h)=Self::image_size(b,&p,width);let ox=if b.align==1{x+(width-w)/2}else if b.align==2{x+width-w}else{x+3.min(width.saturating_sub(w))};for j in 0..h.min(floor-y){for k in 0..w{let at=((j*p.h/h)*p.w+k*p.w/w)*3;c.pixel(ox+k,y+j,[p.bytes[at],p.bytes[at+1],p.bytes[at+2]]);}}return;}
-        if let Some(bg)=b.bg{c.rect(x,y,width,visible,bg);}else if b.kind==2{c.rect(x,y,width,visible,sub);}else if b.button{c.rect(x,y,width.min(180),visible,[227,231,237]);}
+        if let Some(p)=Self::photo(b){let(w,h)=Self::image_size(b,&p,width);let ox=if b.align==1{x+(width-w)/2}else if b.align==2{x+width-w}else{x+3.min(width.saturating_sub(w))};if b.shadow{c.rect(ox+2,y+3,w,h.min(floor-y),[198,204,212]);}for j in 0..h.min(floor-y){for k in 0..w{let at=((j*p.h/h)*p.w+k*p.w/w)*3;c.pixel(ox+k,y+j,[p.bytes[at],p.bytes[at+1],p.bytes[at+2]]);}}if b.border_w>0{let bc=b.border_color.unwrap_or([120,128,138]);let bw=(b.border_w as usize).min(4);let hh=h.min(floor-y);c.rect(ox,y,w,bw.min(hh),bc);if hh>bw{c.rect(ox,y+hh-bw,w,bw,bc);}c.rect(ox,y,bw.min(w),hh,bc);if w>bw{c.rect(ox+w-bw,y,bw,hh,bc);}}return;}
+        // Chrome-lite (batch 3): shadow offset, border frame, radius-clipped
+        // background with vertical two-stop gradient when declared.
+        if b.shadow&&(b.bg.is_some()||b.border_w>0){c.round(x+2,y+3,width,visible,b.radius as usize,[198,204,212]);}
+        let bw=(b.border_w as usize).min(4);
+        if bw>0&&width>2*bw&&visible>bw{c.round(x,y,width,visible,b.radius as usize,b.border_color.unwrap_or([120,128,138]));}
+        let (ix,iy,iw,ih)=if bw>0&&width>2*bw&&(b.bg.is_some()||b.kind==2){(x+bw,y+bw,width-2*bw,visible.saturating_sub(2*bw))}else{(x,y,width,visible)};
+        if let Some(bg)=b.bg{match b.bg2{Some(bg2)=>{for j in 0..ih{let t=if height>1{j*255/(height-1)}else{0};let col=[((bg[0]as usize*(255-t)+bg2[0]as usize*t)/255)as u8,((bg[1]as usize*(255-t)+bg2[1]as usize*t)/255)as u8,((bg[2]as usize*(255-t)+bg2[2]as usize*t)/255)as u8];let r=(b.radius as usize).saturating_sub(bw);let isqrt=|n:usize|{let mut v=0;while (v+1)*(v+1)<=n{v+=1;}v};let inset=if r>0&&j<r{r-isqrt(r*r-(r-j)*(r-j))}else if r>0&&j+1>ih.saturating_sub(r){let d=j+1-(ih-r);r-isqrt(r*r-d*d)}else{0};if iw>2*inset{c.rect(ix+inset,iy+j,iw-2*inset,1,col);}}}None=>c.round(ix,iy,iw,ih,b.radius as usize,bg),}}else if b.kind==2{c.round(ix,iy,iw,ih,b.radius as usize,sub);}else if b.button{c.rect(x,y,width.min(180),visible,[227,231,237]);}
         if y+height>floor{return;}
         if let Ok(t)=core::str::from_utf8(trim(&b.buf[start..end])){let mut color=b.color.unwrap_or(if b.link!=0{[31,97,185]}else{ink});let bg=b.bg.unwrap_or(if b.kind==2{sub}else{[255,255,255]});let lum=|c:Color| (299*c[0]as i32+587*c[1]as i32+114*c[2]as i32)/1000;if (lum(color)-lum(bg)).abs()<45{color=if lum(bg)>128{[30,34,40]}else{[240,243,247]};}let inset=b.padding as usize+b.margin as usize+3;let tw=Self::text_width(b,t.as_bytes());let tx=if b.align==1{x+width.saturating_sub(tw)/2}else if b.align==2{right.saturating_sub(tw+inset).max(x)}else{x+inset};
             if matches!(b.kind,3|4){let cw=if b.kind==3{width.min(420)}else{width.min(180)};let ox=if b.align==1{x+(width-cw)/2}else{x};if cw<14{return;}c.round(ox+2,y+2,cw-4,height-4,5,if b.kind==3&&self.form_focus{[207,224,247]}else{[227,231,237]});let val=if b.kind==3&&self.form.len>0{core::str::from_utf8(&self.form.value[..self.form.len]).unwrap_or("")}else{t};c.text_limit(ox+10,y+10,val,[30,34,40],false,ox+cw-5);}
@@ -1316,31 +1437,57 @@ fn media_feature(s:&[u8],width:usize)->Option<bool>{
     }
 }
 fn media_clause(s:&[u8],width:usize)->bool{
-    let mut q=trim(s);let mut negate=false;
+    // Batch 3 (P5): a leading screen/all no longer decides the clause, so
+    // `screen and (prefers-color-scheme: dark)` does not apply
+    // unconditionally. Unknown features are ignored only when a width
+    // feature decides; an unknown-only clause never applies. `not` with a
+    // media type negates the type test and the features must still hold
+    // for a non-matching type (`not print and (min-width:900px)` is false
+    // at 503, true at 1000); for the matching type it negates the feature
+    // result (`not screen and (min-width:900px)` is true at 503).
+    let mut q=trim(s);
+    let mut negate=false;
     if let Some(v)=q.strip_prefix(b"not "){negate=true;q=trim(v);}
     if let Some(v)=q.strip_prefix(b"only "){q=trim(v);}
-    let mut decided=false;
+    let mut type_match:Option<bool>=None;
     if !q.starts_with(b"("){
         let end=q.iter().position(|b|b.is_ascii_whitespace()).unwrap_or(q.len());
         let kind=&q[..end];
-        if !matches!(kind,b"screen"|b"all"){
-            // print/speech/etc never match this renderer; `not print` does.
-            return negate&&kind.iter().all(|b|ident(*b));
+        if kind.is_empty()||!kind.iter().all(|b|ident(*b)){return false;}
+        type_match=Some(matches!(kind,b"screen"|b"all"));
+        q=trim(&q[end..]);
+        if !q.is_empty(){
+            let Some(v)=q.strip_prefix(b"and")else{return false;};
+            q=trim(v);
+            if q.is_empty(){return false;}
         }
-        decided=true;q=trim(&q[end..]);if q.is_empty(){return !negate;}
-        let Some(v)=q.strip_prefix(b"and")else{return false;};q=trim(v);
     }
-    for _ in 0..8{
+    // Feature result: Some(true) width-decided (unknown ignored) or no
+    // features, Some(false) a width feature failed, None unknown-only.
+    let mut width_true=false;
+    let mut width_false=false;
+    let mut unknown=false;
+    while !q.is_empty(){
         let Some(v)=q.strip_prefix(b"(")else{return false;};
         let Some(end)=v.iter().position(|b|*b==b')')else{return false;};
         match media_feature(trim(&v[..end]),width){
-            Some(true)=>decided=true,
-            Some(false)=>return negate,
-            None=>{},
+            Some(true)=>width_true=true,
+            Some(false)=>width_false=true,
+            None=>unknown=true,
         }
-        q=trim(&v[end+1..]);if q.is_empty(){return decided!=negate;}
-        let Some(v)=q.strip_prefix(b"and")else{return false;};q=trim(v);
-    }false
+        q=trim(&v[end+1..]);
+        if q.is_empty(){break;}
+        let Some(v)=q.strip_prefix(b"and")else{return false;};
+        q=trim(v);
+        if q.is_empty(){return false;}
+    }
+    let feat=if width_false{Some(false)}else if width_true{Some(true)}else if unknown{None}else{Some(true)};
+    match (negate,type_match){
+        (false,Some(true))|(false,None)=>feat==Some(true),
+        (false,Some(false))=>false,
+        (true,Some(true))|(true,None)=>feat==Some(false),
+        (true,Some(false))=>feat==Some(true),
+    }
 }
 fn media_applies(s:&[u8],width:usize)->bool{s.split(|b|*b==b',').take(8).any(|q|media_clause(q,width))}
  // Leading CSS imports only; preserve source order and evaluate supported media conditions.
@@ -1371,7 +1518,7 @@ fn supports_decl(s:&[u8])->bool{
     let k=trim(&s[..i]);let v=trim(&s[i+1..]);
     if k.starts_with(b"--"){return true;}
     if k.eq_ignore_ascii_case(b"display"){return [b"block".as_slice(),b"inline",b"inline-block",b"flex",b"inline-flex",b"grid",b"inline-grid",b"table",b"list-item",b"contents",b"none"].contains(&v);}
-    [b"color".as_slice(),b"background",b"background-color",b"font-weight",b"font-size",b"text-align",b"text-decoration",b"position",b"width",b"max-width",b"height",b"min-height",b"list-style",b"list-style-type",b"padding",b"padding-inline",b"padding-block",b"margin",b"margin-inline",b"gap",b"grid-gap",b"grid-template-columns",b"flex-direction",b"flex-flow",b"float",b"visibility",b"opacity",b"clip",b"clip-path"].iter().any(|p|k.eq_ignore_ascii_case(p))
+    [b"color".as_slice(),b"background",b"background-color",b"font-weight",b"font-size",b"text-align",b"text-decoration",b"position",b"width",b"max-width",b"height",b"min-height",b"list-style",b"list-style-type",b"padding",b"padding-inline",b"padding-block",b"margin",b"margin-inline",b"gap",b"grid-gap",b"grid-template-columns",b"flex-direction",b"flex-flow",b"float",b"visibility",b"opacity",b"clip",b"clip-path",b"border",b"border-width",b"border-color",b"border-style",b"border-radius",b"box-shadow",b"background-image"].iter().any(|p|k.eq_ignore_ascii_case(p))
 }
 fn supports_applies(mut q:&[u8])->bool{
     let mut negate=false;
@@ -1427,6 +1574,430 @@ fn css_rules(mut css:&[u8],out:&mut[Rule],count:&mut usize,viewport:usize,level:
 fn string_expression(mut s:&[u8],out:&mut[u8;TEXT])->Option<usize>{let mut n=0;for _ in 0..8{let (v,rest)=literal(trim(s))?;if v.len()>out.len()-n{return None;}out[n..n+v.len()].copy_from_slice(v);n+=v.len();let rest=trim(rest);if matches!(rest,b""|b";"){return Some(n);}s=rest.strip_prefix(b"+")?;}None}
 fn literal(s:&[u8])->Option<(&[u8],&[u8])>{let q=*s.first()?;if q!=b'\''&&q!=b'"'{return None;}let e=s[1..].iter().position(|v|*v==q)?+1;let a=&s[1..e];if a.iter().any(|v|*v<32||*v>=127||*v==b'\\'){return None;}Some((a,&s[e+1..]))}
 // Uncompressed 24-bit BMP only; bounded dimensions and checked offsets.
+// Bounded inline/external SVG subset rasteriser (batch 3). Shapes and
+// paths only: rect/circle/ellipse/line/polyline/polygon/path (M L H V C S
+// Q T A Z, absolute and relative, curves flattened, arcs as chords), fill
+// and stroke with inheritance, viewBox scaling, translate/scale/matrix
+// transforms. No script, no external references, no <use>/<image>/<text>:
+// unknown elements are skipped, never fetched. Caps: 512 KiB input,
+// 1024 shapes, 20000 path points, nesting depth 32, raster <=320x180.
+// Fill uses the even-odd rule, which gives letter counters (BBC blocks)
+// correctly; overlapping subpaths in one path may hole instead of union.
+
+fn svg_floor(v:f32)->f32{let i=v as i32 as f32;if v<i{i-1.0}else{i}}
+fn svg_ceil(v:f32)->f32{let i=v as i32 as f32;if v>i{i+1.0}else{i}}
+fn svg_round(v:f32)->f32{svg_floor(v+0.5)}
+fn svg_num(s:&[u8])->Option<f32>{
+    let s=trim(s);
+    if s.is_empty()||s.len()>24{return None;}
+    let text=core::str::from_utf8(s).ok()?;
+    let v:f32=text.parse().ok()?;
+    (v.is_finite()&&v.abs()<=1_000_000.0).then_some(v)
+}
+fn svg_len(s:&[u8])->Option<f32>{
+    let s=trim(s);
+    let s=s.strip_suffix(b"px").unwrap_or(s);
+    if s.ends_with(b"%"){return None;}
+    svg_num(s)
+}
+fn svg_color(v:&[u8],current:Color)->Option<Option<Color>>{
+    let v=trim(v);
+    if v.eq_ignore_ascii_case(b"none")||v.eq_ignore_ascii_case(b"transparent"){return Some(None);}
+    if v.eq_ignore_ascii_case(b"currentColor"){return Some(Some(current));}
+    if let Some(c)=rgb(v){return Some(Some(c));}
+    // Extended named colours common in icon sets.
+    let named=[(b"grey".as_slice(),[128,128,128]),(b"silver",[192,192,192]),(b"maroon",[128,0,0]),(b"purple",[128,0,128]),(b"fuchsia",[255,0,255]),(b"lime",[0,255,0]),(b"olive",[128,128,0]),(b"yellow",[255,255,0]),(b"aqua",[0,255,255]),(b"teal",[0,128,128]),(b"orange",[255,165,0]),(b"pink",[255,192,203]),(b"brown",[165,42,42]),(b"gold",[255,215,0])];
+    for (n,c) in named{if v.eq_ignore_ascii_case(n){return Some(Some(c));}}
+    None
+}
+#[derive(Clone,Copy)]
+struct SvgCtx{fill:Option<Color>,stroke:Option<Color>,stroke_w:f32,alpha:f32,m:[f32;6]}
+fn svg_mul(a:[f32;6],b:[f32;6])->[f32;6]{
+    [a[0]*b[0]+a[2]*b[1],a[1]*b[0]+a[3]*b[1],a[0]*b[2]+a[2]*b[3],a[1]*b[2]+a[3]*b[3],a[0]*b[4]+a[2]*b[5]+a[4],a[1]*b[4]+a[3]*b[5]+a[5]]
+}
+fn svg_numbers(s:&[u8],out:&mut alloc::vec::Vec<f32>,cap:usize)->bool{
+    let mut i=0;
+    while i<s.len(){
+        while i<s.len()&&(s[i].is_ascii_whitespace()||s[i]==b','){i+=1;}
+        if i>=s.len(){break;}
+        let start=i;
+        if matches!(s[i],b'-'|b'+'){i+=1;}
+        let mut dot=false;
+        while i<s.len()&&(s[i].is_ascii_digit()||(s[i]==b'.'&&!dot)){if s[i]==b'.'{dot=true;}i+=1;}
+        if i<s.len()&&matches!(s[i],b'e'|b'E'){
+            let mut j=i+1;
+            if j<s.len()&&matches!(s[j],b'-'|b'+'){j+=1;}
+            if j<s.len()&&s[j].is_ascii_digit(){i=j;while i<s.len()&&s[i].is_ascii_digit(){i+=1;}}
+        }
+        if i==start{return false;}
+        match svg_num(&s[start..i]){Some(v)=>{if out.len()>=cap{return false;}out.push(v);}None=>return false}
+    }
+    true
+}
+fn svg_transform(v:&[u8])->Option<[f32;6]>{
+    let mut m=[1.0,0.0,0.0,1.0,0.0,0.0];
+    let mut rest=trim(v);
+    let mut count=0;
+    while !rest.is_empty(){
+        count+=1;if count>8{return None;}
+        let open=rest.iter().position(|b|*b==b'(')?;
+        let name=trim(&rest[..open]);
+        let close=rest.iter().position(|b|*b==b')')?;
+        if close<open{return None;}
+        let mut nums=alloc::vec::Vec::new();
+        if !svg_numbers(&rest[open+1..close],&mut nums,6){return None;}
+        let t=if name.eq_ignore_ascii_case(b"translate"){
+            if nums.is_empty()||nums.len()>2{return None;}
+            [1.0,0.0,0.0,1.0,nums[0],if nums.len()>1{nums[1]}else{0.0}]
+        }else if name.eq_ignore_ascii_case(b"scale"){
+            if nums.is_empty()||nums.len()>2{return None;}
+            let sy=if nums.len()>1{nums[1]}else{nums[0]};
+            if nums[0]==0.0||sy==0.0||nums[0].abs()>1000.0||sy.abs()>1000.0{return None;}
+            [nums[0],0.0,0.0,sy,0.0,0.0]
+        }else if name.eq_ignore_ascii_case(b"matrix"){
+            if nums.len()!=6{return None;}
+            [nums[0],nums[1],nums[2],nums[3],nums[4],nums[5]]
+        }else{return None;};
+        m=svg_mul(m,t);
+        rest=trim(&rest[close+1..]);
+    }
+    Some(m)
+}
+struct SvgCanvas{w:usize,h:usize,px:alloc::vec::Vec<u8>}
+impl SvgCanvas{
+    fn blend(&mut self,x:usize,y:usize,c:Color,alpha:f32){
+        if x>=self.w||y>=self.h{return;}
+        let at=(y*self.w+x)*3;
+        let a=alpha.clamp(0.0,1.0);
+        for k in 0..3{self.px[at+k]=(self.px[at+k]as f32*(1.0-a)+c[k]as f32*a)as u8;}
+    }
+    fn fill_polygon(&mut self,pts:&[(f32,f32)],c:Color,alpha:f32){
+        if pts.len()<3{return;}
+        let mut min_y=f32::MAX;let mut max_y=f32::MIN;
+        for &(_,y) in pts{min_y=min_y.min(y);max_y=max_y.max(y);}
+        let y0=(svg_floor(min_y)as i32).max(0);
+        let y1=(svg_ceil(max_y)as i32).min(self.h as i32);
+        let mut xs=alloc::vec::Vec::new();
+        for y in y0..y1{
+            let cy=y as f32+0.5;
+            xs.clear();
+            for i in 0..pts.len(){
+                let (x1,y1e)=pts[i];let (x2,y2e)=pts[(i+1)%pts.len()];
+                if (y1e<=cy&&y2e>cy)||(y2e<=cy&&y1e>cy){
+                    xs.push(x1+(cy-y1e)*(x2-x1)/(y2e-y1e));
+                }
+            }
+            // Insertion sort: intersection counts are small and bounded.
+            for i in 1..xs.len(){let mut j=i;while j>0&&xs[j-1]>xs[j]{xs.swap(j-1,j);j-=1;}}
+            let mut i=0;
+            while i+1<xs.len(){
+                let xa=(svg_ceil(xs[i])as i32).max(0);
+                let xb=(svg_ceil(xs[i+1])as i32).min(self.w as i32);
+                for x in xa..xb{self.blend(x as usize,y as usize,c,alpha);}
+                i+=2;
+            }
+        }
+    }
+    fn stroke_polyline(&mut self,pts:&[(f32,f32)],closed:bool,c:Color,alpha:f32,width:f32){
+        if pts.len()<2{return;}
+        let brush=(svg_round(width)as i32).clamp(1,16);
+        let n=if closed{pts.len()}else{pts.len()-1};
+        for i in 0..n{
+            let (x1,y1)=pts[i];let (x2,y2)=pts[(i+1)%pts.len()];
+            let steps=(svg_ceil((x2-x1).abs().max((y2-y1).abs()))as i32).clamp(1,4096);
+            for s in 0..=steps{
+                let x=x1+(x2-x1)*s as f32/steps as f32;
+                let y=y1+(y2-y1)*s as f32/steps as f32;
+                for dy in 0..brush{for dx in 0..brush{
+                    let px=svg_round(x)as i32+dx-brush/2;
+                    let py=svg_round(y)as i32+dy-brush/2;
+                    if px>=0&&py>=0{self.blend(px as usize,py as usize,c,alpha);}
+                }}
+            }
+        }
+    }
+}
+// Parse a path `d` into subpaths (device-space points) plus closed flags.
+fn svg_path(d:&[u8],m:[f32;6],budget:&mut usize)->alloc::vec::Vec<(alloc::vec::Vec<(f32,f32)>,bool)>{
+    let mut out=alloc::vec::Vec::new();
+    let mut cur:alloc::vec::Vec<(f32,f32)>=alloc::vec::Vec::new();
+    let mut closed=false;
+    let (mut cx,mut cy)=(0.0f32,0.0f32);
+    let (mut sx,mut sy)=(0.0f32,0.0f32);
+    let (mut pcx,mut pcy)=(0.0f32,0.0f32);
+    let mut prev_cmd=0u8;
+    let mut i=0usize;
+    let xf=|x:f32,y:f32|(m[0]*x+m[2]*y+m[4],m[1]*x+m[3]*y+m[5]);
+    let push=|cur:&mut alloc::vec::Vec<(f32,f32)>,budget:&mut usize,x:f32,y:f32|{
+        if *budget>0&&x.is_finite()&&y.is_finite(){*budget-=1;cur.push(xf(x,y));}
+    };
+    while i<d.len(){
+        while i<d.len()&&(d[i].is_ascii_whitespace()||d[i]==b','){i+=1;}
+        if i>=d.len(){break;}
+        if !d[i].is_ascii_alphabetic(){break;}
+        let cmd=d[i];i+=1;
+        let rel=cmd.is_ascii_lowercase();
+        let up=cmd.to_ascii_uppercase();
+        if up==b'Z'{
+            if cur.len()>1{closed=true;}
+            if !cur.is_empty(){out.push((core::mem::take(&mut cur),closed));closed=false;}
+            cx=sx;cy=sy;prev_cmd=up;continue;
+        }
+        // Collect this command's numbers up to the next command letter.
+        let start=i;
+        while i<d.len(){
+            if d[i].is_ascii_alphabetic(){
+                // Keep exponent markers (1e3, 1.5e-2) inside the number.
+                let exp=matches!(d[i],b'e'|b'E')&&i>start&&(d[i-1].is_ascii_digit()||d[i-1]==b'.')
+                    &&(d.get(i+1).is_some_and(|b|b.is_ascii_digit())
+                        ||(d.get(i+1).is_some_and(|b|matches!(b,b'-'|b'+'))&&d.get(i+2).is_some_and(|b|b.is_ascii_digit())));
+                if !exp{break;}
+            }
+            i+=1;
+        }
+        let mut nums=alloc::vec::Vec::new();
+        if !svg_numbers(&d[start..i],&mut nums,4096){break;}
+        let mut at=0usize;
+        let mut first=true;
+        loop{
+            let need=match up{b'M'|b'L'|b'T'=>2,b'H'|b'V'=>1,b'C'=>6,b'S'|b'Q'=>4,b'A'=>7,_=>0};
+            if need==0||at+need>nums.len(){break;}
+            let g=&nums[at..at+need];at+=need;
+            let (ox,oy)=if rel{(cx,cy)}else{(0.0,0.0)};
+            match up{
+                b'M'=>{
+                    if !cur.is_empty(){out.push((core::mem::take(&mut cur),closed));closed=false;}
+                    cx=g[0]+ox;cy=g[1]+oy;sx=cx;sy=cy;
+                    push(&mut cur,budget,cx,cy);
+                    // Subsequent pairs are implicit lineto.
+                    while at+2<=nums.len(){
+                        let (lx,ly)=(nums[at]+if rel{cx}else{0.0},nums[at+1]+if rel{cy}else{0.0});
+                        at+=2;cx=lx;cy=ly;push(&mut cur,budget,cx,cy);
+                    }
+                }
+                b'L'=>{cx=g[0]+ox;cy=g[1]+oy;push(&mut cur,budget,cx,cy);}
+                b'H'=>{cx=g[0]+ox;push(&mut cur,budget,cx,cy);}
+                b'V'=>{cy=g[0]+oy;push(&mut cur,budget,cx,cy);}
+                b'C'|b'S'=>{
+                    let (c1x,c1y,c2x,c2y,ex,ey)=if up==b'C'{
+                        (g[0]+ox,g[1]+oy,g[2]+ox,g[3]+oy,g[4]+ox,g[5]+oy)
+                    }else{
+                        let (rx,ry)=if matches!(prev_cmd,b'C'|b'S'){(2.0*cx-pcx,2.0*cy-pcy)}else{(cx,cy)};
+                        (rx,ry,g[0]+ox,g[1]+oy,g[2]+ox,g[3]+oy)
+                    };
+                    for s in 1..=12{
+                        let t=s as f32/12.0;let u=1.0-t;
+                        let x=u*u*u*cx+3.0*u*u*t*c1x+3.0*u*t*t*c2x+t*t*t*ex;
+                        let y=u*u*u*cy+3.0*u*u*t*c1y+3.0*u*t*t*c2y+t*t*t*ey;
+                        push(&mut cur,budget,x,y);
+                    }
+                    pcx=c2x;pcy=c2y;cx=ex;cy=ey;
+                }
+                b'Q'|b'T'=>{
+                    let (qx,qy,ex,ey)=if up==b'Q'{
+                        (g[0]+ox,g[1]+oy,g[2]+ox,g[3]+oy)
+                    }else{
+                        let (rx,ry)=if matches!(prev_cmd,b'Q'|b'T'){(2.0*cx-pcx,2.0*cy-pcy)}else{(cx,cy)};
+                        (rx,ry,g[0]+ox,g[1]+oy)
+                    };
+                    for s in 1..=8{
+                        let t=s as f32/8.0;let u=1.0-t;
+                        push(&mut cur,budget,u*u*cx+2.0*u*t*qx+t*t*ex,u*u*cy+2.0*u*t*qy+t*t*ey);
+                    }
+                    pcx=qx;pcy=qy;cx=ex;cy=ey;
+                }
+                b'A'=>{cx=g[5]+ox;cy=g[6]+oy;push(&mut cur,budget,cx,cy);}
+                _=>{}
+            }
+            first=false;
+            if up==b'M'{break;}
+        }
+        let _=first;
+        if !matches!(up,b'C'|b'S'|b'Q'|b'T'){pcx=cx;pcy=cy;}
+        prev_cmd=up;
+    }
+    if !cur.is_empty(){out.push((cur,closed));}
+    out
+}
+fn svg_style_value(style:&[u8],key:&[u8])->Option<alloc::vec::Vec<u8>>{
+    for decl in style.split(|b|*b==b';'){
+        if let Some(at)=decl.iter().position(|b|*b==b':'){
+            if trim(&decl[..at]).eq_ignore_ascii_case(key){
+                return Some(trim(&decl[at+1..]).to_vec());
+            }
+        }
+    }
+    None
+}
+fn svg_apply_attrs(ctx:&mut SvgCtx,a:&[u8],current:Color){
+    let style=attr(a,b"style");
+    let get=|key:&[u8]|->Option<alloc::vec::Vec<u8>>{
+        if let Some(st)=style{if let Some(v)=svg_style_value(st,key){return Some(v);}}
+        attr(a,key).map(|v|v.to_vec())
+    };
+    if let Some(v)=get(b"fill"){if let Some(c)=svg_color(&v,current){ctx.fill=c;}}
+    if let Some(v)=get(b"stroke"){if let Some(c)=svg_color(&v,current){ctx.stroke=c;}}
+    if let Some(v)=get(b"stroke-width"){if let Some(n)=svg_len(&v){ctx.stroke_w=n.clamp(0.0,64.0);}}
+    if let Some(v)=get(b"opacity"){if let Some(n)=svg_num(&v){ctx.alpha*=n.clamp(0.0,1.0);}}
+    if let Some(v)=get(b"fill-opacity"){if let Some(n)=svg_num(&v){ctx.alpha*=n.clamp(0.0,1.0);}}
+    if let Some(v)=attr(a,b"transform"){if let Some(t)=svg_transform(v){ctx.m=svg_mul(ctx.m,t);}}
+    if get(b"display").is_some_and(|v|trim(&v).eq_ignore_ascii_case(b"none")){ctx.alpha=0.0;}
+}
+pub fn svg_rasterize(doc:&[u8],want_w:usize,want_h:usize,bg:Color,current:Color)->Option<(usize,usize,alloc::vec::Vec<u8>)>{
+    if doc.len()>512*1024{return None;}
+    // Locate the root <svg> tag for viewBox / intrinsic size.
+    let root=doc.windows(4).position(|w|w.eq_ignore_ascii_case(b"<svg"))?;
+    let tag_end_at=root+tag_end(&doc[root..])?;
+    let raw=trim(&doc[root+1..tag_end_at]);
+    let n=raw.iter().position(|b|b.is_ascii_whitespace()||*b==b'/').unwrap_or(raw.len());
+    let a=&raw[n..];
+    let (mut min_x,mut min_y,mut vb_w,mut vb_h)=(0.0f32,0.0f32,0.0f32,0.0f32);
+    if let Some(v)=attr(a,b"viewBox"){
+        let mut nums=alloc::vec::Vec::new();
+        if svg_numbers(v,&mut nums,4)&&nums.len()==4&&nums[2]>0.0&&nums[3]>0.0{
+            min_x=nums[0];min_y=nums[1];vb_w=nums[2];vb_h=nums[3];
+        }
+    }
+    let attr_w=attr(a,b"width").and_then(svg_len).filter(|v|*v>0.0);
+    let attr_h=attr(a,b"height").and_then(svg_len).filter(|v|*v>0.0);
+    if vb_w==0.0{
+        vb_w=attr_w.unwrap_or(300.0);vb_h=attr_h.unwrap_or(150.0);
+    }
+    // Display size: explicit want, else intrinsic capped to the photo box.
+    let (mut w,mut h)=if want_w>0{
+        let w=want_w.min(PIX_W);
+        let h=if want_h>0{want_h}else{(svg_round(w as f32*vb_h/vb_w)as usize).max(1)};
+        (w,h.min(PIX_H))
+    }else if want_h>0{
+        let h=want_h.min(PIX_H);
+        ((svg_round(h as f32*vb_w/vb_h)as usize).clamp(1,PIX_W),h)
+    }else{
+        let iw=attr_w.unwrap_or(vb_w);let ih=attr_h.unwrap_or(vb_h);
+        let scale=(PIX_W as f32/iw).min(PIX_H as f32/ih).min(1.0);
+        ((svg_round(iw*scale)as usize).clamp(1,PIX_W),(svg_round(ih*scale)as usize).clamp(1,PIX_H))
+    };
+    if w==0{w=1;}if h==0{h=1;}
+    let scale=(w as f32/vb_w).min(h as f32/vb_h);
+    if !(scale>0.0&&scale.is_finite()){return None;}
+    let ox=(w as f32-vb_w*scale)/2.0-min_x*scale;
+    let oy=(h as f32-vb_h*scale)/2.0-min_y*scale;
+    let view=[scale,0.0,0.0,scale,ox,oy];
+    let mut canvas=SvgCanvas{w,h,px:alloc::vec::Vec::new()};
+    if canvas.px.try_reserve_exact(w*h*3).is_err(){return None;}
+    for _ in 0..w*h{canvas.px.extend_from_slice(&bg);}
+    let base=SvgCtx{fill:Some([0,0,0]),stroke:None,stroke_w:1.0,alpha:1.0,m:view};
+    let mut stack:alloc::vec::Vec<SvgCtx>=alloc::vec::Vec::new();
+    let mut root_ctx=base;
+    svg_apply_attrs(&mut root_ctx,a,current);
+    root_ctx.m=svg_mul(view,svg_transform(attr(a,b"transform").unwrap_or(&[])).unwrap_or([1.0,0.0,0.0,1.0,0.0,0.0]));
+    stack.push(root_ctx);
+    let mut shapes=0usize;
+    let mut budget=20000usize;
+    let mut skip_depth=0usize;
+    let mut p=tag_end_at+1;
+    if raw.ends_with(b"/"){return None;}
+    while p<doc.len()&&shapes<1024{
+        let Some(rel)=doc[p..].iter().position(|b|*b==b'<')else{break;};
+        p+=rel;
+        if doc[p..].starts_with(b"<!--"){
+            match doc[p+4..].windows(3).position(|v|v==b"-->"){Some(e)=>{p+=e+7;continue;}None=>break}
+        }
+        let Some(e)=tag_end(&doc[p..])else{break;};
+        let raw=trim(&doc[p+1..p+e]);
+        p+=e+1;
+        let closing=raw.first()==Some(&b'/');
+        let t=if closing{trim(&raw[1..])}else{raw};
+        let n=t.iter().position(|b|b.is_ascii_whitespace()||*b==b'/').unwrap_or(t.len());
+        let tag=&t[..n];
+        let attrs=&t[n..];
+        let self_closing=raw.ends_with(b"/");
+        if tag.eq_ignore_ascii_case(b"svg")&&closing{break;}
+        if skip_depth>0{
+            if closing{skip_depth-=1;}else if !self_closing{skip_depth+=1;}
+            continue;
+        }
+        if closing{
+            if stack.len()>1{stack.pop();}
+            continue;
+        }
+        let skip_tag=[b"defs".as_slice(),b"script",b"style",b"title",b"desc",b"text",b"use",b"image",b"foreignObject",b"clipPath",b"mask",b"pattern",b"linearGradient",b"radialGradient",b"filter",b"symbol",b"marker"].iter().any(|v|tag.eq_ignore_ascii_case(v));
+        if skip_tag{
+            if !self_closing{skip_depth=1;}
+            continue;
+        }
+        let parent=*stack.last().unwrap_or(&base);
+        let mut ctx=parent;
+        svg_apply_attrs(&mut ctx,attrs,current);
+        let is_container=tag.eq_ignore_ascii_case(b"g")||tag.eq_ignore_ascii_case(b"a")||tag.eq_ignore_ascii_case(b"svg");
+        if is_container{
+            if !self_closing&&stack.len()<32{stack.push(ctx);}
+            continue;
+        }
+        if ctx.alpha<=0.01{continue;}
+        let xf=|ctx:&SvgCtx,x:f32,y:f32|(ctx.m[0]*x+ctx.m[2]*y+ctx.m[4],ctx.m[1]*x+ctx.m[3]*y+ctx.m[5]);
+        let num=|key:&[u8]|attr(attrs,key).and_then(svg_len).unwrap_or(0.0);
+        let mut polys:alloc::vec::Vec<(alloc::vec::Vec<(f32,f32)>,bool)>=alloc::vec::Vec::new();
+        if tag.eq_ignore_ascii_case(b"rect"){
+            let (x,y,rw,rh)=(num(b"x"),num(b"y"),num(b"width"),num(b"height"));
+            if rw>0.0&&rh>0.0{
+                polys.push((alloc::vec![xf(&ctx,x,y),xf(&ctx,x+rw,y),xf(&ctx,x+rw,y+rh),xf(&ctx,x,y+rh)],true));
+            }
+        }else if tag.eq_ignore_ascii_case(b"circle")||tag.eq_ignore_ascii_case(b"ellipse"){
+            let (cx,cy)=(num(b"cx"),num(b"cy"));
+            let (rx,ry)=if tag.eq_ignore_ascii_case(b"circle"){(num(b"r"),num(b"r"))}else{(num(b"rx"),num(b"ry"))};
+            if rx>0.0&&ry>0.0{
+                let mut pts=alloc::vec::Vec::new();
+                // 24-gon via unit circle table steps of 15 degrees.
+                const COS:[f32;25]=[1.0,0.966,0.866,0.707,0.5,0.259,0.0,-0.259,-0.5,-0.707,-0.866,-0.966,-1.0,-0.966,-0.866,-0.707,-0.5,-0.259,0.0,0.259,0.5,0.707,0.866,0.966,1.0];
+                const SIN:[f32;25]=[0.0,0.259,0.5,0.707,0.866,0.966,1.0,0.966,0.866,0.707,0.5,0.259,0.0,-0.259,-0.5,-0.707,-0.866,-0.966,-1.0,-0.966,-0.866,-0.707,-0.5,-0.259,0.0];
+                for i in 0..24{pts.push(xf(&ctx,cx+rx*COS[i],cy+ry*SIN[i]));}
+                polys.push((pts,true));
+            }
+        }else if tag.eq_ignore_ascii_case(b"line"){
+            polys.push((alloc::vec![xf(&ctx,num(b"x1"),num(b"y1")),xf(&ctx,num(b"x2"),num(b"y2"))],false));
+        }else if tag.eq_ignore_ascii_case(b"polyline")||tag.eq_ignore_ascii_case(b"polygon"){
+            if let Some(v)=attr(attrs,b"points"){
+                let mut nums=alloc::vec::Vec::new();
+                if svg_numbers(v,&mut nums,4096){
+                    let mut pts=alloc::vec::Vec::new();
+                    let mut i=0;
+                    while i+1<nums.len()&&budget>0{budget-=1;pts.push(xf(&ctx,nums[i],nums[i+1]));i+=2;}
+                    if pts.len()>=2{polys.push((pts,tag.eq_ignore_ascii_case(b"polygon")));}
+                }
+            }
+        }else if tag.eq_ignore_ascii_case(b"path"){
+            if let Some(d)=attr(attrs,b"d"){
+                polys=svg_path(d,ctx.m,&mut budget);
+            }
+        }else{
+            continue;
+        }
+        if polys.is_empty(){continue;}
+        shapes+=1;
+        let stroke_scale=ctx.m[0].abs().max(ctx.m[1].abs());
+        let stroke_px=(ctx.stroke_w*stroke_scale).max(1.0);
+        for (pts,closed) in &polys{
+            if let Some(fill)=ctx.fill{
+                if *closed||pts.len()>=3{canvas.fill_polygon(pts,fill,ctx.alpha);}
+            }
+            if let Some(stroke)=ctx.stroke{
+                canvas.stroke_polyline(pts,*closed,stroke,ctx.alpha,stroke_px);
+            }
+        }
+        if !self_closing&&stack.len()<32{
+            // Shape elements with children (rare) keep context balanced.
+            stack.push(ctx);
+        }
+    }
+    if shapes==0{None}else{Some((w,h,canvas.px))}
+}
+fn svg_title(doc:&[u8])->Option<&[u8]>{
+    let at=doc.windows(6).position(|w|w.eq_ignore_ascii_case(b"<title"))?;
+    let open=at+tag_end(&doc[at..])?+1;
+    let close=doc[open..].windows(7).position(|w|w.eq_ignore_ascii_case(b"</title"))?;
+    let text=trim(&doc[open..open+close]);
+    if text.is_empty(){None}else{Some(text)}
+}
 pub struct Bitmap<'a>{bytes:&'a[u8],offset:usize,stride:usize,pub w:usize,pub h:usize,bottom:bool}
 fn u32at(b:&[u8],n:usize)->Option<u32>{Some(u32::from_le_bytes(b.get(n..n+4)?.try_into().ok()?))}
 impl<'a> Bitmap<'a>{pub fn parse(b:&'a[u8])->Option<Self>{if b.get(..2)?!=b"BM"||u32at(b,14)?<40||b.get(26..30)?!=[1,0,24,0]||u32at(b,30)?!=0{return None;}let w=u32at(b,18)?as i32;let h=u32at(b,22)?as i32;if !(1..=2048).contains(&w)||h==0||h==i32::MIN||h.abs()>2048{return None;}let(w,hgt)=(w as usize,h.unsigned_abs()as usize);let stride=(w*3+3)&!3;let offset=u32at(b,10)?as usize;if offset<54||offset.checked_add(stride*hgt)?>b.len(){return None;}Some(Self{bytes:b,offset,stride,w,h:hgt,bottom:h>0})}
@@ -1783,9 +2354,31 @@ pub fn self_test()->bool{
         |u64::from(p.blocks[5].color==Some([0x23,0x45,0x67]))<<12
         |u64::from(p.blocks[6].color==Some([0x34,0x56,0x78]))<<13
         |u64::from(selector_spec(b"div.a-very-long-class-name-for-a-navigation-container ul li a.navigation-link-with-a-long-name:hover").is_some())<<14);
+    // Batch 3 (Build 353): page-grid ancestor + flex li>a>span centred
+    // labels must pack (P1); media unknown-feature bug (P5); inline and
+    // external SVG subset; border/radius/shadow/gradient chrome.
+    p.parse_at_width(b"<style>.page{display:grid;grid-template-columns:1fr}ul{display:flex;list-style:none;text-align:center}li a span{display:block;padding:4px 8px}</style><div class='page'><header><nav><ul><li><a href='/home'><span>Home</span></a></li><li><a href='/news'><span>News</span></a></li><li><a href='/sport'><span>Sport</span></a></li><li><a href='/weather'><span>Weather</span></a></li><li><a href='/iplayer'><span>iPlayer</span></a></li></ul></nav></header></div><h1>Welcome</h1>",b"https://example.test/",&[],739);
+    let b3_nav_ok=p.count==6&&p.rows(739)==2&&{let(mut i,mut off)=(0,0);p.next_row(739,&mut i,&mut off).is_some_and(|r|r.len==5&&r.cells[0].x>0&&p.hit_xy(739,0,200,0,r.cells[4].x+2,5).is_some_and(|l|&l.url[..l.len]==b"https://example.test/iplayer"))};
+    let b3_media_ok=!media_applies(b"screen and (prefers-color-scheme: dark)",739)
+        &&!media_applies(b"screen and (orientation: landscape)",739)
+        &&media_applies(b"screen and (min-width:400px) and (hover:hover)",503)
+        &&!media_applies(b"not print and (min-width:900px)",503)
+        &&media_applies(b"not print and (min-width:900px)",1000)
+        &&!media_applies(b"not (hover:hover)",739)
+        &&media_applies(b"screen",739)&&!media_applies(b"print",739);
+    p.parse_at(b"<header><svg width='90' height='30' viewBox='0 0 90 30' role='img'><title>BBC</title><rect x='0' y='0' width='90' height='30' fill='#000000'/><path d='M10 5 L30 5 L20 25 Z' fill='#ff0000'/><circle cx='75' cy='15' r='10' fill='#ffffff'/></svg></header><p>After</p>",b"https://example.test/",&[]);
+    let b3_svg_inline=p.count==2&&p.image_count==1&&p.loaded_images==1&&Page::photo(&p.blocks[0]).is_some_and(|v|v.w==90&&v.h==30&&v.bytes[(10*90+20)*3..(10*90+20)*3+3]==[255,0,0]&&v.bytes[(15*90+75)*3..(15*90+75)*3+3]==[255,255,255]&&v.bytes[0..3]==[0,0,0]);
+    p.parse_at(b"<img src='/logo.svg' alt='Logo' width='40' height='20'>",b"https://example.test/",&[]);
+    let b3_svg_external=p.image_count==1&&p.load_image(0,b"<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 20'><rect width='40' height='20' fill='#00ff00'/></svg>")&&Page::photo(&p.blocks[0]).is_some_and(|v|v.w==40&&v.h==20&&v.bytes[0..3]==[0,255,0]);
+    p.parse(b"<svg><script>alert(1)</script></svg><p>After</p>");
+    let b3_svg_safe=p.count==1&&&p.blocks[0].buf[..p.blocks[0].len]==b"After";
+    let b3_svg_ok=b3_svg_inline&&b3_svg_external&&b3_svg_safe;
+    p.parse_at(b"<div style='border:2px solid #123456;border-radius:8px;box-shadow:0 2px 4px #000000;background:linear-gradient(#112233,#445566)'>Card</div><p style='background-image:linear-gradient(90deg,rgb(1,2,3),#aabbcc)'>Grad</p>",b"https://example.test/",&[]);
+    let b3_chrome_ok=p.count==2&&p.blocks[0].border_w==2&&p.blocks[0].border_color==Some([0x12,0x34,0x56])&&p.blocks[0].radius==8&&p.blocks[0].shadow&&p.blocks[0].bg==Some([0x11,0x22,0x33])&&p.blocks[0].bg2==Some([0x44,0x55,0x66])&&p.blocks[1].bg==Some([1,2,3])&&p.blocks[1].bg2==Some([0xaa,0xbb,0xcc]);
     let bbc_ok=bbc_nav_ok&&bbc_at_ok&&bbc_hidden_ok&&bbc_height_ok&&bbc_srcset_ok&&bbc_flex_ok
-        &&b2_trap_ok&&b2_contents_ok&&b2_block_a_ok&&b2_pack_ok&&b2_media_ok&&b2_selector_ok;
-    crate::serial::metric("H5K: BROWSER_BBC_LAYOUT_DETAIL=",(bbc_nav_ok as u64)|((bbc_at_ok as u64)<<1)|((bbc_hidden_ok as u64)<<2)|((bbc_height_ok as u64)<<3)|((bbc_srcset_ok as u64)<<4)|((bbc_flex_ok as u64)<<5)|((b2_trap_ok as u64)<<6)|((b2_contents_ok as u64)<<7)|((b2_block_a_ok as u64)<<8)|((b2_pack_ok as u64)<<9)|((b2_media_ok as u64)<<10)|((b2_selector_ok as u64)<<11));
+        &&b2_trap_ok&&b2_contents_ok&&b2_block_a_ok&&b2_pack_ok&&b2_media_ok&&b2_selector_ok
+        &&b3_nav_ok&&b3_media_ok&&b3_svg_ok&&b3_chrome_ok;
+    crate::serial::metric("H5K: BROWSER_BBC_LAYOUT_DETAIL=",(bbc_nav_ok as u64)|((bbc_at_ok as u64)<<1)|((bbc_hidden_ok as u64)<<2)|((bbc_height_ok as u64)<<3)|((bbc_srcset_ok as u64)<<4)|((bbc_flex_ok as u64)<<5)|((b2_trap_ok as u64)<<6)|((b2_contents_ok as u64)<<7)|((b2_block_a_ok as u64)<<8)|((b2_pack_ok as u64)<<9)|((b2_media_ok as u64)<<10)|((b2_selector_ok as u64)<<11)|((b3_nav_ok as u64)<<12)|((b3_media_ok as u64)<<13)|((b3_svg_ok as u64)<<14)|((b3_chrome_ok as u64)<<15));
     crate::serial::line(if bbc_ok{"H5K: BROWSER_BBC_LAYOUT_OK"}else{"H5K: BROWSER_BBC_LAYOUT_FAILED"});
     let hi5script_ok=hi5script_page_fixture(p)&&isolated_page_fixture(p);p.clear();bbc_ok&&nested_ok&&picture_ok&&pseudo_ok&&var_ok&&nav_ok&&typography_ok&&modern_grid_ok&&percentage_max_ok&&long_ok&&margin_ok&&expanded&&hi5script_ok&&images_ok&&lexical_ok&&modern_ok&&cascade_ok&&inline_ok&&flex_ok&&mixed_grid_ok&&media_ok&&tracks_ok&&ok&&css_ok&&form_ok&&result_ok&&interstitial_ok&&empty_ok&&layout_ok&&script_ok&&responsive_ok&&wide_ok&&box_ok&&child_ok&&grid_ok&&entity_ok&&rgb_ok&&coreweb::self_test()&&Bitmap::parse(b"BM").is_none()
 }
