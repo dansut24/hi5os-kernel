@@ -1,0 +1,166 @@
+# M2b parallel connections — audit and implementation plan
+
+Base: `dev/hi5browser-keepalive-rebased` (EXE30I + keep-alive + gzip +
+per-phase timings). Goal: overlap subresource fetches (CSS, scripts,
+images) instead of paying DNS/TCP/TLS/TTFB strictly in sequence, as
+measured by the `FETCH_*` markers in docs/HI5BROWSER-TIMINGS.md.
+
+## Audit of the current types (src/net.rs, native/tls/hi5_tls.c)
+
+1. `Tcp<'a>` holds `&'a mut Nic`. While a connection exists, nothing
+   else can use the NIC. This is the core blocker: the borrow, not any
+   single function.
+2. Connection state is split: `Nic` owns `seq` and local `port`;
+   `Tcp` owns `mac/ip/port/remote/closed/peer_fin`. `packet()` always
+   sends from `self.port`; `segment()` only accepts segments addressed
+   to `self.port`. Demultiplexing by local port does not exist.
+3. RX is polled per-connection: `Tcp::read` drains the 16x2KiB ring
+   and drops (dup-ACKs) segments not at the expected sequence.
+   Segments for another connection would be consumed and lost by
+   whichever connection reads first.
+4. TCP is minimal: advertised window 4096, writes capped at 1000
+   bytes/packet, `read` requires `ack == nic.seq`, no retransmission,
+   no out-of-order reassembly, no congestion control, no RTT estimate.
+   One outstanding write only (`write_request`).
+5. TLS is a single static BearSSL client/validator/buffer in
+   `hi5_tls.c`. A second concurrent HTTPS connection, or even a second
+   parked secure connection, is impossible until contexts become
+   per-connection. This is why a fresh handshake invalidates the
+   pooled secure connection today.
+6. One pooled idle connection (`CachedConn` in `Nic`), 30 s expiry,
+   leftover bytes + TLS stash preserved. Redirects close.
+7. Desktop fetches synchronously inline (`get_document/get_script/
+   get_web_api`, image queue cooperative around a blocking core).
+   There is no broker/scheduler yet (that is M2c).
+8. Invariants to preserve: `public_resource_ip` SSRF guard, script/API
+   origin policy, bounded buffers, fail-closed errors, cancellation
+   via `browser_poll` in deadline checks, completion marker after
+   close/park, stale pooled GET retried once fresh.
+
+## Design
+
+### Connection table in Nic
+
+`Nic` owns `conns: [Option<Conn>; MAX_CONN]` (start `MAX_CONN = 4`;
+browsers use ~6/host, memory and ring pressure argue for 4 first).
+`Conn` is plain state, no borrow of `Nic`:
+
+```
+struct Conn {
+    state: Closed|SynSent|Established|FinWait|TimeWait-ish (bounded),
+    local_port, remote_ip, remote_port, mac,
+    seq, ack_expected (remote), peer_fin, closed,
+    rx_buf: [u8; 8192], rx_pos, rx_len,   // in-order stream buffer
+    reorder: small fixed slots for out-of-order segments (stage 3),
+    tx_unacked: [u8; 2048], tx_len, tx_deadline, retries,
+    host: [u8;253], host_len, secure,     // pool identity
+    tls: Option<TlsCtxId>,                // stage 4
+    leftover/stash for pooled reuse, expires,
+}
+```
+
+All NIC operations become `Nic` methods taking a conn index:
+`poll()` drains the RX ring once, demultiplexes by
+(local_port, remote_ip, remote_port) into per-conn buffers, answers
+ARP, sends ACKs. Callers never read the ring directly. This is the
+single most important structural change; everything else follows.
+
+### Scheduler shape (no async runtime)
+
+Cooperative, explicit: a fetch job is a small state machine
+(Connecting -> Tls -> Sending -> Reading -> Done/Error) advanced by
+`Nic::poll()` + `job.step()`. Desktop's staged loaders (CSS, script,
+images) submit jobs with priority and step them in a loop that also
+polls input/cancellation and paints progress. No threads, no waker
+machinery; deadlines stay tick-based and `browser_poll` cancellation
+is checked in the same places as today.
+
+Priority order for a page load: document > CSS (render-blocking) >
+scripts (parser-blocking subset) > images (visible first). Cap
+per-host concurrency at 2 initially (politeness + ring pressure),
+global cap `MAX_CONN`.
+
+### Pool
+
+Generalise `CachedConn` to the idle entries of the table: up to
+`MAX_CONN` parked connections keyed by (host, port, secure), same
+30 s expiry, leftover/stash preserved, stale GET retried once.
+Evict least-recently-parked. A fresh TLS handshake must no longer
+invalidate other parked secure connections once TLS contexts are
+per-connection (stage 4); before that, secure parallelism is capped
+at 1 active + 1 parked, exactly as today.
+
+### TLS per connection (stage 4, the expensive one)
+
+Move BearSSL client/validator/buffer from statics into a fixed pool
+of contexts in C (`hi5_tls_ctx_new/free` over a static array, e.g. 4
+contexts; check RAM: `BR_SSL_BUFSIZE_BIDI` per context). Rust
+`TlsSocket` holds a context id. Certificate verification, hostname,
+epoch and entropy requirements unchanged per connection. Session
+resumption stays out of scope (separate win, separate risk).
+
+### TCP robustness scope decisions
+
+Parallelism multiplies loss/reorder exposure, so decide explicitly:
+
+- Stage 2 (demux) keeps today's semantics per connection: in-order
+  only, dup-ACK on gap. Acceptable on QEMU user networking; measure
+  with timings + corpus before adding complexity.
+- Stage 3 adds: bounded reorder buffer (e.g. 4 segments / 8 KiB per
+  conn), write retransmission with fixed RTO (e.g. 50 ticks, max 5
+  retries, exponential backoff), SYN retransmission (already 2 tries),
+  advertised window raised to rx_buf size. No congestion control
+  beyond a fixed inflight cap (e.g. 4 segments) — document as a known
+  limitation for real networks, revisit with evidence.
+- Keep MSS/write chunk at 1000 bytes until retransmission exists;
+  raising it before that only loses more per drop.
+
+## Staged commits, each with a qualification gate
+
+1. **Conn table + demux, still one active fetch.** Move seq/port into
+   `Conn`, `Nic::poll()` demultiplexes, `Tcp` becomes an index handle.
+   Behaviour identical. Gate: host tests, build, smoke, network
+   length/browse fixture counts unchanged (pooled/reused/stale/gzip),
+   timings markers unchanged in shape.
+2. **Two concurrent plain-HTTP fetches** in a fixture-only path:
+   scheduler + job state machines, per-host cap 2. Gate: fixture
+   server with artificial per-request delay proves overlap
+   (wall ticks for 2 fetches < 1.5x single), no marker-order
+   regressions, cancellation still works.
+3. **Reorder + retransmission** as scoped above. Gate: lossy fixture
+   (drop/reorder injection at the host fixture or pcap-verified)
+   completes; clean fixture counts unchanged.
+4. **Per-connection TLS contexts**, secure parallelism cap raised.
+   Gate: tls_qualify, two concurrent HTTPS fixture fetches (local
+   TLS fixture if available, else CI diagnostics), pooled secure
+   connections survive other handshakes.
+5. **Desktop integration**: CSS/script/image stages submit parallel
+   jobs with priority; paint progress between steps. Gate: corpus
+   per-phase totals vs pre-M2b baseline on same profile (fetch phase
+   sum vs wall), network browse harness, public-web gate pattern
+   unchanged (google/images/default-bbc known red).
+6. **Pool generalisation + redirect reuse** if timings justify.
+   Gate: reuse counts rise on corpus, stale retries stay bounded.
+
+## Risks
+
+- RX ring is only 16x2KiB: parallel bulk downloads can overrun it
+  before `poll()` drains. Mitigate with per-host cap 2, window =
+  rx_buf, and polling inside every wait loop (already the pattern).
+- BearSSL context RAM x4 and stack headroom in the graphics stage;
+  measure heap markers (`BROWSER_KERNEL_HEAP_*`) at stage 4.
+- Marker/harness contracts: completion ordering, browse assertions
+  counting connections, image paint order. Audit assertions at each
+  stage (they encode serial behaviour today).
+- Cancellation: Esc during parallel stage must abort all jobs and
+  leave the pool consistent (no parked half-read connections).
+- SSRF/origin policy must be checked per job at submit time, not
+  inherited from the document fetch.
+
+## First implementable slice (next push)
+
+Stage 1 only: connection table + RX demultiplexing with a single
+active fetch, behaviour-preserving. It is the enabling refactor,
+sized for one push, and its gate is "nothing changed" measured by
+existing fixture counts and timing-marker shape. Do not combine it
+with scheduler or TLS work.

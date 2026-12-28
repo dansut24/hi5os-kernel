@@ -61,12 +61,64 @@ def key_for(ch):
     return KEYMAP.get(ch, ch)
 
 
+FETCH_PHASES = ("dns", "arp", "tcp", "tls", "ttfb", "download",
+                "decode", "total")
+FETCH_FIELDS = {
+    "FETCH_SEQ": "seq", "FETCH_SECURE": "secure",
+    "FETCH_REUSED": "reused", "FETCH_DNS_TICKS": "dns",
+    "FETCH_DNS_CACHE_HIT": "dns_cache_hit", "FETCH_ARP_TICKS": "arp",
+    "FETCH_TCP_TICKS": "tcp", "FETCH_TLS_TICKS": "tls",
+    "FETCH_TTFB_TICKS": "ttfb", "FETCH_DOWNLOAD_TICKS": "download",
+    "FETCH_DECODE_TICKS": "decode", "FETCH_WIRE_BYTES": "wire_bytes",
+    "FETCH_BODY_BYTES": "body_bytes", "FETCH_TOTAL_TICKS": "total",
+}
+
+
+def extract_fetch_timings(log):
+    """Group per-fetch FETCH_* tick markers (10 ms ticks) by FETCH_SEQ.
+
+    A block runs from FETCH_SEQ to FETCH_TOTAL_TICKS. Incomplete blocks
+    (e.g. TLS failure before the total) and stray markers outside a block
+    (RMM connect) are ignored. Stale-retry attempts appear as their own
+    fetch, matching guest behaviour.
+    """
+    fetches, current = [], None
+    for name, value in re.findall(rb"(FETCH_[A-Z_]+)=(0x[0-9a-fA-F]+)", log):
+        field = FETCH_FIELDS.get(name.decode())
+        if field is None:
+            continue
+        if field == "seq":
+            current = {"seq": int(value, 16)}
+            continue
+        if current is None:
+            continue
+        current[field] = int(value, 16)
+        if field == "total":
+            fetches.append(current)
+            current = None
+    totals = {phase: sum(f.get(phase, 0) for f in fetches)
+              for phase in FETCH_PHASES}
+    totals["wire_bytes"] = sum(f.get("wire_bytes", 0) for f in fetches)
+    totals["body_bytes"] = sum(f.get("body_bytes", 0) for f in fetches)
+    totals["fetches"] = len(fetches)
+    totals["reused"] = sum(f.get("reused", 0) for f in fetches)
+    return {"fetches": fetches, "totals_ticks": totals,
+            "totals_ms": {k: v * 10 for k, v in totals.items()
+                          if k in FETCH_PHASES}}
+
+
 def extract_metrics(log):
     """Pull numeric serial metrics (hex) into a plain dict."""
     metrics = {}
     for name in (b"HTTP_STATUS", b"BROWSER_IMAGES_LOADED",
                  b"WEB_CORE_JS_MODULE_ERRORS", b"WEB_CORE_JS_ERRORS",
-                 b"BROWSER_NATIVE_TOTAL_ASSET_TICKS"):
+                 b"BROWSER_NATIVE_TOTAL_ASSET_TICKS",
+                 b"BROWSER_DOCUMENT_FETCH_TICKS", b"BROWSER_PARSE_TICKS",
+                 b"BROWSER_FIRST_PAINT_TICKS",
+                 b"BROWSER_NAV_FIRST_PAINT_TICKS",
+                 b"BROWSER_NATIVE_CSS_TICKS",
+                 b"BROWSER_NATIVE_SCRIPT_TICKS",
+                 b"BROWSER_NATIVE_IMAGE_TICKS"):
         values = [int(v, 16) for v in
                   re.findall(name + rb"=(0x[0-9a-fA-F]+)", log)]
         if values:
@@ -75,6 +127,7 @@ def extract_metrics(log):
     for name in (b"HTTP_CONN_POOLED", b"HTTP_CONN_REUSED",
                  b"HTTP_CONN_STALE_RETRY", b"TLS_VERIFIED"):
         metrics[name.decode().lower() + "_count"] = log.count(name)
+    metrics["fetch_timings"] = extract_fetch_timings(log)
     return metrics
 
 
@@ -239,6 +292,14 @@ def main():
         print(f"  verdict={result['verdict']} "
               f"total={result.get('total_s')}s "
               f"phases={result.get('phases_s')}", flush=True)
+        timings = result.get("metrics", {}).get("fetch_timings", {})
+        if timings.get("totals_ms"):
+            table = " ".join(f"{k}={v}ms" for k, v in
+                             timings["totals_ms"].items())
+            print(f"  fetch phases (guest ticks x10ms, "
+                  f"{timings['totals_ticks']['fetches']} fetches, "
+                  f"{timings['totals_ticks']['reused']} reused): "
+                  f"{table}", flush=True)
         results.append(result)
 
     summary = {"ram_mib": args.ram, "results": results,

@@ -49,7 +49,7 @@ fn dns_store(entries:&mut[DnsEntry],host:&[u8],ip:[u8;4],ttl:u32,now:u64){
 // static BearSSL client, so a parked secure connection is only valid until
 // the next fresh TLS handshake; get_once and rmm_request invalidate it then.
 struct CachedConn{host:[u8;253],host_len:usize,port:u16,secure:bool,mac:[u8;6],ip:[u8;4],local_port:u16,seq:u32,remote:u32,stash:[u8;B],stash_pos:usize,stash_len:usize,left:[u8;B],left_len:usize,expires:u64}
-pub struct Nic{dns_cache:[DnsEntry;DNS_CACHE_CAP],cached:Option<CachedConn>,base:usize,mac:[u8;6],rx:usize,tx:usize,seq:u32,port:u16,ip:[u8;4],mask:[u8;4],gateway:[u8;4],dns:[u8;4],until:u64}
+pub struct Nic{dns_cache:[DnsEntry;DNS_CACHE_CAP],cached:Option<CachedConn>,base:usize,mac:[u8;6],rx:usize,tx:usize,seq:u32,port:u16,ip:[u8;4],mask:[u8;4],gateway:[u8;4],dns:[u8;4],until:u64,fetch_seq:u64,t_dns:u64,t_dns_hit:bool,t_arp:u64,t_tcp:u64}
 impl Nic{
     pub fn open()->Option<Self>{
         for d in 0..32u32{for f in 0..8u32{
@@ -90,7 +90,7 @@ impl Nic{
             wr(base+0x410,0x0060200a);
             wr(base+0x400,2|8|(0x10<<4)|(0x40<<12)); // TCTL
             wr(base+0x100,2|(1<<15)|(1<<26)); // RCTL: 2048 buffers, broadcast, strip CRC
-            serial::line("H5K: E1000_READY");serial::line(if rd(base+8)&2!=0{"H5K: E1000_LINK_UP"}else{"H5K: E1000_LINK_DOWN"});return Some(Self{dns_cache:[EMPTY_DNS;DNS_CACHE_CAP],cached:None,base,mac,rx:0,tx:0,seq:0x48350000,port:49152,ip:ZERO,mask:ZERO,gateway:ZERO,dns:ZERO,until:0});
+            serial::line("H5K: E1000_READY");serial::line(if rd(base+8)&2!=0{"H5K: E1000_LINK_UP"}else{"H5K: E1000_LINK_DOWN"});return Some(Self{dns_cache:[EMPTY_DNS;DNS_CACHE_CAP],cached:None,base,mac,rx:0,tx:0,seq:0x48350000,port:49152,ip:ZERO,mask:ZERO,gateway:ZERO,dns:ZERO,until:0,fetch_seq:0,t_dns:0,t_dns_hit:false,t_arp:0,t_tcp:0});
         }}None
     }
     fn send(&mut self,b:&[u8])->bool{
@@ -182,7 +182,7 @@ impl Nic{
     }
     fn resolve(&mut self,host:&[u8])->Result<[u8;4],&'static str>{
         let dns=self.dns;if !valid(dns){return Err("No DHCP DNS server");}
-        if let Some(ip)=dns_cached(&self.dns_cache,host,p::ticks()){serial::line("H5K: DNS_CACHE_HIT");return Ok(ip);}
+        if let Some(ip)=dns_cached(&self.dns_cache,host,p::ticks()){self.t_dns_hit=true;serial::line("H5K: DNS_CACHE_HIT");return Ok(ip);}
         let hop=self.hop(dns).ok_or("No DNS route")?;let mac=self.arp(hop).ok_or("DNS ARP timeout")?;
         let id=(p::ticks()as u16).wrapping_add(self.port);let sp=53000+id%1000;
         let mut q=[0;272];put16(&mut q,0,id);put16(&mut q,2,0x100);put16(&mut q,4,1);let mut end=12;
@@ -196,12 +196,16 @@ impl Nic{
     }
     pub fn connect(&mut self,host:&[u8],port:u16)->Result<Tcp<'_>,&'static str>{self.connect_policy(host,port,false)}
     fn connect_policy(&mut self,host:&[u8],port:u16,public_only:bool)->Result<Tcp<'_>,&'static str>{
+        self.t_dns=0;self.t_dns_hit=false;self.t_arp=0;self.t_tcp=0;
         self.configure()?;
+        let dns_start=p::ticks();
         let ip=match numeric(host){Some(ip)=>ip,None=>self.resolve(host)?};
+        self.t_dns=p::ticks().saturating_sub(dns_start);
         if !valid(ip)||ip==self.ip||(public_only&&!public_resource_ip(ip)){return Err("Unsupported destination");}
         let hop=self.hop(ip).ok_or("No route to destination")?;
         self.port=if self.port==65535{49152}else{self.port+1};self.seq=self.seq.wrapping_add(0x10001);
-        let mac=self.arp(hop).ok_or("ARP timeout")?;serial::line("H5K: NET_ARP_OK");
+        let arp_start=p::ticks();let mac=self.arp(hop).ok_or("ARP timeout")?;self.t_arp=p::ticks().saturating_sub(arp_start);serial::line("H5K: NET_ARP_OK");
+        let tcp_start=p::ticks();
         let mut rx=[0;B];let mut remote=0;let mut connected=false;
         for _ in 0..2{if !self.packet(mac,ip,port,self.seq,0,2,&[]){return Err("TX timeout");}
             let end=p::ticks()+200;
@@ -209,7 +213,10 @@ impl Nic{
         }
         if !connected{return Err("TCP connect timeout");}
         self.seq=self.seq.wrapping_add(1);if !self.packet(mac,ip,port,self.seq,remote,0x10,&[]){return Err("ACK failed");}
-        serial::line("H5K: NET_TCP_OK");
+        self.t_tcp=p::ticks().saturating_sub(tcp_start);serial::line("H5K: NET_TCP_OK");
+        // Per-phase fetch timings (10 ms ticks). Emitted here because the
+        // returned Tcp borrows the Nic; corpus groups markers by FETCH_SEQ.
+        serial::metric("H5K: FETCH_DNS_TICKS=",self.t_dns);serial::metric("H5K: FETCH_DNS_CACHE_HIT=",self.t_dns_hit as u64);serial::metric("H5K: FETCH_ARP_TICKS=",self.t_arp);serial::metric("H5K: FETCH_TCP_TICKS=",self.t_tcp);
         Ok(Tcp{nic:self,mac,ip,port,remote,closed:false,peer_fin:false})
     }
 
@@ -279,7 +286,10 @@ impl Nic{
         }
     }
     fn get_once_inner(&mut self,url:&[u8],response:&mut[u8;MAX_RESPONSE],script:Option<Option<&[u8]>>,api:bool,allow_reuse:bool)->Result<Result<(usize,u16,crate::http::Metadata),([u8;crate::http::URL_CAP],usize)>,&'static str>{
-        if crate::desktop::browser_poll(){return Err("Navigation cancelled");}let secure=url.starts_with(b"https://");let (host,port,path)=parse_url(url).ok_or("Use http:// or https://host/path")?;let scheme=if secure{8}else{7};
+        let fetch_start=p::ticks();self.fetch_seq+=1;
+        serial::metric("H5K: FETCH_SEQ=",self.fetch_seq);
+        if crate::desktop::browser_poll(){return Err("Navigation cancelled");}let secure=url.starts_with(b"https://");
+        serial::metric("H5K: FETCH_SECURE=",secure as u64);let (host,port,path)=parse_url(url).ok_or("Use http:// or https://host/path")?;let scheme=if secure{8}else{7};
         let mut req=[0u8;4096];let mut k=0;let cors=script.flatten();
         for part in [b"GET ".as_slice(),path,b" HTTP/1.1\r\nHost: ".as_slice(),&url[scheme..url.iter().enumerate().skip(scheme).find(|(_,b)|**b==b'/').map(|(i,_)|i).unwrap_or(url.len())],b"\r\nUser-Agent: Hi5Browser/0.3.5\r\nAccept: text/html,application/xhtml+xml,application/octet-stream,*/*\r\nAccept-Encoding: gzip\r\nConnection: keep-alive\r\n".as_slice()]{if k+part.len()+2>req.len(){return Err("URL too long");}req[k..k+part.len()].copy_from_slice(part);k+=part.len();}
         if let Some(origin)=cors{for part in [b"Origin: ".as_slice(),origin,b"\r\n"]{if k+part.len()+2>req.len(){return Err("Origin too long");}req[k..k+part.len()].copy_from_slice(part);k+=part.len();}}req[k..k+2].copy_from_slice(b"\r\n");k+=2;
@@ -293,7 +303,8 @@ impl Nic{
                 let tcp=Tcp{nic:self,mac:c.mac,ip:c.ip,port:c.port,remote:c.remote,closed:false,peer_fin:false};
                 let mut s=if c.secure{WebStream::Secure(TlsSocket{tcp,stash:c.stash,pos:c.stash_pos,len:c.stash_len,deadline:p::ticks()+budget})}else{WebStream::Plain(tcp)};
                 if s.write_all(&req[..k],p::ticks()+budget).is_err(){return Err("Hi5 stale pooled connection");}
-                serial::line("H5K: HTTP_CONN_REUSED");s
+                serial::line("H5K: HTTP_CONN_REUSED");
+                serial::metric("H5K: FETCH_REUSED=",1);serial::metric("H5K: FETCH_DNS_TICKS=",0);serial::metric("H5K: FETCH_DNS_CACHE_HIT=",0);serial::metric("H5K: FETCH_ARP_TICKS=",0);serial::metric("H5K: FETCH_TCP_TICKS=",0);serial::metric("H5K: FETCH_TLS_TICKS=",0);s
             },
             None=>{
                 if secure{
@@ -306,32 +317,37 @@ impl Nic{
                     let mut name=[0u8;254];name[..host.len()].copy_from_slice(host);
                     let tcp=self.connect_policy(host,port,cors.is_some())?;
                     let mut tls=TlsSocket{tcp,stash:[0;B],pos:0,len:0,deadline:p::ticks()+budget};
+                    let tls_start=p::ticks();
                     let code=unsafe{hi5_tls_request((&mut tls as *mut TlsSocket).cast(),name.as_ptr(),epoch,seed.as_ptr(),req.as_ptr(),k)};
                     crate::account::wipe(&mut seed);
+                    // Includes handshake, verification and request write.
+                    serial::metric("H5K: FETCH_TLS_TICKS=",p::ticks().saturating_sub(tls_start));
                     if code!=0{serial::metric("H5K: TLS_ERROR=",code as u64);return Err("TLS handshake or certificate verification failed");}
-                    serial::line("H5K: TLS_VERIFIED");WebStream::Secure(tls)
+                    serial::line("H5K: TLS_VERIFIED");serial::metric("H5K: FETCH_REUSED=",0);WebStream::Secure(tls)
                 }else{
                     let tcp=self.connect(host,port)?;
                     let mut s=WebStream::Plain(tcp);
                     if crate::desktop::browser_poll(){return Err("Navigation cancelled");}
                     s.write_all(&req[..k],p::ticks()+budget)?;
+                    serial::metric("H5K: FETCH_REUSED=",0);serial::metric("H5K: FETCH_TLS_TICKS=",0);
                     s
                 }
             }
         };
-        let overall=p::ticks()+budget;let mut headers_checked=false;let mut used=initial;let mut next_log=65536;let mut status=0u16;
+        let overall=p::ticks()+budget;let request_sent=p::ticks();let mut first_byte=if initial>0{Some(request_sent)}else{None};let mut decode_ticks=0u64;let mut headers_checked=false;let mut used=initial;let mut next_log=65536;let mut status=0u16;
         let mut buf=[0u8;B];
         enum Outcome{Done(usize,u16,crate::http::Metadata,usize,bool),Redirect([u8;crate::http::URL_CAP],usize)}
         // Done carries the left-byte count: coalesced next-response bytes
         // sit at response[len..len+left], after the decoded body.
         let outcome={
-            let stream=&mut stream;let response=&mut *response;let used=&mut used;
+            let stream=&mut stream;let response=&mut *response;let used=&mut used;let first_byte=&mut first_byte;let decode_ticks=&mut decode_ticks;
             let mut first=true;
             (||->Result<Outcome,&'static str>{loop{
                 if crate::desktop::browser_poll(){return Err("Navigation cancelled");}
                 let fin=if first&&*used>0{false}else{
                     let (n,fin)=stream.read(&mut buf,overall)?;
                     if *used+n>response.len(){return Err("Response exceeds preview limit");}
+                    if n>0&&first_byte.is_none(){*first_byte=Some(p::ticks());}
                     response[*used..*used+n].copy_from_slice(&buf[..n]);*used+=n;fin
                 };first=false;
                 if *used>=next_log{
@@ -344,7 +360,10 @@ impl Nic{
                 if let Some(location)=crate::http::redirect(&response[..*used])?{let mut next=[0;crate::http::URL_CAP];let n=crate::http::resolve_url(url,location,&mut next).ok_or("Redirect invalid or too long")?;return Ok(Outcome::Redirect(next,n));}
                 if let Some(origin)=script{if !headers_checked&&status==200&&response[..*used].windows(4).any(|v|v==b"\r\n\r\n"){if !crate::http::script_headers(&response[..*used],origin){return Err("Script MIME/CORS policy");}headers_checked=true;}}
                 let meta=crate::http::metadata(&response[..*used]);
-                if let Some((len,mode,_consumed,left,reusable))=crate::http::complete_reuse(response,*used,fin)?{
+                let decode_start=p::ticks();
+                let complete=crate::http::complete_reuse(response,*used,fin)?;
+                if complete.is_some(){*decode_ticks=p::ticks().saturating_sub(decode_start);}
+                if let Some((len,mode,_consumed,left,reusable))=complete{
                     serial::line(match mode{0=>"H5K: HTTP_LENGTH_OK",1=>"H5K: HTTP_CLOSE_OK",_=>"H5K: HTTP_CHUNKED_OK"});
                     serial::metric("H5K: HTTP_DOWNLOAD_BYTES=",len as u64);
                     return Ok(Outcome::Done(len,status,meta,left,reusable));
@@ -352,8 +371,18 @@ impl Nic{
                 if fin{return Err("Incomplete HTTP body");}
             }})()
         };
+        let emit_timings=|body:usize|{
+            let now=p::ticks();let fb=first_byte.unwrap_or(now);
+            serial::metric("H5K: FETCH_TTFB_TICKS=",fb.saturating_sub(request_sent));
+            serial::metric("H5K: FETCH_DOWNLOAD_TICKS=",now.saturating_sub(fb));
+            serial::metric("H5K: FETCH_DECODE_TICKS=",decode_ticks);
+            serial::metric("H5K: FETCH_WIRE_BYTES=",used as u64);
+            serial::metric("H5K: FETCH_BODY_BYTES=",body as u64);
+            serial::metric("H5K: FETCH_TOTAL_TICKS=",now.saturating_sub(fetch_start));
+        };
         match outcome{
             Ok(Outcome::Done(len,status,meta,left,reusable))=>{
+                emit_timings(len);
                 if reusable&&left<=B{park_conn(&mut stream,host,port,secure,&response[len..len+left]);}
                 else{stream.finish();}
                 // Completion marker after close/park, as before M2a: callers
@@ -361,8 +390,9 @@ impl Nic{
                 if status==200{serial::line("H5K: HTTP_DOWNLOAD_OK");}else{serial::line("H5K: HTTP_ERROR_PAGE");}
                 Ok(Ok((len,status,meta)))
             },
-            Ok(Outcome::Redirect(next,n))=>{stream.finish();Ok(Err((next,n)))},
+            Ok(Outcome::Redirect(next,n))=>{emit_timings(0);stream.finish();Ok(Err((next,n)))},
             Err(e)=>{
+                emit_timings(0);
                 if reused&&used==initial&&e!="Navigation cancelled"{Err("Hi5 stale pooled connection")}else{Err(e)}
             }
         }

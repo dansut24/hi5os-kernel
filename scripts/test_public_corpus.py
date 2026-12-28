@@ -45,9 +45,47 @@ class MetricTests(unittest.TestCase):
         self.assertEqual(metrics["web_core_js_module_errors"], 0)
 
     def test_no_metrics(self):
-        self.assertEqual(corpus.extract_metrics(b"nothing"),
-                         {"http_conn_pooled_count": 0, "http_conn_reused_count": 0,
-                          "http_conn_stale_retry_count": 0, "tls_verified_count": 0})
+        metrics = corpus.extract_metrics(b"nothing")
+        self.assertEqual(metrics["http_conn_pooled_count"], 0)
+        self.assertEqual(metrics["tls_verified_count"], 0)
+        self.assertEqual(metrics["fetch_timings"]["fetches"], [])
+        self.assertEqual(metrics["fetch_timings"]["totals_ticks"]["total"], 0)
+
+
+def fetch_log(seq, dns, tcp, tls, ttfb, download, total, reused=0):
+    fields = [("FETCH_SEQ", seq), ("FETCH_SECURE", 1),
+              ("FETCH_DNS_TICKS", dns), ("FETCH_DNS_CACHE_HIT", 0),
+              ("FETCH_ARP_TICKS", 1), ("FETCH_TCP_TICKS", tcp),
+              ("FETCH_TLS_TICKS", tls), ("FETCH_REUSED", reused),
+              ("FETCH_TTFB_TICKS", ttfb),
+              ("FETCH_DOWNLOAD_TICKS", download),
+              ("FETCH_DECODE_TICKS", 2), ("FETCH_WIRE_BYTES", 1000),
+              ("FETCH_BODY_BYTES", 4000), ("FETCH_TOTAL_TICKS", total)]
+    return b"".join(b"H5K: %s=0x%016x\r\n" % (k.encode(), v)
+                    for k, v in fields)
+
+
+class FetchTimingTests(unittest.TestCase):
+    def test_grouping_and_totals(self):
+        log = (b"H5K: FETCH_DNS_TICKS=0x0000000000000063\r\n"  # stray RMM
+               + fetch_log(1, 5, 3, 40, 10, 20, 80)
+               + fetch_log(2, 0, 0, 0, 2, 5, 8, reused=1))
+        timings = corpus.extract_fetch_timings(log)
+        self.assertEqual(len(timings["fetches"]), 2)
+        self.assertEqual(timings["fetches"][1]["reused"], 1)
+        self.assertEqual(timings["totals_ticks"]["dns"], 5)
+        self.assertEqual(timings["totals_ticks"]["tls"], 40)
+        self.assertEqual(timings["totals_ticks"]["total"], 88)
+        self.assertEqual(timings["totals_ms"]["total"], 880)
+        self.assertEqual(timings["totals_ticks"]["wire_bytes"], 2000)
+        self.assertEqual(timings["totals_ticks"]["reused"], 1)
+
+    def test_incomplete_block_ignored(self):
+        log = fetch_log(1, 5, 3, 40, 10, 20, 80)
+        log += b"H5K: FETCH_SEQ=0x0000000000000002\r\n"
+        log += b"H5K: FETCH_TLS_TICKS=0x0000000000000009\r\n"
+        timings = corpus.extract_fetch_timings(log)
+        self.assertEqual(len(timings["fetches"]), 1)
 
 
 class KeymapTests(unittest.TestCase):
