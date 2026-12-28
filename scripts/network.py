@@ -337,7 +337,7 @@ def main():
                     print("PASS: exact original 7-Zip installed on disk and loaded after reboot; startup probe returned (help qualification separate)")
                     return
                 if MODE=="browse":
-                    assert log.read_bytes().count(b"HTTP_DOWNLOAD_OK")>=2 and log.read_bytes().count(b"NET_TCP_OK")>=3,"Missing independent page, redirect or download connection"
+                    assert log.read_bytes().count(b"HTTP_DOWNLOAD_OK")>=2 and (log.read_bytes().count(b"NET_TCP_OK")>=3 or log.read_bytes().count(b"HTTP_CONN_REUSED")>=1),"Missing page, redirect or download fetch (independent or reused connection)"
                 key("f9");wait(b"DOWNLOAD_SAVED",90 if MODE=="large" else 10)
                 wait(f"DOWNLOAD_SAVED_CRC=0x{zlib.crc32(PAYLOAD):016x}".encode(),2)
                 key("f10");wait(b"GUI_DOWNLOAD_REOPENED",90 if MODE=="large" else 5)

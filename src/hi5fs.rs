@@ -322,7 +322,7 @@ pub fn self_test()->bool{
         if f.entry(id).map(|e|e.windows_attrs())!=Some(0x21)||f.read(&mut d,id)?.as_slice()!=[79]{return Err("V3 attribute persistence");}
         f.set_windows_attrs(&mut d,id,128)?;
         if f.entry(id).map(|e|e.windows_attrs())!=Some(128)||f.set_windows_attrs(&mut d,id,0x400).is_ok(){return Err("V3 attribute reset/validation");}
-        crate::serial::line("H5K: EXE30G_ATTRIBUTES_FIXTURE_OK");
+        #[cfg(not(hi5fs_host))]crate::serial::line("H5K: EXE30G_ATTRIBUTES_FIXTURE_OK");
         f.set_windows_attrs(&mut d,id,0x01808000)?;
         if f.entry(id).map(|e|e.windows_attrs())!=Some(128){return Err("Unix writable mode");}
         drop(f);let mut f=Fs::mount(&mut d)?.ok_or("Unix metadata remount")?;
@@ -331,8 +331,8 @@ pub fn self_test()->bool{
         if f.entry(id).map(|e|e.windows_attrs())!=Some(1)||f.remove(&mut d,id).is_ok(){return Err("Unix readonly mapping");}
         if f.set_windows_attrs(&mut d,id,0xa1ff8000).is_ok()||f.set_windows_attrs(&mut d,id,0x09808000).is_ok(){return Err("Unsafe Unix mode accepted");}
         f.set_windows_attrs(&mut d,id,128)?;
-        crate::serial::line("H5K: EXE30H_ARCHIVE_ATTRIBUTES_FIXTURE_OK");
-        crate::serial::line("H5K: EXE25_V3_CATALOGUE_FIXTURE_OK");
+        #[cfg(not(hi5fs_host))]crate::serial::line("H5K: EXE30H_ARCHIVE_ATTRIBUTES_FIXTURE_OK");
+        #[cfg(not(hi5fs_host))]crate::serial::line("H5K: EXE25_V3_CATALOGUE_FIXTURE_OK");
         Ok(())
     };test().is_ok()
 }

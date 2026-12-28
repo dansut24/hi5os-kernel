@@ -90,6 +90,27 @@ pub fn download_name(meta:Metadata,url:&[u8])->Result<Option<alloc::string::Stri
 pub fn download_total(header_bytes:&[u8])->Option<usize>{
     match header(header_bytes).ok().flatten()?.1{Frame::Length(n)=>Some(n),_=>None}
 }
+// RFC 1952 gzip, possibly multi-member, over the archive DEFLATE engine.
+// Output is capped at MAX_BODY across all members; CRC32 and ISIZE are
+// verified per member, so a zip bomb fails instead of expanding.
+fn gunzip(b:&[u8])->Result<alloc::vec::Vec<u8>,&'static str>{
+    if b.is_empty(){return Err("Empty gzip body");}
+    let mut out=alloc::vec::Vec::new();let mut at=0;
+    while at<b.len(){
+        let h=&b[at..];
+        if h.len()<18||h[0]!=0x1f||h[1]!=0x8b||h[2]!=8{return Err("Invalid gzip member");}
+        let flag=h[3];if flag&0xe0!=0{return Err("Reserved gzip flag");}
+        let mut p=10;
+        if flag&4!=0{let x=h.get(p..p+2).ok_or("Truncated gzip header")?;p+=2+u16::from_le_bytes(x.try_into().unwrap())as usize;if p>h.len(){return Err("Truncated gzip header");}}
+        for bit in [8,16]{if flag&bit!=0{let e=h[p..].iter().position(|v|*v==0).ok_or("Truncated gzip header")?;p+=e+1;}}
+        if flag&2!=0{let want=u16::from_le_bytes(h.get(p..p+2).ok_or("Truncated gzip header")?.try_into().unwrap());if want!=crate::hi5archive::crc(&h[..p])as u16{return Err("Gzip header CRC mismatch");}p+=2;}
+        let (data,used)=crate::hi5archive::inflate_prefix(&h[p..],MAX_BODY-out.len()).map_err(|_|"Invalid gzip data or over 4 MiB")?;
+        let t=h.get(p+used..p+used+8).ok_or("Truncated gzip trailer")?;
+        if u32::from_le_bytes(t[..4].try_into().unwrap())!=crate::hi5archive::crc(&data)
+            ||u32::from_le_bytes(t[4..].try_into().unwrap())!=data.len()as u32{return Err("Gzip CRC/length mismatch");}
+        out.extend_from_slice(&data);at+=p+used+8;
+    }Ok(out)
+}
 fn download_test()->bool{
     let m=metadata(b"HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Disposition: attachment; filename=\"7z2606-x64.exe\"\r\n\r\n");
     download_name(m,b"https://release.example/asset?signature=abc").is_ok_and(|v|v.as_deref()==Some("7z2606-x64.exe"))
@@ -126,28 +147,37 @@ fn number(b:&[u8],base:usize)->Option<usize>{
         if d>=base{return None;}n=n.checked_mul(base)?.checked_add(d)?;if n>MAX_BODY{return None;}}
     Some(n)
 }
-fn header(b:&[u8])->Result<Option<(usize,Frame)>,&'static str>{
+// Returns (body start, framing, connection reusable per HTTP version and
+// Connection header, body is gzip content-encoded).
+fn header(b:&[u8])->Result<Option<(usize,Frame,bool,bool)>,&'static str>{
     let Some(i)=b.windows(4).position(|w|w==b"\r\n\r\n")else{if b.len()>HEADER_LIMIT{return Err("HTTP header too large");}return Ok(None);};
     if i>HEADER_LIMIT{return Err("HTTP header too large");}
     let mut lines=b[..i].split(|x|*x==10);let status=lines.next().ok_or("Missing HTTP status")?;
     let code=status_code(status).ok_or("Invalid HTTP status")?;
     if code<200||code==304{return Err("Unsupported HTTP status");}
-    if code==204{return Ok(Some((i+4,Frame::Length(0))));}
-    let mut length=None;let mut chunk=false;
+    let mut reusable=status.starts_with(b"HTTP/1.1 ");
+    let mut length=None;let mut chunk=false;let mut encoding=None;
     for line in lines{
         let l=line.strip_suffix(b"\r").unwrap_or(line);
         let col=l.iter().position(|x|*x==b':').ok_or("Invalid HTTP header")?;
         let key=&l[..col];let value=trim(&l[col+1..]);
         if key.eq_ignore_ascii_case(b"content-length"){if length.is_some(){return Err("Duplicate Content-Length");}length=Some(number(value,10).ok_or("Invalid length or over 4 MiB")?);}
         if key.eq_ignore_ascii_case(b"transfer-encoding"){if chunk||!value.eq_ignore_ascii_case(b"chunked"){return Err("Unsupported transfer encoding");}chunk=true;}
-        if key.eq_ignore_ascii_case(b"content-encoding")&&!value.eq_ignore_ascii_case(b"identity"){return Err("Compressed response unsupported");}
+        if key.eq_ignore_ascii_case(b"content-encoding"){if encoding.is_some(){return Err("Duplicate Content-Encoding");}
+            encoding=Some(if value.eq_ignore_ascii_case(b"identity"){false}
+                else if value.eq_ignore_ascii_case(b"gzip")||value.eq_ignore_ascii_case(b"x-gzip"){true}
+                else{return Err("Compressed response unsupported");});}
+        if key.eq_ignore_ascii_case(b"connection"){for token in value.split(|x|*x==b','){let token=trim(token);if token.eq_ignore_ascii_case(b"close"){reusable=false;}else if token.eq_ignore_ascii_case(b"keep-alive"){reusable=true;}}}
     }
     if chunk&&length.is_some(){return Err("Conflicting HTTP body framing");}
-    Ok(Some((i+4,if chunk{Frame::Chunked}else if let Some(n)=length{Frame::Length(n)}else{Frame::Close})))
+    if code==204{return Ok(Some((i+4,Frame::Length(0),reusable,false)));}
+    let frame=if chunk{Frame::Chunked}else if let Some(n)=length{Frame::Length(n)}else{Frame::Close};
+    Ok(Some((i+4,frame,reusable&&!matches!(frame,Frame::Close),encoding.unwrap_or(false))))
 }
 // Returns total decoded length only once every chunk and the final trailer line are complete.
 // This is a validation pass; the caller compacts the data only after success.
-fn chunks(b:&[u8])->Result<Option<usize>,&'static str>{
+// Returns (decoded length, bytes consumed including trailers); trailing bytes belong to the next response.
+fn chunks(b:&[u8])->Result<Option<(usize,usize)>,&'static str>{
     let mut p=0;let mut total=0;
     loop{
         let Some(e)=b[p..].windows(2).position(|w|w==b"\r\n")else{return if b.len()-p>128{Err("Chunk header too long")}else{Ok(None)};};
@@ -157,7 +187,7 @@ fn chunks(b:&[u8])->Result<Option<usize>,&'static str>{
         if size==0{
             let mut trailers=0;
             loop{let Some(e)=b[p..].windows(2).position(|w|w==b"\r\n")else{return if b.len()-p>512{Err("Chunk trailer too long")}else{Ok(None)};};
-                if e==0{if p+2!=b.len(){return Err("Unexpected trailing bytes");}return Ok(Some(total));}
+                if e==0{return Ok(Some((total,p+2)));}
                 trailers+=e+2;if trailers>512||!b[p..p+e].contains(&b':'){return Err("Invalid chunk trailer");}p+=e+2;
             }
         }
@@ -166,20 +196,47 @@ fn chunks(b:&[u8])->Result<Option<usize>,&'static str>{
         if &b[p+size..p+size+2]!=b"\r\n"{return Err("Invalid chunk terminator");}p+=size+2;
     }
 }
-pub fn complete(b:&mut[u8],used:usize,fin:bool)->Result<Option<(usize,u8)>,&'static str>{
+// Like complete(), but also reports wire bytes consumed, whether the
+// connection may be reused, and the coalesced next-response bytes, which are
+// relocated to b[len..len+left] (the decoded body may be longer than the
+// wire body, so they cannot stay at b[consumed..used]). If they do not fit
+// after the body, left is 0 and reuse is refused. A peer FIN forbids reuse.
+pub fn complete_reuse(b:&mut[u8],used:usize,fin:bool)->Result<Option<(usize,u8,usize,usize,bool)>,&'static str>{
     if used>b.len(){return Err("Response exceeds buffer");}
-    let Some((start,fr))=header(&b[..used])?else{return if fin{Err("Incomplete HTTP header")}else{Ok(None)};};
+    let Some((start,fr,reusable,gzip))=header(&b[..used])?else{return if fin{Err("Incomplete HTTP header")}else{Ok(None)};};
     let count=used-start;
-    match fr{
-        Frame::Length(len)=>{if count>len{return Err("Unexpected trailing bytes");}if count<len{return if fin{Err("Incomplete HTTP body")}else{Ok(None)};}b.copy_within(start..used,0);Ok(Some((len,0)))},
-        Frame::Close=>{if count>MAX_BODY{return Err("Body exceeds 4 MiB");}if !fin{return Ok(None);}b.copy_within(start..used,0);Ok(Some((count,1)))},
-        Frame::Chunked=>{let Some(total)=chunks(&b[start..used])?else{return if fin{Err("Incomplete chunked body")}else{Ok(None)};};
+    let (wire,mode,consumed)=match fr{
+        Frame::Length(len)=>{if count<len{return if fin{Err("Incomplete HTTP body")}else{Ok(None)};}b.copy_within(start..start+len,0);(len,0,start+len)},
+        Frame::Close=>{if count>MAX_BODY{return Err("Body exceeds 4 MiB");}if !fin{return Ok(None);}b.copy_within(start..used,0);(count,1,used)},
+        Frame::Chunked=>{let Some((total,consumed))=chunks(&b[start..used])?else{return if fin{Err("Incomplete chunked body")}else{Ok(None)};};
             let mut p=start;let mut dst=0;
             loop{let e=b[p..used].windows(2).position(|w|w==b"\r\n").ok_or("Invalid chunk")?;
                 let size=number(b[p..p+e].split(|x|*x==b';').next().unwrap_or(&[]),16).ok_or("Invalid chunk size")?;p+=e+2;if size==0{break;}
                 b.copy_within(p..p+size,dst);dst+=size;p+=size+2;
-            }Ok(Some((total,2)))
+            }(total,2,start+consumed)
         }
+    };
+    // Wire body is compacted at b[..wire]; next-response bytes still sit at
+    // b[consumed..used]. Decode before relocating them: the decoded body
+    // would otherwise overwrite them, and they would overwrite the wire body.
+    let decoded=if gzip{Some(gunzip(&b[..wire])?)}else{None};
+    let len=decoded.as_ref().map_or(wire,|v|v.len());
+    if len>b.len(){return Err("Decoded body exceeds buffer");}
+    let left=used-consumed;
+    let fits=len.checked_add(left).is_some_and(|n|n<=b.len());
+    if fits&&left>0{b.copy_within(consumed..used,len);}
+    if let Some(v)=decoded{
+        crate::serial::metric("H5K: HTTP_GZIP_WIRE_BYTES=",wire as u64);
+        crate::serial::metric("H5K: HTTP_GZIP_DECODED_BYTES=",len as u64);
+        crate::serial::line("H5K: HTTP_GZIP_OK");
+        b[..len].copy_from_slice(&v);
+    }
+    Ok(Some((len,mode,consumed,if fits{left}else{0},reusable&&!fin&&fits)))
+}
+pub fn complete(b:&mut[u8],used:usize,fin:bool)->Result<Option<(usize,u8)>,&'static str>{
+    match complete_reuse(b,used,fin)?{
+        Some((len,mode,consumed,_,_))=>if consumed!=used{Err("Unexpected trailing bytes")}else{Ok(Some((len,mode)))},
+        None=>Ok(None),
     }
 }
 // Text-only HTML preview. No script execution, remote resources, CSS, forms or navigation.
@@ -202,6 +259,75 @@ pub fn preview(src:&[u8],out:&mut[u8])->usize{
         else if (32..127).contains(&c){out[n]=c;n+=1;}i+=1;
     }n
 }
+fn reuse_test()->bool{
+    fn check(src:&[u8],fin:bool,want:Option<(usize,u8,usize,usize,bool)>,payload:&[u8],rest:&[u8])->bool{
+        let mut b=[0;512];b[..src.len()].copy_from_slice(src);
+        match complete_reuse(&mut b,src.len(),fin){Ok(got)=>got==want&&&b[..payload.len()]==payload&&want.map_or(true,|w|&b[w.0..w.0+w.3]==rest),Err(_)=>false}
+    }
+    let next=b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nxy";
+    let mut joined=[0;512];let first=b"HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\nabc";
+    joined[..first.len()].copy_from_slice(first);joined[first.len()..first.len()+next.len()].copy_from_slice(next);
+    check(&joined[..first.len()+next.len()],false,Some((3,0,first.len(),next.len(),true)),b"abc",next)&&
+    check(b"HTTP/1.1 200 OK\r\nContent-Length: 3\r\nConnection: close\r\n\r\nabc",false,Some((3,0,60,0,false)),b"abc",b"")&&
+    check(b"HTTP/1.0 200 OK\r\nContent-Length: 3\r\n\r\nabc",false,Some((3,0,41,0,false)),b"abc",b"")&&
+    check(b"HTTP/1.0 200 OK\r\nContent-Length: 3\r\nConnection: keep-alive\r\n\r\nabc",false,Some((3,0,65,0,true)),b"abc",b"")&&
+    check(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n2\r\nab\r\n0\r\nX-T: 1\r\n\r\nNEXT",false,Some((2,2,67,4,true)),b"ab",b"NEXT")&&
+    check(b"HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\nabc",true,Some((3,0,41,0,false)),b"abc",b"")&&
+    check(b"HTTP/1.1 200 OK\r\n\r\nabc",true,Some((3,1,22,0,false)),b"abc",b"")
+}
+// Vectors generated with Python zlib (raw DEFLATE in RFC 1952 framing) at
+// levels 0/1/6/9; the 239-byte vector is a dynamic-Huffman stream.
+fn gzip_test()->bool{
+    const SMALL:&[u8]=b"\x1f\x8b\x08\x00\x00\x00\x00\x00\x00\xff\xcb\x48\xcd\xc9\xc9\x57\x48\xaf\xca\x2c\x50\x28\xcf\x2f\xca\x49\xe1\x02\x00\x3e\x56\x00\xe8\x11\x00\x00\x00";
+    const STORED:&[u8]=b"\x1f\x8b\x08\x00\x00\x00\x00\x00\x00\xff\x01\x15\x00\xea\xff\x73\x74\x6f\x72\x65\x64\x20\x62\x6c\x6f\x63\x6b\x20\x70\x61\x79\x6c\x6f\x61\x64\x21\x97\x84\x83\xc2\x15\x00\x00\x00";
+    const NAMED:&[u8]=b"\x1f\x8b\x08\x1e\x00\x00\x00\x00\x00\xff\x04\x00\x01\x02\x03\x04\x70\x61\x67\x65\x2e\x68\x74\x6d\x6c\x00\x68\x69\x35\x00\x9f\x55\xcb\x4b\xcc\x4d\x4d\x51\xc8\x4d\xcd\x4d\x4a\x2d\x02\x00\xac\xb7\x3b\x43\x0c\x00\x00\x00";
+    const FIRST:&[u8]=b"\x1f\x8b\x08\x00\x00\x00\x00\x00\x00\xff\x4b\xcb\x2c\x2a\x2e\xd1\x05\x00\x41\x06\x40\x62\x06\x00\x00\x00";
+    const SECOND:&[u8]=b"\x1f\x8b\x08\x00\x00\x00\x00\x00\x00\xff\x2b\x4e\x4d\xce\xcf\x4b\x01\x00\x69\x11\x1f\xb6\x06\x00\x00\x00";
+    const DYNAMIC:&[u8]=b"\x1f\x8b\x08\x00\x00\x00\x00\x00\x00\xff\x75\x52\x4b\x12\xc2\x20\x0c\xdd\x7b\x0a\x2e\xe1\x85\x6c\x63\xcb\xa8\x50\x81\x4e\xd5\xd3\x3b\x79\xa1\x24\xad\x75\x01\x0c\x49\xde\x27\x81\x5c\xde\x77\x72\xcf\xd9\x77\x37\x57\x46\x72\xb9\x4b\x7e\x2a\x6e\xf4\xe7\x4b\x8a\x4b\xa6\xe4\xae\xf1\x85\xc5\xf7\xb0\xe6\x05\x90\x01\xae\xa1\x3c\x11\xf5\x35\xd1\xc7\x6e\x7e\x50\x28\x2e\x51\xe8\x29\xf9\x30\x80\x9c\x97\x14\xac\xa4\x02\x6a\xe5\x70\x80\x10\x92\x95\xf8\x57\x45\x69\xb9\x2e\x50\x59\x62\x32\xaa\xc6\x3d\x33\x6e\x9c\x2b\x74\xf8\xf8\xc9\x96\x4a\x19\x13\x22\x23\x46\x65\x57\x90\xdc\x51\x80\xed\x9f\x66\x55\x5b\xad\xd9\xe1\xec\xc9\x24\x67\xf0\xd2\x70\x63\xde\xea\x98\xc1\x98\x57\x03\x82\x53\x86\x46\x27\xbd\xd7\x35\x45\xcd\x20\x18\x20\x25\x73\xd0\x16\xa1\x88\xb4\xf5\xb8\x79\x1b\xf3\x89\x9a\x51\x09\xd6\xd9\xa3\xc5\x8a\xd1\xcf\xb4\x8a\x1f\x3a\x3b\x78\x76\x75\x02\x63\xdc\x39\x87\xf8\x44\xe0\x90\x47\xc7\xa0\xd6\x84\x74\xd7\x5d\x75\x73\xfa\x02\xc0\xa1\x12\x9c\x13\x03\x00\x00";
+    fn response(head:&[u8],body:&[u8],rest:&[u8])->alloc::vec::Vec<u8>{let mut v=head.to_vec();v.extend_from_slice(body);v.extend_from_slice(rest);v}
+    fn check(src:&[u8],fin:bool,want:Result<Option<(usize,u8,usize,usize,bool)>,&'static str>,payload:&[u8],rest:&[u8])->bool{
+        let mut b=alloc::vec![0;src.len()+1024];b[..src.len()].copy_from_slice(src);
+        match complete_reuse(&mut b,src.len(),fin){Ok(got)=>want==Ok(got)&&&b[..payload.len()]==payload&&want.ok().flatten().map_or(true,|w|&b[w.0..w.0+w.3]==rest),Err(e)=>want==Err(e)}
+    }
+    let next=b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nxy";
+    let length=alloc::format!("HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\nContent-Length: {}\r\n\r\n",SMALL.len());
+    let joined=response(length.as_bytes(),SMALL,next);
+    // Decoded body (17) is shorter than the wire body here; DYNAMIC below
+    // covers decoded longer than wire with coalesced next-response bytes.
+    let dynamic=alloc::format!("HTTP/1.1 200 OK\r\nContent-Encoding: x-gzip\r\nContent-Length: {}\r\n\r\n",DYNAMIC.len());
+    let dynamic=response(dynamic.as_bytes(),DYNAMIC,next);
+    let mut dynamic_ok=false;
+    {let mut b=alloc::vec![0;dynamic.len()+1024];b[..dynamic.len()].copy_from_slice(&dynamic);
+     if let Ok(Some((len,0,consumed,left,true)))=complete_reuse(&mut b,dynamic.len(),false){
+        dynamic_ok=len==787&&consumed==dynamic.len()-next.len()&&left==next.len()
+            &&crate::hi5archive::crc(&b[..len])==0x9c12a1c0&&&b[len..len+left]==next;}}
+    let chunked=response(b"HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\nTransfer-Encoding: chunked\r\n\r\n25\r\n",SMALL,b"\r\n0\r\n\r\n");
+    let close=response(b"HTTP/1.0 200 OK\r\nContent-Encoding: GZIP\r\n\r\n",STORED,b"");
+    let multi=response(alloc::format!("HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\nContent-Length: {}\r\n\r\n",FIRST.len()+SECOND.len()).as_bytes(),&[FIRST,SECOND].concat(),b"");
+    let named=response(alloc::format!("HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\nContent-Length: {}\r\n\r\n",NAMED.len()).as_bytes(),NAMED,b"");
+    let mut corrupt=SMALL.to_vec();let n=corrupt.len();corrupt[n-8]^=0xff;
+    let corrupt=response(length.as_bytes(),&corrupt,b"");
+    let truncated=response(alloc::format!("HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\nContent-Length: {}\r\n\r\n",SMALL.len()-4).as_bytes(),&SMALL[..SMALL.len()-4],b"");
+    let mut reserved=SMALL.to_vec();reserved[3]|=0x20;
+    let reserved=response(length.as_bytes(),&reserved,b"");
+    // 65 members of 64 KiB zeros expand past the 4 MiB cap from ~6 KiB wire.
+    const ZEROS:&[u8]=b"\x1f\x8b\x08\x00\x00\x00\x00\x00\x00\xff\xed\xc1\x01\x01\x00\x00\x00\x80\x90\xfe\xaf\xee\x08\x0a\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x6a\xeb\x8e\x97\xd7\x00\x00\x01\x00";
+    let bomb=response(alloc::format!("HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\nContent-Length: {}\r\n\r\n",ZEROS.len()*65).as_bytes(),&ZEROS.repeat(65),b"");
+    check(&joined,false,Ok(Some((17,0,joined.len()-next.len(),next.len(),true))),b"hello gzip world\n",next)&&
+    dynamic_ok&&
+    check(&chunked,false,Ok(Some((17,2,chunked.len(),0,true))),b"hello gzip world\n",b"")&&
+    check(&close,true,Ok(Some((21,1,close.len(),0,false))),b"stored block payload!",b"")&&
+    check(&multi,false,Ok(Some((12,0,multi.len(),0,true))),b"first-second",b"")&&
+    check(&named,false,Ok(Some((12,0,named.len(),0,true))),b"named member",b"")&&
+    check(&corrupt,false,Err("Gzip CRC/length mismatch"),b"",b"")&&
+    check(&truncated,false,Err("Truncated gzip trailer"),b"",b"")&&
+    check(&reserved,false,Err("Reserved gzip flag"),b"",b"")&&
+    check(&bomb,false,Err("Invalid gzip data or over 4 MiB"),b"",b"")&&
+    check(b"HTTP/1.1 200 OK\r\nContent-Encoding: br\r\nContent-Length: 3\r\n\r\nabc",false,Err("Compressed response unsupported"),b"",b"")&&
+    check(b"HTTP/1.1 200 OK\r\nContent-Encoding: gzip, br\r\nContent-Length: 3\r\n\r\nabc",false,Err("Compressed response unsupported"),b"",b"")&&
+    check(b"HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\nContent-Encoding: gzip\r\nContent-Length: 3\r\n\r\nabc",false,Err("Duplicate Content-Encoding"),b"",b"")&&
+    check(b"HTTP/1.1 200 OK\r\nContent-Encoding: identity\r\nContent-Length: 3\r\n\r\nabc",false,Ok(Some((3,0,69,0,true))),b"abc",b"")
+}
 pub fn self_test()->bool{
     fn test(src:&[u8],fin:bool,want:Result<Option<(usize,u8)>,&'static str>,payload:&[u8])->bool{
         let mut b=[0;512];b[..src.len()].copy_from_slice(src);let got=complete(&mut b,src.len(),fin);got==want&&(payload.is_empty()||&b[..payload.len()]==payload)
@@ -214,7 +340,9 @@ pub fn self_test()->bool{
     test(k,false,Ok(Some((3,2))),b"abc")&&test(&k[..k.len()-1],false,Ok(None),b"")&&
     test(&k[..k.len()-1],true,Err("Incomplete chunked body"),b"")&&
     test(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nContent-Length: 2\r\n\r\n",false,Err("Conflicting HTTP body framing"),b"")&&
-    &text[..n]==b"Hello\nA & B\n"&&{let ok=document_metadata_test()&&download_test();crate::serial::line(if ok{"H5K: HTTP_DOCUMENT_METADATA_OK"}else{"H5K: HTTP_DOCUMENT_METADATA_FAILED"});ok}
+    reuse_test()&&
+    &text[..n]==b"Hello\nA & B\n"&&{let ok=document_metadata_test()&&download_test();crate::serial::line(if ok{"H5K: HTTP_DOCUMENT_METADATA_OK"}else{"H5K: HTTP_DOCUMENT_METADATA_FAILED"});ok}&&
+    {let ok=gzip_test();crate::serial::line(if ok{"H5K: HTTP_GZIP_SELFTEST_OK"}else{"H5K: HTTP_GZIP_SELFTEST_FAILED"});ok}
 }
 
 // Bounded navigation: HTTP only. Never reinterpret HTTPS as plaintext.

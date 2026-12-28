@@ -36,6 +36,16 @@ int hi5_tls_request(void *ctx,const unsigned char *host,uint64_t epoch,const uns
     if(br_sslio_write_all(&io,request,len)<0||br_sslio_flush(&io)<0)return error_code();
     return 0;
 }
+/* Write a further request on the established session (HTTP keep-alive reuse).
+   Fails closed if the engine is closed or in error; never renegotiates. */
+int hi5_tls_write(void *ctx,const unsigned char *request,size_t len){
+    br_sslio_context io;
+    if(!request||!len)return 254;
+    if(br_ssl_engine_current_state(&client.eng)&BR_SSL_CLOSED)return error_code();
+    io_init(&io,ctx);
+    if(br_sslio_write_all(&io,request,len)<0||br_sslio_flush(&io)<0)return error_code();
+    return 0;
+}
 int hi5_tls_read(void *ctx,unsigned char *out,size_t len){
     br_sslio_context io;io_init(&io,ctx);
     int n=br_sslio_read(&io,out,len);
