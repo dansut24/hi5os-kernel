@@ -677,3 +677,120 @@ cosmetic hiding, fetch POST queue+cookie write).
   Remaining honest gaps: GOV.UK header still blue not black, search
   input narrow with pale button, search icon overlaps crown;
   Wikipedia sidebar/account cluster; WOFF2/CFF fonts; AVIF.
+
+## Stages 7-10 + pixel burn-down (2026-12-29, local only, not pushed)
+
+CI baseline: #364 build-and-boot green, google/images gate only
+https://github.com/dansut24/hi5os-kernel/actions/runs/52544589936
+
+- Stage 7 Canvas2D (`src/web_bootstrap.js` op recording +
+  `webpage::canvas_rasterize`): HTMLCanvasElement /
+  CanvasRenderingContext2D / ImageData / Path2D; state, transforms,
+  paths (arc/ellipse/quad/bezier flattened), fill even-odd, dashed
+  stroke, linear gradients (radial/conic approximated as linear),
+  shadow silhouette (no blur), fillText/strokeText via web_text
+  glyph atlas, measureText approximate. Ops (max 2048) snapshot-sync
+  into the block photo slot (480x270 cap) on every DOM sync, so rAF
+  animation paints. Honest gaps: drawImage only from another canvas
+  (no decoded-pixel readback for img/video), getImageData returns
+  zeros, putImageData RLE-rect approximation capped 256x256,
+  toDataURL/toBlob stubs, pattern = grey solid, no WebGL
+  (getContext('webgl') returns null).
+- Stage 8 Workers/WebSocket: Worker (blob/data/same-origin script,
+  max 2, separate QuickJS session, JSON structured-clone approx,
+  timers, literal importScripts preload of same-origin scripts,
+  terminate), SharedWorker throws NotSupported. WebSocket client in
+  net.rs: ws/wss (per-connection BearSSL), RFC 6455 handshake with
+  accept verification, Origin + subprotocol validation, masked
+  frames, fragmentation reassembly, ping/pong, close handshake,
+  UTF-8 validation, 64 KiB messages, max 2 sockets, non-blocking
+  poll from the API tick, closed on navigation/tab switch.
+- Stage 9 media (`src/webmedia.rs`): MP4 demux (ftyp/moov/mdat,
+  mvhd/tkhd/mdhd/hdlr, stsd avcC SPS dimensions, esds AAC,
+  stts/stsz/stsc/stco/co64/stss sample table, faststart/fragmented
+  detection), WebM/Matroska EBML metadata, WAV metadata, HLS
+  master/media playlist metadata. HTMLMediaElement/Video/Audio JS
+  API with honest canPlayType (avc/aac/vp9/opus = "" — no decoder
+  and no audio output driver in-tree; MJPEG/PNG-sample MP4 =
+  "probably"). Progressive playback only for decodable sample
+  codecs (jpeg/mjpa/mjpb/png): frames decoded through the image
+  pipeline, PTS advance, seek/loop/ended/timeupdate. MSE:
+  MediaSource.isTypeSupported always false, addSourceBuffer throws
+  NotSupported. H.264/AAC/VP9/Opus decode and audio output remain
+  the honest stage-9 gap; metadata/demux is not playback.
+- Stage 10 policy (`src/webpolicy.rs` + wiring): CSP header
+  (captured in net.rs, per-tab restore) and meta policies, bounded
+  parser, fallback chains, nonce/sha256-hash inline script/style,
+  unsafe-inline/eval rules, strict-dynamic basic, scheme/host/
+  wildcard/port/path sources; enforced for script (inline+external+
+  prefetch), style (link/@import/inline/attr), img/srcset/picture,
+  font (@font-face), media, connect (fetch/XHR/WebSocket), worker,
+  form-action, base-uri. Mixed content: block-all /
+  upgrade-insecure-requests / Chrome-style auto-upgrade for
+  img/media, block active. SameSite: Strict/Lax(default)/None
+  (+Secure required), header_ctx wired with top/initiator context
+  in request core, parallel fetch and WebSocket; Lax-Allow-Unsafe
+  2-minute POST window not implemented. CORS: cross-origin
+  fetch/XHR with Origin, preflight for non-simple requests,
+  ACAO/credentials validation, exposed-header filtering; credential
+  modes omit/same-origin/include honoured. Public-suffix handling
+  is a denylist + two-label approximation. No frame-ancestors
+  (no frames), sandbox directive or trusted-types.
+- Pixel burn-down: plain inline fragments no longer carry +8px
+  phantom padding (Wikipedia "Wikipedia ," / "edit ." detached
+  punctuation), punctuation/opening-bracket fragments hug the
+  previous fragment in packing, and an undeclared-width search
+  input beside a button absorbs leftover width in packed and flex
+  rows (GOV.UK search input stayed 140px).
+- hi5:engine local demo page: canvas painting, blob worker
+  round-trip, MJPEG MP4 data-URL video, honest canPlayType text.
+- Fixtures: BROWSER_POLICY_OK, BROWSER_MEDIA_OK (demux),
+  BROWSER_SAMESITE_OK, BROWSER_CANVAS_OK, BROWSER_CSP_OK,
+  BROWSER_WORKER_WS_OK, BROWSER_MEDIA_OK (element), 
+  BROWSER_PIXEL_INLINE_OK; detail bits 41-45. Network browse
+  fixture /stage710.html (canvas+worker+ws echo+MJPEG+CSP img
+  block) and /csp.html (header script-src 'none').
+- Qualification 2026-12-29 (local, not pushed): host 46/46,
+  Hi5FS PASS, UEFI build exit 0, smoke 512+256 PASS
+  (SELFTEST_DETAIL=0x00003fffffffffff bits 0-45,
+  BBC_LAYOUT_DETAIL=0x01ffffffffffffff), network length PASS,
+  browse plain PASS, browse perturbed (queued-image latency
+  0.35s->1.0s) PASS, network.py restored hash-identical.
+  Fixes found by qualification: parallel-fetch port allocator
+  collision (queued-photo9), busy-span Ctrl+L/Ctrl+K replay +
+  debounce, channel_busy narrowing, media autoplay/loop flags,
+  img data: placeholder yielding to data-src, CSP img block
+  counting, worker fixture channel-id capture.
+- Screenshot gate: first stage710 captures invalid (shot-build
+  TLS trust stale after sandbox CA rotation, TLS_ERROR=0x3e);
+  prepare_tls.py rerun in shot-build only + relink fixed it.
+  Valid 710c captures: GOV.UK search input now full width
+  (grow works), button pale with magnifier outside, crown/search
+  icon overlap, hero blue behind search row, content columns
+  white on grey; example.com grey full area, no white card/h1/
+  link visible, CJK/Arabic ???.
+- Pixel regression found in 710c HN/Wikipedia: last glyph of
+  every packed fragment dropped (draw inset padding+margin+3
+  with intrinsic text+2; glyph advance must fit cell). Fix:
+  draw inset is padding+margin only, line_end avail adjusted.
+  Awaiting 710d recapture + requalification.
+- 710d/710e captures (valid, TLS fixed): clipping fix verified
+  HN/Wikipedia; inter-fragment spaces then lost
+  ("freeencyclopedia") because leading text-node whitespace was
+  dropped at parse. Fix: Block.space_before recorded in text(),
+  packing adds one space-width gap (punctuation still hugs).
+  710e Wikipedia spaces restored, punctuation hugs
+  ("anyone can edit.", "the Holocaust."). Bing background photo
+  paints with longer wait; nav dark box, logo black squares,
+  search left-of-centre, blue square button, no footer remain.
+  GOV.UK hero one line, search input full width; button pale,
+  magnifier outside, crown/search overlap, hero blue behind
+  search row, columns white-on-grey remain. example.com card/
+  h1/link still missing, CJK/Arabic ???. hi5:engine typed URL
+  does not submit via harness Enter (route trim added; demo
+  still not visually verified, guest/network fixtures cover it).
+- Requalification after inset/space_before fixes: host 46/46,
+  Hi5FS PASS, smoke 512+256 PASS (detail 0x00003fffffffffff,
+  BBC 0x01ffffffffffffff), network length PASS, browse plain
+  PASS incl. stage710 canvas/worker/ws/MJPEG/CSP lines.
+- Browse perturbed (0.35s->1.0s) PASS, network.py restored sha256 2603a228...698. Nothing pushed.

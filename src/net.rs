@@ -68,7 +68,20 @@ struct Conn{state:ConnState,local_port:u16,remote_ip:[u8;4],remote_port:u16,mac:
 const EMPTY_CONN:Conn=Conn{state:ConnState::Closed,local_port:0,remote_ip:ZERO,remote_port:0,mac:[0;6],seq:0,acked:0,remote:0,peer_fin:false,fin_acked:false,rst:false,synack:false,ack_failed:false,rx:[0;RX_CAP],rx_pos:0,rx_len:0};
 fn conn_index(conns:&[Conn;MAX_CONN],local_port:u16,ip:[u8;4],port:u16)->Option<usize>{conns.iter().position(|c|c.state!=ConnState::Closed&&c.local_port==local_port&&c.remote_ip==ip&&c.remote_port==port)}
 struct CacheEntry{url:alloc::vec::Vec<u8>,body:alloc::vec::Vec<u8>,expires:u64,etag:alloc::vec::Vec<u8>,meta:crate::http::Metadata}
-pub struct Nic{pub jar:crate::cookies::Jar,pub adblock:bool,pub blocked:u64,cache:alloc::vec::Vec<CacheEntry>,pub cache_hits:u64,last_headers:alloc::vec::Vec<(alloc::vec::Vec<u8>,alloc::vec::Vec<u8>)>,last_redirect_preserve:bool,dns_cache:[DnsEntry;DNS_CACHE_CAP],cached:Option<CachedConn>,prefetch:alloc::vec::Vec<(alloc::vec::Vec<u8>,alloc::vec::Vec<u8>)>,conns:[Conn;MAX_CONN],base:usize,mac:[u8;6],rx:usize,tx:usize,next_seq:u32,next_port:u16,ip:[u8;4],mask:[u8;4],gateway:[u8;4],dns:[u8;4],until:u64,fetch_seq:u64,t_dns:u64,t_dns_hit:bool,t_arp:u64,t_tcp:u64}
+struct WsConn{id:u64,conn:usize,tls:i32,secure:bool,open:bool,rx:alloc::vec::Vec<u8>,out:alloc::vec::Vec<u8>,frag:alloc::vec::Vec<u8>,frag_op:u8,events:alloc::vec::Vec<(u8,alloc::vec::Vec<u8>)>,close_sent:bool,dead:bool}
+fn ws_frame(opcode:u8,payload:&[u8])->alloc::vec::Vec<u8>{
+    let mut mask=[0u8;4];
+    if !crate::security::random(&mut mask){mask=[0x48,0x69,0x35,0x21];}
+    let mut out=alloc::vec::Vec::with_capacity(payload.len()+14);
+    out.push(0x80|opcode);
+    if payload.len()<126{out.push(0x80|payload.len()as u8);}
+    else if payload.len()<=65535{out.push(0x80|126);out.extend_from_slice(&(payload.len()as u16).to_be_bytes());}
+    else{out.push(0x80|127);out.extend_from_slice(&(payload.len()as u64).to_be_bytes());}
+    out.extend_from_slice(&mask);
+    for (i,b) in payload.iter().enumerate(){out.push(b^mask[i%4]);}
+    out
+}
+pub struct Nic{pub jar:crate::cookies::Jar,pub adblock:bool,pub blocked:u64,cache:alloc::vec::Vec<CacheEntry>,pub cache_hits:u64,last_headers:alloc::vec::Vec<(alloc::vec::Vec<u8>,alloc::vec::Vec<u8>)>,last_redirect_preserve:bool,dns_cache:[DnsEntry;DNS_CACHE_CAP],cached:Option<CachedConn>,prefetch:alloc::vec::Vec<(alloc::vec::Vec<u8>,alloc::vec::Vec<u8>)>,conns:[Conn;MAX_CONN],base:usize,mac:[u8;6],rx:usize,tx:usize,next_seq:u32,next_port:u16,ip:[u8;4],mask:[u8;4],gateway:[u8;4],dns:[u8;4],until:u64,fetch_seq:u64,t_dns:u64,t_dns_hit:bool,t_arp:u64,t_tcp:u64,top_url:alloc::vec::Vec<u8>,initiator_url:alloc::vec::Vec<u8>,last_csp:alloc::vec::Vec<alloc::vec::Vec<u8>>,ws:alloc::vec::Vec<WsConn>}
 impl Nic{
     pub fn open()->Option<Self>{
         for d in 0..32u32{for f in 0..8u32{
@@ -109,7 +122,7 @@ impl Nic{
             wr(base+0x410,0x0060200a);
             wr(base+0x400,2|8|(0x10<<4)|(0x40<<12)); // TCTL
             wr(base+0x100,2|(1<<15)|(1<<26)); // RCTL: 2048 buffers, broadcast, strip CRC
-            serial::line("H5K: E1000_READY");serial::line(if rd(base+8)&2!=0{"H5K: E1000_LINK_UP"}else{"H5K: E1000_LINK_DOWN"});return Some(Self{jar:crate::cookies::Jar::new(),adblock:true,blocked:0,cache:alloc::vec::Vec::new(),cache_hits:0,last_headers:alloc::vec::Vec::new(),last_redirect_preserve:false,dns_cache:[EMPTY_DNS;DNS_CACHE_CAP],cached:None,prefetch:alloc::vec::Vec::new(),conns:core::array::from_fn(|_|EMPTY_CONN),base,mac,rx:0,tx:0,next_seq:0x48350000,next_port:49152,ip:ZERO,mask:ZERO,gateway:ZERO,dns:ZERO,until:0,fetch_seq:0,t_dns:0,t_dns_hit:false,t_arp:0,t_tcp:0});
+            serial::line("H5K: E1000_READY");serial::line(if rd(base+8)&2!=0{"H5K: E1000_LINK_UP"}else{"H5K: E1000_LINK_DOWN"});return Some(Self{jar:crate::cookies::Jar::new(),adblock:true,blocked:0,cache:alloc::vec::Vec::new(),cache_hits:0,last_headers:alloc::vec::Vec::new(),last_redirect_preserve:false,dns_cache:[EMPTY_DNS;DNS_CACHE_CAP],cached:None,prefetch:alloc::vec::Vec::new(),conns:core::array::from_fn(|_|EMPTY_CONN),base,mac,rx:0,tx:0,next_seq:0x48350000,next_port:49152,ip:ZERO,mask:ZERO,gateway:ZERO,dns:ZERO,until:0,fetch_seq:0,t_dns:0,t_dns_hit:false,t_arp:0,t_tcp:0,top_url:alloc::vec::Vec::new(),initiator_url:alloc::vec::Vec::new(),last_csp:alloc::vec::Vec::new(),ws:alloc::vec::Vec::new()});
         }}None
     }
     fn send(&mut self,b:&[u8])->bool{
@@ -271,7 +284,7 @@ impl Nic{
     }
     pub fn configure(&mut self)->Result<(),&'static str>{
         if self.ip!=ZERO&&before(self.until){return Ok(());}
-        self.ip=ZERO;self.mask=ZERO;self.gateway=ZERO;self.dns=ZERO;self.dns_cache=[EMPTY_DNS;DNS_CACHE_CAP];self.drop_cached();self.prefetch.clear();for c in &mut self.conns{*c=EMPTY_CONN;}
+        self.ip=ZERO;self.mask=ZERO;self.gateway=ZERO;self.dns=ZERO;self.dns_cache=[EMPTY_DNS;DNS_CACHE_CAP];self.drop_cached();self.prefetch.clear();self.ws_close_all();for c in &mut self.conns{*c=EMPTY_CONN;}
         let xid=0x48354448^(p::ticks()as u32).rotate_left(9)^u32::from_be_bytes([self.mac[2],self.mac[3],self.mac[4],self.mac[5]]);
         let mut offer=None;for _ in 0..2{if !self.dhcp_send(xid,None){return Err("DHCP send failed");}if let Some(v)=self.dhcp_wait(xid,2,None){offer=Some(v);break;}}
         let o=offer.ok_or("DHCP offer timeout")?;serial::line("H5K: DHCP_OFFER_OK");
@@ -421,16 +434,45 @@ impl Nic{
             }
         }Err("HTTP redirect limit")
     }
-    pub fn web_api(&mut self,base:&[u8],url:&[u8],method:&[u8],body:&[u8],headers:&[(&[u8],&[u8])],creds:bool,response:&mut[u8;MAX_RESPONSE])->Result<(usize,u16,alloc::vec::Vec<(alloc::vec::Vec<u8>,alloc::vec::Vec<u8>)>),&'static str>{
-        if url.len()>crate::http::URL_CAP||!crate::hi5webcore::same_origin(base,url){return Err("API origin policy");}
+    pub fn web_api(&mut self,base:&[u8],url:&[u8],method:&[u8],body:&[u8],headers:&[(&[u8],&[u8])],creds:bool,origin:&[u8],cors:bool,response:&mut[u8;MAX_RESPONSE])->Result<(usize,u16,alloc::vec::Vec<(alloc::vec::Vec<u8>,alloc::vec::Vec<u8>)>),&'static str>{
+        if url.len()>crate::http::URL_CAP{return Err("API URL too long");}
+        if !cors&&!crate::hi5webcore::same_origin(base,url){return Err("API origin policy");}
         if body.len()>65536{return Err("API body too large");}
+        // Stage 10 CORS preflight for non-simple cross-origin requests.
+        if cors{
+            let owned:alloc::vec::Vec<(alloc::vec::Vec<u8>,alloc::vec::Vec<u8>)>=
+                headers.iter().map(|(k,v)|(k.to_vec(),v.to_vec())).collect();
+            if !crate::webpolicy::cors_simple(method,&owned){
+                let mut acrh=alloc::vec::Vec::new();
+                for (k,_) in &owned{
+                    if !acrh.is_empty(){acrh.extend_from_slice(b", ");}
+                    acrh.extend_from_slice(k);
+                }
+                let hdrs:[(&[u8],&[u8]);3]=[(b"Origin",origin),
+                    (b"Access-Control-Request-Method",method),
+                    (b"Access-Control-Request-Headers",acrh.as_slice())];
+                match self.request(url,response,b"OPTIONS",&[],&hdrs,3,false,None,None)?{
+                    Ok((_,status,_))=>{
+                        if !(200..300).contains(&status)
+                            ||!crate::webpolicy::cors_preflight_allows(&self.last_headers,origin,creds,method,&owned){
+                            serial::line("H5K: BROWSER_CORS_PREFLIGHT_BLOCKED");
+                            return Err("CORS preflight failed");
+                        }
+                        serial::line("H5K: BROWSER_CORS_PREFLIGHT_OK");
+                    }
+                    Err(_)=>return Err("CORS preflight redirect blocked"),
+                }
+            }
+        }
         let mut current=[0u8;crate::http::URL_CAP];let mut len=url.len();current[..len].copy_from_slice(url);
         let mut m:alloc::vec::Vec<u8>=method.to_vec();let mut payload:alloc::vec::Vec<u8>=body.to_vec();
         for _ in 0..3{
             match self.request(&current[..len],response,&m,&payload,headers,3,creds,None,None)?{
                 Ok((n,status,_))=>return Ok((n,status,core::mem::take(&mut self.last_headers))),
                 Err((next,n))=>{
-                    if !crate::hi5webcore::same_origin(base,&next[..n])||next[..n]==current[..len]{return Err("API redirect blocked");}
+                    if next[..n]==current[..len]
+                        ||(current[..len].starts_with(b"https://")&&!next[..n].starts_with(b"https://"))
+                        ||(!cors&&!crate::hi5webcore::same_origin(base,&next[..n])){return Err("API redirect blocked");}
                     current=next;len=n;
                     if !self.last_redirect_preserve{m=b"GET".to_vec();payload.clear();}
                 }
@@ -584,7 +626,13 @@ impl Nic{
             req.extend_from_slice(name);req.extend_from_slice(b": ");req.extend_from_slice(value);req.extend_from_slice(b"\r\n");
         }
         if creds{
-            if let Some(cookie)=self.jar.header(host,path,secure,crate::security::now().unwrap_or(0)){
+            // SameSite: document requests are top-level navigations
+            // initiated by the previous page; everything else is a
+            // subresource of the current top document.
+            let top=if kind==0{
+                parse_url(&self.initiator_url).map(|(h,_,_)|h.to_vec())
+            }else{self.top_host()};
+            if let Some(cookie)=self.jar.header_ctx(host,path,secure,crate::security::now().unwrap_or(0),top.as_deref(),method,kind==0){
                 req.extend_from_slice(b"Cookie: ");req.extend_from_slice(cookie.as_bytes());req.extend_from_slice(b"\r\n");
                 serial::line("H5K: COOKIE_SENT");
             }
@@ -725,18 +773,385 @@ impl Nic{
         }
         self.last_redirect_preserve=matches!(status,307|308);
         self.last_headers.clear();
-        if kind==1||kind==2||kind==3{
-            for line in head.split(|v|*v==b'\n').skip(1){
-                let line=line.strip_suffix(b"\r").unwrap_or(line);
-                if let Some(i)=line.iter().position(|v|*v==b':'){
-                    let name=&line[..i];
+        if kind==0{self.last_csp.clear();}
+        for line in head.split(|v|*v==b'\n').skip(1){
+            let line=line.strip_suffix(b"\r").unwrap_or(line);
+            if let Some(i)=line.iter().position(|v|*v==b':'){
+                let name=&line[..i];
+                let mut v=&line[i+1..];while v.first()==Some(&b' '){v=&v[1..];}
+                // Stage 10: capture enforcing CSP for documents
+                // (report-only is deliberately not captured).
+                if kind==0&&name.eq_ignore_ascii_case(b"content-security-policy"){
+                    if self.last_csp.len()<4&&v.len()<=8192{self.last_csp.push(v.to_vec());}
+                }
+                if kind==1||kind==2||kind==3{
                     if name.eq_ignore_ascii_case(b"set-cookie"){continue;}
-                    let mut v=&line[i+1..];while v.first()==Some(&b' '){v=&v[1..];}
                     if self.last_headers.len()<64{self.last_headers.push((name.to_ascii_lowercase(),v.to_vec()));}
                 }
             }
         }
         result
+    }
+    // ---- Stage 8: WebSocket client (RFC 6455) ----
+    // Persistent connections live in the conn table (index handle,
+    // no Tcp borrow) with an optional BearSSL context for wss://.
+    // Connect is bounded-blocking (TCP+TLS+upgrade, ~8s, Esc
+    // cancels); afterwards ws_poll is non-blocking and driven from
+    // the desktop API tick. Max 2 sockets, 64KiB messages.
+    pub fn ws_connect(&mut self,id:u64,url:&[u8],protocols:&[alloc::vec::Vec<u8>],origin:&[u8])->Option<alloc::vec::Vec<u8>>{
+        if self.ws.len()>=2||self.ws.iter().any(|w|w.id==id){return None;}
+        let secure=url.starts_with(b"wss://");
+        if !secure&&!url.starts_with(b"ws://"){return None;}
+        // Reuse http URL parsing by scheme swap.
+        let mut http=alloc::vec::Vec::new();
+        http.extend_from_slice(if secure{b"https://"}else{b"http://"});
+        http.extend_from_slice(&url[if secure{6}else{5}..]);
+        let (host,port,path)=parse_url(&http)?;
+        let host=host.to_vec();let path=path.to_vec();
+        if self.adblock&&crate::cookies::ad_host_blocked(&host){
+            self.blocked+=1;serial::metric("H5K: ADBLOCK_BLOCKED=",self.blocked);
+            return None;
+        }
+        let tcp=self.connect_policy(&host,port,false).ok()?;
+        let conn=tcp.conn;
+        core::mem::forget(tcp);
+        let mut tls=-1i32;
+        if secure{
+            if numeric(&host).is_some(){self.ws_drop_conn(conn);return None;}
+            let mut seed=[0;48];
+            if !crate::security::random(&mut seed){self.ws_drop_conn(conn);return None;}
+            let epoch=match crate::security::now(){Some(e)=>e,None=>{self.ws_drop_conn(conn);return None;}};
+            let mut name=[0u8;254];name[..host.len()].copy_from_slice(&host);
+            tls=match self.tls_alloc(){Some(t)=>t,None=>{self.ws_drop_conn(conn);return None;}};
+            let code=unsafe{hi5_tls_start(tls,name.as_ptr(),epoch,seed.as_ptr())};
+            crate::account::wipe(&mut seed);
+            if code!=0{unsafe{hi5_tls_free(tls);}self.ws_drop_conn(conn);return None;}
+        }
+        // Upgrade request.
+        let mut key_raw=[0u8;16];
+        if !crate::security::random(&mut key_raw){key_raw=[0x48,0x69,0x35,0x57,0x53,0x4b,0x65,0x79,0x31,0x32,0x33,0x34,0x35,0x36,0x37,0x38];}
+        let key=crate::webpolicy::b64_encode(&key_raw);
+        let hostport=&http[if secure{8}else{7}..http.iter().enumerate().skip(if secure{8}else{7}).find(|(_,b)|**b==b'/').map(|(i,_)|i).unwrap_or(http.len())];
+        let mut req=alloc::vec::Vec::new();
+        req.extend_from_slice(b"GET ");req.extend_from_slice(&path);
+        req.extend_from_slice(b" HTTP/1.1\r\nHost: ");req.extend_from_slice(hostport);
+        req.extend_from_slice(b"\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: ");
+        req.extend_from_slice(key.as_bytes());
+        req.extend_from_slice(b"\r\nSec-WebSocket-Version: 13\r\nUser-Agent: Hi5Browser/0.3.5\r\n");
+        if !origin.is_empty(){
+            req.extend_from_slice(b"Origin: ");req.extend_from_slice(origin);req.extend_from_slice(b"\r\n");
+        }
+        let valid_protocols:alloc::vec::Vec<&[u8]>=protocols.iter().map(|p|p.as_slice())
+            .filter(|p|!p.is_empty()&&p.len()<=64&&p.iter().all(|c|c.is_ascii_graphic()&&!matches!(c,b','|b'(' |b')'|b'<'|b'>'|b'@'|b';'|b':'|b'\\'|b'"'|b'/'|b'['|b']'|b'?'|b'='|b'{'|b'}')))
+            .collect();
+        if !valid_protocols.is_empty(){
+            req.extend_from_slice(b"Sec-WebSocket-Protocol: ");
+            for (i,p) in valid_protocols.iter().enumerate(){
+                if i>0{req.extend_from_slice(b", ");}
+                req.extend_from_slice(p);
+            }
+            req.extend_from_slice(b"\r\n");
+        }
+        // SameSite: websocket is a subresource of the top document;
+        // cookies only for same-site or SameSite=None;Secure.
+        {
+            let top_host=self.top_host();
+            if let Some(cookie)=self.jar.header_ctx(&host,&path,secure,
+                crate::security::now().unwrap_or(0),top_host.as_deref(),b"GET",false){
+                req.extend_from_slice(b"Cookie: ");req.extend_from_slice(cookie.as_bytes());
+                req.extend_from_slice(b"\r\n");
+            }
+        }
+        req.extend_from_slice(b"\r\n");
+        self.ws.push(WsConn{id,conn,tls,secure,open:false,rx:alloc::vec::Vec::new(),
+            out:req,frag:alloc::vec::Vec::new(),frag_op:0,events:alloc::vec::Vec::new(),
+            close_sent:false,dead:false});
+        // Drive until response head arrives or deadline.
+        let deadline=p::ticks()+800;
+        let mut head_end=None;
+        while before(deadline){
+            self.ws_drive(id);
+            let idx=self.ws.iter().position(|w|w.id==id)?;
+            if self.ws[idx].dead{break;}
+            if let Some(pos)=self.ws[idx].rx.windows(4).position(|w|w==b"\r\n\r\n"){
+                head_end=Some(pos+4);break;
+            }
+            if self.ws[idx].rx.len()>16384{break;}
+            p::wait_tick();
+        }
+        let idx=self.ws.iter().position(|w|w.id==id)?;
+        let Some(head_end)=head_end else{
+            self.ws_remove(id);
+            return None;
+        };
+        let head=self.ws[idx].rx[..head_end].to_vec();
+        self.ws[idx].rx.drain(..head_end);
+        // Verify 101 + Sec-WebSocket-Accept + selected protocol.
+        let status_ok=head.starts_with(b"HTTP/1.1 101")||head.starts_with(b"HTTP/1.0 101");
+        let mut accept_ok=false;
+        let mut selected:alloc::vec::Vec<u8>=alloc::vec::Vec::new();
+        let expected={
+            let mut data=key.clone().into_bytes();
+            data.extend_from_slice(b"258EAFA5-E914-47DA-95CA-C5AB0DC85B11");
+            crate::webpolicy::b64_encode(&crate::webpolicy::sha1(&data))
+        };
+        for line in head.split(|b|*b==b'\n').skip(1){
+            let line=line.strip_suffix(b"\r").unwrap_or(line);
+            if let Some(i)=line.iter().position(|b|*b==b':'){
+                let name=&line[..i];
+                let mut v=&line[i+1..];while v.first()==Some(&b' '){v=&v[1..];}
+                if name.eq_ignore_ascii_case(b"sec-websocket-accept"){
+                    accept_ok=v==expected.as_bytes();
+                }else if name.eq_ignore_ascii_case(b"sec-websocket-protocol"){
+                    selected=v.to_vec();
+                }
+            }
+        }
+        let protocol_ok=selected.is_empty()
+            ||valid_protocols.iter().any(|p|*p==selected.as_slice());
+        if !status_ok||!accept_ok||!protocol_ok{
+            serial::line("H5K: BROWSER_WS_HANDSHAKE_FAILED");
+            self.ws_remove(id);
+            return None;
+        }
+        self.ws[idx].open=true;
+        serial::line("H5K: BROWSER_WS_CONNECTED");
+        self.ws_parse_frames(id);
+        Some(selected)
+    }
+    fn ws_drop_conn(&mut self,conn:usize){
+        let c=&self.conns[conn];
+        let (mac,ip,port,local,seq,remote)=(c.mac,c.remote_ip,c.remote_port,c.local_port,c.seq,c.remote);
+        self.conns[conn]=EMPTY_CONN;
+        let _=self.packet(mac,ip,port,local,seq,remote,0x14,&[]);
+    }
+    fn ws_remove(&mut self,id:u64){
+        if let Some(i)=self.ws.iter().position(|w|w.id==id){
+            let w=self.ws.remove(i);
+            if w.tls>=0{unsafe{hi5_tls_free(w.tls);}}
+            self.ws_drop_conn(w.conn);
+        }
+    }
+    pub fn ws_close_all(&mut self){
+        let ids:alloc::vec::Vec<u64>=self.ws.iter().map(|w|w.id).collect();
+        for id in ids{self.ws_remove(id);}
+    }
+    pub fn ws_send(&mut self,id:u64,data:&[u8],binary:bool)->bool{
+        if data.len()>65536{return false;}
+        let Some(idx)=self.ws.iter().position(|w|w.id==id&&w.open&&!w.close_sent)else{return false;};
+        let frame=ws_frame(if binary{2}else{1},data);
+        if self.ws[idx].out.len()+frame.len()>131072{return false;}
+        self.ws[idx].out.extend_from_slice(&frame);
+        self.ws_drive(id);
+        true
+    }
+    pub fn ws_close(&mut self,id:u64,code:u16,reason:&[u8]){
+        let Some(idx)=self.ws.iter().position(|w|w.id==id)else{return;};
+        if !self.ws[idx].close_sent{
+            let mut payload=code.to_be_bytes().to_vec();
+            payload.extend_from_slice(&reason[..reason.len().min(123)]);
+            let frame=ws_frame(8,&payload);
+            self.ws[idx].out.extend_from_slice(&frame);
+            self.ws[idx].close_sent=true;
+        }
+        self.ws_drive(id);
+        // Bounded wait for the peer's close echo, then drop.
+        let deadline=p::ticks()+100;
+        while before(deadline){
+            self.ws_drive(id);
+            let Some(idx)=self.ws.iter().position(|w|w.id==id)else{return;};
+            if self.ws[idx].dead||self.ws[idx].events.iter().any(|(k,_)|*k==3){break;}
+            p::wait_tick();
+        }
+        self.ws_remove(id);
+    }
+    /// Poll all sockets; return one queued event:
+    /// (id, kind, payload) kind 1=text 2=binary 3=close(code BE+reason).
+    pub fn ws_poll(&mut self)->Option<(u64,u8,alloc::vec::Vec<u8>)>{
+        let ids:alloc::vec::Vec<u64>=self.ws.iter().map(|w|w.id).collect();
+        for id in &ids{
+            self.ws_drive(*id);
+            self.ws_parse_frames(*id);
+        }
+        for i in 0..self.ws.len(){
+            if !self.ws[i].events.is_empty(){
+                let (kind,payload)=self.ws[i].events.remove(0);
+                let id=self.ws[i].id;
+                if kind==3{self.ws_remove(id);}
+                return Some((id,kind,payload));
+            }
+            if self.ws[i].dead{
+                let id=self.ws[i].id;
+                self.ws_remove(id);
+                return Some((id,3,1006u16.to_be_bytes().to_vec()));
+            }
+        }
+        None
+    }
+    fn ws_drive(&mut self,id:u64){
+        self.poll();
+        let Some(idx)=self.ws.iter().position(|w|w.id==id)else{return;};
+        let conn=self.ws[idx].conn;
+        if self.conns[conn].rst{self.ws[idx].dead=true;return;}
+        if !self.ws[idx].secure{
+            // Send queued bytes, one outstanding write at a time.
+            while !self.ws[idx].out.is_empty()&&self.conns[conn].acked==self.conns[conn].seq{
+                let n=self.ws[idx].out.len().min(1000);
+                let chunk=self.ws[idx].out[..n].to_vec();
+                if !self.conn_send(conn,&chunk){self.ws[idx].dead=true;return;}
+                self.ws[idx].out.drain(..n);
+            }
+            let mut buf=[0u8;B];
+            loop{
+                let (n,fin,rst)=self.conn_drain(conn,&mut buf);
+                if n>0{
+                    if self.ws[idx].rx.len()+n>131072{self.ws[idx].dead=true;return;}
+                    self.ws[idx].rx.extend_from_slice(&buf[..n]);
+                }
+                if rst{self.ws[idx].dead=true;return;}
+                if fin&&n==0{
+                    if self.ws[idx].open{self.ws[idx].dead=true;}
+                    return;
+                }
+                if n==0{break;}
+            }
+            return;
+        }
+        // wss: drive the BearSSL engine (same pattern as par_step_tls).
+        let tls=self.ws[idx].tls;
+        for _ in 0..64{
+            let state=unsafe{hi5_tls_state(tls)};
+            if state&1!=0{self.ws[idx].dead=true;return;}
+            let mut progressed=false;
+            if state&2!=0{
+                if self.conns[conn].acked!=self.conns[conn].seq{return;}
+                let mut len=0usize;
+                let ptr=unsafe{hi5_tls_sendrec_buf(tls,&mut len)};
+                if ptr.is_null()||len==0{return;}
+                let n=len.min(1000);
+                let chunk=unsafe{core::slice::from_raw_parts(ptr,n)}.to_vec();
+                if !self.conn_send(conn,&chunk){self.ws[idx].dead=true;return;}
+                unsafe{hi5_tls_sendrec_ack(tls,n);}
+                progressed=true;
+            }
+            if state&8!=0&&!self.ws[idx].out.is_empty(){
+                let mut len=0usize;
+                let ptr=unsafe{hi5_tls_sendapp_buf(tls,&mut len)};
+                if ptr.is_null()||len==0{return;}
+                let n=len.min(self.ws[idx].out.len());
+                unsafe{core::ptr::copy_nonoverlapping(self.ws[idx].out.as_ptr(),ptr,n);hi5_tls_sendapp_ack(tls,n);}
+                self.ws[idx].out.drain(..n);
+                if self.ws[idx].out.is_empty(){unsafe{hi5_tls_flush(tls);}}
+                progressed=true;
+            }
+            if state&16!=0{
+                let mut len=0usize;
+                let ptr=unsafe{hi5_tls_recvapp_buf(tls,&mut len)};
+                if ptr.is_null()||len==0{return;}
+                if self.ws[idx].rx.len()+len>131072{self.ws[idx].dead=true;return;}
+                let src=unsafe{core::slice::from_raw_parts(ptr,len)};
+                self.ws[idx].rx.extend_from_slice(src);
+                unsafe{hi5_tls_recvapp_ack(tls,len);}
+                progressed=true;
+            }
+            if state&4!=0{
+                let mut len=0usize;
+                let ptr=unsafe{hi5_tls_recvrec_buf(tls,&mut len)};
+                if ptr.is_null()||len==0{return;}
+                let out=unsafe{core::slice::from_raw_parts_mut(ptr,len)};
+                let (n,fin,rst)=self.conn_drain(conn,out);
+                if n>0{
+                    unsafe{hi5_tls_recvrec_ack(tls,n);}
+                    progressed=true;
+                }else if rst||fin{
+                    self.ws[idx].dead=true;return;
+                }else{
+                    return;
+                }
+            }
+            if !progressed{return;}
+        }
+    }
+    fn ws_parse_frames(&mut self,id:u64){
+        loop{
+            let Some(idx)=self.ws.iter().position(|w|w.id==id)else{return;};
+            if !self.ws[idx].open{return;}
+            let rx=&self.ws[idx].rx;
+            if rx.len()<2{return;}
+            let fin=rx[0]&0x80!=0;
+            let opcode=rx[0]&0x0f;
+            let masked=rx[1]&0x80!=0;
+            let mut len=(rx[1]&0x7f)as usize;
+            let mut head=2usize;
+            if len==126{
+                if rx.len()<4{return;}
+                len=be16(rx,2)as usize;head=4;
+            }else if len==127{
+                if rx.len()<10{return;}
+                let hi=be32(rx,2);let lo=be32(rx,6);
+                if hi!=0||lo>65536{self.ws[idx].dead=true;return;}
+                len=lo as usize;head=10;
+            }
+            if masked||len>65536{
+                // Server frames must not be masked (RFC 6455 §5.1).
+                self.ws[idx].dead=true;return;
+            }
+            if rx.len()<head+len{return;}
+            let payload=rx[head..head+len].to_vec();
+            self.ws[idx].rx.drain(..head+len);
+            match opcode{
+                0|1|2=>{
+                    if opcode!=0{
+                        if self.ws[idx].frag_op!=0{self.ws[idx].dead=true;return;}
+                        self.ws[idx].frag_op=opcode;
+                    }else if self.ws[idx].frag_op==0{
+                        self.ws[idx].dead=true;return;
+                    }
+                    if self.ws[idx].frag.len()+payload.len()>65536{self.ws[idx].dead=true;return;}
+                    self.ws[idx].frag.extend_from_slice(&payload);
+                    if fin{
+                        let op=self.ws[idx].frag_op;
+                        let data=core::mem::take(&mut self.ws[idx].frag);
+                        self.ws[idx].frag_op=0;
+                        if op==1&&core::str::from_utf8(&data).is_err(){
+                            self.ws[idx].dead=true;return;
+                        }
+                        if self.ws[idx].events.len()<16{
+                            self.ws[idx].events.push((op,data));
+                        }
+                    }
+                }
+                8=>{
+                    // Close: echo once, queue event with code+reason.
+                    if !self.ws[idx].close_sent{
+                        let frame=ws_frame(8,&payload[..payload.len().min(125)]);
+                        self.ws[idx].out.extend_from_slice(&frame);
+                        self.ws[idx].close_sent=true;
+                        self.ws_drive(id);
+                    }
+                    let event=if payload.len()>=2{payload}else{1005u16.to_be_bytes().to_vec()};
+                    self.ws[idx].events.push((3,event));
+                    return;
+                }
+                9=>{
+                    // Ping -> pong with identical payload.
+                    let frame=ws_frame(10,&payload);
+                    self.ws[idx].out.extend_from_slice(&frame);
+                    self.ws_drive(id);
+                }
+                10=>{}
+                _=>{self.ws[idx].dead=true;return;}
+            }
+        }
+    }
+    fn top_host(&self)->Option<alloc::vec::Vec<u8>>{
+        parse_url(&self.top_url).map(|(h,_,_)|h.to_vec())
+    }
+    pub fn set_top(&mut self,url:&[u8]){self.top_url=url.to_vec();}
+    pub fn set_initiator(&mut self,url:&[u8]){self.initiator_url=url.to_vec();}
+    pub fn ws_count(&self)->usize{self.ws.len()}
+    pub fn take_csp(&mut self)->alloc::vec::Vec<alloc::vec::Vec<u8>>{
+        core::mem::take(&mut self.last_csp)
     }
     // ---- M2b stage 3b: cooperative parallel fetch scheduler ----
     // Jobs are GET subresources (kind 1, CSS/images) or scripts (kind 2).
@@ -962,7 +1377,8 @@ impl Nic{
         }
         let creds=spec.kind==1||!cross;
         if creds{
-            if let Some(cookie)=self.jar.header(host,path,secure,crate::security::now().unwrap_or(0)){
+            let top=self.top_host();
+            if let Some(cookie)=self.jar.header_ctx(host,path,secure,crate::security::now().unwrap_or(0),top.as_deref(),b"GET",false){
                 req.extend_from_slice(b"Cookie: ");req.extend_from_slice(cookie.as_bytes());req.extend_from_slice(b"\r\n");
                 serial::line("H5K: COOKIE_SENT");
             }
@@ -1320,7 +1736,9 @@ impl Nic{
         }
         let c=&self.conns[conn];
         let (mac,ip,port,local,seq,remote)=(c.mac,c.remote_ip,c.remote_port,c.local_port,c.seq,c.remote);
-        self.next_port=local;self.next_seq=seq;
+        // Do not rewind the port/seq allocators to this connection:
+        // a still-active parallel job may own local+1, and the next
+        // par_start would collide with it (queued-photo9 RST).
         self.conns[conn]=EMPTY_CONN;
         let _=self.packet(mac,ip,port,local,seq,remote,0x11,&[]);
     }

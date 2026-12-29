@@ -31,11 +31,115 @@ def annotate_failure(exc):
     msg=f"network.py {MODE} failed at stage {STAGE!r} after {time.monotonic()-START:.1f}s: {type(exc).__name__}: {exc}"[:900]
     msg=msg.replace("%","%25").replace("\r","%0D").replace("\n","%0A")
     print(f"::error title=Hi5Browser browse harness::{msg}",flush=True)
+def mjpeg_mp4():
+    """Faststart MP4 with JPEG samples (stage 9 progressive fixture)."""
+    import io
+    from PIL import Image
+    frames=[]
+    for colour in [(220,40,40),(40,180,60),(40,80,220),(230,180,30)]:
+        f=io.BytesIO();Image.new("RGB",(32,18),colour).save(f,format="JPEG")
+        frames.append(f.getvalue())
+    def bx(kind,body):return struct.pack(">I",len(body)+8)+kind+body
+    def full(kind,body):return bx(kind,b"\0\0\0\0"+body)
+    timescale,delta=1000,250
+    duration=delta*len(frames)
+    ftyp=bx(b"ftyp",b"isom"+struct.pack(">I",512)+b"isomiso2mp41")
+    mvhd=full(b"mvhd",struct.pack(">IIIII",0,0,timescale,duration,0x00010000)
+        +struct.pack(">H",0x0100)+b"\0\0"+b"\0"*8
+        +struct.pack(">9I",0x00010000,0,0,0,0x00010000,0,0,0,0x40000000)
+        +b"\0"*24+struct.pack(">I",2))
+    entry=b"\0"*6+struct.pack(">H",1)+b"\0"*16+struct.pack(">HH",32,18)
+    entry+=struct.pack(">II",0x00480000,0x00480000)+struct.pack(">I",0)
+    entry+=struct.pack(">H",1)+b"\0"+b"\0"*31+struct.pack(">HH",0x0018,0xffff)
+    stsd=full(b"stsd",struct.pack(">I",1)+bx(b"jpeg",entry))
+    stts=full(b"stts",struct.pack(">III",1,len(frames),delta))
+    stsc=full(b"stsc",struct.pack(">IIII",1,1,len(frames),1))
+    stsz=full(b"stsz",struct.pack(">II",0,len(frames))
+        +b"".join(struct.pack(">I",len(f)) for f in frames))
+    def build(offset):
+        stco=full(b"stco",struct.pack(">II",1,offset))
+        stbl=bx(b"stbl",stsd+stts+stsc+stsz+stco)
+        minf=bx(b"minf",stbl)
+        hdlr=full(b"hdlr",struct.pack(">I",0)+b"vide"+b"\0"*12+b"VideoHandler\0")
+        mdhd=full(b"mdhd",struct.pack(">IIII",0,0,timescale,duration)+struct.pack(">HH",0x55c4,0))
+        mdia=bx(b"mdia",mdhd+hdlr+minf)
+        tkhd=full(b"tkhd",struct.pack(">II",0,0)+struct.pack(">I",1)+struct.pack(">I",0)
+            +struct.pack(">I",duration)+b"\0"*8+struct.pack(">hhhh",0,0,0,0)
+            +struct.pack(">9I",0x00010000,0,0,0,0x00010000,0,0,0,0x40000000)
+            +struct.pack(">II",32<<16,18<<16))
+        trak=bx(b"trak",tkhd+mdia)
+        return bx(b"moov",mvhd+trak)
+    moov=build(0)
+    offset=len(ftyp)+len(moov)+8
+    moov=build(offset)
+    return ftyp+moov+bx(b"mdat",b"".join(frames))
 class Handler(http.server.BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     def do_GET(self):
         if MODE=="browse":
             self.server.browser_paths=getattr(self.server,"browser_paths",[])+[self.path]
+        if MODE=="browse" and self.path=="/stage710.html":
+            body=b"""<!doctype html><html><head><meta http-equiv='Content-Security-Policy' content="img-src 'none'"></head><body>
+<h1>Stage 7-10 fixture</h1><canvas id='cv' width='200' height='100'></canvas>
+<p id='out'>Before</p><img src='/blocked.png' alt='Blocked'>
+<video id='vid' width='160' height='90' autoplay muted loop src='/clip.mp4'></video>
+<script>
+var x=document.getElementById('cv').getContext('2d');
+x.fillStyle='#0b4f8a';x.fillRect(0,0,200,100);
+x.fillStyle='#ffffff';x.font='bold 24px sans-serif';x.fillText('Canvas',50,58);
+var w=new Worker(URL.createObjectURL(new Blob(['onmessage=function(e){postMessage(e.data+1)};'])));
+w.onmessage=function(e){document.getElementById('out').textContent='Worker '+e.data;};
+w.postMessage(41);
+var ws=new WebSocket('ws://'+location.host+'/echo',['chat']);
+ws.onopen=function(){ws.send('ping');};
+ws.onmessage=function(e){document.getElementById('out').textContent+=' WS '+e.data;};
+</script></body></html>"""
+            self.send_response(200);self.send_header("Content-Type","text/html");self.send_header("Content-Length",str(len(body)));self.send_header("Connection","close");self.end_headers();self.wfile.write(body);self.close_connection=True;return
+        if MODE=="browse" and self.path=="/clip.mp4":
+            body=mjpeg_mp4()
+            self.send_response(200);self.send_header("Content-Type","video/mp4");self.send_header("Content-Length",str(len(body)));self.send_header("Connection","close");self.end_headers();self.wfile.write(body);self.close_connection=True;return
+        if MODE=="browse" and self.path=="/echo":
+            import hashlib,base64
+            key=self.headers.get("Sec-WebSocket-Key","")
+            accept=base64.b64encode(hashlib.sha1((key+"258EAFA5-E914-47DA-95CA-C5AB0DC85B11").encode()).digest()).decode()
+            self.send_response(101,"Switching Protocols")
+            self.send_header("Upgrade","websocket");self.send_header("Connection","Upgrade")
+            self.send_header("Sec-WebSocket-Accept",accept)
+            if "chat" in (self.headers.get("Sec-WebSocket-Protocol") or ""):
+                self.send_header("Sec-WebSocket-Protocol","chat")
+            self.end_headers()
+            self.server.ws_connected=True
+            self.connection.settimeout(25)
+            try:
+                while True:
+                    head=self.connection.recv(2)
+                    if len(head)<2:break
+                    opcode=head[0]&0x0f;masked=head[1]&0x80;length=head[1]&0x7f
+                    if length==126:length=struct.unpack(">H",self.connection.recv(2))[0]
+                    elif length==127:length=struct.unpack(">Q",self.connection.recv(8))[0]
+                    mask=self.connection.recv(4) if masked else b"\0\0\0\0"
+                    payload=b""
+                    while len(payload)<length:
+                        chunk=self.connection.recv(length-len(payload))
+                        if not chunk:break
+                        payload+=chunk
+                    payload=bytes(b^mask[i%4] for i,b in enumerate(payload))
+                    if opcode==8:
+                        self.connection.sendall(bytes([0x88,0]));break
+                    if opcode==9:
+                        self.connection.sendall(bytes([0x8a,len(payload)])+payload);continue
+                    if opcode in (1,2):
+                        self.server.ws_echoed=payload
+                        reply=b"pong" if payload==b"ping" else payload
+                        self.connection.sendall(bytes([0x80|opcode,len(reply)])+reply)
+            except (OSError,struct.error):
+                pass
+            self.close_connection=True;return
+        if MODE=="browse" and self.path=="/csp.html":
+            body=b"<html><body><p id='out'>Static</p><script>document.getElementById('out').textContent='Script ran';</script></body></html>"
+            self.send_response(200);self.send_header("Content-Type","text/html")
+            self.send_header("Content-Security-Policy","script-src 'none'")
+            self.send_header("Content-Length",str(len(body)));self.send_header("Connection","close");self.end_headers();self.wfile.write(body);self.close_connection=True;return
         if MODE=="browse" and self.path=="/layout.html":
             body=b"""<!doctype html><html><body><style>:root{--left:#36d5c0;--right:#ff875b}.cards{display:grid;grid-template-columns:1fr 1fr;gap:10px}.left h3{background:var(--left)}.right h3{background:var(--right)}.left nav{display:flex;gap:4px}.left a:first-child{color:black}.one{background:#296fbd}.two{background:#8d3ce3}</style><div class='cards'><section class='left'><h3>Left card</h3><nav><a class='one' href='/index.html'>One</a><a class='two' href='/index.html'>Two</a></nav></section><section class='right'><h3 id='paint'>Before</h3><p>Right content</p></section></div><script>document.getElementById('paint').textContent='Right card';</script></body></html>"""
             self.send_response(200);self.send_header("Content-Type","text/html");self.send_header("Content-Length",str(len(body)));self.send_header("Connection","close");self.end_headers();self.wfile.write(body);self.close_connection=True;return
@@ -295,6 +399,38 @@ def main():
                     assert "/photo.png" in actual and "/defer.js" in actual and actual.index("/photo.png")<actual.index("/defer.js"),f"Deferred script fetched before image: {actual}"
                     assert b"WEB_CORE_JS_DOM_UPDATES=0x0000000000000002" in tail and b"WEB_CORE_JS_SKIPPED_BUDGET=0x0000000000000000" in tail,"Deferred DOM update or budget marker missing"
                     print("PASS: essential script, then images, then deferred script")
+                    stage("stage710.html canvas/worker/ws/media/csp")
+                    before=len(getattr(server,"browser_paths",[]))
+                    key("ctrl-l")
+                    for ch in f"http://10.0.2.2:{server.server_port}/stage710.html":key({":":"shift-semicolon","/":"slash",".":"dot"}.get(ch,ch))
+                    tail=fresh(b"BROWSER_MEDIA_PLAYING",lambda:key("ret"),90)
+                    # Worker/WS channel dispatch may land just after
+                    # autoplay starts; wait for the last marker, then
+                    # assert over the whole stage segment.
+                    deadline=time.monotonic()+30
+                    while b"BROWSER_WS_OPEN" not in log.read_bytes() and time.monotonic()<deadline:time.sleep(.1)
+                    time.sleep(2)
+                    tail=log.read_bytes().rsplit(b"BROWSER_CSP_META",1)[-1]
+                    for marker in (b"BROWSER_CANVAS_PAINTED=",b"BROWSER_WORKER_STARTED",b"BROWSER_WORKER_MESSAGE",b"BROWSER_WS_CONNECTED",b"BROWSER_MEDIA_PROBED=",b"BROWSER_CSP_BLOCKED",b"BROWSER_MEDIA_PLAYING"):
+                        assert marker in tail,f"stage710 marker {marker!r} missing: {tail[-3000:]!r}"
+                    actual=getattr(server,"browser_paths",[])[before:]
+                    assert "/clip.mp4" in actual,f"media not fetched: {actual}"
+                    assert "/blocked.png" not in actual,f"CSP img-src none not enforced: {actual}"
+                    assert getattr(server,"ws_connected",False),"websocket upgrade did not reach server"
+                    assert getattr(server,"ws_echoed",None)==b"ping","websocket frame not received"
+                    call("screendump",{"filename":str(ROOT/"dist"/"browser-stage710-512m.ppm")})
+                    print("PASS: canvas painted, blob worker, websocket echo, MJPEG media playing, CSP img blocked")
+                    stage("csp.html header policy")
+                    key("ctrl-l")
+                    for ch in f"http://10.0.2.2:{server.server_port}/csp.html":key({":":"shift-semicolon","/":"slash",".":"dot"}.get(ch,ch))
+                    tail=fresh(b"BROWSER_CSP_HEADER",lambda:key("ret"),60)
+                    deadline=time.monotonic()+30
+                    while b"BROWSER_CSP_BLOCKED" not in log.read_bytes().rsplit(b"BROWSER_CSP_HEADER",1)[-1] and time.monotonic()<deadline:time.sleep(.1)
+                    tail=log.read_bytes().rsplit(b"BROWSER_CSP_HEADER",1)[-1]
+                    assert b"BROWSER_CSP_BLOCKED" in tail,"CSP script-src none did not block inline script"
+                    assert b"WEB_CORE_JS_DOM_UPDATES=0x0000000000000001" not in tail,"CSP-blocked script still updated DOM"
+                    print("PASS: CSP header captured and script-src 'none' enforced")
+
                     key("ctrl-l")
                     stage("hi5:bench")
                     for ch in "hi5:bench":key("shift-semicolon" if ch==":" else ch)

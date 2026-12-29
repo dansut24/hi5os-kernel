@@ -138,7 +138,7 @@ struct OfficePicker{mode:OfficeFile,folder:u32,name:alloc::string::String,replac
 struct PendingImages{next:usize,end:usize,start:u64,image_ticks:u64,next_tick:u64,status:&'static str}
 struct PendingBrowserJs{work:crate::webpage::PendingJs,start:u64,fetch_ticks:u64,fetch_count:u64}
 struct Exe20Approval{id:u32,path:alloc::string::String,data:alloc::vec::Vec<u8>,hash:alloc::string::String}
-struct Ui{exe20_approval:Option<Exe20Approval>,exe20_last_click:Option<(u32,u64)>,copied_window:Option<crate::trial::CopiedWindowSurface>,pending_js:Option<PendingBrowserJs>,deferred_graphics:Option<(usize,u64,u64,bool)>,pending_images:Option<PendingImages>,image_queue_active:bool,native:[NativeState;16],menu_page:usize,menu_category:usize,pins:[Option<App>;6],pin_target:Option<App>,ribbon_hover:Option<(App,usize)>,office_menu:Option<u8>,native_tick:u64,picker:Option<OfficePicker>,office_zoom:[usize;4],ribbon_tab:[usize;4],slides:crate::office_pages::Pages,pdf:crate::office_pages::Pages,slides_native:Option<u32>,pdf_native:Option<u32>,slides_title:bool,pdf_title:bool,slides_present:bool,pages_msg:&'static str,rmm:crate::rmm_agent::Agent,power_menu:bool,power_pending:Option<crate::power::Action>,power_msg:&'static str,sheet_changed:bool,sheet_native:Option<u32>,update_info:Option<(crate::update_format::Payload,Option<crate::update_format::State>)>,update_hash:[u8;64],update_len:usize,update_msg:&'static str,update_rollback_pending:bool,runtime:crate::runtime::Runtime,rt_selected:Option<u32>,rt_scroll:usize,rt_msg:&'static str,rt_refresh:u64,hi5fs:Option<crate::hi5fs::Fs>,fs_view:bool,fs_cwd:u32,fs_selected:Option<u32>,fs_scroll:usize,fs_line:[u8;192],fs_len:usize,fs_msg:&'static str,fs_preview:alloc::vec::Vec<u8>,fs_confirm:Option<u32>,file_clip:Option<(u32,bool)>,word_native:Option<u32>,word_find:bool,word_query:[u8;64],word_query_len:usize,motion:Option<Motion>,explorer_grid:bool,file_search:[u8;32],file_search_len:usize,file_search_focus:bool,resize:Option<Resize>,outline:Option<Rect>,context:Option<(Rect,bool)>,image_context:Option<crate::http::Link>,notifications:bool,notices:[Option<&'static str>;6],task_switch:bool,alt:bool,alt_apps:[Option<App>;12],alt_index:usize,drag_layer:Option<crate::compositor::DragLayer>,drag_target:Option<(usize,usize)>,mode_preview:Option<(usize,usize,u64)>,net_status:&'static str,net_auto_done:bool,damage:Option<Rect>,alternate_wall:bool,settings_tab:usize,hardware:crate::hardware::Inventory,hardware_scroll:usize,hardware_capacity:Option<u64>,explorer_tab:usize,search:[u8;32],search_len:usize,search_focus:bool,shell_notice:Option<&'static str>,last_minute:u64,word_clip:alloc::vec::Vec<(u8,u8)>,word:crate::office::Word,word_slot:usize,word_loaded:bool,word_msg:&'static str,word_scroll:usize,auth:Auth,auto_graphics:bool,auto_script:bool,adblock:bool,pending_post:Option<alloc::vec::Vec<u8>>,script_nav_depth:u8,browser_settings:bool,browser_diagnostics:bool,tabs:[crate::http::Link;4],tab_count:usize,tab_index:usize,page:&'static mut crate::webpage::Page,live_js:[Option<crate::webpage::LivePage>;4],hi5script:[Option<crate::webpage::IsolatedDemo>;4],live_used:[u64;4],live_clock:u64,history:[crate::http::Link;16],history_len:usize,history_pos:usize,history_replay:bool,web_status:u16,web_links:[crate::http::Link;8],web_link_count:usize,web_scroll:usize,web_text:bool,background:[Option<WindowSlot>;11],display_msg:&'static str,package_installed:bool,store_msg:&'static str,c:Canvas,app:Option<App>,minimized:bool,menu:bool,dark:bool,ram:u64,nics:u32,files:Files,tasks:Tasks,mx:usize,my:usize,mouse:bool,saved:[u32;256],saved_valid:bool,win:Rect,restore:Rect,maximized:bool,drag:Option<(usize,usize)>,term:Terminal,sheet:crate::sheet::Sheet,sheet_result:i64,sheet_cell:usize,sheet_edit:[u8;crate::sheet::INPUT],sheet_len:usize,sheet_msg:&'static str,pe_report:crate::imports::Report,rebase:crate::relocate::Report,store:Store,note:[u8;CAP],note_len:usize,dirty:bool,save_status:u8,ctrl:bool,file:usize,cache:[FileSlot;FILE_COUNT],nic:Option<Nic>,url:[u8;crate::http::URL_CAP],url_len:usize,web:&'static mut [u8;MAX_RESPONSE],source:[u8;crate::http::URL_CAP],source_len:usize,web_len:usize,web_photo:Option<Hi5Image>,web_ok:bool,web_msg:&'static str}
+struct Ui{exe20_approval:Option<Exe20Approval>,exe20_last_click:Option<(u32,u64)>,copied_window:Option<crate::trial::CopiedWindowSurface>,pending_js:Option<PendingBrowserJs>,deferred_graphics:Option<(usize,u64,u64,bool)>,pending_images:Option<PendingImages>,image_queue_active:bool,native:[NativeState;16],menu_page:usize,menu_category:usize,pins:[Option<App>;6],pin_target:Option<App>,ribbon_hover:Option<(App,usize)>,office_menu:Option<u8>,native_tick:u64,picker:Option<OfficePicker>,office_zoom:[usize;4],ribbon_tab:[usize;4],slides:crate::office_pages::Pages,pdf:crate::office_pages::Pages,slides_native:Option<u32>,pdf_native:Option<u32>,slides_title:bool,pdf_title:bool,slides_present:bool,pages_msg:&'static str,rmm:crate::rmm_agent::Agent,power_menu:bool,power_pending:Option<crate::power::Action>,power_msg:&'static str,sheet_changed:bool,sheet_native:Option<u32>,update_info:Option<(crate::update_format::Payload,Option<crate::update_format::State>)>,update_hash:[u8;64],update_len:usize,update_msg:&'static str,update_rollback_pending:bool,runtime:crate::runtime::Runtime,rt_selected:Option<u32>,rt_scroll:usize,rt_msg:&'static str,rt_refresh:u64,hi5fs:Option<crate::hi5fs::Fs>,fs_view:bool,fs_cwd:u32,fs_selected:Option<u32>,fs_scroll:usize,fs_line:[u8;192],fs_len:usize,fs_msg:&'static str,fs_preview:alloc::vec::Vec<u8>,fs_confirm:Option<u32>,file_clip:Option<(u32,bool)>,word_native:Option<u32>,word_find:bool,word_query:[u8;64],word_query_len:usize,motion:Option<Motion>,explorer_grid:bool,file_search:[u8;32],file_search_len:usize,file_search_focus:bool,resize:Option<Resize>,outline:Option<Rect>,context:Option<(Rect,bool)>,image_context:Option<crate::http::Link>,notifications:bool,notices:[Option<&'static str>;6],task_switch:bool,alt:bool,alt_apps:[Option<App>;12],alt_index:usize,drag_layer:Option<crate::compositor::DragLayer>,drag_target:Option<(usize,usize)>,mode_preview:Option<(usize,usize,u64)>,net_status:&'static str,net_auto_done:bool,damage:Option<Rect>,alternate_wall:bool,settings_tab:usize,hardware:crate::hardware::Inventory,hardware_scroll:usize,hardware_capacity:Option<u64>,explorer_tab:usize,search:[u8;32],search_len:usize,search_focus:bool,shell_notice:Option<&'static str>,last_minute:u64,word_clip:alloc::vec::Vec<(u8,u8)>,word:crate::office::Word,word_slot:usize,word_loaded:bool,word_msg:&'static str,word_scroll:usize,auth:Auth,auto_graphics:bool,auto_script:bool,adblock:bool,pending_post:Option<alloc::vec::Vec<u8>>,script_nav_depth:u8,browser_settings:bool,browser_diagnostics:bool,tabs:[crate::http::Link;4],tab_csp:[alloc::vec::Vec<alloc::vec::Vec<u8>>;4],tab_count:usize,tab_index:usize,page:&'static mut crate::webpage::Page,live_js:[Option<crate::webpage::LivePage>;4],hi5script:[Option<crate::webpage::IsolatedDemo>;4],live_used:[u64;4],live_clock:u64,history:[crate::http::Link;16],history_len:usize,history_pos:usize,history_replay:bool,web_status:u16,web_links:[crate::http::Link;8],web_link_count:usize,web_scroll:usize,web_text:bool,background:[Option<WindowSlot>;11],display_msg:&'static str,package_installed:bool,store_msg:&'static str,c:Canvas,app:Option<App>,minimized:bool,menu:bool,dark:bool,ram:u64,nics:u32,files:Files,tasks:Tasks,mx:usize,my:usize,mouse:bool,saved:[u32;256],saved_valid:bool,win:Rect,restore:Rect,maximized:bool,drag:Option<(usize,usize)>,term:Terminal,sheet:crate::sheet::Sheet,sheet_result:i64,sheet_cell:usize,sheet_edit:[u8;crate::sheet::INPUT],sheet_len:usize,sheet_msg:&'static str,pe_report:crate::imports::Report,rebase:crate::relocate::Report,store:Store,note:[u8;CAP],note_len:usize,dirty:bool,save_status:u8,ctrl:bool,file:usize,cache:[FileSlot;FILE_COUNT],nic:Option<Nic>,url:[u8;crate::http::URL_CAP],url_len:usize,web:&'static mut [u8;MAX_RESPONSE],source:[u8;crate::http::URL_CAP],source_len:usize,web_len:usize,web_photo:Option<Hi5Image>,web_ok:bool,web_msg:&'static str}
 // Single-CPU cooperative input pump. Only called from the desktop or its
 // synchronous browser work, never from interrupt context. No nested UI actions.
 struct PointerPacket{bytes:[u8;3],pos:usize,down:bool,right:bool}
@@ -152,7 +152,8 @@ pub(crate) fn mouse_byte(b:u8)->Option<(isize,isize,bool,bool,bool,bool)>{
     let pressed=flags&1!=0;let was=p.down;p.down=pressed;let right=flags&2!=0;let right_was=p.right;p.right=right;Some((dx,dy,pressed,was,right,right_was))
 }
 fn busy_pointer(b:&mut BusyCursor,e:crate::pointer::Event){let (x,y)=e.position(b.x,b.y,b.canvas.fb.width,b.canvas.fb.height);if x==b.x&&y==b.y{return;}busy_hide(b);b.visible=true;b.x=x;b.y=y;busy_show(b);if !b.moved{b.moved=true;serial::line("H5K: BROWSER_BUSY_POINTER_MOVED");}}
-struct BusyCursor{canvas:Canvas,x:usize,y:usize,visible:bool,cancelled:bool,moved:bool,last:u64,ext:bool,progress:Option<Rect>,scroll:i32}
+static mut PENDING_CTRL_K:bool=false;
+struct BusyCursor{canvas:Canvas,x:usize,y:usize,visible:bool,cancelled:bool,moved:bool,last:u64,ext:bool,progress:Option<Rect>,scroll:i32,ctrl:bool,ctrl_l:bool,ctrl_k:bool}
 static mut BUSY_CURSOR:Option<BusyCursor>=None;
 fn busy_hide(b:&BusyCursor){if b.visible&&b.canvas.buffered{for y in 0..16{for x in 0..16{b.canvas.restore_pixel(b.x+x,b.y+y);}}}}
 fn busy_show(b:&BusyCursor){if b.visible&&b.canvas.buffered{for y in 0..14{for x in 0..=y/2{b.canvas.front_pixel(b.x+x,b.y+y,if x==0||x==y/2||y==13{[22,32,43]}else{WHITE});}}}}
@@ -168,7 +169,16 @@ pub fn browser_poll()->bool{
     let now=p::ticks();if now==b.last{return b.cancelled;}b.last=now;
     for _ in 0..64{let st=p::input(0x64);if st&1==0{break;}let v=p::input(0x60);
         if st&0x20!=0{if let Some((dx,dy,_,_,_,_))=mouse_byte(v){if dx!=0||dy!=0{busy_hide(b);b.visible=true;b.x=(b.x as isize+dx).clamp(0,b.canvas.fb.width as isize-1)as usize;b.y=(b.y as isize-dy).clamp(0,b.canvas.fb.height as isize-1)as usize;busy_show(b);if !b.moved{b.moved=true;serial::line("H5K: BROWSER_BUSY_POINTER_MOVED");}}}}
-        else if v==0xe0{b.ext=true;}else{if b.ext&&v&0x80==0{b.scroll=(b.scroll+match v{0x51=>5,0x49=>-5,0x50=>1,0x48=>-1,_=>0}).clamp(-25,25);}else if !b.ext&&v==0x01&&!b.cancelled{b.cancelled=true;serial::line("H5K: BROWSER_CANCEL_REQUESTED");}b.ext=false;}
+        else if v==0xe0{b.ext=true;}else{
+            if !b.ext&&v==0x1d{b.ctrl=true;}
+            else if !b.ext&&v==0x9d{b.ctrl=false;}
+            // Ctrl+L during synchronous browser work is recorded and
+            // replayed by browser_busy_end (like scroll keys): the
+            // stage 8/9 API tick otherwise eats the address shortcut
+            // and typed text appends to the old URL.
+            else if !b.ext&&b.ctrl&&v==0x26{b.ctrl_l=true;}
+            else if !b.ext&&b.ctrl&&v==0x25{b.ctrl_k=true;}
+            if b.ext&&v&0x80==0{b.scroll=(b.scroll+match v{0x51=>5,0x49=>-5,0x50=>1,0x48=>-1,_=>0}).clamp(-25,25);}else if !b.ext&&v==0x01&&!b.cancelled{b.cancelled=true;serial::line("H5K: BROWSER_CANCEL_REQUESTED");}b.ext=false;}
     }
     for _ in 0..32{let Some(e)=crate::pointer::next()else{break;};busy_pointer(b,e);}
     b.cancelled
@@ -194,14 +204,24 @@ impl Ui{
         // Drawing is complete before this snapshot; no back-buffer mutation
         // or desktop dispatch until browser_busy_end restores the cursor.
         let c=Canvas{fb:self.c.fb,physical:self.c.physical,scale:self.c.scale,buffered:self.c.buffered};
-        unsafe{*ptr::addr_of_mut!(BUSY_CURSOR)=Some(BusyCursor{canvas:c,x:self.mx,y:self.my,visible:self.mouse,cancelled:false,moved:false,last:u64::MAX,ext:false,progress:None,scroll:0});}
+        unsafe{*ptr::addr_of_mut!(BUSY_CURSOR)=Some(BusyCursor{canvas:c,x:self.mx,y:self.my,visible:self.mouse,cancelled:false,moved:false,last:u64::MAX,ext:false,progress:None,scroll:0,ctrl:self.ctrl,ctrl_l:false,ctrl_k:false});}
         serial::line("H5K: BROWSER_BUSY_BEGIN");
     }
     fn browser_busy_end(&mut self)->bool{
         browser_poll();let state=unsafe{(&mut *ptr::addr_of_mut!(BUSY_CURSOR)).take()};
-        if let Some(b)=state{busy_hide(&b);self.mx=b.x;self.my=b.y;self.mouse=b.visible;self.saved_valid=false;self.ctrl=false;self.alt=false;self.term.shift=false;self.cursor_show();serial::line("H5K: BROWSER_BUSY_END");
+        if let Some(b)=state{busy_hide(&b);self.mx=b.x;self.my=b.y;self.mouse=b.visible;self.saved_valid=false;self.ctrl=b.ctrl;self.alt=false;self.term.shift=false;self.cursor_show();serial::line("H5K: BROWSER_BUSY_END");
             // Scroll keys recorded during a synchronous queued-image fetch
             // take effect between requests, as if processed in the gap.
+            if b.ctrl_k&&self.app==Some(App::Browser){
+                // Defer: busy_end may run inside the API tick while
+                // the live session is taken out of live_js.
+                unsafe{*ptr::addr_of_mut!(PENDING_CTRL_K)=true;}
+            }
+            if b.ctrl_l&&self.app==Some(App::Browser){
+                self.page.form_focus=false;self.url_len=0;
+                serial::line("H5K: BROWSER_ADDRESS_CLEARED_BUSY");
+                self.draw();
+            }
             if b.scroll!=0&&self.image_queue_active&&self.app==Some(App::Browser)&&self.web_text{
                 let before=self.web_scroll;let max=self.page.rows(self.win.w.saturating_sub(49)).saturating_sub(1);
                 self.web_scroll=if b.scroll>0{self.web_scroll.saturating_add(b.scroll as usize).min(max)}else{self.web_scroll.saturating_sub(b.scroll.unsigned_abs() as usize)};
@@ -2342,6 +2362,121 @@ impl Ui{
         self.page.parse_at_width(bytes,b"hi5:bench",&[],self.win.w.saturating_sub(49));
         self.remember_page();self.tab_save();self.draw();
     }
+    // hi5:engine — local stage 7/8/9/10 exercise page: Canvas2D
+    // painting, a blob Worker round-trip, progressive MJPEG-in-MP4
+    // video (data URL), and honest canPlayType reporting. No network.
+    fn browser_engine_demo(&mut self){
+        self.stop_pending_images();
+        self.cancel_hi5script(self.tab_index);
+        self.reserve_script_slot();
+        self.web_photo=None;
+        crate::webpage::Page::cache_discard(self.tab_index);
+        unsafe{(*ptr::addr_of_mut!(WEB_CACHE))[self.tab_index]=EMPTY_WEB;}
+        crate::webpage::clear_header_policy();
+        self.tab_csp[self.tab_index].clear();
+        if let Some(nic)=&mut self.nic{nic.ws_close_all();nic.set_top(b"hi5:engine");}
+        self.browser_settings=false;self.web_scroll=0;self.web_link_count=0;
+        self.url.fill(0);self.url[..9].copy_from_slice(b"hi5:engine");self.url_len=9;
+        self.source=self.url;self.source_len=self.url_len;
+        // Tiny solid-colour PNG frames (stored zlib) as MP4 samples;
+        // the image decoder sniffs content, so PNG samples in a
+        // jpeg-labelled track still paint. 4x2, 6 frames, 3fps.
+        fn png_frame(rgb:[u8;3])->alloc::vec::Vec<u8>{
+            fn crc32(data:&[u8])->u32{
+                let mut crc=0xffff_ffffu32;
+                for &b in data{
+                    crc^=b as u32;
+                    for _ in 0..8{crc=if crc&1!=0{0xedb8_8320^(crc>>1)}else{crc>>1};}
+                }
+                !crc
+            }
+            fn chunk(out:&mut alloc::vec::Vec<u8>,kind:&[u8;4],body:&[u8]){
+                out.extend_from_slice(&(body.len()as u32).to_be_bytes());
+                out.extend_from_slice(kind);
+                out.extend_from_slice(body);
+                let mut crc_data=kind.to_vec();
+                crc_data.extend_from_slice(body);
+                out.extend_from_slice(&crc32(&crc_data).to_be_bytes());
+            }
+            let (w,h)=(4u32,2u32);
+            let mut raw=alloc::vec::Vec::new();
+            for _ in 0..h{
+                raw.push(0);
+                for _ in 0..w{raw.extend_from_slice(&rgb);}
+            }
+            let mut idat=alloc::vec![0x78,0x01,0x01];
+            idat.extend_from_slice(&(raw.len()as u16).to_le_bytes());
+            idat.extend_from_slice(&(!(raw.len()as u16)).to_le_bytes());
+            idat.extend_from_slice(&raw);
+            let (mut a,mut b)=(1u32,0u32);
+            for &byte in &raw{a=(a+byte as u32)%65521;b=(b+a)%65521;}
+            idat.extend_from_slice(&((b<<16)|a).to_be_bytes());
+            let mut out=alloc::vec![137,80,78,71,13,10,26,10];
+            let mut ihdr=alloc::vec::Vec::new();
+            ihdr.extend_from_slice(&w.to_be_bytes());
+            ihdr.extend_from_slice(&h.to_be_bytes());
+            ihdr.extend_from_slice(&[8,2,0,0,0]);
+            chunk(&mut out,b"IHDR",&ihdr);
+            chunk(&mut out,b"IDAT",&idat);
+            chunk(&mut out,b"IEND",&[]);
+            out
+        }
+        let frames:alloc::vec::Vec<alloc::vec::Vec<u8>>=
+            [[220,40,40],[40,180,60],[40,80,220],[230,180,30],[160,60,200],[30,180,190]]
+            .iter().map(|c|png_frame(*c)).collect();
+        let refs:alloc::vec::Vec<&[u8]>=frames.iter().map(|f|f.as_slice()).collect();
+        let mp4=crate::webmedia::build_mjpeg_mp4(&refs,4,2,3);
+        let data_url=alloc::format!("data:video/mp4;base64,{}",
+            crate::webpolicy::b64_encode(&mp4));
+        let html=alloc::format!(r##"<html><head><title>Hi5Browser engine stages</title>
+<style>body{{font-family:sans-serif;background:#f4f6f8;color:#18222c}}h1{{color:#0b4f8a}}</style></head>
+<body><h1>Hi5Browser engine stages 7-10</h1>
+<p>Canvas2D, Workers, media and policy checks running locally. No network needed.</p>
+<canvas id="cv" width="480" height="240"></canvas>
+<p id="worker">Worker: starting...</p>
+<p id="media">Media: probing...</p>
+<video id="vid" width="320" height="160" autoplay muted loop src="{data_url}"></video>
+<script>
+var cv=document.getElementById('cv'),x=cv.getContext('2d');
+var g=x.createLinearGradient(0,0,480,240);
+g.addColorStop(0,'#0b4f8a');g.addColorStop(1,'#19a7a0');
+x.fillStyle=g;x.fillRect(0,0,480,240);
+x.fillStyle='#ffffff';x.beginPath();x.arc(110,110,64,0,6.283);x.fill();
+x.fillStyle='#e8a33d';x.beginPath();x.arc(110,110,40,0,6.283);x.fill();
+x.strokeStyle='#ffffff';x.lineWidth=6;x.strokeRect(230,40,200,120);
+x.fillStyle='#ffffff';x.font='bold 34px sans-serif';x.textAlign='center';
+x.fillText('Canvas2D',330,112);
+x.font='20px sans-serif';x.fillText('Hi5Browser stage 7',240,212);
+var src='onmessage=function(e){{var n=e.data,total=0;for(var i=1;i<=n;i++)total+=i;postMessage(total);}};';
+var w=new Worker(URL.createObjectURL(new Blob([src])));
+w.onmessage=function(e){{
+  document.getElementById('worker').textContent='Worker: sum 1..100 = '+e.data+' (stage 8)';
+}};
+w.onerror=function(){{
+  document.getElementById('worker').textContent='Worker: failed';
+}};
+w.postMessage(100);
+var v=document.getElementById('vid');
+var m=document.getElementById('media');
+m.textContent='Media: canPlayType avc1="'+v.canPlayType('video/mp4; codecs="avc1.640028"')+
+  '" jpeg-mp4="'+v.canPlayType('video/mp4; codecs="jpeg"')+'" (stage 9, honest)';
+v.addEventListener('loadedmetadata',function(){{
+  m.textContent='Media: '+v.videoWidth+'x'+v.videoHeight+' duration '+v.duration+
+    's, MJPEG frames playing (stage 9)';
+}});
+v.addEventListener('error',function(){{
+  m.textContent='Media: error - see serial log';
+}});
+</script></body></html>"##);
+        let bytes=html.as_bytes();
+        self.web[..bytes.len()].copy_from_slice(bytes);self.web_len=bytes.len();
+        self.web_ok=true;self.web_text=true;self.web_status=200;
+        self.page.parse_at_width(bytes,b"hi5:engine",&[],self.win.w.saturating_sub(49));
+        self.web_msg="Engine stages demo - canvas, worker, media";
+        serial::line("H5K: BROWSER_ENGINE_DEMO");
+        self.remember_page();self.tab_save();self.draw();
+        if self.auto_script{self.dynamic_preview();}
+    }
     fn browser_hi5script_demo(&mut self){
         self.stop_pending_images();
         self.cancel_hi5script(self.tab_index);
@@ -2375,7 +2510,8 @@ impl Ui{
             self.draw();return true;
         }
         let Some(mut live)=self.live_js[self.tab_index].take()else{return false;};
-        self.browser_busy_begin();let result=self.page.dispatch_click(&mut live,id);let cancelled=self.browser_busy_end();
+        self.browser_busy_begin();let result=self.page.dispatch_click(&mut live,id);
+        serial::metric("H5K: BROWSER_CLICK_RESULT=",match &result{Ok((h,c))=>(*h as u64)|((*c as u64)<<8),Err(_)=>0xff});let cancelled=self.browser_busy_end();
         if cancelled{self.web_msg="JavaScript stopped - static page retained";self.draw();return true;}
         match result{Ok((handled,changed))=>{self.live_js[self.tab_index]=Some(live);self.touch_script(self.tab_index);if handled{self.web_msg="JavaScript click event handled";serial::line("H5K: WEB_CORE_JS_CLICK");serial::metric("H5K: WEB_CORE_JS_CLICK_UPDATES=",changed as u64);self.draw();}handled},Err(e)=>{self.web_msg=e;serial::line("H5K: WEB_CORE_JS_EVENT_FAILED");self.draw();true}}
     }
@@ -2395,6 +2531,11 @@ impl Ui{
         }
     }
     fn browser_timer_tick(&mut self){
+        if unsafe{*ptr::addr_of!(PENDING_CTRL_K)}&&self.app==Some(App::Browser)
+            &&self.live_js[self.tab_index].is_some(){
+            unsafe{*ptr::addr_of_mut!(PENDING_CTRL_K)=false;}
+            if let Some((id,n))=self.page.first_button(){self.browser_click_script(&id[..n]);}
+        }
         let now=p::ticks();
         if self.auth.stage!=0||self.power_menu||self.rmm.entering||self.app!=Some(App::Browser)||self.minimized||!self.web_ok||!self.web_text||self.browser_settings||self.drag.is_some()||self.resize.is_some()||self.motion.is_some()||self.mode_preview.is_some()||self.context.is_some()||self.menu||self.notifications||self.task_switch||self.shell_notice.is_some(){return;}
         let i=self.tab_index;
@@ -2409,7 +2550,11 @@ impl Ui{
             }
             serial::line("H5K: WEB_CORE_JS_NAVIGATION_BLOCKED");
         }
-        if self.live_js[i].as_ref().is_some_and(|v|v.api_pending()){self.browser_api_tick();return;}if !self.live_js[i].as_ref().is_some_and(|v|v.timer_due(now)){return;}
+        if self.live_js[i].as_ref().is_some_and(|v|v.api_pending())
+            ||self.nic.as_ref().is_some_and(|n|n.ws_count()>0)
+            ||self.live_js[i].as_ref().is_some_and(|v|v.media_playing()){
+            self.browser_api_tick();return;
+        }if !self.live_js[i].as_ref().is_some_and(|v|v.timer_due(now)){return;}
         let Some(mut live)=self.live_js[i].take()else{return;};
         self.browser_busy_begin();let result=self.page.dispatch_timers(&mut live,now);let cancelled=self.browser_busy_end();
         if cancelled{self.web_msg="JavaScript timers stopped - static page retained";self.draw();return;}
@@ -2417,21 +2562,98 @@ impl Ui{
     }
     fn browser_api_tick(&mut self){
         let i=self.tab_index;let Some(mut live)=self.live_js[i].take()else{return;};
-        self.browser_busy_begin();
+        // Busy span only when a fetch/worker/ws dispatch may block:
+        // media-playing ticks run every frame and must not eat
+        // address-bar keystrokes through browser_poll.
+        let busy=live.channel_busy();
+        if busy{self.browser_busy_begin();}
         let base=&self.source[..self.source_len];let nic=&mut self.nic;
         let base_owned=base.to_vec();let nic_cell=core::cell::RefCell::new(nic);
         let result=self.page.dispatch_api(&mut live,base,|req|{
             if browser_poll(){return None;}let mut nic_guard=nic_cell.borrow_mut();let nic=nic_guard.as_mut()?;let buffer=unsafe{&mut *ptr::addr_of_mut!(WEB_ASSET)};
-            let hdrs:alloc::vec::Vec<(&[u8],&[u8])>=req.headers.iter().map(|(k,v)|(k.as_slice(),v.as_slice())).collect();
-            let (n,status,resp_hdrs)=nic.web_api(&base_owned,&req.url,&req.method,&req.body,&hdrs,req.creds,buffer).ok()?;
+            let mut hdrs:alloc::vec::Vec<(&[u8],&[u8])>=req.headers.iter().map(|(k,v)|(k.as_slice(),v.as_slice())).collect();
+            if req.cors{hdrs.push((b"Origin".as_slice(),req.origin.as_slice()));}
+            let (n,status,resp_hdrs)=nic.web_api(&base_owned,&req.url,&req.method,&req.body,&hdrs,req.creds,&req.origin,req.cors,buffer).ok()?;
             if n>65536{return None;}
             let mut out=alloc::vec::Vec::new();out.try_reserve_exact(n).ok()?;out.extend_from_slice(&buffer[..n]);
             Some((status,out,resp_hdrs))
         },|value|{
             if let Some(nic)=nic_cell.borrow_mut().as_mut(){nic.store_js_cookie(&base_owned,value);}
         });
-        let cancelled=self.browser_busy_end();if cancelled{self.web_msg="Website request stopped - static page retained";self.draw();return;}
-        match result{Ok((ok,changed))=>{self.live_js[i]=Some(live);self.touch_script(i);serial::metric("H5K: WEB_CORE_API_RESULT=",ok as u64);serial::metric("H5K: WEB_CORE_API_UPDATES=",changed as u64);if changed>0{self.web_msg="Website API updated page";self.draw();}},Err(e)=>{self.web_msg=e;serial::line("H5K: WEB_CORE_API_FAILED");self.draw();}}
+        // Stage 8/9: workers, websockets and media share the API tick.
+        let mut channel_changed=0usize;
+        if !browser_poll(){
+            let base2=self.source[..self.source_len].to_vec();
+            let origin=crate::webpolicy::origin_of(&base2).unwrap_or_default().into_bytes();
+            let nic_cell2=core::cell::RefCell::new(&mut self.nic);
+            let fetch=|l:&crate::http::Link|->Option<alloc::vec::Vec<u8>>{
+                if browser_poll(){return None;}
+                let mut guard=nic_cell2.borrow_mut();
+                let nic=guard.as_mut()?;
+                let buffer=unsafe{&mut *ptr::addr_of_mut!(WEB_ASSET)};
+                let (n,final_url,len,status,_)=nic.get_subresource(&l.url[..l.len],buffer).ok()?;
+                if status!=200{return None;}
+                if base2.starts_with(b"https://")&&!final_url[..len].starts_with(b"https://"){return None;}
+                if n>4*1024*1024{return None;}
+                let mut out=alloc::vec::Vec::new();
+                out.try_reserve_exact(n).ok()?;
+                out.extend_from_slice(&buffer[..n]);
+                Some(out)
+            };
+            let ws=|cmd:crate::webpage::WsCmd|->crate::webpage::WsEvent{
+                use crate::webpage::{WsCmd,WsEvent};
+                let mut guard=nic_cell2.borrow_mut();
+                let Some(nic)=guard.as_mut()else{return WsEvent::Error;};
+                match cmd{
+                    WsCmd::Connect{id,url,protocols}=>
+                        match nic.ws_connect(id,&url,&protocols,&origin){
+                            Some(proto)=>WsEvent::Open(proto),
+                            None=>WsEvent::Error,
+                        },
+                    WsCmd::Send{id,data,binary}=>
+                        if nic.ws_send(id,&data,binary){WsEvent::None}else{WsEvent::Error},
+                    WsCmd::Close{id,code,reason}=>{
+                        nic.ws_close(id,code,&reason);WsEvent::None
+                    }
+                    WsCmd::Poll{..}=>{
+                        match nic.ws_poll(){
+                            None=>WsEvent::None,
+                            Some((id,1,data))=>{
+                                let mut out=id.to_le_bytes().to_vec();
+                                out.extend_from_slice(&data);
+                                WsEvent::Message(out,false)
+                            }
+                            Some((id,2,data))=>{
+                                let mut out=id.to_le_bytes().to_vec();
+                                out.extend_from_slice(&data);
+                                WsEvent::Message(out,true)
+                            }
+                            Some((id,_,data))=>{
+                                let code=if data.len()>=2{u16::from_be_bytes([data[0],data[1]])}else{1006};
+                                let mut reason=id.to_le_bytes().to_vec();
+                                reason.extend_from_slice(if data.len()>2{&data[2..]}else{b""});
+                                WsEvent::Close(code,reason)
+                            }
+                        }
+                    }
+                }
+            };
+            // Two closures share nic_cell2; dispatch_channels takes
+            // them by value, so wrap in RefCell-shared adapters.
+            let fetch_cell=core::cell::RefCell::new(fetch);
+            let ws_cell=core::cell::RefCell::new(ws);
+            let base3=base2.clone();
+            channel_changed=self.page.media_autoload(&mut live,&base3,|l|fetch_cell.borrow_mut()(l));
+            match self.page.dispatch_channels(&mut live,&base3,
+                |l|fetch_cell.borrow_mut()(l),
+                |cmd|ws_cell.borrow_mut()(cmd)){
+                Ok(changed)=>channel_changed+=changed,
+                Err(e)=>{serial::line("H5K: BROWSER_CHANNEL_FAILED");serial::line(e);}
+            }
+            channel_changed+=self.page.media_tick(&mut live);
+        }
+        let cancelled=busy&&self.browser_busy_end();if cancelled{self.web_msg="Website request stopped - static page retained";self.draw();return;}
+        match result{Ok((ok,changed))=>{self.live_js[i]=Some(live);self.touch_script(i);serial::metric("H5K: WEB_CORE_API_RESULT=",ok as u64);serial::metric("H5K: WEB_CORE_API_UPDATES=",(changed+channel_changed)as u64);if changed+channel_changed>0{self.web_msg="Website API updated page";self.draw();}},Err(e)=>{self.web_msg=e;serial::line("H5K: WEB_CORE_API_FAILED");self.draw();}}
     }
     // Imported styles are processed before their importing sheet. Bound both depth and requests;
     // repeated/cyclic imports cannot run without limit. No credentials or HTTPS downgrade.
@@ -2578,7 +2800,21 @@ impl Ui{
             serial::metric("H5K: BROWSER_FONT_FACES_DECLARED=",decls.len()as u64);
             for decl in &decls{
                 if browser_poll(){break;}
-                if let Ok((n,final_url,len,status,_))=nic.get_subresource(&decl.url.url[..decl.url.len],buffer){
+                // Stage 10: font-src + mixed content gate.
+                let font_url={
+                    let pol=crate::webpage::policies();
+                    let base=&self.source[..self.source_len];
+                    let target=&decl.url.url[..decl.url.len];
+                    match crate::webpolicy::mixed_content(base,target,crate::webpolicy::Dest::Font,&pol){
+                        crate::webpolicy::Mixed::Block=>None,
+                        crate::webpolicy::Mixed::Upgrade=>crate::webpolicy::upgraded(target),
+                        crate::webpolicy::Mixed::Allow=>Some(target.to_vec()),
+                    }.filter(|t|crate::webpolicy::allows_all(&pol,crate::webpolicy::Dest::Font,base,t,None))
+                };
+                let Some(font_url)=font_url else{
+                    serial::line("H5K: BROWSER_CSP_BLOCKED");continue;
+                };
+                if let Ok((n,final_url,len,status,_))=nic.get_subresource(&font_url,buffer){
                     if status==200&&(!secure||final_url[..len].starts_with(b"https://")){
                         crate::webfont::register(decl,&buffer[..n]);
                     }
@@ -2684,7 +2920,10 @@ impl Ui{
     }
     fn tab_save(&mut self){self.tabs[self.tab_index]=crate::http::Link{url:self.url,len:self.url_len};unsafe{(*ptr::addr_of_mut!(TAB_HISTORIES))[self.tab_index]=BrowserHistory{links:self.history,len:self.history_len,pos:self.history_pos};}}
     fn tab_cache_save(&mut self){self.stop_pending_images();let i=self.tab_index;unsafe{(*ptr::addr_of_mut!(WEB_CACHE))[i]=EMPTY_WEB;}if !self.web_ok||!self.web_text||self.web_len>CACHE_CAP||self.source_len==0{crate::webpage::Page::cache_discard(i);self.cancel_hi5script(i);self.live_js[i]=None;self.live_used[i]=0;return;}self.page.cache_save(i);unsafe{ptr::copy_nonoverlapping(self.web.as_ptr(),ptr::addr_of_mut!(WEB_CACHE_BYTES).cast::<[u8;CACHE_CAP]>().add(i).cast::<u8>(),self.web_len);(*ptr::addr_of_mut!(WEB_CACHE))[i]=CachedWeb{valid:true,len:self.web_len,source:crate::http::Link{url:self.source,len:self.source_len},status:self.web_status,links:self.web_links,link_count:self.web_link_count,scroll:self.web_scroll,msg:self.web_msg};}}
-    fn tab_cache_load(&mut self)->bool{let i=self.tab_index;let c=unsafe{(*ptr::addr_of!(WEB_CACHE))[i]};let t=self.tabs[i];if !c.valid||t.url[..t.len]!=c.source.url[..c.source.len]{self.cancel_hi5script(i);self.live_js[i]=None;self.live_used[i]=0;return false;}if !self.page.cache_load(i){unsafe{(*ptr::addr_of_mut!(WEB_CACHE))[i]=EMPTY_WEB;}self.cancel_hi5script(i);self.live_js[i]=None;self.live_used[i]=0;return false;}self.page.form_focus=false;unsafe{ptr::copy_nonoverlapping(ptr::addr_of!(WEB_CACHE_BYTES).cast::<[u8;CACHE_CAP]>().add(i).cast::<u8>(),self.web.as_mut_ptr(),c.len);}self.web_len=c.len;self.web_ok=true;self.web_text=true;self.source=c.source.url;self.source_len=c.source.len;self.url=c.source.url;self.url_len=c.source.len;self.web_status=c.status;self.web_links=c.links;self.web_link_count=c.link_count;self.web_scroll=c.scroll;self.web_msg=c.msg;if self.is_hi5script_demo()&&self.hi5script[i].is_none(){self.web_msg="Hi5Script session stopped - reload to restart";}if self.live_js[i].is_some(){self.touch_script(i);serial::metric("H5K: WEB_CORE_JS_TAB_RESTORED=",i as u64);}serial::line("H5K: BROWSER_TAB_CACHE_RESTORED");if self.is_hi5script_demo(){if let Some(n)=self.page.isolated_demo_count(){serial::metric("H5K: HI5SCRIPT_BROWSER_RESTORED_COUNT=",n);}}self.draw();true}
+    fn tab_cache_load(&mut self)->bool{let i=self.tab_index;
+        crate::webpage::clear_header_policy();
+        for v in self.tab_csp[i].clone(){crate::webpage::add_header_policy(&v);}
+        if let Some(nic)=&mut self.nic{nic.ws_close_all();nic.set_top(&self.tabs[i].url[..self.tabs[i].len]);}let c=unsafe{(*ptr::addr_of!(WEB_CACHE))[i]};let t=self.tabs[i];if !c.valid||t.url[..t.len]!=c.source.url[..c.source.len]{self.cancel_hi5script(i);self.live_js[i]=None;self.live_used[i]=0;return false;}if !self.page.cache_load(i){unsafe{(*ptr::addr_of_mut!(WEB_CACHE))[i]=EMPTY_WEB;}self.cancel_hi5script(i);self.live_js[i]=None;self.live_used[i]=0;return false;}self.page.form_focus=false;unsafe{ptr::copy_nonoverlapping(ptr::addr_of!(WEB_CACHE_BYTES).cast::<[u8;CACHE_CAP]>().add(i).cast::<u8>(),self.web.as_mut_ptr(),c.len);}self.web_len=c.len;self.web_ok=true;self.web_text=true;self.source=c.source.url;self.source_len=c.source.len;self.url=c.source.url;self.url_len=c.source.len;self.web_status=c.status;self.web_links=c.links;self.web_link_count=c.link_count;self.web_scroll=c.scroll;self.web_msg=c.msg;if self.is_hi5script_demo()&&self.hi5script[i].is_none(){self.web_msg="Hi5Script session stopped - reload to restart";}if self.live_js[i].is_some(){self.touch_script(i);serial::metric("H5K: WEB_CORE_JS_TAB_RESTORED=",i as u64);}serial::line("H5K: BROWSER_TAB_CACHE_RESTORED");if self.is_hi5script_demo(){if let Some(n)=self.page.isolated_demo_count(){serial::metric("H5K: HI5SCRIPT_BROWSER_RESTORED_COUNT=",n);}}self.draw();true}
     fn tab_switch(&mut self,i:usize){if i>=self.tab_count||i==self.tab_index{return;}if self.web_ok{self.url=self.source;self.url_len=self.source_len;}self.tab_save();self.tab_cache_save();self.tab_index=i;self.tab_open();}
     fn tab_width(&self)->usize{(self.win.w.saturating_sub(96)/self.tab_count.max(1)).clamp(65,180)}
     fn browser_settings_toggle(&mut self){self.browser_settings=!self.browser_settings;self.page.form_focus=false;serial::line(if self.browser_settings{"H5K: BROWSER_SETTINGS_OPEN"}else{"H5K: BROWSER_SETTINGS_CLOSED"});self.draw();}
@@ -2697,7 +2936,7 @@ impl Ui{
     fn tab_new(&mut self){if self.tab_count==4{return;}if self.web_ok{self.url=self.source;self.url_len=self.source_len;}self.tab_save();self.tab_cache_save();self.tab_index=self.tab_count;self.tab_count+=1;crate::webpage::Page::cache_discard(self.tab_index);self.cancel_hi5script(self.tab_index);self.live_js[self.tab_index]=None;self.live_used[self.tab_index]=0;self.tabs[self.tab_index]=crate::http::EMPTY_LINK;unsafe{(*ptr::addr_of_mut!(TAB_HISTORIES))[self.tab_index]=EMPTY_HISTORY;(*ptr::addr_of_mut!(WEB_CACHE))[self.tab_index]=EMPTY_WEB;}self.tab_open();}
     fn tab_next(&mut self){if self.tab_count<2{return;}self.tab_switch((self.tab_index+1)%self.tab_count);}
     fn tab_close(&mut self){self.tab_close_at(self.tab_index);}
-    fn tab_close_at(&mut self,index:usize){if self.tab_count<=1||index>=self.tab_count{return;}self.tab_save();self.tab_cache_save();let active=self.tab_index;self.cancel_hi5script(index);self.live_js[index]=None;self.live_used[index]=0;let histories=unsafe{&mut *ptr::addr_of_mut!(TAB_HISTORIES)};for i in index..self.tab_count-1{let session=self.hi5script[i+1].take();self.hi5script[i]=session;let moved=self.live_js[i+1].take();self.live_js[i]=moved;self.live_used[i]=self.live_used[i+1];self.tabs[i]=self.tabs[i+1];histories[i]=histories[i+1];crate::webpage::Page::cache_move(i+1,i);unsafe{(*ptr::addr_of_mut!(WEB_CACHE))[i]=(*ptr::addr_of!(WEB_CACHE))[i+1];ptr::copy_nonoverlapping(ptr::addr_of!(WEB_CACHE_BYTES).cast::<[u8;CACHE_CAP]>().add(i+1),ptr::addr_of_mut!(WEB_CACHE_BYTES).cast::<[u8;CACHE_CAP]>().add(i),1);}}self.tab_count-=1;crate::webpage::Page::cache_discard(self.tab_count);self.cancel_hi5script(self.tab_count);self.live_js[self.tab_count]=None;self.live_used[self.tab_count]=0;self.tabs[self.tab_count]=crate::http::EMPTY_LINK;histories[self.tab_count]=EMPTY_HISTORY;unsafe{(*ptr::addr_of_mut!(WEB_CACHE))[self.tab_count]=EMPTY_WEB;}self.tab_index=if index<active{active-1}else{active.min(self.tab_count-1)};if index==active{self.tab_open();}else{serial::metric("H5K: BROWSER_TAB_COUNT=",self.tab_count as u64);self.draw();}}
+    fn tab_close_at(&mut self,index:usize){if self.tab_count<=1||index>=self.tab_count{return;}self.tab_save();self.tab_cache_save();let active=self.tab_index;self.cancel_hi5script(index);self.live_js[index]=None;self.live_used[index]=0;let histories=unsafe{&mut *ptr::addr_of_mut!(TAB_HISTORIES)};for i in index..self.tab_count-1{let session=self.hi5script[i+1].take();self.hi5script[i]=session;let moved=self.live_js[i+1].take();self.live_js[i]=moved;self.live_used[i]=self.live_used[i+1];self.tabs[i]=self.tabs[i+1];self.tab_csp[i]=core::mem::take(&mut self.tab_csp[i+1]);histories[i]=histories[i+1];crate::webpage::Page::cache_move(i+1,i);unsafe{(*ptr::addr_of_mut!(WEB_CACHE))[i]=(*ptr::addr_of!(WEB_CACHE))[i+1];ptr::copy_nonoverlapping(ptr::addr_of!(WEB_CACHE_BYTES).cast::<[u8;CACHE_CAP]>().add(i+1),ptr::addr_of_mut!(WEB_CACHE_BYTES).cast::<[u8;CACHE_CAP]>().add(i),1);}}self.tab_count-=1;crate::webpage::Page::cache_discard(self.tab_count);self.cancel_hi5script(self.tab_count);self.live_js[self.tab_count]=None;self.live_used[self.tab_count]=0;self.tabs[self.tab_count]=crate::http::EMPTY_LINK;histories[self.tab_count]=EMPTY_HISTORY;unsafe{(*ptr::addr_of_mut!(WEB_CACHE))[self.tab_count]=EMPTY_WEB;}self.tab_index=if index<active{active-1}else{active.min(self.tab_count-1)};if index==active{self.tab_open();}else{serial::metric("H5K: BROWSER_TAB_COUNT=",self.tab_count as u64);self.draw();}}
     fn submit_form(&mut self){
         if self.page.form.post{
             let action=self.page.form.action;let body=self.page.form.body();
@@ -2713,6 +2952,7 @@ impl Ui{
         self.stop_pending_images();
         if &self.url[..self.url_len]==b"hi5:script"{self.browser_hi5script_demo();return;}
         if &self.url[..self.url_len]==b"hi5:bench"{self.browser_engine_benchmark();return;}
+        if self.url[..self.url_len].trim_ascii()==b"hi5:engine"{self.browser_engine_demo();return;}
         self.cancel_hi5script(self.tab_index);self.web_photo=None;
         crate::webpage::Page::cache_discard(self.tab_index);self.page.clear();self.live_js[self.tab_index]=None;
         // Native renderer remains active until the advanced backend is actually linked and qualified.
@@ -2725,6 +2965,14 @@ impl Ui{
         }
         if !self.url[..self.url_len].starts_with(b"http://")&&!self.url[..self.url_len].starts_with(b"https://")&&self.url_len+8<=self.url.len(){self.url.copy_within(..self.url_len,8);self.url[..8].copy_from_slice(b"https://");self.url_len+=8;}
         let nav_start=p::ticks();self.browser_busy_begin();self.browser_download_progress_enable();if self.nic.is_none(){self.nic=Nic::open();if let Some(nic)=&mut self.nic{nic.adblock=self.adblock;}}
+        // Stage 10: previous page is the SameSite initiator for this
+        // top-level navigation; sockets belong to the old page.
+        if let Some(nic)=&mut self.nic{
+            nic.ws_close_all();
+            nic.set_initiator(&self.source[..self.source_len]);
+        }
+        crate::webpage::clear_header_policy();
+        self.tab_csp[self.tab_index].clear();
         let mut metadata=crate::http::Metadata::UNKNOWN;
         // Stage 4 streaming parse: paint decoded document prefixes as
         // they arrive (throttled in net.rs) and record subresources
@@ -2772,6 +3020,17 @@ impl Ui{
                 },
                 Err(e)=>{download_handled=true;self.web_msg=e;serial::write("H5K: EXE19_DOWNLOAD_ERROR|");serial::line(e);},
                 Ok(None)=>{}
+            }
+        }
+        if self.web_ok{
+            if let Some(nic)=&mut self.nic{
+                nic.set_top(&self.source[..self.source_len]);
+                self.tab_csp[self.tab_index]=nic.take_csp();
+            }
+            crate::webpage::clear_header_policy();
+            for v in self.tab_csp[self.tab_index].clone(){crate::webpage::add_header_policy(&v);}
+            if crate::webpage::header_policy_count()>0{
+                serial::metric("H5K: BROWSER_CSP_POLICIES=",crate::webpage::header_policy_count()as u64);
             }
         }
         if !download_handled{self.classify_document(metadata);}
@@ -2840,7 +3099,16 @@ impl Ui{
     fn browser_key(&mut self,key:u8){
         if self.ctrl&&self.term.shift&&key==0x1f&&!self.browser_settings{self.save_web_photo(true);return;}if self.ctrl&&key==0x1f{self.browser_settings_toggle();return;}if self.browser_settings{if key==0x01{self.browser_settings_toggle();}else if (0x02..=0x05).contains(&key){self.browser_toggle((key-2)as usize);}else if key==0x06{self.browser_hi5script_demo();}return;}
         if key==0x1c{if self.page.form_focus{self.submit_form();}else{self.fetch_web();}return;}if key==0x43{self.save_web();return;}if key==0x44{self.reopen_web();return;}
-        if self.ctrl{if key==0x26{self.page.form_focus=false;self.url_len=0;self.draw();}else if key==0x14{self.tab_new();}else if key==0x0f{self.tab_next();}else if key==0x11{self.tab_close();}else if key==0x22{if self.page.form.ready{self.page.form_focus=true;serial::line("H5K: WEB_CORE_FORM_FOCUSED");}else{self.web_msg="No supported search form in current document";serial::line("H5K: WEB_CORE_FORM_FOCUS_UNAVAILABLE");}self.draw();}else if key==0x17&&self.term.shift{self.auto_graphics=!self.auto_graphics;self.persist_browser_settings();self.web_msg=if self.auto_graphics{"Automatic graphics enabled"}else{"Automatic graphics disabled"};self.draw();}else if key==0x24{if self.term.shift{self.literal_preview();}else{self.dynamic_preview();}}else if key==0x25{if let Some((id,n))=self.page.first_button(){self.browser_click_script(&id[..n]);}}else if key==0x32&&self.web_text{if let Some(l)=self.page.first_image(){if self.term.shift{self.image_menu(l);}else{self.open_web_image(l);}}}else if key==0x17{self.load_graphics();}else if key==0x30{self.history_go(false);}else if key==0x21{self.history_go(true);}else if key==0x13{self.fetch_web();}else if key==0x20{self.open_native_downloads();}else if (0x02..=0x09).contains(&key){self.follow_link((key-2)as usize);}return;}
+        if self.ctrl{if key==0x26{self.page.form_focus=false;self.url_len=0;self.draw();}else if key==0x14{self.tab_new();}else if key==0x0f{self.tab_next();}else if key==0x11{self.tab_close();}else if key==0x22{if self.page.form.ready{self.page.form_focus=true;serial::line("H5K: WEB_CORE_FORM_FOCUSED");}else{self.web_msg="No supported search form in current document";serial::line("H5K: WEB_CORE_FORM_FOCUS_UNAVAILABLE");}self.draw();}else if key==0x17&&self.term.shift{self.auto_graphics=!self.auto_graphics;self.persist_browser_settings();self.web_msg=if self.auto_graphics{"Automatic graphics enabled"}else{"Automatic graphics disabled"};self.draw();}else if key==0x24{if self.term.shift{self.literal_preview();}else{self.dynamic_preview();}}else if key==0x25{
+            // PS/2 typematic repeat while Ctrl+K is held must not
+            // dispatch extra clicks (api ticks no longer eat them).
+            static mut LAST_CTRL_K:u64=0;
+            let now=p::ticks();
+            if now.saturating_sub(unsafe{*ptr::addr_of!(LAST_CTRL_K)})>=30{
+                unsafe{*ptr::addr_of_mut!(LAST_CTRL_K)=now;}
+                if let Some((id,n))=self.page.first_button(){self.browser_click_script(&id[..n]);}
+            }
+        }else if key==0x32&&self.web_text{if let Some(l)=self.page.first_image(){if self.term.shift{self.image_menu(l);}else{self.open_web_image(l);}}}else if key==0x17{self.load_graphics();}else if key==0x30{self.history_go(false);}else if key==0x21{self.history_go(true);}else if key==0x13{self.fetch_web();}else if key==0x20{self.open_native_downloads();}else if (0x02..=0x09).contains(&key){self.follow_link((key-2)as usize);}return;}
         if key==0x0f&&self.page.form.ready{self.page.form_focus=!self.page.form_focus;self.draw();return;}
         if self.page.form_focus{if key==0x0e{self.page.form.backspace();}else if let Some(ch)=ascii(key,self.term.shift){self.page.form.input(ch);}self.draw();return;}
         if key==0x0e{self.url_len=self.url_len.saturating_sub(1);self.draw();return;}
@@ -3240,7 +3508,7 @@ pub fn run(fb:Framebuffer,ram:u64,nics:u32,files:Files,tasks:Tasks,mut store:Sto
     let _=store.load(0);
     let mut url=[0;crate::http::URL_CAP];let default=b"http://10.0.2.200:8080/hello.exe";url[..default.len()].copy_from_slice(default);
     if !crate::hardware::self_test(){serial::line("H5K: FAIL HW8_INVENTORY_MODEL");crate::kernel::halt();}let hardware=crate::hardware::scan();crate::hardware::log(&hardware);let hardware_capacity=store.data_capacity_bytes();
-    let auth=Auth::new(&store);let prefs=store.browser_settings();let appearance=store.appearance();let mut auth=auth;if let Some(flags)=appearance{auth.dark=flags&1!=0;}let mut ui=Ui{exe20_approval:None,exe20_last_click:None,copied_window:None,pending_js:None,deferred_graphics:None,pending_images:None,image_queue_active:false,native:core::array::from_fn(|_|NativeState::new()),menu_page:0,menu_category:0,pins:PINNED.map(Some),pin_target:None,ribbon_hover:None,office_menu:None,native_tick:0,picker:None,office_zoom:[100;4],ribbon_tab:[1;4],slides:crate::office_pages::Pages::new(),pdf:crate::office_pages::Pages::new(),slides_native:None,pdf_native:None,slides_title:true,pdf_title:true,slides_present:false,pages_msg:"Type title or body; Tab switches field",rmm:crate::rmm_agent::Agent::new(),power_menu:false,power_pending:None,power_msg:"Choose a power action",sheet_changed:false,sheet_native:None,update_info:None,update_hash:[0;64],update_len:0,update_msg:"Attach optional Hi5Update media while powered off",update_rollback_pending:false,runtime:crate::runtime::Runtime::desktop(),rt_selected:None,rt_scroll:0,rt_msg:"Launch a native sample to test the runtime",rt_refresh:0,hi5fs:None,fs_view:false,fs_cwd:crate::hi5fs::DOCUMENTS,fs_selected:None,fs_scroll:0,fs_line:[0;192],fs_len:0,fs_msg:"Mount or initialise the native volume",fs_preview:alloc::vec::Vec::new(),fs_confirm:None,file_clip:None,word_native:None,word_find:false,word_query:[0;64],word_query_len:0,motion:None,explorer_grid:false,file_search:[0;32],file_search_len:0,file_search_focus:false,resize:None,outline:None,context:None,image_context:None,notifications:false,notices:[None;6],task_switch:false,alt:false,alt_apps:[None;12],alt_index:0,drag_layer:None,drag_target:None,mode_preview:None,net_status:"Network not configured",net_auto_done:false,damage:None,alternate_wall:appearance.is_some_and(|f|f&2!=0),settings_tab:0,hardware,hardware_scroll:0,hardware_capacity,explorer_tab:0,search:[0;32],search_len:0,search_focus:false,shell_notice:None,last_minute:u64::MAX,word_clip:alloc::vec::Vec::new(),word:crate::office::Word::new(),word_slot:0,word_loaded:false,word_msg:"New document",word_scroll:0,auth,auto_graphics:prefs&8==0,auto_script:prefs&4==0,adblock:prefs&16==0,pending_post:None,script_nav_depth:0,browser_settings:false,browser_diagnostics:prefs&2!=0,tabs:[crate::http::EMPTY_LINK;4],tab_count:1,tab_index:0,page:unsafe{&mut *ptr::addr_of_mut!(crate::webpage::PAGE)},live_js:core::array::from_fn(|_|None),hi5script:core::array::from_fn(|_|None),live_used:[0;4],live_clock:0,history:[crate::http::EMPTY_LINK;16],history_len:0,history_pos:0,history_replay:false,web_status:0,web_links:[crate::http::EMPTY_LINK;8],web_link_count:0,web_scroll:0,web_text:false,background:[None;11],display_msg:"Select a supported display mode",package_installed:false,store_msg:"F12 opens Hi5Store",c:canvas,app:None,minimized:false,menu:false,dark:appearance.is_some_and(|f|f&1!=0),ram,nics,files,tasks,mx:fb.width/2,my:fb.height/2,mouse:false,saved:[0;256],saved_valid:false,win,restore:win,maximized:false,drag:None,term:Terminal::new(),sheet:crate::sheet::Sheet::new(),sheet_result:0,sheet_cell:0,sheet_edit:[0;crate::sheet::INPUT],sheet_len:0,sheet_msg:"Select cell and type value or formula",pe_report:crate::imports::Report::default(),rebase:crate::relocate::Report::default(),store,note:[0;CAP],note_len:0,dirty:false,save_status:0,ctrl:false,file:0,cache,nic:None,url,url_len:default.len(),web:unsafe{&mut *ptr::addr_of_mut!(WEB_BUFFER)},source:[0;crate::http::URL_CAP],source_len:0,web_len:0,web_photo:None,web_ok:false,web_msg:"Offline until Go is pressed"};
+    let auth=Auth::new(&store);let prefs=store.browser_settings();let appearance=store.appearance();let mut auth=auth;if let Some(flags)=appearance{auth.dark=flags&1!=0;}let mut ui=Ui{exe20_approval:None,exe20_last_click:None,copied_window:None,pending_js:None,deferred_graphics:None,pending_images:None,image_queue_active:false,native:core::array::from_fn(|_|NativeState::new()),menu_page:0,menu_category:0,pins:PINNED.map(Some),pin_target:None,ribbon_hover:None,office_menu:None,native_tick:0,picker:None,office_zoom:[100;4],ribbon_tab:[1;4],slides:crate::office_pages::Pages::new(),pdf:crate::office_pages::Pages::new(),slides_native:None,pdf_native:None,slides_title:true,pdf_title:true,slides_present:false,pages_msg:"Type title or body; Tab switches field",rmm:crate::rmm_agent::Agent::new(),power_menu:false,power_pending:None,power_msg:"Choose a power action",sheet_changed:false,sheet_native:None,update_info:None,update_hash:[0;64],update_len:0,update_msg:"Attach optional Hi5Update media while powered off",update_rollback_pending:false,runtime:crate::runtime::Runtime::desktop(),rt_selected:None,rt_scroll:0,rt_msg:"Launch a native sample to test the runtime",rt_refresh:0,hi5fs:None,fs_view:false,fs_cwd:crate::hi5fs::DOCUMENTS,fs_selected:None,fs_scroll:0,fs_line:[0;192],fs_len:0,fs_msg:"Mount or initialise the native volume",fs_preview:alloc::vec::Vec::new(),fs_confirm:None,file_clip:None,word_native:None,word_find:false,word_query:[0;64],word_query_len:0,motion:None,explorer_grid:false,file_search:[0;32],file_search_len:0,file_search_focus:false,resize:None,outline:None,context:None,image_context:None,notifications:false,notices:[None;6],task_switch:false,alt:false,alt_apps:[None;12],alt_index:0,drag_layer:None,drag_target:None,mode_preview:None,net_status:"Network not configured",net_auto_done:false,damage:None,alternate_wall:appearance.is_some_and(|f|f&2!=0),settings_tab:0,hardware,hardware_scroll:0,hardware_capacity,explorer_tab:0,search:[0;32],search_len:0,search_focus:false,shell_notice:None,last_minute:u64::MAX,word_clip:alloc::vec::Vec::new(),word:crate::office::Word::new(),word_slot:0,word_loaded:false,word_msg:"New document",word_scroll:0,auth,auto_graphics:prefs&8==0,auto_script:prefs&4==0,adblock:prefs&16==0,pending_post:None,script_nav_depth:0,browser_settings:false,browser_diagnostics:prefs&2!=0,tabs:[crate::http::EMPTY_LINK;4],tab_csp:core::array::from_fn(|_|alloc::vec::Vec::new()),tab_count:1,tab_index:0,page:unsafe{&mut *ptr::addr_of_mut!(crate::webpage::PAGE)},live_js:core::array::from_fn(|_|None),hi5script:core::array::from_fn(|_|None),live_used:[0;4],live_clock:0,history:[crate::http::EMPTY_LINK;16],history_len:0,history_pos:0,history_replay:false,web_status:0,web_links:[crate::http::EMPTY_LINK;8],web_link_count:0,web_scroll:0,web_text:false,background:[None;11],display_msg:"Select a supported display mode",package_installed:false,store_msg:"F12 opens Hi5Store",c:canvas,app:None,minimized:false,menu:false,dark:appearance.is_some_and(|f|f&1!=0),ram,nics,files,tasks,mx:fb.width/2,my:fb.height/2,mouse:false,saved:[0;256],saved_valid:false,win,restore:win,maximized:false,drag:None,term:Terminal::new(),sheet:crate::sheet::Sheet::new(),sheet_result:0,sheet_cell:0,sheet_edit:[0;crate::sheet::INPUT],sheet_len:0,sheet_msg:"Select cell and type value or formula",pe_report:crate::imports::Report::default(),rebase:crate::relocate::Report::default(),store,note:[0;CAP],note_len:0,dirty:false,save_status:0,ctrl:false,file:0,cache,nic:None,url,url_len:default.len(),web:unsafe{&mut *ptr::addr_of_mut!(WEB_BUFFER)},source:[0;crate::http::URL_CAP],source_len:0,web_len:0,web_photo:None,web_ok:false,web_msg:"Offline until Go is pressed"};
     crate::display::log_adapter();crate::display::log_runtime(ui.c.physical);crate::net::log_adapters();if appearance.is_some(){serial::line("H5K: APPEARANCE_RESTORED");}
     ui.mouse=init_input();serial::line(if ui.mouse{"H5K: PS2_MOUSE_ACK"}else{"H5K: PS2_MOUSE_UNAVAILABLE"});
     if crate::pointer::init(){ui.mouse=true;serial::line("H5K: ABS_POINTER_READY");}else{serial::line("H5K: REL_POINTER_READY");}
@@ -3264,7 +3532,7 @@ pub fn run(fb:Framebuffer,ram:u64,nics:u32,files:Files,tasks:Tasks,mut store:Sto
     if !crate::x86_trial::sparse_vm_probe(){serial::line("H5K: FAIL PE32_SPARSE_VM_TEST");crate::kernel::halt();}
     if !crate::x86_trial::installer_startup_probe(){serial::line("H5K: FAIL PE32_INSTALLER_STARTUP_TEST");crate::kernel::halt();}
     if !crate::x86_trial::chrome_entry_probe(){serial::line("H5K: FAIL PE32_CHROME_ENTRY_DIAGNOSTIC");crate::kernel::halt();}
-    if !crate::runtime::self_test(){serial::line("H5K: FAIL NATIVE_RUNTIME_TEST");crate::kernel::halt();}serial::line("H5K: NATIVE_RUNTIME_OK");if !crate::net::self_test()||!crate::http::navigation_test()||!crate::account::self_test()||!crate::account::session_test()||!crate::webpage::self_test(){serial::line("H5K: FAIL NETWORK_FORMAT_TEST");crate::kernel::halt();}serial::line("H5K: SECURITY2_SESSION_POLICY_OK");serial::line("H5K: NET_FORMAT_TEST_OK");serial::line("H5K: HI5SCRIPT_NATIVE_PAGE_OK");serial::line("H5K: BROWSER_LAYOUT_SELFTEST_OK");if crate::heap::capacity()>=512*1024*1024{serial::line("H5K: WEB_CORE_JS_HIGH_MEMORY_BEGIN");if !crate::webjs::self_test(){serial::line("H5K: FAIL WEB_CORE_JS_HIGH_MEMORY_TEST");crate::kernel::halt();}serial::line("H5K: WEB_CORE_JS_HIGH_MEMORY_OK");}if !crate::rmm_protocol::self_test(){serial::line("H5K: FAIL RMM_PROTOCOL");crate::kernel::halt();}serial::line("H5K: RMM_PROTOCOL_OK");serial::line("H5K: KERNEL_READY");
+    if !crate::runtime::self_test(){serial::line("H5K: FAIL NATIVE_RUNTIME_TEST");crate::kernel::halt();}serial::line("H5K: NATIVE_RUNTIME_OK");if !crate::net::self_test()||!crate::http::navigation_test()||!crate::account::self_test()||!crate::account::session_test()||!crate::webpage::self_test()||!crate::webpolicy::self_test()||!crate::webmedia::self_test()||!crate::cookies::self_test(){serial::line("H5K: FAIL NETWORK_FORMAT_TEST");crate::kernel::halt();}serial::line("H5K: SECURITY2_SESSION_POLICY_OK");serial::line("H5K: NET_FORMAT_TEST_OK");serial::line("H5K: HI5SCRIPT_NATIVE_PAGE_OK");serial::line("H5K: BROWSER_LAYOUT_SELFTEST_OK");if crate::heap::capacity()>=512*1024*1024{serial::line("H5K: WEB_CORE_JS_HIGH_MEMORY_BEGIN");if !crate::webjs::self_test(){serial::line("H5K: FAIL WEB_CORE_JS_HIGH_MEMORY_TEST");crate::kernel::halt();}serial::line("H5K: WEB_CORE_JS_HIGH_MEMORY_OK");}if !crate::rmm_protocol::self_test(){serial::line("H5K: FAIL RMM_PROTOCOL");crate::kernel::halt();}serial::line("H5K: RMM_PROTOCOL_OK");serial::line("H5K: KERNEL_READY");
     let mut ext=false;
     loop{if ui.auth.stage==0&&ui.auth.account.is_some()&&ui.auth.guard.idle(p::ticks()){ui.lock_account_for(crate::account::Event::IdleLocked);}match ui.tasks.dispatch(){
         0=>{for _ in 0..32{let st=p::input(0x64);if st&1==0{break;}let b=p::input(0x60);if st&0x20!=0{

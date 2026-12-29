@@ -73,6 +73,8 @@ mod cookies;
 mod rmm_protocol;
 mod rmm_agent;
 mod http;
+mod webpolicy;
+mod webmedia;
 mod webpage;
 mod webfont;
 mod web_text;

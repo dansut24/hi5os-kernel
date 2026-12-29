@@ -7,7 +7,8 @@
 use alloc::{string::{String,ToString},vec::Vec};
 
 #[derive(Clone)]
-struct Cookie{name:String,value:String,domain:String,host_only:bool,path:String,secure:bool,http_only:bool,expires:u64}
+struct Cookie{name:String,value:String,domain:String,host_only:bool,path:String,secure:bool,http_only:bool,expires:u64,same_site:u8}
+// SameSite modes: 0=Lax (default when attribute absent), 1=Strict, 2=None.
 pub struct Jar{cookies:Vec<Cookie>}
 const MAX_COOKIES:usize=128;
 const MAX_PER_DOMAIN:usize=32;
@@ -90,7 +91,7 @@ impl Jar{
         let value=String::from_utf8_lossy(value).to_string();
         let (mut domain,mut host_only)=(host.clone(),true);
         let mut cpath=default_path(&req_path);
-        let (mut csecure,mut http_only)=(false,false);
+        let (mut csecure,mut http_only)=(false,false);let mut same_site=0u8;
         let mut expires:Option<u64>=None;let mut max_age:Option<i64>=None;
         for attr in parts{
             let attr=trim(attr);if attr.is_empty(){continue;}
@@ -101,6 +102,11 @@ impl Jar{
                 domain=d;host_only=false;
             }else if k.eq_ignore_ascii_case(b"path"){
                 if val.starts_with(b"/")&&val.len()<=512{cpath=String::from_utf8_lossy(val).to_string();}
+            }else if k.eq_ignore_ascii_case(b"samesite"){
+                same_site=if val.eq_ignore_ascii_case(b"strict"){1}
+                    else if val.eq_ignore_ascii_case(b"none"){2}
+                    else if val.eq_ignore_ascii_case(b"lax"){0}
+                    else{0};
             }else if k.eq_ignore_ascii_case(b"secure"){csecure=true;}
             else if k.eq_ignore_ascii_case(b"httponly"){http_only=true;}
             else if k.eq_ignore_ascii_case(b"max-age"){max_age=String::from_utf8_lossy(val).parse().ok();}
@@ -108,6 +114,8 @@ impl Jar{
         }
         if from_js&&http_only{return false;}
         if csecure&&!secure{return false;}
+        // SameSite=None requires Secure (Chrome/Firefox reject otherwise).
+        if same_site==2&&!csecure{return false;}
         if name.starts_with("__Secure-")&&!csecure{return false;}
         if name.starts_with("__Host-")&&(!csecure||!host_only||cpath!="/"){return false;}
         let expiry=if let Some(ma)=max_age{
@@ -122,7 +130,7 @@ impl Jar{
             if let Some(i)=self.cookies.iter().position(|c|c.domain==domain){self.cookies.remove(i);}
         }
         if self.cookies.len()>=MAX_COOKIES{self.cookies.remove(0);}
-        self.cookies.push(Cookie{name,value,domain,host_only,path:cpath,secure:csecure,http_only,expires:expiry});
+        self.cookies.push(Cookie{name,value,domain,host_only,path:cpath,secure:csecure,http_only,expires:expiry,same_site});
         true
     }
     fn matching<'a>(&'a self,host:&str,path:&str,secure:bool,now:u64,js_visible_only:bool)->Vec<&'a Cookie>{
@@ -136,12 +144,33 @@ impl Jar{
         out.sort_by(|a,b|b.path.len().cmp(&a.path.len()));
         out
     }
-    /// Cookie header value for a request, or None.
+    /// Cookie header value for a request, or None. Same-site context
+    /// (no top-level site known): every matching cookie is sent.
     pub fn header(&self,host_b:&[u8],path_b:&[u8],secure:bool,now:u64)->Option<String>{
+        self.header_ctx(host_b,path_b,secure,now,None,b"GET",false)
+    }
+    /// SameSite-aware Cookie header. `top_host` is the top-level
+    /// document host initiating the request (None = browser-initiated
+    /// navigation / same-site). Cross-site rules: Strict never sent,
+    /// Lax only on top-level GET/HEAD navigations, None always
+    /// (Secure was required at store time). Site = registrable
+    /// domain via webpolicy::site_of. The 2-minute Lax-Allow-Unsafe
+    /// POST window is not implemented (documented gap).
+    pub fn header_ctx(&self,host_b:&[u8],path_b:&[u8],secure:bool,now:u64,top_host:Option<&[u8]>,method:&[u8],top_level:bool)->Option<String>{
         let host=lower(host_b);
         let path=String::from_utf8_lossy(path_b).split('?').next().unwrap_or("/").to_string();
+        let cross_site=top_host.is_some_and(|top|{
+            crate::webpolicy::site_of(&lower(top))!=crate::webpolicy::site_of(&host)
+        });
         let mut out=String::new();
         for c in self.matching(&host,&path,secure,now,false){
+            if cross_site{
+                match c.same_site{
+                    1=>continue,
+                    2=>{},
+                    _=>{if !(top_level&&(method.eq_ignore_ascii_case(b"GET")||method.eq_ignore_ascii_case(b"HEAD"))){continue;}}
+                }
+            }
             let pair=alloc::format!("{}={}",c.name,c.value);
             if out.len()+pair.len()+2>MAX_HEADER{break;}
             if !out.is_empty(){out.push_str("; ");}
@@ -216,6 +245,19 @@ pub fn self_test()->bool{
     if jar.header(b"www.example.com",b"/",false,1000).unwrap_or_default().contains("consent="){return false;}
     // expiry parse: Wed, 01 Jan 2031 00:00:00 GMT = 1924992000
     if parse_expires(b"Wed, 01 Jan 2031 00:00:00 GMT")!=Some(1924992000){return false;}
+    // SameSite: default Lax, Strict, None(+Secure required)
+    let mut jar2=Jar::new();
+    let head2=b"HTTP/1.1 200 OK\r\nSet-Cookie: lax=1; Path=/\r\nSet-Cookie: strict=1; Path=/; SameSite=Strict\r\nSet-Cookie: none=1; Path=/; SameSite=None; Secure\r\nSet-Cookie: badnone=1; Path=/; SameSite=None\r\n\r\n";
+    if jar2.store_head(head2,b"api.example.com",b"/",true,1000)!=3{return false;}
+    let cross_sub=jar2.header_ctx(b"api.example.com",b"/",true,1000,Some(b"other.test"),b"GET",false).unwrap_or_default();
+    if cross_sub.contains("lax=")||cross_sub.contains("strict=")||!cross_sub.contains("none="){return false;}
+    let cross_nav=jar2.header_ctx(b"api.example.com",b"/",true,1000,Some(b"other.test"),b"GET",true).unwrap_or_default();
+    if !cross_nav.contains("lax=")||cross_nav.contains("strict=")||!cross_nav.contains("none="){return false;}
+    let cross_post=jar2.header_ctx(b"api.example.com",b"/",true,1000,Some(b"other.test"),b"POST",true).unwrap_or_default();
+    if cross_post.contains("lax="){return false;}
+    let same=jar2.header_ctx(b"api.example.com",b"/",true,1000,Some(b"www.example.com"),b"POST",false).unwrap_or_default();
+    if !same.contains("lax=")||!same.contains("strict=")||!same.contains("none="){return false;}
+    crate::serial::line("H5K: BROWSER_SAMESITE_OK");
     // ad hosts
     ad_host_blocked(b"pagead2.googlesyndication.com")&&ad_host_blocked(b"www.google-analytics.com")
         &&!ad_host_blocked(b"www.bbc.co.uk")&&!ad_host_blocked(b"en.wikipedia.org")

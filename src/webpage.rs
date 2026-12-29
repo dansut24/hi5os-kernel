@@ -35,13 +35,79 @@ const TEXT:usize=192;
 #[derive(Clone,Copy)]struct LayoutGroup{id:u16,item:u16,cols:u8,tracks:[u16;4],gap:u8,justify:u8,max_w:u16,center:bool,align:u8}
 const NO_GROUP:LayoutGroup=LayoutGroup{id:0,item:0,cols:0,tracks:[0;4],gap:0,justify:0,max_w:0,center:false,align:0};
 const GROUP_DEPTH:usize=3;
-#[derive(Clone,Copy)]struct Block{buf:[u8;TEXT],len:usize,kind:u8,color:Option<Color>,bg:Option<Color>,id:[u8;32],id_len:usize,link:u16,image:u8,align:u8,padding:u8,margin:u8,hidden:bool,display:Option<bool>,align_set:bool,layout:u8,columns:u8,tracks:[u16;4],gap:u8,group:u16,item:u16,group_cols:u8,group_tracks:[u16;4],group_gap:u8,outer:[LayoutGroup;GROUP_DEPTH-1],outer_len:u8,flow:u16,node:u16,width_px:u16,width_pct:u8,max_px:u16,max_pct:u8,min_h:u16,auto_margin:bool,list_none:bool,abs_pos:bool,clip_hidden:bool,button:bool,declared:u32,flex_column:bool,inline_display:bool,underline:Option<bool>,font_px:u8,font_bold:Option<bool>,line_h_pct:u16,line_h_px:u16,indent_hidden:bool,float_pack:bool,vis_hidden:bool,opacity_zero:bool,gone:bool,bg2:Option<Color>,border_color:Option<Color>,border_w:u8,radius:u8,shadow:bool,flex_grow:u8,justify:u8,pack_justify:u8,group_justify:u8,group_max:u16,group_center:bool,neg_offset:bool,video:bool,anc_bg:Option<Color>,pad_v:u8,mar_v:u8,push_right:bool,push_left:bool,align_items:u8,group_align:u8,brk:u16,box_sizing:bool,colspan:u8,pos_x:i16,pos_y:i16,pos_flags:u8,z:i16,rel_pos:bool,aspect_w:u16,aspect_h:u16,min_px:u16,js_hidden:bool,nowrap:bool,font_face:u8}
-const EMPTY:Block=Block{buf:[0;TEXT],len:0,kind:0,color:None,bg:None,id:[0;32],id_len:0,link:0,image:0,align:0,padding:0,margin:0,hidden:false,display:None,align_set:false,layout:0,columns:0,tracks:[0;4],gap:0,group:0,item:0,group_cols:0,group_tracks:[0;4],group_gap:0,outer:[NO_GROUP;GROUP_DEPTH-1],outer_len:0,flow:0,node:0,width_px:0,width_pct:0,max_px:0,max_pct:0,min_h:0,auto_margin:false,list_none:false,abs_pos:false,clip_hidden:false,button:false,declared:0,flex_column:false,inline_display:false,underline:None,font_px:0,font_bold:None,line_h_pct:0,line_h_px:0,indent_hidden:false,float_pack:false,vis_hidden:false,opacity_zero:false,gone:false,bg2:None,border_color:None,border_w:0,radius:0,shadow:false,flex_grow:0,justify:0,pack_justify:0,group_justify:0,group_max:0,group_center:false,neg_offset:false,video:false,anc_bg:None,pad_v:0,mar_v:0,push_right:false,push_left:false,align_items:0,group_align:0,brk:0,box_sizing:false,colspan:0,pos_x:0,pos_y:0,pos_flags:0,z:0,rel_pos:false,aspect_w:0,aspect_h:0,min_px:0,js_hidden:false,nowrap:false,font_face:0};
-#[derive(Clone,Copy)]pub struct Page{viewport:usize,links:[(u32,u16);PAGE_LINK_CAP],link_count:usize,link_bytes:[u8;PAGE_URL_BYTES],link_used:usize,blocks:[Block;MAX],pub count:usize,pub styled:usize,pub css_rules:usize,pub images:usize,pub scripts:usize,pub stylesheets:[Link;CSS_LIMIT],pub stylesheet_count:usize,pub image_urls:[Link;IMAGE_LIMIT],pub image_count:usize,pub loaded_images:usize,pub dom_nodes:usize,pub requires_js:bool,pub empty_document:bool,pub truncated:bool,pub form:Form,pub form_focus:bool,title:[u8;96],title_len:usize,pub diag_dropped_selector:usize,pub diag_dropped_at:usize,pub diag_dropped_decl:usize,pub diag_hidden_dropped:usize,pub diag_first_heading:usize,pub diag_rule_cap_dropped:usize,pub bg_image:u8,pub page_bg:Option<Color>}
+#[derive(Clone,Copy)]struct Block{buf:[u8;TEXT],len:usize,kind:u8,color:Option<Color>,bg:Option<Color>,id:[u8;32],id_len:usize,link:u16,image:u8,align:u8,padding:u8,margin:u8,hidden:bool,display:Option<bool>,align_set:bool,layout:u8,columns:u8,tracks:[u16;4],gap:u8,group:u16,item:u16,group_cols:u8,group_tracks:[u16;4],group_gap:u8,outer:[LayoutGroup;GROUP_DEPTH-1],outer_len:u8,flow:u16,node:u16,width_px:u16,width_pct:u8,max_px:u16,max_pct:u8,min_h:u16,auto_margin:bool,list_none:bool,abs_pos:bool,clip_hidden:bool,button:bool,declared:u32,flex_column:bool,inline_display:bool,underline:Option<bool>,font_px:u8,font_bold:Option<bool>,line_h_pct:u16,line_h_px:u16,indent_hidden:bool,float_pack:bool,vis_hidden:bool,opacity_zero:bool,gone:bool,bg2:Option<Color>,border_color:Option<Color>,border_w:u8,radius:u8,shadow:bool,flex_grow:u8,justify:u8,pack_justify:u8,group_justify:u8,group_max:u16,group_center:bool,neg_offset:bool,video:bool,anc_bg:Option<Color>,pad_v:u8,mar_v:u8,push_right:bool,push_left:bool,align_items:u8,group_align:u8,brk:u16,box_sizing:bool,colspan:u8,pos_x:i16,pos_y:i16,pos_flags:u8,z:i16,rel_pos:bool,aspect_w:u16,aspect_h:u16,min_px:u16,js_hidden:bool,nowrap:bool,font_face:u8,canvas:bool,media:u8,space_before:bool}
+const EMPTY:Block=Block{buf:[0;TEXT],len:0,kind:0,color:None,bg:None,id:[0;32],id_len:0,link:0,image:0,align:0,padding:0,margin:0,hidden:false,display:None,align_set:false,layout:0,columns:0,tracks:[0;4],gap:0,group:0,item:0,group_cols:0,group_tracks:[0;4],group_gap:0,outer:[NO_GROUP;GROUP_DEPTH-1],outer_len:0,flow:0,node:0,width_px:0,width_pct:0,max_px:0,max_pct:0,min_h:0,auto_margin:false,list_none:false,abs_pos:false,clip_hidden:false,button:false,declared:0,flex_column:false,inline_display:false,underline:None,font_px:0,font_bold:None,line_h_pct:0,line_h_px:0,indent_hidden:false,float_pack:false,vis_hidden:false,opacity_zero:false,gone:false,bg2:None,border_color:None,border_w:0,radius:0,shadow:false,flex_grow:0,justify:0,pack_justify:0,group_justify:0,group_max:0,group_center:false,neg_offset:false,video:false,anc_bg:None,pad_v:0,mar_v:0,push_right:false,push_left:false,align_items:0,group_align:0,brk:0,box_sizing:false,colspan:0,pos_x:0,pos_y:0,pos_flags:0,z:0,rel_pos:false,aspect_w:0,aspect_h:0,min_px:0,js_hidden:false,nowrap:false,font_face:0,canvas:false,media:0,space_before:false};
+#[derive(Clone,Copy)]pub struct Page{viewport:usize,links:[(u32,u16);PAGE_LINK_CAP],link_count:usize,link_bytes:[u8;PAGE_URL_BYTES],link_used:usize,blocks:[Block;MAX],pub count:usize,pub styled:usize,pub css_rules:usize,pub images:usize,pub scripts:usize,pub stylesheets:[Link;CSS_LIMIT],pub stylesheet_count:usize,pub image_urls:[Link;IMAGE_LIMIT],pub image_count:usize,pub loaded_images:usize,pub dom_nodes:usize,pub requires_js:bool,pub empty_document:bool,pub truncated:bool,pub form:Form,pub form_focus:bool,title:[u8;96],title_len:usize,pub diag_dropped_selector:usize,pub diag_dropped_at:usize,pub diag_dropped_decl:usize,pub diag_hidden_dropped:usize,pub diag_first_heading:usize,pub diag_rule_cap_dropped:usize,pub bg_image:u8,pub page_bg:Option<Color>,pub media_urls:[Link;8],pub media_flags:[u8;8],pub media_count:usize,pub canvas_count:usize,pub csp_blocked:usize}
 pub static mut PAGE:Page=Page::new();
 // Host-injected document.cookie value for the next JS bootstrap.
 static mut COOKIE_INIT:[u8;4096]=[0;4096];static mut COOKIE_INIT_LEN:usize=0;
 pub fn set_cookie_init(v:&[u8]){unsafe{let n=v.len().min(4096);(*core::ptr::addr_of_mut!(COOKIE_INIT))[..n].copy_from_slice(&v[..n]);*core::ptr::addr_of_mut!(COOKIE_INIT_LEN)=n;}}
+// Stage 10: CSP policies for the current document. Header policy is
+// set by the desktop from the response head before parse and kept
+// across the CSS reparse; meta policies are collected during parse.
+// All policies must allow a load. Tab cache restore re-sets the
+// header policy from the desktop's per-tab copy.
+static mut HEADER_POLICY:alloc::vec::Vec<crate::webpolicy::Policy>=alloc::vec::Vec::new();
+static mut META_POLICIES:alloc::vec::Vec<crate::webpolicy::Policy>=alloc::vec::Vec::new();
+pub fn set_header_policy(value:&[u8]){
+    unsafe{let list=&mut *core::ptr::addr_of_mut!(HEADER_POLICY);list.clear();
+        if let Some(p)=crate::webpolicy::Policy::parse(value){list.push(p);}}
+}
+pub fn clear_header_policy(){
+    unsafe{(*core::ptr::addr_of_mut!(HEADER_POLICY)).clear();}
+}
+pub fn add_header_policy(value:&[u8]){
+    unsafe{let list=&mut *core::ptr::addr_of_mut!(HEADER_POLICY);
+        if list.len()<4{if let Some(p)=crate::webpolicy::Policy::parse(value){
+            crate::serial::line("H5K: BROWSER_CSP_HEADER");list.push(p);}}}
+}
+pub fn header_policy_count()->usize{
+    unsafe{(*core::ptr::addr_of!(HEADER_POLICY)).len()}
+}
+pub fn policies()->alloc::vec::Vec<crate::webpolicy::Policy>{
+    unsafe{let mut out=(*core::ptr::addr_of!(HEADER_POLICY)).clone();
+        out.extend((*core::ptr::addr_of!(META_POLICIES)).iter().cloned());out}
+}
+fn policy_allows(dest:crate::webpolicy::Dest,page:&[u8],url:&[u8],nonce:Option<&[u8]>)->bool{
+    crate::webpolicy::allows_all(&policies(),dest,page,url,nonce)
+}
+fn inline_hash(content:&[u8])->alloc::string::String{
+    crate::webpolicy::b64_encode(&crate::update_sha::digest(content))
+}
+/// Resolve a subresource URL applying CSP + mixed-content policy.
+/// Returns the (possibly https-upgraded) URL, or None when blocked.
+/// data:/blob: URLs are returned as-is only when CSP allows them;
+/// the caller decides whether it can consume them.
+fn subresource_url(base:&[u8],href:&[u8],dest:crate::webpolicy::Dest,nonce:Option<&[u8]>)->Option<Link>{
+    let href=trim(href);
+    if href.starts_with(b"data:")||href.starts_with(b"blob:"){
+        if !policy_allows(dest,base,href,nonce){crate::serial::line("H5K: BROWSER_CSP_BLOCKED");return None;}
+        let mut l=EMPTY_LINK;let n=href.len().min(l.url.len());
+        if href.len()>l.url.len(){return None;}
+        l.url[..n].copy_from_slice(&href[..n]);l.len=n;return Some(l);
+    }
+    let l=url_raw(base,href)?;
+    let pol=policies();
+    match crate::webpolicy::mixed_content(base,&l.url[..l.len],dest,&pol){
+        crate::webpolicy::Mixed::Block=>{crate::serial::line("H5K: BROWSER_MIXED_BLOCKED");return None;}
+        crate::webpolicy::Mixed::Upgrade=>{
+            if let Some(up)=crate::webpolicy::upgraded(&l.url[..l.len]){
+                if up.len()>crate::http::URL_CAP{return None;}
+                let mut out=EMPTY_LINK;out.url[..up.len()].copy_from_slice(&up);out.len=up.len();
+                if !crate::webpolicy::allows_all(&pol,dest,base,&out.url[..out.len],nonce){
+                    crate::serial::line("H5K: BROWSER_CSP_BLOCKED");return None;
+                }
+                crate::serial::line("H5K: BROWSER_MIXED_UPGRADED");
+                return Some(out);
+            }
+        }
+        crate::webpolicy::Mixed::Allow=>{}
+    }
+    if !crate::webpolicy::allows_all(&pol,dest,base,&l.url[..l.len],nonce){
+        crate::serial::line("H5K: BROWSER_CSP_BLOCKED");return None;
+    }
+    Some(l)
+}
 // Cache storage has no initial Page value. Keep multi-MiB tab snapshots in
 // zero-fill/uninitialised PE storage rather than four prebuilt .data images.
 // Only slots explicitly written by cache_save/cache_move may be read.
@@ -382,7 +448,7 @@ static mut BOX_BUILDS:u64=0;
 // remaining defer/async/module scripts are skipped, not fetched or run.
 // Slice kind codes for diagnostics (S2): 0 essential, 1 defer, 2 async,
 // 3 module, 4 bootstrap, 5 lifecycle, 6 DOM sync.
-pub struct ApiRequest{pub url:alloc::vec::Vec<u8>,pub method:alloc::vec::Vec<u8>,pub body:alloc::vec::Vec<u8>,pub headers:alloc::vec::Vec<(alloc::vec::Vec<u8>,alloc::vec::Vec<u8>)>,pub creds:bool}
+pub struct ApiRequest{pub url:alloc::vec::Vec<u8>,pub method:alloc::vec::Vec<u8>,pub body:alloc::vec::Vec<u8>,pub headers:alloc::vec::Vec<(alloc::vec::Vec<u8>,alloc::vec::Vec<u8>)>,pub creds:bool,pub origin:alloc::vec::Vec<u8>,pub cors:bool}
 pub const JS_EXEC_BUDGET_TICKS:u64=6000;
 // Batch 5: banner policy. "Partial" is reserved for slice/budget stops;
 // skipped-only and error reports after essentials complete are neutral
@@ -420,11 +486,325 @@ impl PendingJs{
     pub fn resume_after_images(&mut self){if self.phase==7{self.phase=0;self.index=0;self.stage_start=crate::platform::ticks();}}
 }
 fn js_slice_dead(e:&str)->bool{matches!(e,"JavaScript time slice exceeded"|"JavaScript Promise checkpoint time budget exceeded"|"Promise job budget exhausted"|"Native JavaScript worker stopped")}
-pub struct LivePage{session:crate::webjs::Session,targets:alloc::vec::Vec<usize>,added:[Option<usize>;8],next_timer:Option<u64>,api_pending:bool,navigation:Option<Link>}
-impl LivePage{pub fn timer_due(&self,now:u64)->bool{self.next_timer.is_some_and(|t|now>=t)}pub fn api_pending(&self)->bool{self.api_pending}pub fn take_navigation(&mut self)->Option<Link>{self.navigation.take()}}
+pub struct LivePage{session:crate::webjs::Session,targets:alloc::vec::Vec<usize>,added:[Option<usize>;8],next_timer:Option<u64>,api_pending:bool,navigation:Option<Link>,channel_pending:bool,workers:alloc::vec::Vec<WorkerState>,media:alloc::vec::Vec<MediaState>,added_canvas:[Option<usize>;8],autoload_done:bool}
+pub struct WorkerState{id:u64,session:Option<crate::webjs::Session>,started:u64}
+pub struct MediaState{bound:usize,info:Option<crate::webmedia::MediaInfo>,bytes:alloc::vec::Vec<u8>,playing:bool,started_tick:u64,offset_ms:u64,frame:usize,looping:bool}
+/// Host WebSocket commands/events exchanged with the desktop, which
+/// owns the NIC. IDs are JS channel IDs.
+pub enum WsCmd{Connect{id:u64,url:alloc::vec::Vec<u8>,protocols:alloc::vec::Vec<alloc::vec::Vec<u8>>},
+    Send{id:u64,data:alloc::vec::Vec<u8>,binary:bool},Close{id:u64,code:u16,reason:alloc::vec::Vec<u8>},Poll{id:u64}}
+pub enum WsEvent{None,Open(alloc::vec::Vec<u8>),Message(alloc::vec::Vec<u8>,bool),Error,Close(u16,alloc::vec::Vec<u8>)}
+impl LivePage{pub fn timer_due(&self,now:u64)->bool{self.next_timer.is_some_and(|t|now>=t)}pub fn api_pending(&self)->bool{self.api_pending||self.channel_pending||!self.workers.is_empty()||self.media_playing()||!self.autoload_done}pub fn take_navigation(&mut self)->Option<Link>{self.navigation.take()}pub fn media_playing(&self)->bool{self.media.iter().any(|m|m.playing)}pub fn channel_busy(&self)->bool{self.api_pending||self.channel_pending||!self.autoload_done}}
+// Bounded JSON value parser for canvas ops / channel queue entries
+// produced by our own bootstrap (not arbitrary web JSON).
+#[derive(Clone,Debug)]
+enum JVal{Num(f64),Str(alloc::string::String),Arr(alloc::vec::Vec<JVal>),Obj(alloc::vec::Vec<(alloc::string::String,JVal)>),Bool(bool),Null}
+fn jval_parse(b:&[u8])->Option<JVal>{
+    fn ws(b:&[u8],p:&mut usize){while *p<b.len()&&b[*p].is_ascii_whitespace(){*p+=1;}}
+    fn value(b:&[u8],p:&mut usize,depth:usize)->Option<JVal>{
+        if depth>10{return None;}
+        ws(b,p);
+        match *b.get(*p)?{
+            b'{'=>{
+                *p+=1;let mut out=alloc::vec::Vec::new();
+                loop{
+                    ws(b,p);
+                    if b.get(*p)==Some(&b'}'){*p+=1;break;}
+                    let key=match value(b,p,depth+1)?{JVal::Str(s)=>s,_=>return None};
+                    ws(b,p);
+                    if b.get(*p)!=Some(&b':'){return None;}
+                    *p+=1;
+                    let v=value(b,p,depth+1)?;
+                    out.push((key,v));
+                    if out.len()>512{return None;}
+                    ws(b,p);
+                    match b.get(*p){Some(b',')=>{*p+=1;}Some(b'}')=>{*p+=1;break;}_=>return None}
+                }
+                Some(JVal::Obj(out))
+            }
+            b'['=>{
+                *p+=1;let mut out=alloc::vec::Vec::new();
+                loop{
+                    ws(b,p);
+                    if b.get(*p)==Some(&b']'){*p+=1;break;}
+                    out.push(value(b,p,depth+1)?);
+                    if out.len()>8192{return None;}
+                    ws(b,p);
+                    match b.get(*p){Some(b',')=>{*p+=1;}Some(b']')=>{*p+=1;break;}_=>return None}
+                }
+                Some(JVal::Arr(out))
+            }
+            b'"'=>{
+                *p+=1;let mut out=alloc::string::String::new();
+                loop{
+                    let c=*b.get(*p)?;*p+=1;
+                    match c{
+                        b'"'=>break,
+                        b'\\'=>{
+                            let e=*b.get(*p)?;*p+=1;
+                            match e{
+                                b'n'=>out.push('\n'),b't'=>out.push('\t'),b'r'=>out.push('\r'),
+                                b'b'=>out.push('\u{8}'),b'f'=>out.push('\u{c}'),
+                                b'u'=>{
+                                    let hex=core::str::from_utf8(b.get(*p..*p+4)?).ok()?;
+                                    let mut code=u32::from_str_radix(hex,16).ok()?;
+                                    *p+=4;
+                                    if (0xd800..0xdc00).contains(&code)
+                                        &&b.get(*p)==Some(&b'\\')&&b.get(*p+1)==Some(&b'u'){
+                                        if let Some(lo)=core::str::from_utf8(b.get(*p+2..*p+6)?).ok()
+                                            .and_then(|h|u32::from_str_radix(h,16).ok()){
+                                            if (0xdc00..0xe000).contains(&lo){
+                                                code=0x10000+((code-0xd800)<<10)+(lo-0xdc00);
+                                                *p+=6;
+                                            }
+                                        }
+                                    }
+                                    out.push(char::from_u32(code).unwrap_or('\u{fffd}'));
+                                }
+                                _=>out.push(e as char),
+                            }
+                        }
+                        _=>{
+                            // UTF-8 passthrough: collect the full sequence.
+                            let start=*p-1;
+                            let len=if c>=0xf0{4}else if c>=0xe0{3}else if c>=0xc0{2}else{1};
+                            let end=(start+len).min(b.len());
+                            match core::str::from_utf8(&b[start..end]){
+                                Ok(s)=>{out.push_str(s);*p=end;}
+                                Err(_)=>out.push('\u{fffd}'),
+                            }
+                        }
+                    }
+                    if out.len()>262144{return None;}
+                }
+                Some(JVal::Str(out))
+            }
+            b't'=>{if b[*p..].starts_with(b"true"){*p+=4;Some(JVal::Bool(true))}else{None}}
+            b'f'=>{if b[*p..].starts_with(b"false"){*p+=5;Some(JVal::Bool(false))}else{None}}
+            b'n'=>{if b[*p..].starts_with(b"null"){*p+=4;Some(JVal::Null)}else{None}}
+            _=>{
+                let start=*p;
+                while *p<b.len()&&matches!(b[*p],b'0'..=b'9'|b'-'|b'+'|b'.'|b'e'|b'E'){*p+=1;}
+                if start==*p{return None;}
+                core::str::from_utf8(&b[start..*p]).ok()?.parse::<f64>().ok().map(JVal::Num)
+            }
+        }
+    }
+    let mut p=0usize;
+    let v=value(b,&mut p,0)?;
+    ws(b,&mut p);
+    if p!=b.len(){return None;}
+    Some(v)
+}
+fn jget<'a>(v:&'a JVal,key:&str)->Option<&'a JVal>{
+    if let JVal::Obj(fields)=v{fields.iter().find(|(k,_)|k==key).map(|(_,v)|v)}else{None}
+}
+fn jnum(v:&JVal,key:&str)->Option<f64>{
+    match jget(v,key){Some(JVal::Num(n))=>Some(*n),_=>None}
+}
+fn jstr(v:&JVal,key:&str)->Option<alloc::string::String>{
+    match jget(v,key){Some(JVal::Str(s))=>Some(s.clone()),_=>None}
+}
+fn jbool(v:&JVal,key:&str)->bool{
+    matches!(jget(v,key),Some(JVal::Bool(true)))
+}
+fn jarr_num(v:&JVal,i:usize)->f64{
+    match v{JVal::Arr(a)=>match a.get(i){Some(JVal::Num(n))=>*n,_=>0.0},_=>0.0}
+}
+fn jcolor(v:&JVal)->Option<(Color,f32)>{
+    if let JVal::Arr(a)=v{
+        if a.len()>=4{
+            let c=[jarr_num(v,0),jarr_num(v,1),jarr_num(v,2)];
+            let alpha=(jarr_num(v,3)/255.0).clamp(0.0,1.0)as f32;
+            return Some(([c[0].clamp(0.0,255.0)as u8,c[1].clamp(0.0,255.0)as u8,c[2].clamp(0.0,255.0)as u8],alpha));
+        }
+    }
+    None
+}
+// Stage 7 rasteriser: canvas ops -> RGB photo. Reuses the SVG
+// polygon fill/stroke; text via the web_text glyph atlas.
+fn canvas_rasterize(cw:usize,ch:usize,ops:&JVal,bg:Color)->Option<(usize,usize,alloc::vec::Vec<u8>)>{
+    let scale=(PIX_W as f32/cw as f32).min(PIX_H as f32/ch as f32).min(1.0);
+    let w=((cw as f32*scale)as usize).clamp(1,PIX_W);
+    let h=((ch as f32*scale)as usize).clamp(1,PIX_H);
+    let sx=w as f32/cw as f32;let sy=h as f32/ch as f32;
+    let mut canvas=SvgCanvas{w,h,px:alloc::vec::Vec::new()};
+    canvas.px.try_reserve_exact(w*h*3).ok()?;
+    for _ in 0..w*h{canvas.px.extend_from_slice(&bg);}
+    let JVal::Arr(ops)=ops else{return None;};
+    let rect=|canvas:&mut SvgCanvas,x:f32,y:f32,rw:f32,rh:f32,c:Color,alpha:f32|{
+        let x0=svg_floor(x*sx)as i32;let y0=svg_floor(y*sy)as i32;
+        let x1=svg_ceil((x+rw)*sx)as i32;let y1=svg_ceil((y+rh)*sy)as i32;
+        for yy in y0.max(0)..y1.min(h as i32){
+            for xx in x0.max(0)..x1.min(w as i32){
+                canvas.blend(xx as usize,yy as usize,c,alpha);
+            }
+        }
+    };
+    for op in ops.iter().take(2048){
+        let JVal::Arr(op)=op else{continue;};
+        let Some(JVal::Str(kind))=op.first()else{continue;};
+        let num=|i:usize|match op.get(i){Some(JVal::Num(n))=>*n as f32,_=>0.0};
+        match kind.as_str(){
+            "fr"=>{
+                if let Some((c,a))=op.get(5).and_then(jcolor){
+                    rect(&mut canvas,num(1),num(2),num(3),num(4),c,a*num(6));
+                }
+            }
+            "cl"=>{rect(&mut canvas,num(1),num(2),num(3),num(4),bg,1.0);}
+            "sr"=>{
+                if let Some((c,a))=op.get(5).and_then(jcolor){
+                    let lw=(num(7)*sx).max(1.0);
+                    let (x,y,rw,rh)=(num(1),num(2),num(3),num(4));
+                    let pts=alloc::vec![(x*sx,y*sy),((x+rw)*sx,y*sy),((x+rw)*sx,(y+rh)*sy),(x*sx,(y+rh)*sy)];
+                    canvas.stroke_polyline(&pts,true,c,a*num(6),lw);
+                }
+            }
+            "gr"=>{
+                // Linear gradient rect: project each pixel on the axis.
+                let (x,y,rw,rh)=(num(1),num(2),num(3),num(4));
+                let (x0,y0,x1,y1)=(num(5),num(6),num(7),num(8));
+                let alpha=num(10);
+                let mut stops:alloc::vec::Vec<(f32,Color,f32)>=alloc::vec::Vec::new();
+                if let Some(JVal::Arr(list))=op.get(9){
+                    for stop in list{
+                        if let JVal::Arr(pair)=stop{
+                            if let (Some(JVal::Num(off)),Some(color))=(pair.first(),pair.get(1)){
+                                if let Some((c,a))=jcolor(color){stops.push((*off as f32,c,a));}
+                            }
+                        }
+                    }
+                }
+                if stops.is_empty(){continue;}
+                stops.sort_by(|a,b|a.0.partial_cmp(&b.0).unwrap_or(core::cmp::Ordering::Equal));
+                let dx=x1-x0;let dy=y1-y0;let len2=(dx*dx+dy*dy).max(0.001);
+                let px0=svg_floor(x*sx)as i32;let py0=svg_floor(y*sy)as i32;
+                let px1=svg_ceil((x+rw)*sx)as i32;let py1=svg_ceil((y+rh)*sy)as i32;
+                for yy in py0.max(0)..py1.min(h as i32){
+                    for xx in px0.max(0)..px1.min(w as i32){
+                        let cx=(xx as f32+0.5)/sx;let cy=(yy as f32+0.5)/sy;
+                        let t=(((cx-x0)*dx+(cy-y0)*dy)/len2).clamp(0.0,1.0);
+                        let (mut c,mut a)=(stops[0].1,stops[0].2);
+                        for pair in stops.windows(2){
+                            if t>=pair[0].0&&t<=pair[1].0{
+                                let f=if pair[1].0>pair[0].0{(t-pair[0].0)/(pair[1].0-pair[0].0)}else{0.0};
+                                c=core::array::from_fn(|k|(pair[0].1[k]as f32*(1.0-f)+pair[1].1[k]as f32*f)as u8);
+                                a=pair[0].2*(1.0-f)+pair[1].2*f;
+                                break;
+                            }
+                            if t>pair[1].0{c=pair[1].1;a=pair[1].2;}
+                        }
+                        canvas.blend(xx as usize,yy as usize,c,a*alpha);
+                    }
+                }
+            }
+            "pa"=>{
+                let Some(JVal::Arr(subs))=op.get(1)else{continue;};
+                let mut polys:alloc::vec::Vec<(alloc::vec::Vec<(f32,f32)>,bool)>=alloc::vec::Vec::new();
+                for sub in subs.iter().take(64){
+                    if let JVal::Arr(points)=sub{
+                        let pts:alloc::vec::Vec<(f32,f32)>=points.iter().take(4096)
+                            .filter_map(|p|if let JVal::Arr(pair)=p{
+                                Some((jarr_num(p,0)as f32*sx,jarr_num(p,1)as f32*sy))
+                            }else{None}).collect();
+                        if pts.len()>=2{polys.push((pts,true));}
+                    }
+                }
+                let alpha=num(4);
+                if let Some((c,a))=op.get(2).and_then(jcolor){
+                    let even_odd=matches!(op.get(6),Some(JVal::Bool(true)));
+                    canvas.fill_polygons(&polys,c,a*alpha,even_odd);
+                }
+                if let Some((c,a))=op.get(3).and_then(jcolor){
+                    let lw=(num(5)*sx).max(1.0);
+                    let dash:alloc::vec::Vec<f32>=match op.get(7){
+                        Some(JVal::Arr(d))=>d.iter().filter_map(|v|if let JVal::Num(n)=v{Some(*n as f32*sx)}else{None}).collect(),
+                        _=>alloc::vec::Vec::new(),
+                    };
+                    for (pts,closed) in &polys{
+                        if dash.is_empty()||dash.iter().all(|d|*d<=0.0){
+                            canvas.stroke_polyline(pts,*closed,c,a*alpha,lw);
+                        }else{
+                            // Dashed stroke: walk segments emitting
+                            // on-pattern sub-segments.
+                            let mut pattern=dash.clone();
+                            if pattern.len()%2==1{let copy=pattern.clone();pattern.extend(copy);}
+                            let total: f32=pattern.iter().sum();
+                            if total<=0.0{canvas.stroke_polyline(pts,*closed,c,a*alpha,lw);continue;}
+                            let mut dist=0.0f32;
+                            let seg_count=if *closed{pts.len()}else{pts.len().saturating_sub(1)};
+                            for i in 0..seg_count{
+                                let (x1,y1)=pts[i];let (x2,y2)=pts[(i+1)%pts.len()];
+                                let seg=svg_sqrt((x2-x1)*(x2-x1)+(y2-y1)*(y2-y1));
+                                if seg<=0.0{continue;}
+                                let mut at=0.0f32;
+                                while at<seg{
+                                    let pos=(dist+at)%total;
+                                    let mut acc=0.0f32;let mut on=true;let mut remain=total;
+                                    for (di,d) in pattern.iter().enumerate(){
+                                        if pos<acc+d{on=di%2==0;remain=acc+d-pos;break;}
+                                        acc+=d;
+                                    }
+                                    let step=remain.min(seg-at);
+                                    if on&&step>0.0{
+                                        let f0=at/seg;let f1=(at+step)/seg;
+                                        canvas.stroke_polyline(
+                                            &[(x1+(x2-x1)*f0,y1+(y2-y1)*f0),(x1+(x2-x1)*f1,y1+(y2-y1)*f1)],
+                                            false,c,a*alpha,lw);
+                                    }
+                                    at+=step.max(0.01);
+                                }
+                                dist+=seg;
+                            }
+                        }
+                    }
+                }
+            }
+            "tx"=>{
+                let Some(JVal::Str(text))=op.get(8)else{continue;};
+                let Some((c,a))=op.get(6).and_then(jcolor)else{continue;};
+                let alpha=a*num(7);
+                let px=(num(3)*sy).clamp(8.0,48.0)as u32;
+                let bold=num(5)>0.5;
+                let bytes=text.as_bytes();
+                let width=crate::web_text::measure(bytes,px,bold)as f32;
+                let mut x=num(1)*sx;
+                match num(4)as i32{1=>x-=width/2.0,2=>x-=width,_=>{}}
+                let baseline=num(2)*sy;
+                let mut cx=x;
+                for &byte in bytes.iter().take(256){
+                    let Some((advance,gw,gh,left,top,mask))=
+                        crate::web_text::glyph_mask(px,bold,byte)else{continue;};
+                    for j in 0..gh{
+                        let yy=baseline as i32+top+j as i32;
+                        if yy<0||yy>=h as i32{continue;}
+                        for i in 0..gw{
+                            let xx=cx as i32+left+i as i32;
+                            if xx<0||xx>=w as i32{continue;}
+                            let m=mask[j*gw+i]as f32/255.0;
+                            if m>0.0{canvas.blend(xx as usize,yy as usize,c,alpha*m);}
+                        }
+                    }
+                    cx+=advance as f32;
+                }
+            }
+            _=>{}
+        }
+    }
+    Some((w,h,canvas.px))
+}
+// Worker global scope bootstrap (stage 8). Separate QuickJS
+// session; messages are JSON structured-clone approximations.
+fn worker_bootstrap(base:&[u8])->alloc::vec::Vec<u8>{
+    let mut out=alloc::vec::Vec::new();
+    out.extend_from_slice(b"globalThis.self=globalThis;const __h5out=[];let __h5onmessage=null;const __h5listeners=[];\nglobalThis.postMessage=v=>{if(__h5out.length<32)__h5out.push(JSON.stringify(v===undefined?null:v))};\nObject.defineProperty(globalThis,'onmessage',{get:()=>__h5onmessage,set:f=>{__h5onmessage=f}});\nglobalThis.addEventListener=(t,f)=>{if(t==='message'&&typeof f==='function'&&__h5listeners.length<8)__h5listeners.push(f)};\nglobalThis.removeEventListener=(t,f)=>{const i=__h5listeners.indexOf(f);if(i>=0)__h5listeners.splice(i,1)};\nconst __h5workerDeliver=data=>{const e={type:'message',data};if(typeof __h5onmessage==='function')__h5onmessage(e);for(const f of __h5listeners.slice())f(e)};\nconst __h5workerOutbound=()=>{const o=__h5out.slice();__h5out.length=0;return JSON.stringify(o)};\nglobalThis.console={log(){},warn(){},error(){}};\nglobalThis.close=()=>{};\nglobalThis.importScripts=()=>{throw new Error('importScripts only supported for literal same-origin scripts')};\nglobalThis.navigator={userAgent:'Hi5Browser/0.3.5',language:'en',hardwareConcurrency:4};\nlet __h5now=0,__h5timerId=0;const __h5timers=new Map();\nconst __h5schedule=(repeat,f,ms,args)=>{if(typeof f!=='function'||__h5timers.size>=16)return 0;const d=Math.max(10,Math.min(6000,Math.ceil((Number(ms)||0)/10)));const id=++__h5timerId;__h5timers.set(id,{f,args,d,at:__h5now+d,repeat});return id};\nglobalThis.setTimeout=(f,ms,...args)=>__h5schedule(false,f,ms,args);\nglobalThis.setInterval=(f,ms,...args)=>__h5schedule(true,f,ms,args);\nglobalThis.clearTimeout=globalThis.clearInterval=id=>{__h5timers.delete(Number(id))};\nconst __h5runTimers=now=>{__h5now=Math.max(__h5now,now);let ran=0;for(const[id,t]of Array.from(__h5timers)){if(ran>=4)break;if(!__h5timers.has(id)||t.at>__h5now)continue;if(t.repeat)t.at=__h5now+t.d;else __h5timers.delete(id);ran++;try{t.f.apply(globalThis,t.args)}catch(_){}}return String(ran)};\nglobalThis.location={href:");
+    js_quote(&mut out,base);
+    out.extend_from_slice(b",origin:''};try{location.origin=new URL(location.href).origin}catch(_){}\n");
+    out
+}
 impl Page{
-    pub const fn new()->Self{Self{viewport:1024,links:[(0,0);PAGE_LINK_CAP],link_count:0,link_bytes:[0;PAGE_URL_BYTES],link_used:0,blocks:[EMPTY;MAX],count:0,styled:0,css_rules:0,images:0,scripts:0,stylesheets:[EMPTY_LINK;CSS_LIMIT],stylesheet_count:0,image_urls:[EMPTY_LINK;IMAGE_LIMIT],image_count:0,loaded_images:0,dom_nodes:0,requires_js:false,empty_document:false,truncated:false,form:Form::new(),form_focus:false,title:[0;96],title_len:0,diag_dropped_selector:0,diag_dropped_at:0,diag_dropped_decl:0,diag_hidden_dropped:0,diag_first_heading:usize::MAX,diag_rule_cap_dropped:0,bg_image:0,page_bg:None}}
-    pub fn clear(&mut self){self.diag_dropped_selector=0;self.diag_dropped_at=0;self.diag_dropped_decl=0;self.diag_hidden_dropped=0;self.diag_rule_cap_dropped=0;self.bg_image=0;self.page_bg=None;self.diag_first_heading=usize::MAX;self.link_count=0;self.link_used=0;self.count=0;self.styled=0;self.css_rules=0;self.images=0;self.scripts=0;self.title_len=0;self.stylesheet_count=0;self.image_count=0;self.loaded_images=0;self.dom_nodes=0;self.requires_js=false;self.empty_document=false;self.truncated=false;self.form=Form::new();self.form_focus=false;unsafe{for p in (&mut *core::ptr::addr_of_mut!(PHOTOS)).iter_mut(){p.w=0;p.h=0;}*core::ptr::addr_of_mut!(EXTRA_PHOTOS)=empty_extras();}}
+    pub const fn new()->Self{Self{viewport:1024,links:[(0,0);PAGE_LINK_CAP],link_count:0,link_bytes:[0;PAGE_URL_BYTES],link_used:0,blocks:[EMPTY;MAX],count:0,styled:0,css_rules:0,images:0,scripts:0,stylesheets:[EMPTY_LINK;CSS_LIMIT],stylesheet_count:0,image_urls:[EMPTY_LINK;IMAGE_LIMIT],image_count:0,loaded_images:0,dom_nodes:0,requires_js:false,empty_document:false,truncated:false,form:Form::new(),form_focus:false,title:[0;96],title_len:0,diag_dropped_selector:0,diag_dropped_at:0,diag_dropped_decl:0,diag_hidden_dropped:0,diag_first_heading:usize::MAX,diag_rule_cap_dropped:0,bg_image:0,page_bg:None,media_urls:[EMPTY_LINK;8],media_flags:[0;8],media_count:0,canvas_count:0,csp_blocked:0}}
+    pub fn clear(&mut self){self.diag_dropped_selector=0;self.diag_dropped_at=0;self.diag_dropped_decl=0;self.diag_hidden_dropped=0;self.diag_rule_cap_dropped=0;self.bg_image=0;self.page_bg=None;self.media_count=0;self.media_flags=[0;8];self.canvas_count=0;self.csp_blocked=0;self.diag_first_heading=usize::MAX;self.link_count=0;self.link_used=0;self.count=0;self.styled=0;self.css_rules=0;self.images=0;self.scripts=0;self.title_len=0;self.stylesheet_count=0;self.image_count=0;self.loaded_images=0;self.dom_nodes=0;self.requires_js=false;self.empty_document=false;self.truncated=false;self.form=Form::new();self.form_focus=false;unsafe{for p in (&mut *core::ptr::addr_of_mut!(PHOTOS)).iter_mut(){p.w=0;p.h=0;}*core::ptr::addr_of_mut!(EXTRA_PHOTOS)=empty_extras();}}
     pub fn cache_save(&self,slot:usize){
         if slot>=4{return;}
         unsafe{
@@ -477,7 +857,7 @@ impl Page{
     fn push(&mut self,b:&mut Block){if b.len>0&&trim(&b.buf[..b.len]).len()>0&&b.hidden{self.diag_hidden_dropped+=1;}if b.len>0&&(trim(&b.buf[..b.len]).len()>0||matches!(b.kind,3|4))&&!b.hidden&&self.count<MAX{if b.color.is_some()||b.bg.is_some(){self.styled+=1;}if b.kind==1&&self.diag_first_heading==usize::MAX{self.diag_first_heading=self.count;}self.blocks[self.count]=*b;self.count+=1;}*b=EMPTY;}
     fn text(&mut self,b:&mut Block,t:&[u8]){
         let mut i=0;while i<t.len()&&self.count<MAX{let mut ch=t[i];let mut step=1;if ch==b'&'{if let Some((v,n))=numeric_entity(&t[i..]){ch=v;step=n;}else{for(s,v)in[(b"&amp;".as_slice(),b'&'),(b"&lt;",b'<'),(b"&gt;",b'>'),(b"&quot;",b'"'),(b"&#39;",b'\''),(b"&nbsp;",b' '),(b"&copy;",b'c')]{if t[i..].starts_with(s){ch=v;step=s.len();break;}}}}
-            if ch.is_ascii_whitespace(){ch=b' ';if b.len==0||b.buf[b.len-1]==b' '{i+=step;continue;}}
+            if ch.is_ascii_whitespace(){ch=b' ';if b.len==0{b.space_before=true;i+=step;continue;}if b.buf[b.len-1]==b' '{i+=step;continue;}}
             if ch>=128{if let Some((v,n))=utf8_ascii(&t[i..]){ch=v;step=n;}else if ch&0xc0==0x80{i+=step;continue;}else{ch=b'?';}}
             // Collapse a run of unmapped non-ASCII glyphs (CJK/Arabic
             // text in the ASCII atlas) to a single '?' per word instead
@@ -603,8 +983,44 @@ impl Page{
             }
         }
     }
-    pub fn parse_at_width(&mut self,src:&[u8],base:&[u8],css:&[u8],viewport:usize){
-        self.clear();Self::scan_root_px(css,src);self.viewport=viewport;self.requires_js=src.windows(b"/httpservice/retry/enablejs".len()).any(|v|v.eq_ignore_ascii_case(b"/httpservice/retry/enablejs"));let mut extra=alloc::vec::Vec::new();let cap=rule_cap();let rules:&mut[Rule]=if cap>RULE_CAP&&extra.try_reserve_exact(cap).is_ok(){extra.resize(cap,EMPTY_RULE);&mut extra[..]}else{unsafe{&mut *core::ptr::addr_of_mut!(RULES)}};let mut nr=0;let mut deferred:CssVec<CssVec<u8>>=CssVec::new();let mut deferred_bytes=0usize;let mut diag=[0usize;4];let cleaned=without_comments(css);css_rules(&cleaned,rules,&mut nr,viewport,0,&mut deferred,&mut deferred_bytes,&mut diag);drop(cleaned);
+    pub fn parse_at_width(&mut self,src:&[u8],base_in:&[u8],css:&[u8],viewport:usize){
+        self.clear();
+        unsafe{(*core::ptr::addr_of_mut!(META_POLICIES)).clear();}
+        // Stage 10 pre-scan: <meta http-equiv=content-security-policy>
+        // and the first <base href> (base-uri policy checked).
+        let mut base_owned:alloc::vec::Vec<u8>=alloc::vec::Vec::new();
+        {
+            let mut scan=0usize;let mut base_seen=false;
+            while scan<src.len(){
+                let Some(e)=src[scan..].iter().position(|v|*v==b'<')else{break;};scan+=e;
+                let Some(e)=tag_end(&src[scan..])else{break;};
+                let raw=trim(&src[scan+1..scan+e]);scan+=e+1;
+                let n=raw.iter().position(|v|v.is_ascii_whitespace()||*v==b'/').unwrap_or(raw.len());
+                let t=&raw[..n];let a=&raw[n..];
+                if t.eq_ignore_ascii_case(b"meta")
+                    &&attr(a,b"http-equiv").is_some_and(|v|v.eq_ignore_ascii_case(b"content-security-policy")){
+                    if let Some(content)=attr(a,b"content"){
+                        if let Some(pol)=crate::webpolicy::Policy::parse(content){
+                            unsafe{let list=&mut *core::ptr::addr_of_mut!(META_POLICIES);
+                                if list.len()<4{list.push(pol);}}
+                            crate::serial::line("H5K: BROWSER_CSP_META");
+                        }
+                    }
+                }
+                if !base_seen&&t.eq_ignore_ascii_case(b"base"){
+                    if let Some(href)=attr(a,b"href"){
+                        base_seen=true;
+                        if let Some(l)=url_raw(base_in,href){
+                            if policy_allows(crate::webpolicy::Dest::Base,base_in,&l.url[..l.len],None){
+                                base_owned=l.url[..l.len].to_vec();
+                            }else{self.csp_blocked+=1;crate::serial::line("H5K: BROWSER_CSP_BLOCKED");}
+                        }
+                    }
+                }
+                if scan>65536{break;} // head content only, bounded
+            }
+        }
+        let base:&[u8]=if base_owned.is_empty(){base_in}else{&base_owned};Self::scan_root_px(css,src);self.viewport=viewport;self.requires_js=src.windows(b"/httpservice/retry/enablejs".len()).any(|v|v.eq_ignore_ascii_case(b"/httpservice/retry/enablejs"));let mut extra=alloc::vec::Vec::new();let cap=rule_cap();let rules:&mut[Rule]=if cap>RULE_CAP&&extra.try_reserve_exact(cap).is_ok(){extra.resize(cap,EMPTY_RULE);&mut extra[..]}else{unsafe{&mut *core::ptr::addr_of_mut!(RULES)}};let mut nr=0;let mut deferred:CssVec<CssVec<u8>>=CssVec::new();let mut deferred_bytes=0usize;let mut diag=[0usize;4];let cleaned=without_comments(css);css_rules(&cleaned,rules,&mut nr,viewport,0,&mut deferred,&mut deferred_bytes,&mut diag);drop(cleaned);
         // Collect embedded stylesheet blocks and external stylesheet references.
         let mut scan=0;while scan<src.len(){crate::desktop::browser_poll();
             let Some(e)=src[scan..].iter().position(|v|*v==b'<')else{break;};scan+=e;if src[scan..].starts_with(b"<!--"){if let Some(end)=src[scan+4..].windows(3).position(|v|v==b"-->"){scan+=end+7;continue;}break;}
@@ -618,10 +1034,15 @@ impl Page{
             if t.eq_ignore_ascii_case(b"script")||t.eq_ignore_ascii_case(b"style"){
                 let stop=if t.eq_ignore_ascii_case(b"style"){b"</style".as_slice()}else{b"</script".as_slice()};
                 let Some(end)=src[scan..].windows(stop.len()).position(|v|v.eq_ignore_ascii_case(stop))else{break;};
-                if t.eq_ignore_ascii_case(b"style"){let cleaned=without_comments(&src[scan..scan+end]);css_rules(&cleaned,rules,&mut nr,viewport,0,&mut deferred,&mut deferred_bytes,&mut diag);}scan+=end;continue;
+                if t.eq_ignore_ascii_case(b"style"){
+                    let hash=inline_hash(&src[scan..scan+end]);
+                    if crate::webpolicy::allows_inline_all(&policies(),crate::webpolicy::Dest::Style,attr(a,b"nonce"),Some(&hash)){
+                        let cleaned=without_comments(&src[scan..scan+end]);css_rules(&cleaned,rules,&mut nr,viewport,0,&mut deferred,&mut deferred_bytes,&mut diag);
+                    }else{self.csp_blocked+=1;crate::serial::line("H5K: BROWSER_CSP_BLOCKED");}
+                }scan+=end;continue;
             }
             if t.eq_ignore_ascii_case(b"link")&&self.stylesheet_count<css_link_cap()&&attr(a,b"rel").is_some_and(|v|v.split(|c|c.is_ascii_whitespace()).any(|x|x.eq_ignore_ascii_case(b"stylesheet")))&&attr(a,b"media").map_or(true,|v|trim(v).is_empty()||media_applies(v,viewport)){
-                if let Some(h)=attr(a,b"href"){if let Some(l)=url(base,h){if !self.stylesheets[..self.stylesheet_count].iter().any(|v|v.url[..v.len]==l.url[..l.len]){self.stylesheets[self.stylesheet_count]=l;self.stylesheet_count+=1;}}else{crate::serial::line("H5K: BROWSER_STYLESHEET_URL_REJECTED");}}
+                if let Some(h)=attr(a,b"href"){if let Some(l)=subresource_url(base,h,crate::webpolicy::Dest::Style,attr(a,b"nonce")){if !self.stylesheets[..self.stylesheet_count].iter().any(|v|v.url[..v.len]==l.url[..l.len]){self.stylesheets[self.stylesheet_count]=l;self.stylesheet_count+=1;}}else{self.csp_blocked+=1;crate::serial::line("H5K: BROWSER_STYLESHEET_URL_REJECTED");}}
             }
         }
         self.css_rules=nr;self.diag_dropped_selector=diag[0];self.diag_dropped_at=diag[1];self.diag_dropped_decl=diag[2];self.diag_rule_cap_dropped=diag[3];
@@ -658,7 +1079,7 @@ impl Page{
             if depth>=coreweb::DEPTH&&!void{self.push(&mut b);overflow=1;continue;}
             // Keep each source element with explicit parent/child/sibling relationships.
             let node=dom.append(parents[depth-1],start,p-start,false).unwrap_or(parents[depth-1]);
-            let mut next=computed[depth-1];next.len=0;next.id_len=0;next.image=0;next.node=node as u16;next.padding=0;next.margin=0;next.pad_v=0;next.mar_v=0;next.align_items=0;next.display=None;next.align_set=false;next.declared=0;next.flex_column=false;next.inline_display=false;next.layout=0;next.columns=0;next.tracks=[0;4];next.gap=0;next.width_px=0;next.width_pct=0;next.max_px=0;next.max_pct=0;next.auto_margin=false;next.min_h=0;next.abs_pos=false;next.rel_pos=false;next.pos_x=0;next.pos_y=0;next.pos_flags=0;next.z=0;next.min_px=0;next.clip_hidden=false;next.indent_hidden=false;next.opacity_zero=false;next.border_w=0;next.border_color=None;next.radius=0;next.shadow=false;next.justify=0;next.anc_bg=match computed[depth-1].bg{Some(c)if c!=[255,255,255]=>Some(c),_=>computed[depth-1].anc_bg.or(computed[depth-1].bg)};next.neg_offset=false;next.video=false;next.pack_justify=computed[depth-1].justify;next.button=tag.eq_ignore_ascii_case(b"button");if !void&&!inline_tag(tag){next.flow=node as u16;}let parent=computed[depth-1];if parent.layout==1||parent.layout==2{
+            let mut next=computed[depth-1];next.len=0;next.id_len=0;next.image=0;next.node=node as u16;next.padding=0;next.margin=0;next.pad_v=0;next.mar_v=0;next.align_items=0;next.display=None;next.align_set=false;next.declared=0;next.flex_column=false;next.inline_display=false;next.layout=0;next.columns=0;next.tracks=[0;4];next.gap=0;next.width_px=0;next.width_pct=0;next.max_px=0;next.max_pct=0;next.auto_margin=false;next.min_h=0;next.abs_pos=false;next.rel_pos=false;next.pos_x=0;next.pos_y=0;next.pos_flags=0;next.z=0;next.min_px=0;next.clip_hidden=false;next.indent_hidden=false;next.opacity_zero=false;next.border_w=0;next.border_color=None;next.radius=0;next.shadow=false;next.justify=0;next.anc_bg=match computed[depth-1].bg{Some(c)if c!=[255,255,255]=>Some(c),_=>computed[depth-1].anc_bg.or(computed[depth-1].bg)};next.neg_offset=false;next.video=false;next.canvas=false;next.media=0;next.space_before=false;next.pack_justify=computed[depth-1].justify;next.button=tag.eq_ignore_ascii_case(b"button");if !void&&!inline_tag(tag){next.flow=node as u16;}let parent=computed[depth-1];if parent.layout==1||parent.layout==2{
                 if parent.group!=0&&parent.group!=parent.node{
                     if (next.outer_len as usize)<next.outer.len(){let n=next.outer_len as usize;next.outer[n]=LayoutGroup{id:parent.group,item:parent.item,cols:parent.group_cols,tracks:parent.group_tracks,gap:parent.group_gap,justify:parent.group_justify,max_w:parent.group_max,center:parent.group_center,align:parent.group_align};next.outer_len+=1;}
                 }
@@ -697,7 +1118,7 @@ impl Page{
             let mut vars=variable_scopes[depth-1].clone();
             for important in [false,true]{
                 for &i in &matched{let rule=&rules[i];if rule.important==important&&rule.deferred>0{css_var_declarations(&mut vars,&deferred[rule.deferred as usize-1],important);}}
-                if let Some(v)=attr(a,b"style"){css_var_declarations(&mut vars,v,important);}
+                if let Some(v)=attr(a,b"style"){if policies().iter().all(|pol|pol.allows_inline_attr(crate::webpolicy::Dest::Style)){css_var_declarations(&mut vars,v,important);}}
             }
             resolve_css_vars(&mut vars);
             // Author normal, inline normal, author important, inline important.
@@ -706,7 +1127,7 @@ impl Page{
                     if rule.deferred>0{let mut st=EMPTY;style(&mut st,&deferred[rule.deferred as usize-1],important,Some(&vars));merge_style(&mut next,&st);}
                     else{merge_style(&mut next,&rule.style);}
                 }
-                if let Some(v)=attr(a,b"style"){let mut st=EMPTY;style(&mut st,v,important,Some(&vars));merge_style(&mut next,&st);}
+                if let Some(v)=attr(a,b"style"){if policies().iter().all(|pol|pol.allows_inline_attr(crate::webpolicy::Dest::Style)){let mut st=EMPTY;style(&mut st,v,important,Some(&vars));merge_style(&mut next,&st);}}
             }
             if next.layout==1&&next.flex_column{next.layout=3;}if next.layout==4{next.layout=parent.layout;next.columns=parent.columns;next.tracks=parent.tracks;next.gap=parent.gap;next.flex_column=parent.flex_column;next.flow=parent.flow;}else if next.inline_display{next.flow=parent.flow;}else if next.display==Some(true)&&!void{next.flow=if inline_tag(tag)&&next.layout==0&&(parent.float_pack||parent.inline_display){parent.flow}else{node as u16};}
             if let Some(v)=attr(a,b"id"){let n=v.len().min(32);next.id[..n].copy_from_slice(&v[..n]);next.id_len=n;}
@@ -729,8 +1150,26 @@ impl Page{
             if tag.eq_ignore_ascii_case(b"html")||tag.eq_ignore_ascii_case(b"body"){if let Some(c)=next.bg{self.page_bg=Some(c);}}
             next.gone=next.gone||computed[depth-1].gone||next.display==Some(false)||attr(a,b"hidden").is_some()||next.clip_hidden||(next.abs_pos&&next.neg_offset)||(next.width_px==1&&next.min_h<=1&&next.declared&HEIGHT!=0)||(tag.eq_ignore_ascii_case(b"img")&&attr(a,b"width").and_then(dim).is_some_and(|n|n<=1)&&attr(a,b"height").and_then(dim).is_some_and(|n|n<=1));next.hidden=next.gone||next.vis_hidden||next.opacity_zero;
             if tag.eq_ignore_ascii_case(b"form")&&!self.form.ready&&!in_form&&!next.hidden{
-                let method=attr(a,b"method").unwrap_or(b"get");let action=match attr(a,b"action"){None|Some(b"")=>url(base,base),Some(v)=>url(base,v)};
-                if method.eq_ignore_ascii_case(b"get")||method.eq_ignore_ascii_case(b"post"){if let Some(l)=action{if coreweb::same_origin(base,&l.url[..l.len])||(base.starts_with(b"https://")&&l.url[..l.len].starts_with(b"https://")){self.form=Form::new();self.form.action=l;self.form.post=method.eq_ignore_ascii_case(b"post");in_form=true;submit=false;}}}
+                let method=attr(a,b"method").unwrap_or(b"get");let action=match attr(a,b"action"){None|Some(b"")=>url_raw(base,base),Some(v)=>url_raw(base,v)};
+                if method.eq_ignore_ascii_case(b"get")||method.eq_ignore_ascii_case(b"post"){if let Some(l)=action{
+                    // Stage 10: form-action CSP + mixed content. An
+                    // http form on an https page is blocked unless
+                    // upgrade-insecure-requests rewrites it.
+                    let pol=policies();
+                    let mixed=crate::webpolicy::mixed_content(base,&l.url[..l.len],crate::webpolicy::Dest::Form,&pol);
+                    let l=match mixed{
+                        crate::webpolicy::Mixed::Upgrade=>crate::webpolicy::upgraded(&l.url[..l.len])
+                            .filter(|up|up.len()<=crate::http::URL_CAP)
+                            .map(|up|{let mut o=EMPTY_LINK;o.url[..up.len()].copy_from_slice(&up);o.len=up.len();o}),
+                        crate::webpolicy::Mixed::Allow=>Some(l),
+                        crate::webpolicy::Mixed::Block=>None,
+                    };
+                    if let Some(l)=l{
+                        if !crate::webpolicy::allows_all(&pol,crate::webpolicy::Dest::Form,base,&l.url[..l.len],None){
+                            self.csp_blocked+=1;crate::serial::line("H5K: BROWSER_CSP_BLOCKED");
+                        }else if coreweb::same_origin(base,&l.url[..l.len])||(base.starts_with(b"https://")&&l.url[..l.len].starts_with(b"https://")){self.form=Form::new();self.form.action=l;self.form.post=method.eq_ignore_ascii_case(b"post");in_form=true;submit=false;}
+                    }else{self.csp_blocked+=1;crate::serial::line("H5K: BROWSER_MIXED_BLOCKED");}
+                }}
             }
             if tag.eq_ignore_ascii_case(b"input")&&in_form&&attr(a,b"type").is_some_and(|v|v.eq_ignore_ascii_case(b"hidden")){
                 if let Some(n)=attr(a,b"name"){self.form.add_hidden(n,attr(a,b"value").unwrap_or(&[]));}
@@ -760,37 +1199,114 @@ impl Page{
                     [b"image/webp".as_slice(),b"image/png",b"image/jpeg",b"image/gif",b"image/svg+xml",b"image/bmp"].iter().any(|m|t.eq_ignore_ascii_case(m))
                 });
                 if supported&&attr(a,b"media").map_or(true,|v|trim(v).is_empty()||media_applies(v,self.viewport)){
-                    picture_source=attr(a,b"srcset").and_then(|v|srcset_url(base,v)).or_else(||attr(a,b"src").and_then(|v|url(base,v)));
+                    picture_source=attr(a,b"srcset").and_then(|v|srcset_url(base,v)).or_else(||attr(a,b"src").and_then(|v|subresource_url(base,v,crate::webpolicy::Dest::Img,None)));
                 }
             }
             if tag.eq_ignore_ascii_case(b"img"){
-                let mut pic=next;pic.kind=2;if pic.width_px==0&&pic.width_pct==0{pic.width_px=attr(a,b"width").and_then(dim).unwrap_or(0); }if !pic.hidden{self.images+=1;if let Some(l)=picture_source.take().or_else(||attr(a,b"srcset").and_then(|v|srcset_url(base,v))).or_else(||attr(a,b"src").filter(|v|!v.windows(11).any(|w|w.eq_ignore_ascii_case(b"placeholder"))).and_then(|v|url(base,v))).or_else(||attr(a,b"data-src").and_then(|v|url(base,v))){
+                let mut pic=next;pic.kind=2;if pic.width_px==0&&pic.width_pct==0{pic.width_px=attr(a,b"width").and_then(dim).unwrap_or(0); }if !pic.hidden{self.images+=1;
+                // Lazy-load pattern: a data: placeholder src yields
+                // to data-src (the real image), as before stage 10
+                // when data: URLs were rejected outright.
+                let src_candidate=attr(a,b"src").filter(|v|{
+                    !v.windows(11).any(|w|w.eq_ignore_ascii_case(b"placeholder"))
+                    &&!(v.starts_with(b"data:")&&attr(a,b"data-src").is_some())
+                });
+                let candidate=picture_source.take()
+                    .or_else(||attr(a,b"srcset").and_then(|v|srcset_url(base,v)))
+                    .or_else(||src_candidate.and_then(|v|subresource_url(base,v,crate::webpolicy::Dest::Img,None)))
+                    .or_else(||attr(a,b"data-src").and_then(|v|subresource_url(base,v,crate::webpolicy::Dest::Img,None)));
+                if candidate.is_none()&&(attr(a,b"src").is_some()||attr(a,b"srcset").is_some()){
+                    self.csp_blocked+=1;
+                }
+                if let Some(l)=candidate{
                     // Share exact URL resources within this document. Each element
                     // still owns its layout/alt/link; only network and decoded pixels are shared.
                     if let Some(i)=self.image_urls[..self.image_count].iter().position(|v|v.url[..v.len]==l.url[..l.len]){pic.image=(i+1)as u8;}
                     else if self.image_count<image_cap(){self.image_urls[self.image_count]=l;self.image_count+=1;pic.image=self.image_count as u8;}
                 }self.text(&mut pic,b"[Image] ");if let Some(v)=attr(a,b"alt"){self.text(&mut pic,v);}self.push(&mut pic);}
             }
-            if tag.eq_ignore_ascii_case(b"video"){
-                // Cycle 2 media stage 1: poster/placeholder + play badge.
-                // No demuxer/codec yet; the block links to the page's own
-                // video URL when present and is labelled as video.
-                let mut pic=next;pic.kind=2;pic.video=true;
+            if tag.eq_ignore_ascii_case(b"video")||tag.eq_ignore_ascii_case(b"audio"){
+                // Stage 9 media element: poster/placeholder + play
+                // badge, media URL recorded for demux/metadata and
+                // progressive MJPEG frames (desktop media queue).
+                // H.264/AAC/VP9/Opus have no decoder: metadata and
+                // an honest label, never fake playback.
+                let is_video=tag.eq_ignore_ascii_case(b"video");
+                let mut pic=next;pic.kind=2;pic.video=is_video;
                 if pic.width_px==0&&pic.width_pct==0{pic.width_px=attr(a,b"width").and_then(dim).unwrap_or(0);}
+                // Source: src attribute, else first <source src> child.
+                let mut media_src=attr(a,b"src").and_then(|v|subresource_url(base,v,crate::webpolicy::Dest::Media,None));
+                if media_src.is_none()&&!void{
+                    let stop=if is_video{b"</video".as_slice()}else{b"</audio".as_slice()};
+                    let inner_end=src[p..].windows(stop.len()).position(|v|v.eq_ignore_ascii_case(stop)).map_or(src.len(),|e|p+e);
+                    let inner=&src[p..inner_end];
+                    let mut q=0usize;
+                    while q<inner.len(){
+                        let Some(e)=inner[q..].iter().position(|v|*v==b'<')else{break;};q+=e;
+                        let Some(e)=tag_end(&inner[q..])else{break;};
+                        let raw=trim(&inner[q+1..q+e]);q+=e+1;
+                        let n=raw.iter().position(|v|v.is_ascii_whitespace()||*v==b'/').unwrap_or(raw.len());
+                        if raw[..n].eq_ignore_ascii_case(b"source"){
+                            if let Some(v)=attr(&raw[n..],b"src"){
+                                media_src=subresource_url(base,v,crate::webpolicy::Dest::Media,None);
+                                if media_src.is_some(){break;}
+                            }
+                        }
+                    }
+                }
                 if !pic.hidden{
                     self.images+=1;
-                    if let Some(l)=attr(a,b"poster").and_then(|v|url(base,v)){
-                        if let Some(i)=self.image_urls[..self.image_count].iter().position(|v|v.url[..v.len]==l.url[..l.len]){pic.image=(i+1)as u8;}
-                        else if self.image_count<image_cap(){self.image_urls[self.image_count]=l;self.image_count+=1;pic.image=self.image_count as u8;}
+                    if let Some(l)=media_src{
+                        if self.media_count<self.media_urls.len(){
+                            self.media_urls[self.media_count]=l;
+                            // bit0 autoplay, bit1 loop, bit2 muted
+                            self.media_flags[self.media_count]=
+                                (attr(a,b"autoplay").is_some()as u8)
+                                |((attr(a,b"loop").is_some()as u8)<<1)
+                                |((attr(a,b"muted").is_some()as u8)<<2);
+                            self.media_count+=1;
+                            pic.media=self.media_count as u8;
+                        }
                     }
-                    if pic.image==0&&pic.min_h<180{pic.min_h=180;}
-                    self.text(&mut pic,b"[Video] ");
+                    if is_video{
+                        if let Some(l)=attr(a,b"poster").and_then(|v|subresource_url(base,v,crate::webpolicy::Dest::Img,None)){
+                            if let Some(i)=self.image_urls[..self.image_count].iter().position(|v|v.url[..v.len]==l.url[..l.len]){pic.image=(i+1)as u8;}
+                            else if self.image_count<image_cap(){self.image_urls[self.image_count]=l;self.image_count+=1;pic.image=self.image_count as u8;}
+                        }
+                        if pic.image==0&&pic.min_h<180{pic.min_h=180;}
+                    }else if pic.min_h<40{pic.min_h=40;}
+                    self.text(&mut pic,if is_video{b"[Video] ".as_slice()}else{b"[Audio] ".as_slice()});
                     if let Some(v)=attr(a,b"aria-label").or_else(||attr(a,b"title")){self.text(&mut pic,v);}
                     self.push(&mut pic);
                 }
-                // Fallback content inside <video> is not rendered.
+                // Fallback content inside media elements is not rendered.
                 if !void{
-                    if let Some(e)=src[p..].windows(7).position(|v|v.eq_ignore_ascii_case(b"</video")){let at=p+e;if let Some(end)=tag_end(&src[at..]){p=at+end+1;}}
+                    let stop=if is_video{b"</video".as_slice()}else{b"</audio".as_slice()};
+                    if let Some(e)=src[p..].windows(stop.len()).position(|v|v.eq_ignore_ascii_case(stop)){let at=p+e;if let Some(end)=tag_end(&src[at..]){p=at+end+1;}}
+                }
+                b=computed[depth-1];active=b.link;continue;
+            }
+            if tag.eq_ignore_ascii_case(b"canvas"){
+                // Stage 7 canvas: image block with a URL-less slot;
+                // JS 2D ops rasterise into it on DOM sync.
+                let mut pic=next;pic.kind=2;pic.canvas=true;
+                let cw=attr(a,b"width").and_then(dim).filter(|n|*n>0).unwrap_or(300);
+                let ch=attr(a,b"height").and_then(dim).filter(|n|*n>0).unwrap_or(150);
+                if pic.width_px==0&&pic.width_pct==0{pic.width_px=cw.min(1024);}
+                if pic.min_h==0{pic.min_h=ch.min(600);}
+                pic.aspect_w=cw;pic.aspect_h=ch;
+                if !pic.hidden{
+                    self.canvas_count+=1;
+                    if self.image_count<image_cap(){
+                        let slot=self.image_count;
+                        self.image_urls[slot]=EMPTY_LINK;self.image_count+=1;pic.image=(slot+1)as u8;
+                    }
+                    self.text(&mut pic,b"[Canvas] ");
+                    if let Some(v)=attr(a,b"aria-label").or_else(||attr(a,b"title")){self.text(&mut pic,v);}
+                    self.push(&mut pic);
+                }
+                if !void{
+                    if let Some(e)=src[p..].windows(8).position(|v|v.eq_ignore_ascii_case(b"</canvas")){let at=p+e;if let Some(end)=tag_end(&src[at..]){p=at+end+1;}}
                 }
                 b=computed[depth-1];active=b.link;continue;
             }
@@ -1085,8 +1601,13 @@ impl Page{
                 else if let Some(href)=attr(a,b"src"){
                     // Integrity-bearing resources require an SRI verifier; credentials are never sent.
                     if attr(a,b"integrity").is_some()||attr(a,b"crossorigin").is_some_and(|v|v.eq_ignore_ascii_case(b"use-credentials")){report.skipped+=1;}
-                    else if let Some(l)=url(base,href).filter(|l|coreweb::script_allowed(base,&l.url[..l.len])){snippets[script_count]=(0,0,l,kind);script_count+=1;}else{report.skipped+=1;}
-                }else if end>0{if end>crate::webjs::source_cap(){report.skipped+=1;}else{snippets[script_count]=(pos,end,EMPTY_LINK,kind);script_count+=1;}}
+                    else if let Some(l)=subresource_url(base,href,crate::webpolicy::Dest::Script,attr(a,b"nonce")).filter(|l|coreweb::script_allowed(base,&l.url[..l.len])){snippets[script_count]=(0,0,l,kind);script_count+=1;}else{report.skipped+=1;crate::serial::line("H5K: BROWSER_CSP_BLOCKED");}
+                }else if end>0{
+                    if end>crate::webjs::source_cap(){report.skipped+=1;}
+                    else if !crate::webpolicy::allows_inline_all(&policies(),crate::webpolicy::Dest::Script,attr(a,b"nonce"),Some(&inline_hash(&src[pos..pos+end]))){
+                        report.skipped+=1;crate::serial::line("H5K: BROWSER_CSP_BLOCKED");
+                    }else{snippets[script_count]=(pos,end,EMPTY_LINK,kind);script_count+=1;}
+                }
             }
             pos+=end;
         }
@@ -1124,7 +1645,9 @@ const __h5strip=h=>String(h).replace(/<script[\s\S]*?<\/script>/gi,' ').replace(
 const __h5style=()=>{const s={};const key=k=>String(k).replace(/-([a-z])/g,(_,c)=>c.toUpperCase());s.setProperty=(k,v)=>{s[key(k)]=String(v)};s.getPropertyValue=k=>s[key(k)]||'';s.removeProperty=k=>{const old=s[key(k)]||'';delete s[key(k)];return old};Object.defineProperty(s,'cssText',{get(){return Object.keys(s).filter(k=>typeof s[k]==='string').map(k=>k+':'+s[k]).join(';')},set(v){for(const d of String(v).split(';')){const i=d.indexOf(':');if(i>0)s.setProperty(d.slice(0,i).trim(),d.slice(i+1).trim())}}});return s};
 const __h5decorate=n=>{
  if(Object.prototype.hasOwnProperty.call(n,'children'))return n;
- try{Object.setPrototypeOf(n,({SCRIPT:HTMLScriptElement,INPUT:HTMLInputElement,BUTTON:HTMLButtonElement,A:HTMLAnchorElement,IMG:HTMLImageElement}[n.tagName]||HTMLElement).prototype)}catch(_){}
+ try{Object.setPrototypeOf(n,({SCRIPT:HTMLScriptElement,INPUT:HTMLInputElement,BUTTON:HTMLButtonElement,A:HTMLAnchorElement,IMG:HTMLImageElement,CANVAS:(typeof HTMLCanvasElement!=='undefined'?HTMLCanvasElement:HTMLElement),VIDEO:(typeof HTMLVideoElement!=='undefined'?HTMLVideoElement:HTMLElement),AUDIO:(typeof HTMLAudioElement!=='undefined'?HTMLAudioElement:HTMLElement)}[n.tagName]||HTMLElement).prototype)}catch(_){}
+ if(n.tagName==='CANVAS'&&typeof __h5attachCanvas==='function')__h5attachCanvas(n);
+ if((n.tagName==='VIDEO'||n.tagName==='AUDIO')&&typeof __h5attachMedia==='function')__h5attachMedia(n);
  n.parentElement=null;n.parentNode=null;n.children=[];
  Object.defineProperties(n,{firstElementChild:{get(){return this.children[0]||null}},lastElementChild:{get(){return this.children[this.children.length-1]||null}},childElementCount:{get(){return this.children.length}},childNodes:{get(){return this.children.slice()}},firstChild:{get(){return this.children[0]||null}},lastChild:{get(){return this.children[this.children.length-1]||null}},nextElementSibling:{get(){const p=this.parentElement;if(!p)return null;return p.children[p.children.indexOf(this)+1]||null}},previousElementSibling:{get(){const p=this.parentElement;if(!p)return null;return p.children[p.children.indexOf(this)-1]||null}}});
  n.contains=function(v){for(let i=0;v&&i<64;i++,v=v.parentElement)if(v===this)return true;return false;};
@@ -1341,22 +1864,28 @@ document.elementFromPoint=()=>null;document.elementsFromPoint=()=>[];
 document.hasFocus=()=>true;
 document.createRange=()=>({setStart(){},setEnd(){},selectNodeContents(){},collapse(){},cloneRange(){return document.createRange();},getBoundingClientRect(){return{x:0,y:0,top:0,left:0,right:0,bottom:0,width:0,height:0};},createContextualFragment(html){const f=document.createDocumentFragment();f.textContent=__h5strip(html);return f;}});
 "#);
+        // Stages 7-10 JS surface (canvas/workers/websocket/media/
+        // CSP eval gate) from src/web_bootstrap.js.
+        bootstrap.extend_from_slice(alloc::format!("const __h5evalAllowed={};",
+            crate::webpolicy::allows_eval_all(&policies())).as_bytes());
+        bootstrap.extend_from_slice(include_bytes!("web_bootstrap.js"));
         {let (buf,len)=unsafe{(&*core::ptr::addr_of!(COOKIE_INIT),*core::ptr::addr_of!(COOKIE_INIT_LEN))};
          bootstrap.extend_from_slice(b"__h5cookieInit(");js_quote(&mut bootstrap,&buf[..len]);bootstrap.extend_from_slice(b");");}
         let mut targets=[0usize;512];let target_cap=if crate::heap::capacity()>=512*1024*1024{512}else{96};let mut target_count=0;
         // Preserve existing ID targets first, then bind additional visible classed/tagged blocks.
         // Each target maps to one native text block; this is not a full tree DOM.
         for pass in 0..2{for i in 0..self.count{
-            let b=&self.blocks[i];if b.hidden||b.kind>=2||target_count==target_cap||(pass==0)!=(b.id_len>0){continue;}
+            let b=&self.blocks[i];if b.hidden||(b.kind>=2&&!b.canvas&&!b.video&&b.media==0)||target_count==target_cap||(pass==0)!=(b.id_len>0){continue;}
             if pass==1&&(b.node==0||targets[..target_count].iter().any(|&k|self.blocks[k].node==b.node)){continue;}
             let id=&b.id[..b.id_len];if !id.iter().all(|v|v.is_ascii_alphanumeric()||matches!(*v,b'-'|b'_'|b'.'|b':'))||(!id.is_empty()&&targets[..target_count].iter().any(|&k|&self.blocks[k].id[..self.blocks[k].id_len]==id)){continue;}
             let dom=unsafe{&*core::ptr::addr_of!(coreweb::DOM)};let raw=dom.nodes.get(b.node as usize).filter(|n|!n.text).and_then(|n|n.start.checked_add(n.len).and_then(|end|src.get(n.start..end))).unwrap_or(&[]);let raw=raw.strip_prefix(b"<").and_then(|v|v.strip_suffix(b">")).unwrap_or(&[]);let raw=trim(raw);let k=raw.iter().position(|v|v.is_ascii_whitespace()||*v==b'/').unwrap_or(raw.len());
             if pass==1&&(k==0||b.len==0){continue;}
             targets[target_count]=i;target_count+=1;bootstrap.extend_from_slice(b"__h5bound.push(__h5make(");js_quote(&mut bootstrap,id);bootstrap.push(b',');js_quote(&mut bootstrap,&b.buf[..b.len]);
             bootstrap.push(b',');js_quote(&mut bootstrap,&raw[..k]);bootstrap.push(b',');js_quote(&mut bootstrap,attr(&raw[k..],b"class").unwrap_or(&[]));bootstrap.extend_from_slice(b"));");
-            for key in [b"name".as_slice(),b"type",b"role",b"href",b"src",b"title",b"aria-label"]{if let Some(value)=attr(&raw[k..],key).filter(|v|v.len()<=crate::http::URL_CAP){bootstrap.extend_from_slice(b"__h5bound[__h5bound.length-1].setAttribute(");js_quote(&mut bootstrap,key);bootstrap.push(b',');js_quote(&mut bootstrap,value);bootstrap.extend_from_slice(b");");}}
+            for key in [b"name".as_slice(),b"type",b"role",b"href",b"src",b"title",b"aria-label",b"width",b"height",b"poster",b"controls",b"autoplay",b"muted",b"loop",b"preload"]{if let Some(value)=attr(&raw[k..],key).filter(|v|v.len()<=crate::http::URL_CAP){bootstrap.extend_from_slice(b"__h5bound[__h5bound.length-1].setAttribute(");js_quote(&mut bootstrap,key);bootstrap.push(b',');js_quote(&mut bootstrap,value);bootstrap.extend_from_slice(b");");}}
             if !id.is_empty(){bootstrap.extend_from_slice(b"__h5nodes[");js_quote(&mut bootstrap,id);bootstrap.extend_from_slice(b"]=__h5bound[__h5bound.length-1];");}
         }}
+        bootstrap.extend_from_slice(b"__h5bound.forEach((n,i)=>{n.__h5boundIndex=i;if(n.__h5canvas){const w=parseInt(n.getAttribute('width'));const h=parseInt(n.getAttribute('height'));if(w>0)n.width=w;if(h>0)n.height=h;n.__ops=[];n.__dirty=false;}});");
         // Source hierarchy is separate from the existing bounded renderer projection.
         // Reuse projected node identities; unprojected source nodes are read-only geometry.
         let dom=unsafe{&*core::ptr::addr_of!(coreweb::DOM)};
@@ -1629,13 +2158,522 @@ document.createRange=()=>({setStart(){},setEnd(){},selectNodeContents(){},collap
                 p.report.errors+=session.job_errors()+event_errors;p.report.essentials_done=p.essentials_done;
                 p.report.exec_ticks=p.exec_ticks;
                 crate::serial::metric("H5K: WEB_CORE_JS_EXEC_TICKS=",p.exec_ticks);
-                let mut live=LivePage{session:p.session.take().ok_or("JavaScript pipeline completed")?,targets:core::mem::take(&mut p.targets),added:[None;8],next_timer:None,api_pending:false,navigation:None};
+                let mut live=LivePage{session:p.session.take().ok_or("JavaScript pipeline completed")?,targets:core::mem::take(&mut p.targets),added:[None;8],next_timer:None,api_pending:false,navigation:None,channel_pending:false,workers:alloc::vec::Vec::new(),media:alloc::vec::Vec::new(),added_canvas:[None;8],autoload_done:false};
                 p.report.changes=match self.sync_live(&mut live){Ok(n)=>n,Err(e)if js_slice_dead(e)=>return Ok(Self::js_degraded(p)),Err(e)=>return Err(e)};
                 match Self::refresh_timer(&mut live){Ok(())=>{},Err(e)if js_slice_dead(e)=>return Ok(Self::js_degraded(p)),Err(e)=>return Err(e)}
                 return Ok(JsStep::Done(core::mem::take(&mut p.report),Some(live)));
             }
             _=>return Err("Invalid JavaScript pipeline stage"),
         }Ok(JsStep::Pending)
+    }
+    // Stage 7: pull dirty canvas op lists from JS and rasterise
+    // into the block's photo slot. Ops are the compact arrays
+    // recorded by web_bootstrap.js; coordinates are canvas-space
+    // and scaled to the 480x270 photo box.
+    fn sync_canvas(&mut self,live:&mut LivePage)->usize{
+        let mut out=alloc::vec![0u8;524288];
+        let n=match live.session.eval(b"__h5canvasSnapshot()",&mut out){Ok(n)=>n,Err(_)=>return 0};
+        if n==0{return 0;}
+        let Some(JVal::Arr(items))=jval_parse(&out[..n])else{return 0;};
+        let mut changed=0usize;
+        for item in &items{
+            let (Some(id),Some(cw),Some(ch),Some(ops))=
+                (jnum(item,"i"),jnum(item,"w"),jnum(item,"h"),jget(item,"ops"))else{continue;};
+            let (cw,ch)=(cw as usize,ch as usize);
+            if cw==0||ch==0||cw>2048||ch>2048{continue;}
+            let block_index=if (id as usize)<1000{
+                match live.targets.get(id as usize){Some(&i)=>i,None=>continue}
+            }else{
+                let slot=(id as usize)-1000;
+                if slot>=8{continue;}
+                match live.added_canvas[slot]{
+                    Some(i)=>i,
+                    None=>{
+                        if self.count>=MAX{continue;}
+                        let index=self.count;
+                        let mut block=EMPTY;block.kind=2;block.canvas=true;
+                        block.width_px=cw.min(1024)as u16;block.min_h=ch.min(600)as u16;
+                        block.aspect_w=cw as u16;block.aspect_h=ch as u16;
+                        self.text(&mut block,b"[Canvas] ");
+                        self.push(&mut block);
+                        if self.count<=index{continue;}
+                        live.added_canvas[slot]=Some(index);index
+                    }
+                }
+            };
+            if self.blocks[block_index].image==0{
+                if self.image_count>=image_cap(){continue;}
+                let slot=self.image_count;
+                self.image_urls[slot]=EMPTY_LINK;self.image_count+=1;
+                self.blocks[block_index].image=(slot+1)as u8;
+            }
+            let slot=self.blocks[block_index].image as usize-1;
+            let bg=self.blocks[block_index].anc_bg.or(self.blocks[block_index].bg)
+                .or(self.page_bg).unwrap_or([255,255,255]);
+            if let Some((w,h,px))=canvas_rasterize(cw,ch,ops,bg){
+                if self.store_photo(slot,w,h,&px){changed+=1;}
+            }
+        }
+        if changed>0{crate::serial::metric("H5K: BROWSER_CANVAS_PAINTED=",changed as u64);}
+        changed
+    }
+    // Stage 8/9 channel dispatch: drain the JS channel queue
+    // (worker start/message/terminate, websocket connect/send/
+    // close, media load/play/pause/seek), drive workers and media,
+    // poll websockets, and deliver events back into the page.
+    // `fetch` is the desktop's bounded subresource fetch (same
+    // closure shape as step_js external scripts); `ws` is the
+    // desktop NIC websocket transport.
+    pub fn dispatch_channels(&mut self,live:&mut LivePage,base:&[u8],
+        mut fetch:impl FnMut(&Link)->Option<alloc::vec::Vec<u8>>,
+        mut ws:impl FnMut(WsCmd)->WsEvent)->Result<usize,&'static str>{
+        let mut changed=0usize;
+        // Drain up to 16 queued commands per tick.
+        for _ in 0..16{
+            let mut buf=alloc::vec![0u8;131072];
+            let n=live.session.eval(b"__h5channelNext()",&mut buf)?;
+            if n==0{break;}
+            let Some(entry)=jval_parse(&buf[..n])else{continue;};
+            let kind=jstr(&entry,"kind").unwrap_or_default();
+            let id=jnum(&entry,"id").unwrap_or(0.0)as u64;
+            match kind.as_str(){
+                "worker-start"=>{
+                    let url=jstr(&entry,"url").unwrap_or_default();
+                    let source=jstr(&entry,"source");
+                    changed+=self.worker_start(live,base,id,&url,source,&mut fetch);
+                }
+                "worker-msg"=>{
+                    let data=jstr(&entry,"data").unwrap_or_else(||"null".into());
+                    self.worker_message(live,id,&data);
+                }
+                "worker-terminate"=>{
+                    live.workers.retain(|w|w.id!=id);
+                    crate::serial::line("H5K: BROWSER_WORKER_TERMINATED");
+                }
+                "ws-connect"=>{
+                    let url=jstr(&entry,"url").unwrap_or_default();
+                    let protocols=jget(&entry,"protocols")
+                        .and_then(|v|if let JVal::Arr(a)=v{Some(a.iter().filter_map(|p|if let JVal::Str(s)=p{Some(s.as_bytes().to_vec())}else{None}).collect())}else{None})
+                        .unwrap_or_default();
+                    // CSP connect-src + mixed content for websockets.
+                    let pol=policies();
+                    let mixed=crate::webpolicy::mixed_content(base,url.as_bytes(),crate::webpolicy::Dest::Connect,&pol);
+                    let effective=match mixed{
+                        crate::webpolicy::Mixed::Block=>None,
+                        crate::webpolicy::Mixed::Upgrade=>crate::webpolicy::upgraded(url.as_bytes()),
+                        crate::webpolicy::Mixed::Allow=>Some(url.as_bytes().to_vec()),
+                    };
+                    match effective{
+                        Some(eff) if crate::webpolicy::allows_all(&pol,crate::webpolicy::Dest::Connect,base,&eff,None)=>{
+                            match ws(WsCmd::Connect{id,url:eff,protocols}){
+                                WsEvent::Open(proto)=>{
+                                    Self::channel_event(live,id,"ws-open",&proto,false)?;
+                                    crate::serial::line("H5K: BROWSER_WS_OPEN");
+                                }
+                                _=>{
+                                    Self::channel_event(live,id,"ws-error",b"",false)?;
+                                    Self::channel_event(live,id,"ws-close",b"{\"code\":1006,\"reason\":\"connect failed\"}",false)?;
+                                }
+                            }
+                        }
+                        _=>{
+                            self.csp_blocked+=1;
+                            crate::serial::line("H5K: BROWSER_CSP_BLOCKED");
+                            Self::channel_event(live,id,"ws-error",b"",false)?;
+                            Self::channel_event(live,id,"ws-close",b"{\"code\":1006,\"reason\":\"blocked by policy\"}",false)?;
+                        }
+                    }
+                }
+                "ws-send"=>{
+                    let data=jstr(&entry,"data").unwrap_or_default();
+                    let binary=jbool(&entry,"binary");
+                    let bytes=if binary{
+                        crate::webpolicy::b64_decode(data.as_bytes()).unwrap_or_default()
+                    }else{data.into_bytes()};
+                    let _=ws(WsCmd::Send{id,data:bytes,binary});
+                }
+                "ws-close"=>{
+                    let code=jnum(&entry,"code").unwrap_or(1000.0)as u16;
+                    let reason=jstr(&entry,"reason").unwrap_or_default();
+                    let _=ws(WsCmd::Close{id,code,reason:reason.into_bytes()});
+                }
+                "media-load"=>{
+                    let bound=jnum(&entry,"bound").unwrap_or(-1.0)as i64;
+                    let url=jstr(&entry,"url").unwrap_or_default();
+                    if bound>=0{changed+=self.media_load(live,base,bound as usize,&url,&mut fetch);}
+                }
+                "media-play"=>{
+                    let bound=jnum(&entry,"bound").unwrap_or(-1.0)as i64;
+                    if bound>=0{changed+=self.media_play(live,base,bound as usize,&mut fetch);}
+                }
+                "media-pause"=>{
+                    let bound=jnum(&entry,"bound").unwrap_or(-1.0)as i64;
+                    if bound>=0{
+                        if let Some(m)=live.media.iter_mut().find(|m|m.bound==bound as usize){
+                            if m.playing{
+                                m.offset_ms+=crate::platform::ticks().saturating_sub(m.started_tick)*10;
+                                m.playing=false;
+                                Self::media_event(live,bound as usize,"pause",None)?;
+                            }
+                        }
+                    }
+                }
+                "media-seek"=>{
+                    let bound=jnum(&entry,"bound").unwrap_or(-1.0)as i64;
+                    let time=jnum(&entry,"time").unwrap_or(0.0);
+                    if bound>=0{
+                        if let Some(m)=live.media.iter_mut().find(|m|m.bound==bound as usize){
+                            m.offset_ms=(time*1000.0)as u64;
+                            m.started_tick=crate::platform::ticks();
+                            m.frame=usize::MAX;
+                        }
+                        changed+=self.media_tick(live);
+                    }
+                }
+                _=>{}
+            }
+        }
+        // Poll workers for outbound messages / timers.
+        let worker_ids:alloc::vec::Vec<u64>=live.workers.iter().map(|w|w.id).collect();
+        for id in worker_ids{
+            self.worker_poll(live,id);
+        }
+        // Poll websockets: the desktop transport reports events for
+        // ids it holds; JS handler ids are discovered from the
+        // channel handler map size via a bounded probe list the
+        // desktop maintains itself through Poll with id 0 = any.
+        for _ in 0..8{
+            match ws(WsCmd::Poll{id:0}){
+                WsEvent::None=>break,
+                WsEvent::Message(data,binary)=>{
+                    // Desktop encodes target id in the first 8 bytes.
+                    if data.len()<8{break;}
+                    let id=u64::from_le_bytes(data[..8].try_into().unwrap());
+                    let payload=&data[8..];
+                    if binary{
+                        let encoded=crate::webpolicy::b64_encode(payload);
+                        Self::channel_event(live,id,"ws-message",encoded.as_bytes(),true)?;
+                    }else{
+                        Self::channel_event(live,id,"ws-message",payload,false)?;
+                    }
+                    changed+=1;
+                }
+                WsEvent::Close(code,reason)=>{
+                    if reason.len()<8{break;}
+                    let id=u64::from_le_bytes(reason[..8].try_into().unwrap());
+                    let text=alloc::format!("{{\"code\":{},\"reason\":{}}}",
+                        code,alloc::string::String::from_utf8_lossy(&reason[8..]));
+                    // reason embedded as JSON string via channel_event quoting of whole payload:
+                    let payload=alloc::format!("{{\"code\":{},\"reason\":\"{}\"}}",code,
+                        alloc::string::String::from_utf8_lossy(&reason[8..]).replace('"',""));
+                    let _=text;
+                    Self::channel_event(live,id,"ws-close",payload.as_bytes(),false)?;
+                    changed+=1;
+                }
+                WsEvent::Error=>{
+                    // Desktop encodes id in reason-less error as Poll
+                    // returning Error once; JS error event needs an
+                    // id, which the desktop supplies via Close.
+                    break;
+                }
+                WsEvent::Open(_)=>break,
+            }
+        }
+        if changed>0{
+            live.session.drain_jobs()?;
+            changed+=self.sync_live(live)?;
+        }
+        Self::refresh_timer(live)?;
+        Ok(changed)
+    }
+    fn channel_event(live:&mut LivePage,id:u64,event:&str,data:&[u8],binary:bool)->Result<(),&'static str>{
+        let mut cmd=alloc::format!("__h5channelEvent({},",id).into_bytes();
+        js_quote(&mut cmd,event.as_bytes());cmd.push(b',');
+        js_utf8_quote(&mut cmd,core::str::from_utf8(data).unwrap_or(""));
+        cmd.extend_from_slice(if binary{b",true)"}else{b",false)"});
+        live.session.exec(&cmd)
+    }
+    fn media_event(live:&mut LivePage,bound:usize,event:&str,detail:Option<&str>)->Result<(),&'static str>{
+        let mut cmd=alloc::format!("__h5mediaEvent({},",bound).into_bytes();
+        js_quote(&mut cmd,event.as_bytes());cmd.push(b',');
+        cmd.extend_from_slice(detail.unwrap_or("null").as_bytes());
+        cmd.push(b')');
+        live.session.exec(&cmd)
+    }
+    fn worker_start(&mut self,live:&mut LivePage,base:&[u8],id:u64,url:&str,source:Option<alloc::string::String>,
+        fetch:&mut impl FnMut(&Link)->Option<alloc::vec::Vec<u8>>)->usize{
+        if live.workers.len()>=2{
+            let _=Self::channel_event(live,id,"worker-error",b"Worker limit reached",false);
+            return 0;
+        }
+        // Resolve source: blob:/data: inline, else same-origin fetch.
+        let code:Option<alloc::vec::Vec<u8>>=if let Some(src)=source{
+            if crate::webpolicy::allows_all(&policies(),crate::webpolicy::Dest::Worker,base,url.as_bytes(),None){
+                Some(src.into_bytes())
+            }else{None}
+        }else if let Some(rest)=url.strip_prefix("data:"){
+            // data:[mime][;base64],payload
+            let (meta,payload)=match rest.split_once(','){Some(v)=>v,None=>("",rest)};
+            if !crate::webpolicy::allows_all(&policies(),crate::webpolicy::Dest::Worker,base,url.as_bytes(),None){None}
+            else if meta.ends_with(";base64"){crate::webpolicy::b64_decode(payload.as_bytes())}
+            else{Some(payload.as_bytes().to_vec())}
+        }else{
+            match subresource_url(base,url.as_bytes(),crate::webpolicy::Dest::Worker,None){
+                Some(link) if coreweb::same_origin(base,&link.url[..link.len])=>fetch(&link),
+                _=>None,
+            }
+        };
+        let Some(code)=code.filter(|c|!c.is_empty()&&c.len()<=262144)else{
+            self.csp_blocked+=1;
+            let _=Self::channel_event(live,id,"worker-error",b"Worker script blocked or unavailable",false);
+            crate::serial::line("H5K: BROWSER_WORKER_BLOCKED");
+            return 0;
+        };
+        // importScripts literal preload (bounded): fetch same-origin
+        // scripts named in importScripts('...') and prepend them.
+        let mut full=alloc::vec::Vec::new();
+        {
+            let text=alloc::string::String::from_utf8_lossy(&code);
+            let mut rest=&text[..];
+            let mut imports=0;
+            while imports<4{
+                let Some(at)=rest.find("importScripts")else{break;};
+                rest=&rest[at+13..];
+                let Some(open)=rest.find('(')else{break;};
+                let Some(close)=rest[open..].find(')')else{break;};
+                let args=&rest[open+1..open+close];
+                for arg in args.split(','){
+                    let arg=arg.trim().trim_matches(|c|c=='\''||c=='"');
+                    if arg.is_empty(){continue;}
+                    if let Some(link)=subresource_url(base,arg.as_bytes(),crate::webpolicy::Dest::Worker,None){
+                        if coreweb::same_origin(base,&link.url[..link.len]){
+                            if let Some(body)=fetch(&link){
+                                if body.len()<=262144{full.extend_from_slice(&body);full.push(b'\n');}
+                            }
+                        }
+                    }
+                    imports+=1;
+                }
+                rest=&rest[open+close..];
+            }
+        }
+        full.extend_from_slice(&code);
+        let mut session=match crate::webjs::Session::for_page(512,false){
+            Ok(s)=>s,Err(_)=>{
+                let _=Self::channel_event(live,id,"worker-error",b"Worker engine unavailable",false);
+                return 0;
+            }
+        };
+        session.set_slice_ticks(600);
+        let bootstrap=worker_bootstrap(base);
+        if session.exec(&bootstrap).is_err()||session.exec(&full).is_err(){
+            let _=Self::channel_event(live,id,"worker-error",b"Worker script failed",false);
+            return 0;
+        }
+        let _=session.drain_jobs();
+        live.workers.push(WorkerState{id,session:Some(session),started:crate::platform::ticks()});
+        crate::serial::line("H5K: BROWSER_WORKER_STARTED");
+        self.worker_poll(live,id);
+        1
+    }
+    fn worker_message(&mut self,live:&mut LivePage,id:u64,data:&str){
+        let Some(worker)=live.workers.iter_mut().find(|w|w.id==id)else{return;};
+        if let Some(session)=worker.session.as_mut(){
+            let cmd=alloc::format!("__h5workerDeliver({})",data);
+            if session.exec(cmd.as_bytes()).is_ok(){
+                let _=session.drain_jobs();
+            }
+        }
+        self.worker_poll(live,id);
+    }
+    fn worker_poll(&mut self,live:&mut LivePage,id:u64){
+        // Run due worker timers, then drain outbound messages.
+        let mut outbound:alloc::vec::Vec<alloc::string::String>=alloc::vec::Vec::new();
+        if let Some(worker)=live.workers.iter_mut().find(|w|w.id==id){
+            if let Some(session)=worker.session.as_mut(){
+                let now=crate::platform::ticks();
+                let _=session.exec(alloc::format!("__h5runTimers({})",now).as_bytes());
+                let _=session.drain_jobs();
+                let mut buf=alloc::vec![0u8;131072];
+                if let Ok(n)=session.eval(b"__h5workerOutbound()",&mut buf){
+                    if let Some(JVal::Arr(items))=jval_parse(&buf[..n]){
+                        for item in items{
+                            if let JVal::Str(s)=item{outbound.push(s);}
+                        }
+                    }
+                }
+            }
+        }
+        for data in outbound{
+            let _=Self::channel_event(live,id,"worker-message",data.as_bytes(),false);
+            crate::serial::line("H5K: BROWSER_WORKER_MESSAGE");
+        }
+    }
+    fn media_load(&mut self,live:&mut LivePage,base:&[u8],bound:usize,url:&str,
+        fetch:&mut impl FnMut(&Link)->Option<alloc::vec::Vec<u8>>)->usize{
+        // Already loaded for this bound element?
+        if live.media.iter().any(|m|m.bound==bound&&m.info.is_some()){return 0;}
+        let link=match subresource_url(base,url.as_bytes(),crate::webpolicy::Dest::Media,None){
+            Some(l)=>l,None=>{
+                let _=Self::media_event(live,bound,"error",Some("\"blocked by policy\""));
+                return 0;
+            }
+        };
+        let bytes=if link.url[..link.len].starts_with(b"data:"){
+            let text=alloc::string::String::from_utf8_lossy(&link.url[..link.len]).into_owned();
+            match text.split_once(','){
+                Some((meta,payload)) if meta.ends_with(";base64")=>
+                    crate::webpolicy::b64_decode(payload.as_bytes()),
+                Some((_,payload))=>Some(payload.as_bytes().to_vec()),
+                None=>None,
+            }
+        }else{fetch(&link)};
+        let Some(bytes)=bytes.filter(|b:&alloc::vec::Vec<u8>|!b.is_empty()&&b.len()<=4*1024*1024)else{
+            let _=Self::media_event(live,bound,"error",Some("\"media fetch failed\""));
+            return 0;
+        };
+        let Some(info)=crate::webmedia::probe(&bytes)else{
+            let _=Self::media_event(live,bound,"error",Some("\"unsupported media container\""));
+            crate::serial::line("H5K: BROWSER_MEDIA_UNSUPPORTED");
+            return 0;
+        };
+        crate::serial::line(&alloc::format!("H5K: BROWSER_MEDIA_PROBED={}",info.summary()));
+        let detail=alloc::format!("{{duration:{},width:{},height:{},renderable:{}}}",
+            info.duration_ms as f64/1000.0,info.width,info.height,info.renderable());
+        let looping=live.targets.get(bound)
+            .and_then(|&i|{let media=self.blocks[i].media;
+                if media>0{self.media_flags.get(media as usize-1).copied()}else{None}})
+            .is_some_and(|f|f&2!=0);
+        live.media.retain(|m|m.bound!=bound);
+        live.media.push(MediaState{bound,info:Some(info),bytes,playing:false,
+            started_tick:0,offset_ms:0,frame:usize::MAX,looping});
+        let _=Self::media_event(live,bound,"loadedmetadata",Some(&detail));
+        let renderable=live.media.last().and_then(|m|m.info.as_ref()).is_some_and(|i|i.renderable());
+        if renderable{
+            let _=Self::media_event(live,bound,"canplay",None);
+            // Paint first frame as the poster.
+            self.media_paint(live,bound,0);
+        }
+        1
+    }
+    fn media_play(&mut self,live:&mut LivePage,base:&[u8],bound:usize,
+        fetch:&mut impl FnMut(&Link)->Option<alloc::vec::Vec<u8>>)->usize{
+        if !live.media.iter().any(|m|m.bound==bound&&m.info.is_some()){
+            // Load from the element's recorded media URL first.
+            let url=live.targets.get(bound).and_then(|&i|{
+                let media=self.blocks[i].media;
+                if media>0{self.media_urls.get(media as usize-1).copied()}else{None}
+            });
+            if let Some(link)=url{
+                let url=alloc::string::String::from_utf8_lossy(&link.url[..link.len]).into_owned();
+                self.media_load(live,base,bound,&url,fetch);
+            }
+        }
+        let renderable=live.media.iter().find(|m|m.bound==bound)
+            .and_then(|m|m.info.as_ref()).is_some_and(|i|i.renderable());
+        if !renderable{
+            let _=Self::media_event(live,bound,"error",
+                Some("\"no decoder for this codec (metadata only)\""));
+            return 0;
+        }
+        if let Some(m)=live.media.iter_mut().find(|m|m.bound==bound){
+            m.playing=true;m.started_tick=crate::platform::ticks();
+        }
+        let _=Self::media_event(live,bound,"playing",None);
+        crate::serial::line("H5K: BROWSER_MEDIA_PLAYING");
+        1
+    }
+    fn media_paint(&mut self,live:&LivePage,bound:usize,frame:usize)->bool{
+        let Some(m)=live.media.iter().find(|m|m.bound==bound)else{return false;};
+        let Some(info)=m.info.as_ref()else{return false;};
+        let Some(sample)=info.frame_samples.get(frame)else{return false;};
+        let Some(&block_index)=live.targets.get(bound)else{return false;};
+        if self.blocks[block_index].image==0{
+            if self.image_count>=image_cap(){return false;}
+            let slot=self.image_count;
+            self.image_urls[slot]=EMPTY_LINK;self.image_count+=1;
+            self.blocks[block_index].image=(slot+1)as u8;
+        }
+        let slot=self.blocks[block_index].image as usize-1;
+        let data=&m.bytes[sample.offset..sample.offset+sample.size];
+        self.load_image(slot,data)
+    }
+    /// Advance playing MJPEG media; called from the desktop timer
+    /// tick. Returns changed count for redraw.
+    pub fn media_tick(&mut self,live:&mut LivePage)->usize{
+        let now=crate::platform::ticks();
+        let mut changed=0usize;
+        let bounds:alloc::vec::Vec<usize>=live.media.iter()
+            .filter(|m|m.playing).map(|m|m.bound).collect();
+        for bound in bounds{
+            let (frame,ended,time_ms)={
+                let Some(m)=live.media.iter_mut().find(|m|m.bound==bound)else{continue;};
+                let Some(info)=m.info.as_ref()else{continue;};
+                if info.frame_samples.is_empty(){continue;}
+                let elapsed=m.offset_ms+now.saturating_sub(m.started_tick)*10;
+                if elapsed>=info.duration_ms&&info.duration_ms>0{
+                    if m.looping{
+                        m.offset_ms=0;m.started_tick=now;m.frame=usize::MAX;
+                        (0,false,0)
+                    }else{
+                        m.playing=false;
+                        (info.frame_samples.len()-1,true,info.duration_ms)
+                    }
+                }else{
+                    let frame=info.frame_samples.iter().rposition(|s|s.pts_ms<=elapsed).unwrap_or(0);
+                    (frame,false,elapsed)
+                }
+            };
+            let current=live.media.iter().find(|m|m.bound==bound).map(|m|m.frame).unwrap_or(usize::MAX);
+            if frame!=current{
+                if self.media_paint(live,bound,frame){changed+=1;}
+                if let Some(m)=live.media.iter_mut().find(|m|m.bound==bound){m.frame=frame;}
+                let detail=alloc::format!("{{time:{}}}",time_ms as f64/1000.0);
+                let _=Self::media_event(live,bound,"timeupdate",Some(&detail));
+            }
+            if ended{
+                let _=Self::media_event(live,bound,"ended",None);
+                crate::serial::line("H5K: BROWSER_MEDIA_ENDED");
+                changed+=1;
+            }
+        }
+        changed
+    }
+    /// Autoplay/preload driver: load recorded media URLs for bound
+    /// media elements (metadata + poster frame), start autoplay
+    /// when renderable. Called once after JS settles.
+    pub fn media_autoload(&mut self,live:&mut LivePage,base:&[u8],
+        mut fetch:impl FnMut(&Link)->Option<alloc::vec::Vec<u8>>)->usize{
+        if live.autoload_done{return 0;}
+        live.autoload_done=true;
+        let mut changed=0usize;
+        let targets:alloc::vec::Vec<(usize,Link)>=live.targets.iter().enumerate()
+            .filter_map(|(bound,&i)|{
+                let b=&self.blocks[i];
+                if b.media>0{
+                    self.media_urls.get(b.media as usize-1).copied().map(|l|(bound,l))
+                }else{None}
+            }).collect();
+        for (bound,link) in targets{
+            let flags=live.targets.get(bound)
+                .and_then(|&i|{let media=self.blocks[i].media;
+                    if media>0{self.media_flags.get(media as usize-1).copied()}else{None}})
+                .unwrap_or(0);
+            if !live.media.iter().any(|m|m.bound==bound){
+                let url=alloc::string::String::from_utf8_lossy(&link.url[..link.len]).into_owned();
+                changed+=self.media_load(live,base,bound,&url,&mut fetch);
+            }
+            // Autoplay (muted or not: no audio output exists, so the
+            // usual audible-autoplay block has nothing to protect).
+            if flags&1!=0{
+                changed+=self.media_play(live,base,bound,&mut fetch);
+            }
+        }
+        if changed>0{
+            let _=live.session.drain_jobs();
+            changed+=self.sync_live(live).unwrap_or(0);
+        }
+        changed
     }
     fn sync_live(&mut self,live:&mut LivePage)->Result<usize,&'static str>{
         use alloc::vec::Vec;
@@ -1651,7 +2689,7 @@ document.createRange=()=>({setStart(){},setEnd(){},selectNodeContents(){},collap
             let mut buf=[0u8;TEXT];let len=js_text(&value[..split],&mut buf);
             let flags=&value[split..];
             let mut dirty=false;
-            if &b.buf[..b.len]!=&buf[..len]{b.buf=buf;b.len=len;dirty=true;}
+            if b.kind<2&&&b.buf[..b.len]!=&buf[..len]{b.buf=buf;b.len=len;dirty=true;}
             // Live DOM stage 2: hidden is reversible when JS set it.
             if flags.contains(&b'H'){if !b.hidden{b.hidden=true;b.gone=true;b.js_hidden=true;dirty=true;}}
             else if b.js_hidden{b.hidden=false;b.gone=false;b.js_hidden=false;dirty=true;}
@@ -1678,9 +2716,11 @@ document.createRange=()=>({setStart(){},setEnd(){},selectNodeContents(){},collap
             if let Some(index)=live.added[i]{if apply(&mut self.blocks[index],value){changed+=1;}}
             else if len>0&&self.count<MAX{let index=self.count;let mut block=EMPTY;block.buf=buf;block.len=len;self.push(&mut block);if self.count>index{live.added[i]=Some(index);let _=apply(&mut self.blocks[index],value);changed+=1;}}
         }
+        let changed=changed+self.sync_canvas(live);
         Ok(changed)
     }
     fn refresh_timer(live:&mut LivePage)->Result<(),&'static str>{let mut out=[0u8;32];let n=live.session.eval(b"__h5next()",&mut out)?;let text=core::str::from_utf8(&out[..n]).map_err(|_|"Invalid timer deadline")?;live.next_timer=if text=="-1"{None}else{Some(text.parse::<u64>().map_err(|_|"Invalid timer deadline")?)};let n=live.session.eval(b"String(__h5requests.size>0)",&mut out)?;live.api_pending=&out[..n]==b"true";
+        let n=live.session.eval(b"String(typeof __h5channelPending==='function'&&__h5channelPending())",&mut out)?;live.channel_pending=&out[..n]==b"true";
         let mut target=[0u8;crate::http::URL_CAP];let n=live.session.eval(b"__h5readNavigation()",&mut target)?;if n>0&&n<=target.len(){let mut link=EMPTY_LINK;link.url[..n].copy_from_slice(&target[..n]);link.len=n;live.navigation=Some(link);}Ok(())}
     // Read one request from the document's private queue. The host validates the URL
     // independently of all JavaScript-visible state. Only bounded UTF-8 text is returned.
@@ -1699,12 +2739,46 @@ document.createRange=()=>({setStart(){},setEnd(){},selectNodeContents(){},collap
         let url=json_field(text,"url").ok_or("Invalid API URL")?;
         let method=json_field(text,"method").unwrap_or_else(||alloc::string::String::from("GET"));
         let body=json_field(text,"body").unwrap_or_default();
-        let creds=json_field(text,"creds").map(|c|c!="omit").unwrap_or(true);
+        let creds_mode=json_field(text,"creds").unwrap_or_else(||alloc::string::String::from("same-origin"));
         let headers=json_header_pairs(text);
         let mut target=[0u8;crate::http::URL_CAP];
-        let result=crate::http::resolve_url(base,url.as_bytes(),&mut target)
-            .filter(|&n|crate::hi5webcore::same_origin(base,&target[..n]))
-            .and_then(|n|fetch(&ApiRequest{url:target[..n].to_vec(),method:method.into_bytes(),body:body.into_bytes(),headers,creds}));
+        // Stage 10: connect-src + mixed content gate, then CORS for
+        // cross-origin fetch/XHR (preflight + ACAO in desktop/net,
+        // actual-response check + exposed-header filter here).
+        let pol=policies();
+        let resolved=crate::http::resolve_url(base,url.as_bytes(),&mut target)
+            .map(|n|target[..n].to_vec());
+        let resolved=resolved.and_then(|t|{
+            match crate::webpolicy::mixed_content(base,&t,crate::webpolicy::Dest::Connect,&pol){
+                crate::webpolicy::Mixed::Block=>{crate::serial::line("H5K: BROWSER_MIXED_BLOCKED");None}
+                crate::webpolicy::Mixed::Upgrade=>crate::webpolicy::upgraded(&t),
+                crate::webpolicy::Mixed::Allow=>Some(t),
+            }
+        }).filter(|t|{
+            let ok=crate::webpolicy::allows_all(&pol,crate::webpolicy::Dest::Connect,base,t,None);
+            if !ok{crate::serial::line("H5K: BROWSER_CSP_BLOCKED");}
+            ok
+        });
+        let origin=crate::webpolicy::origin_of(base).unwrap_or_default();
+        let mut cors=false;let mut credentialed=false;
+        let result=resolved.and_then(|t|{
+            let same=crate::hi5webcore::same_origin(base,&t);
+            cors=!same;
+            credentialed=creds_mode=="include"||(same&&creds_mode!="omit");
+            let creds=creds_mode!="omit"&&(same||creds_mode=="include");
+            fetch(&ApiRequest{url:t,method:method.clone().into_bytes(),body:body.into_bytes(),
+                headers:headers.clone(),creds,origin:origin.clone().into_bytes(),cors})
+        });
+        let result=result.and_then(|(status,body,hdrs)|{
+            if !cors{return Some((status,body,hdrs));}
+            if !crate::webpolicy::cors_response_allows(&hdrs,origin.as_bytes(),credentialed){
+                crate::serial::line("H5K: BROWSER_CORS_BLOCKED");
+                return None;
+            }
+            crate::serial::line("H5K: BROWSER_CORS_OK");
+            let hdrs=crate::webpolicy::cors_exposed_headers(&hdrs,credentialed);
+            Some((status,body,hdrs))
+        });
         let mut command=alloc::format!("__h5requestDone({},",id).into_bytes();
         let mut success=false;
         if let Some((status,body,hdrs))=result{
@@ -1830,7 +2904,16 @@ document.createRange=()=>({setStart(){},setEnd(){},selectNodeContents(){},collap
             2=>declared.unwrap_or_else(||Self::photo(b).map_or_else(||(Self::text_width(b,&b.buf[..b.len])+12).clamp(24,240),|p|Self::image_size(b,&p,width).0+6)),
             3=>declared.unwrap_or_else(||(Self::text_width(b,trim(&b.buf[..b.len]))+28).clamp(140,320)),
             4=>declared.unwrap_or_else(||if b.indent_hidden{50}else{(Self::text_width(b,trim(&b.buf[..b.len]))+36).max(64)}),
-            _=>Self::text_width(b,&b.buf[..b.len])+2*(b.padding as usize+b.margin as usize+3)+2,
+            // Plain inline fragments carry no phantom padding: the
+            // old +8px per fragment detached punctuation and spaced
+            // prose links apart (Wikipedia "Wikipedia ," / "edit .").
+            // Draw inset is padding+margin only (CSS text has no
+            // phantom 3px inset; that inset plus text+2 dropped the
+            // last glyph of every packed fragment, HN/Wikipedia
+            // cycle-710c). text+2 leaves a 2px gap to the next cell.
+            _=>Self::text_width(b,&b.buf[..b.len])
+                +2*(b.padding as usize+b.margin as usize)
+                +if b.padding>0||b.margin>0{8}else{2},
         };
         if b.max_px>0{w=w.min(b.max_px as usize);}
         if b.max_pct>0&&b.max_pct<100{w=w.min((width*b.max_pct as usize/100).max(1));}
@@ -1857,7 +2940,7 @@ document.createRange=()=>({setStart(){},setEnd(){},selectNodeContents(){},collap
     fn line_end(b:&Block,width:usize,off:usize)->usize{
         if Self::photo(b).is_some()||matches!(b.kind,3|4)||b.nowrap{return b.len;}
         // Poster-less video/image placeholder text wraps like prose.
-        let avail=width.saturating_sub(2*(b.padding as usize+b.margin as usize+3));
+        let avail=width.saturating_sub(2*(b.padding as usize+b.margin as usize)+2);
         let end=off+crate::webfont::fit(b.font_face,Self::font_bold(b),Self::font_size(b),&b.buf[off..b.len],avail).unwrap_or_else(||crate::web_text::fit(&b.buf[off..b.len],Self::font_size(b),Self::font_bold(b),avail));
         // Wrap at word boundaries: a fit that lands mid-word (visible
         // once real webfont metrics replaced atlas estimates on the
@@ -1950,7 +3033,17 @@ document.createRange=()=>({setStart(){},setEnd(){},selectNodeContents(){},collap
                     // flex row (Wikipedia search button absorbed half
                     // the leftover beside the growing input); they only
                     // grow when no other item can.
-                    let grow_of=|j:usize|{let v=&self.blocks[starts[j]];if matches!(v.kind,2|4){0}else{v.flex_grow as usize}};
+                    let search_grow={
+                        let has_button=(0..accepted).any(|j|self.blocks[starts[j]].kind==4);
+                        let any_grow=(0..accepted).any(|j|self.blocks[starts[j]].flex_grow>0);
+                        if has_button&&!any_grow{
+                            (0..accepted).find(|&j|{let v=&self.blocks[starts[j]];
+                                v.kind==3&&v.width_px==0&&(v.width_pct==0||v.width_pct>=100)})
+                        }else{None}
+                    };
+                    let grow_of=|j:usize|{let v=&self.blocks[starts[j]];
+                        if Some(j)==search_grow{1}
+                        else if matches!(v.kind,2|4){0}else{v.flex_grow as usize}};
                     let mut total_grow:usize=(0..accepted).map(grow_of).sum();
                     let grow_fallback=total_grow==0;
                     if grow_fallback{total_grow=(0..accepted).map(|j|self.blocks[starts[j]].flex_grow as usize).sum();}
@@ -2083,12 +3176,35 @@ document.createRange=()=>({setStart(){},setEnd(){},selectNodeContents(){},collap
                 if used+cw>width{break;}
                 all_center&=v.align==1;all_right&=v.align==2;
                 seen_items[count]=if v.item!=0{v.item}else{g.item};
-                row.cells[count]=Cell{index:at,start:0,end:v.len,x:used,w:cw,last:0,dy:0};used+=cw;count+=1;at+=1;
+                // Punctuation hugs the previous fragment; a fragment
+                // after an opening bracket/quote hugs it too.
+                let hug=count>0&&v.kind<2&&(punct
+                    ||(v.len>0&&matches!(v.buf[0],b','|b'.'|b';'|b':'|b'!'|b'?'|b')'|b']'|b'%'))
+                    ||{
+                        let prev=&self.blocks[row.cells[count-1].index];
+                        prev.len>0&&matches!(prev.buf[prev.len-1],b'('|b'['|b'{'|b'"')
+                    });
+                // Inter-fragment whitespace: leading space of a text
+                // node was dropped at parse, so packed prose ran
+                // together ("freeencyclopedia", Wikipedia 710d).
+                // space_before restores one space-width gap.
+                let gap=if count>0&&v.space_before&&!hug{(Self::font_size(v)/4).max(3)as usize}else{0};
+                let xpos=if hug{used.saturating_sub(5)}else{used+gap};
+                row.cells[count]=Cell{index:at,start:0,end:v.len,x:xpos,w:cw,last:0,dy:0};used=xpos+cw;count+=1;at+=1;
             }if count>1&&(!nav_used||count>=3){
                 let eff=if b.max_px>0{width.min(b.max_px as usize)}else{width};
                 let base=if b.auto_margin{width.saturating_sub(eff)/2}else{0};
                 let leftover=eff.saturating_sub(used);
-                let grow_at=(0..count).find(|&j|{let v=&self.blocks[row.cells[j].index];v.kind==3&&v.width_pct>=100});
+                let grow_at=(0..count).find(|&j|{let v=&self.blocks[row.cells[j].index];v.kind==3&&v.width_pct>=100})
+                    .or_else(||{
+                        // Search-form pattern: an undeclared-width
+                        // text input beside a button absorbs the
+                        // leftover (GOV.UK search stayed 140px).
+                        let has_button=(0..count).any(|j|self.blocks[row.cells[j].index].kind==4);
+                        if !has_button{return None;}
+                        (0..count).find(|&j|{let v=&self.blocks[row.cells[j].index];
+                            v.kind==3&&v.width_px==0&&v.width_pct==0})
+                    });
                 if leftover>0&&grow_at.is_some(){
                     let at=grow_at.unwrap();
                     for (j,cell) in row.cells[..count].iter_mut().enumerate(){
@@ -2244,7 +3360,7 @@ document.createRange=()=>({setStart(){},setEnd(){},selectNodeContents(){},collap
         if let Some(bg)=b.bg{match b.bg2{Some(bg2)=>{for j in 0..ih{let t=if height>1{j*255/(height-1)}else{0};let col=[((bg[0]as usize*(255-t)+bg2[0]as usize*t)/255)as u8,((bg[1]as usize*(255-t)+bg2[1]as usize*t)/255)as u8,((bg[2]as usize*(255-t)+bg2[2]as usize*t)/255)as u8];let r=(b.radius as usize).saturating_sub(bw);let isqrt=|n:usize|{let mut v=0;while (v+1)*(v+1)<=n{v+=1;}v};let inset=if r>0&&j<r{r-isqrt(r*r-(r-j)*(r-j))}else if r>0&&j+1>ih.saturating_sub(r){let d=j+1-(ih-r);r-isqrt(r*r-d*d)}else{0};if iw>2*inset{c.rect(ix+inset,iy+j,iw-2*inset,1,col);}}}None=>c.round(ix,iy,iw,ih,b.radius as usize,bg),}}else if b.kind==2{c.round(ix,iy,iw,ih,b.radius as usize,sub);}else if b.button{c.rect(x,y,width,visible,[227,231,237]);}
         if b.video&&Self::photo(b).is_none()&&width>=48&&visible>=32{c.round(x,y,width,visible,6,[24,24,28]);let bw2=44usize;let bh2=32usize;let bx=x+(width-bw2)/2;let by=y+(visible-bh2)/2;c.round(bx,by,bw2,bh2,6,[200,30,30]);for j in 0..14{let tw=if j<7{j+1}else{14-j};c.rect(bx+bw2/2-4,by+bh2/2-7+j,tw,1,[255,255,255]);}}
         if y+height>floor{return;}
-        if let Ok(t)=core::str::from_utf8(trim(&b.buf[start..end])){let mut color=b.color.unwrap_or(if b.link!=0{[31,97,185]}else{ink});let bg=b.bg.or(b.anc_bg).unwrap_or(if b.kind==2{sub}else{[255,255,255]});let lum=|c:Color| (299*c[0]as i32+587*c[1]as i32+114*c[2]as i32)/1000;if (lum(color)-lum(bg)).abs()<45{color=if lum(bg)>128{[30,34,40]}else{[240,243,247]};}let inset=b.padding as usize+b.margin as usize+3;let tw=Self::text_width(b,t.as_bytes());let tx=if b.align==1{x+width.saturating_sub(tw)/2}else if b.align==2{right.saturating_sub(tw+inset).max(x)}else{x+inset};
+        if let Ok(t)=core::str::from_utf8(trim(&b.buf[start..end])){let mut color=b.color.unwrap_or(if b.link!=0{[31,97,185]}else{ink});let bg=b.bg.or(b.anc_bg).unwrap_or(if b.kind==2{sub}else{[255,255,255]});let lum=|c:Color| (299*c[0]as i32+587*c[1]as i32+114*c[2]as i32)/1000;if (lum(color)-lum(bg)).abs()<45{color=if lum(bg)>128{[30,34,40]}else{[240,243,247]};}let inset=b.padding as usize+b.margin as usize;let tw=Self::text_width(b,t.as_bytes());let tx=if b.align==1{x+width.saturating_sub(tw)/2}else if b.align==2{right.saturating_sub(tw+inset).max(x)}else{x+inset};
             if matches!(b.kind,3|4){let cw=width;let ox=x;if cw<14{return;}let (fill,cink)=Self::control_paint(b,self.form_focus);let edge=if b.kind==3&&self.form_focus{[30,34,40]}else{b.border_color.unwrap_or([120,128,138])};c.round(ox+1,y+1,cw-2,height-2,5,edge);c.round(ox+2,y+2,cw-4,height-4,5,fill);let val=if b.indent_hidden{""}else if b.kind==3&&self.form.len>0{core::str::from_utf8(&self.form.value[..self.form.len]).unwrap_or("")}else{t};c.text_limit(ox+10,y+10,val,cink,false,ox+cw-5);}
             else{if !crate::webfont::draw(b.font_face,Self::font_bold(b),c,tx,y+inset.min(12),t.as_bytes(),Self::font_size(b),color,right,(y+height).min(floor)){crate::web_text::draw(c,tx,y+inset.min(12),t.as_bytes(),Self::font_size(b),Self::font_bold(b),color,right,(y+height).min(floor));}if b.underline.unwrap_or(b.link!=0)&&tx<right{c.rect(tx,y+height-3,tw.min(right-tx),1,color);}}
         }
@@ -2481,7 +3597,10 @@ fn js_text(s:&[u8],out:&mut[u8;TEXT])->usize{
     }
     n
 }
-fn url(base:&[u8],href:&[u8])->Option<Link>{let mut decoded=[0u8;crate::http::URL_CAP];let(mut i,mut n)=(0,0);while i<href.len(){if n==decoded.len(){return None;}let mut consumed=1;let mut b=href[i];for ent in [b"&amp;".as_slice(),b"&#38;",b"&#x26;"]{if href[i..].starts_with(ent){b=b'&';consumed=ent.len();break;}}decoded[n]=b;n+=1;i+=consumed;}let mut l=EMPTY_LINK;l.len=crate::http::resolve_url(base,&decoded[..n],&mut l.url)?;if base.starts_with(b"https://")&&!l.url[..l.len].starts_with(b"https://"){return None;}Some(l)}
+fn url(base:&[u8],href:&[u8])->Option<Link>{let l=url_raw(base,href)?;if base.starts_with(b"https://")&&!l.url[..l.len].starts_with(b"https://"){return None;}Some(l)}
+// Resolve without the https-downgrade rejection: subresource_url
+// applies CSP/mixed-content policy (block or upgrade) instead.
+fn url_raw(base:&[u8],href:&[u8])->Option<Link>{let mut decoded=[0u8;crate::http::URL_CAP];let(mut i,mut n)=(0,0);while i<href.len(){if n==decoded.len(){return None;}let mut consumed=1;let mut b=href[i];for ent in [b"&amp;".as_slice(),b"&#38;",b"&#x26;"]{if href[i..].starts_with(ent){b=b'&';consumed=ent.len();break;}}decoded[n]=b;n+=1;i+=consumed;}let mut l=EMPTY_LINK;l.len=crate::http::resolve_url(base,&decoded[..n],&mut l.url)?;Some(l)}
 fn srcset_url(base:&[u8],srcset:&[u8])->Option<Link>{
     let mut best:Option<(u32,Link)>=None;let mut largest:Option<(u32,Link)>=None;
     for cand in srcset.split(|c|*c==b','){
@@ -2490,7 +3609,7 @@ fn srcset_url(base:&[u8],srcset:&[u8])->Option<Link>{
         let Some(href)=parts.next()else{continue;};
         let mut w=0u32;
         if let Some(d)=parts.next(){if let Some(n)=d.strip_suffix(b"w"){for &c in n{if c.is_ascii_digit(){w=w.saturating_mul(10)+(c-48)as u32;}}}}
-        let Some(l)=url(base,href)else{continue;};
+        let Some(l)=subresource_url(base,href,crate::webpolicy::Dest::Img,None)else{continue;};
         if largest.as_ref().is_none_or(|(lw,_)|w>*lw){largest=Some((w,l));}
         if w>=320&&best.as_ref().is_none_or(|(bw,_)|w<*bw){best=Some((w,l));}
     }
@@ -2810,7 +3929,7 @@ pub fn external_script_urls(src:&[u8],base:&[u8])->alloc::vec::Vec<Link>{
         if (classic||module)&&!(classic&&attr(a,b"nomodule").is_some()){
             if attr(a,b"integrity").is_none()&&!attr(a,b"crossorigin").is_some_and(|v|v.eq_ignore_ascii_case(b"use-credentials")){
                 if let Some(href)=attr(a,b"src"){
-                    if let Some(l)=url(base,href).filter(|l|coreweb::script_allowed(base,&l.url[..l.len])){
+                    if let Some(l)=subresource_url(base,href,crate::webpolicy::Dest::Script,attr(a,b"nonce")).filter(|l|coreweb::script_allowed(base,&l.url[..l.len])){
                         if !out.iter().any(|v:&Link|v.url[..v.len]==l.url[..l.len]){out.push(l);}
                     }
                 }
@@ -2835,7 +3954,7 @@ pub fn stylesheet_imports(css:&[u8],base:&[u8],viewport:usize)->alloc::vec::Vec<
             let Some(close)=item[1..].iter().position(|v|*v==item[0])else{continue;};let close=close+1;Some((&item[1..close],trim(&item[close+1..])))
         }else{None};
         let Some((href,media))=parsed else{continue;};if !media.is_empty()&&!media_applies(media,viewport){continue;}
-        if let Some(l)=url(base,href){if out.len()==16{break;}out.push(l);}
+        if let Some(l)=subresource_url(base,href,crate::webpolicy::Dest::Style,None){if out.len()==16{break;}out.push(l);}
     }out
 }
 // Bounded @supports: (property: value) tests joined by and/or, optional not.
@@ -3738,6 +4857,7 @@ pub fn self_test()->bool{
     p.parse_at_width(b"<link rel='stylesheet extra' href='/site.css'><link rel='stylesheet' href='/site.css'><link rel='stylesheet' media='print' href='/print.css'><img src='data:image/png;base64,AA' data-src='/photo.png'><form action='https://search.example.test/find'><input name='q' type='search'></form><div style='display:flex;flex-flow:column;grid-gap:8px'><p>One</p><p>Two</p></div>",b"https://example.test/",b"",800);
     let expanded=imports.len()==2&&&imports[0].url[..imports[0].len]==b"https://example.test/css/a.css"&&&imports[1].url[..imports[1].len]==b"https://example.test/b.css"&&p.stylesheet_count==1&&p.image_count==1&&&p.image_urls[0].url[..p.image_urls[0].len]==b"https://example.test/photo.png"&&p.form.ready&&&p.form.action.url[..p.form.action.len]==b"https://search.example.test/find";
     crate::serial::line(if expanded{"H5K: BROWSER_RESOURCE_DISCOVERY_OK"}else{"H5K: BROWSER_RESOURCE_DISCOVERY_FAILED"});
+    if !expanded{crate::serial::metric("H5K: BROWSER_RESOURCE_DETAIL=",(imports.len()as u64)|((p.stylesheet_count as u64)<<8)|((p.image_count as u64)<<16)|((p.form.ready as u64)<<24)|((p.csp_blocked as u64)<<32));}
     let mut long=alloc::vec::Vec::new();long.extend_from_slice(b"<link rel='stylesheet' href='/");long.extend(core::iter::repeat(b'a').take(1800));long.extend_from_slice(b".css'><p>Long resource</p>");
     p.parse_at(&long,b"https://example.test/",&[]);let long_ok=p.stylesheet_count==1&&p.stylesheets[0].len>1800;
     let mut anchors=alloc::vec::Vec::new();for _ in 0..2{anchors.extend_from_slice(b"<p><a href='/");anchors.extend(core::iter::repeat(b'a').take(1800));anchors.extend_from_slice(b"'>Long link</a></p>");}
@@ -4172,6 +5292,116 @@ pub fn self_test()->bool{
     let wiki_ok={let(mut i,mut off)=(0,0);p.next_row(600,&mut i,&mut off).is_some_and(|r|r.len==2&&r.cells[1].w<=140&&r.cells[0].w>r.cells[1].w)};
     let pixel_targets_ok=hn_ok&&govuk_ok&&wiki_ok;
     crate::serial::line(if pixel_targets_ok{"H5K: BROWSER_PIXEL_TARGETS_OK"}else{"H5K: BROWSER_PIXEL_TARGETS_FAILED"});
-    crate::serial::metric("H5K: BROWSER_SELFTEST_DETAIL=",(nested_ok as u64)|((picture_ok as u64)<<1)|((pseudo_ok as u64)<<2)|((var_ok as u64)<<3)|((nav_ok as u64)<<4)|((typography_ok as u64)<<5)|((modern_grid_ok as u64)<<6)|((percentage_max_ok as u64)<<7)|((long_ok as u64)<<8)|((margin_ok as u64)<<9)|((expanded as u64)<<10)|((hi5script_ok as u64)<<11)|((images_ok as u64)<<12)|((lexical_ok as u64)<<13)|((modern_ok as u64)<<14)|((cascade_ok as u64)<<15)|((inline_ok as u64)<<16)|((flex_ok as u64)<<17)|((mixed_grid_ok as u64)<<18)|((media_ok as u64)<<19)|((tracks_ok as u64)<<20)|((ok as u64)<<21)|((css_ok as u64)<<22)|((form_ok as u64)<<23)|((result_ok as u64)<<24)|((interstitial_ok as u64)<<25)|((empty_ok as u64)<<26)|((layout_ok as u64)<<27)|((script_ok as u64)<<28)|((responsive_ok as u64)<<29)|((wide_ok as u64)<<30)|((box_ok as u64)<<31)|((child_ok as u64)<<32)|((grid_ok as u64)<<33)|((entity_ok as u64)<<34)|((rgb_ok as u64)<<35)|((coreweb::self_test() as u64)<<36)|((webp_ok as u64)<<37)|((webfont_ok as u64)<<38)|((pixel_targets_ok as u64)<<39)|((pixel_ok as u64)<<40));
-    bbc_ok&&nested_ok&&picture_ok&&pseudo_ok&&var_ok&&nav_ok&&typography_ok&&modern_grid_ok&&percentage_max_ok&&long_ok&&margin_ok&&expanded&&hi5script_ok&&images_ok&&lexical_ok&&modern_ok&&cascade_ok&&inline_ok&&flex_ok&&mixed_grid_ok&&media_ok&&tracks_ok&&ok&&css_ok&&form_ok&&result_ok&&interstitial_ok&&empty_ok&&layout_ok&&script_ok&&responsive_ok&&wide_ok&&box_ok&&child_ok&&grid_ok&&entity_ok&&rgb_ok&&coreweb::self_test()&&pixel_ok&&webp_ok&&webfont_ok&&pixel_targets_ok&&Bitmap::parse(b"BM").is_none()
+
+    // Stages 7-10 fixtures: canvas parse+raster, media element
+    // recording, CSP meta/mixed-content, worker+websocket+media JS
+    // through the real channel dispatch.
+    p.parse_at(b"<canvas id='cv' width='200' height='100' aria-label='Chart'></canvas><video src='/v.mp4' poster='/p.jpg' width='320' height='180'></video><audio src='/a.mp3'></audio><p>After</p>",b"https://example.test/",&[]);
+    let s7_parse_ok=p.canvas_count==1&&p.media_count==2
+        &&p.blocks[..p.count].iter().any(|b|b.canvas&&b.image>0)
+        &&p.blocks[..p.count].iter().any(|b|b.video&&b.media>0)
+        &&&p.media_urls[0].url[..p.media_urls[0].len]==b"https://example.test/v.mp4";
+    let s7_raster_ok={
+        let ops=jval_parse(br#"[["fr",0,0,100,50,[255,0,0,255],1],["pa",[[[10,10],[40,10],[25,40]]],[0,0,255,255],null,1,1,false],["tx",50,40,20,1,1,[0,0,0,255],1,"Hi"]]"#);
+        ops.and_then(|o|canvas_rasterize(100,50,&o,[255,255,255]))
+            .is_some_and(|(w,h,px)|w==100&&h==50&&px[0..3]==[255,0,0]
+                &&px[(15*w+25)*3..(15*w+25)*3+3]==[0,0,255])
+    };
+    let s7_ok=s7_parse_ok&&s7_raster_ok;
+    crate::serial::line(if s7_ok{"H5K: BROWSER_CANVAS_OK"}else{"H5K: BROWSER_CANVAS_FAILED"});
+    p.parse_at(b"<html><head><meta http-equiv='Content-Security-Policy' content=\"img-src 'none'; style-src 'self'\"></head><body><img src='/x.png' alt='X'><link rel='stylesheet' href='https://cdn.example.test/s.css'><p>Text</p></body></html>",b"https://example.test/",&[]);
+    let s10_csp_ok=p.image_count==0&&p.stylesheet_count==0&&p.csp_blocked>=2;
+    p.parse_at(b"<img src='http://example.test/x.png' alt='X'><script src='http://example.test/x.js'></script>",b"https://example.test/",&[]);
+    let s10_mixed_ok=p.image_count==1
+        &&&p.image_urls[0].url[..p.image_urls[0].len]==b"https://example.test/x.png"
+        &&external_script_urls(b"<script src='http://example.test/x.js'></script>",b"https://example.test/").is_empty();
+    clear_header_policy();
+    set_header_policy(b"default-src 'self'; img-src https://cdn.example.test");
+    p.parse_at(b"<img src='https://cdn.example.test/a.png' alt='A'><img src='https://other.example.test/b.png' alt='B'>",b"https://example.test/",&[]);
+    let s10_header_ok=p.image_count==1
+        &&&p.image_urls[0].url[..p.image_urls[0].len]==b"https://cdn.example.test/a.png";
+    clear_header_policy();
+    let s10_ok=s10_csp_ok&&s10_mixed_ok&&s10_header_ok;
+    crate::serial::line(if s10_ok{"H5K: BROWSER_CSP_OK"}else{"H5K: BROWSER_CSP_FAILED"});
+    if !s10_ok{crate::serial::metric("H5K: BROWSER_CSP_DETAIL=",(s10_csp_ok as u64)|((s10_mixed_ok as u64)<<1)|((s10_header_ok as u64)<<2)|((p.image_count as u64)<<8)|((p.csp_blocked as u64)<<16));}
+    let s8_src=b"<h1 id='t'>Before</h1><video id='v'></video><script>const w=new Worker(URL.createObjectURL(new Blob(['onmessage=function(e){postMessage(e.data*2)};'])));w.onmessage=e=>{document.getElementById('t').textContent='Worker '+e.data;};w.postMessage(21);const ws=new WebSocket('wss://example.test/socket',['chat']);ws.onopen=()=>{ws.send('ping');};ws.onmessage=e=>{document.getElementById('t').textContent+=' WS '+e.data;};const v=document.getElementById('v');if(v.canPlayType('video/mp4; codecs=\"avc1.640028\"')!=='')throw new Error('canplay avc');if(v.canPlayType('video/mp4; codecs=\"jpeg\"')!=='probably')throw new Error('canplay jpeg');</script>";
+    p.parse_at(s8_src,b"https://example.test/",&[]);
+    let s8_ok=match p.run_js(s8_src,b"https://example.test/",2048,|_|None){
+        Ok((r,Some(mut live)))=>{
+            let mut ws_sent=false;
+            let mut ws_id=0u64;
+            for _ in 0..4{
+                let _=p.dispatch_channels(&mut live,b"https://example.test/",|_|None,|cmd|{
+                    match cmd{
+                        WsCmd::Connect{id,..}=>{ws_id=id;WsEvent::Open(b"chat".to_vec())}
+                        WsCmd::Send{data,..}=>{ws_sent=data==b"ping";WsEvent::None}
+                        WsCmd::Poll{..}=>{
+                            if ws_sent{
+                                ws_sent=false;
+                                let mut out=ws_id.to_le_bytes().to_vec();
+                                out.extend_from_slice(b"pong");
+                                WsEvent::Message(out,false)
+                            }else{WsEvent::None}
+                        }
+                        WsCmd::Close{..}=>WsEvent::None,
+                    }
+                });
+            }
+            let worker_text=p.blocks[..p.count].iter().any(|b|b.buf[..b.len].windows(9).any(|w|w==b"Worker 42"));
+            let ws_text=p.blocks[..p.count].iter().any(|b|b.buf[..b.len].windows(7).any(|w|w==b"WS pong"));
+            crate::serial::metric("H5K: BROWSER_WORKER_WS_DETAIL=",
+                (r.errors as u64)|((worker_text as u64)<<8)|((ws_text as u64)<<9)|((r.executed as u64)<<16));
+            r.errors==0&&worker_text&&ws_text
+        },
+        _=>false,
+    };
+    crate::serial::line(if s8_ok{"H5K: BROWSER_WORKER_WS_OK"}else{"H5K: BROWSER_WORKER_WS_FAILED"});
+    // Stage 9: MJPEG MP4 through media_load paints a frame and
+    // reports metadata; H.264 metadata is honest (not renderable).
+    let s9_src=b"<video id='v' src='/clip.mp4' width='320' height='180'></video><p id='t'>Before</p><script>const v=document.getElementById('v');v.addEventListener('loadedmetadata',()=>{document.getElementById('t').textContent='Meta '+v.videoWidth+'x'+v.videoHeight;});</script>";
+    p.parse_at(s9_src,b"https://example.test/",&[]);
+    let s9_ok=match p.run_js(s9_src,b"https://example.test/",2048,|_|None){
+        Ok((r,Some(mut live)))=>{
+            const PNG:&[u8]=&[137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,2,0,0,0,2,8,2,0,0,0,253,212,154,115,0,0,0,22,73,68,65,84,120,156,99,20,50,9,99,96,96,96,98,96,96,96,96,96,0,0,7,54,0,160,178,172,219,124,0,0,0,0,73,69,78,68,174,66,96,130];
+            let mp4=crate::webmedia::build_mjpeg_mp4(&[PNG,PNG],2,2,10);
+            let changed=p.media_autoload(&mut live,b"https://example.test/",|_|Some(mp4.clone()));
+            let _=p.dispatch_channels(&mut live,b"https://example.test/",|_|None,|_|WsEvent::None);
+            r.errors==0&&changed>0
+                &&p.blocks[..p.count].iter().any(|b|trim(&b.buf[..b.len])==b"Meta 2x2")
+                &&p.blocks[..p.count].iter().any(|b|b.video&&Page::photo(b).is_some())
+        },
+        _=>false,
+    };
+    crate::serial::line(if s9_ok{"H5K: BROWSER_MEDIA_OK"}else{"H5K: BROWSER_MEDIA_FAILED"});
+
+    // Pixel: inline punctuation hugs, prose link gaps are one
+    // space, search input grows beside its button.
+    p.parse_at(b"<p>Welcome to <a href='/wiki'>Wikipedia</a>, the <a href='/free'>free</a> encyclopedia.</p>",b"https://example.test/",&[]);
+    let pixel_inline_ok={
+        let(mut i,mut off)=(0,0);
+        let mut ok=false;
+        while let Some(r)=p.next_row(900,&mut i,&mut off){
+            if r.len>=3{
+                // Comma cell starts within 2px of the link cell end.
+                for j in 1..r.len{
+                    let b=&p.blocks[r.cells[j].index];
+                    if trim(&b.buf[..b.len]).starts_with(b","){
+                        ok=r.cells[j].x<=r.cells[j-1].x+r.cells[j-1].w+2;
+                    }
+                }
+            }
+        }
+        ok
+    };
+    p.parse_at_width(b"<form action='/search' style='display:flex;gap:8px'><input name='q' placeholder='Search'><button type='submit'>Go</button></form>",b"https://example.test/",&[],900);
+    let pixel_search_ok={
+        let(mut i,mut off)=(0,0);
+        p.next_row(900,&mut i,&mut off).is_some_and(|r|
+            r.len==2&&r.cells[0].w>600&&r.cells[1].x+r.cells[1].w<=900)
+    };
+    let pixel2_ok=pixel_inline_ok&&pixel_search_ok;
+    crate::serial::line(if pixel2_ok{"H5K: BROWSER_PIXEL_INLINE_OK"}else{"H5K: BROWSER_PIXEL_INLINE_FAILED"});
+    if !pixel2_ok{crate::serial::metric("H5K: BROWSER_PIXEL_INLINE_DETAIL=",(pixel_inline_ok as u64)|((pixel_search_ok as u64)<<1));}
+    crate::serial::metric("H5K: BROWSER_SELFTEST_DETAIL=",(nested_ok as u64)|((picture_ok as u64)<<1)|((pseudo_ok as u64)<<2)|((var_ok as u64)<<3)|((nav_ok as u64)<<4)|((typography_ok as u64)<<5)|((modern_grid_ok as u64)<<6)|((percentage_max_ok as u64)<<7)|((long_ok as u64)<<8)|((margin_ok as u64)<<9)|((expanded as u64)<<10)|((hi5script_ok as u64)<<11)|((images_ok as u64)<<12)|((lexical_ok as u64)<<13)|((modern_ok as u64)<<14)|((cascade_ok as u64)<<15)|((inline_ok as u64)<<16)|((flex_ok as u64)<<17)|((mixed_grid_ok as u64)<<18)|((media_ok as u64)<<19)|((tracks_ok as u64)<<20)|((ok as u64)<<21)|((css_ok as u64)<<22)|((form_ok as u64)<<23)|((result_ok as u64)<<24)|((interstitial_ok as u64)<<25)|((empty_ok as u64)<<26)|((layout_ok as u64)<<27)|((script_ok as u64)<<28)|((responsive_ok as u64)<<29)|((wide_ok as u64)<<30)|((box_ok as u64)<<31)|((child_ok as u64)<<32)|((grid_ok as u64)<<33)|((entity_ok as u64)<<34)|((rgb_ok as u64)<<35)|((coreweb::self_test() as u64)<<36)|((webp_ok as u64)<<37)|((webfont_ok as u64)<<38)|((pixel_targets_ok as u64)<<39)|((pixel_ok as u64)<<40)|((s7_ok as u64)<<41)|((s8_ok as u64)<<42)|((s9_ok as u64)<<43)|((s10_ok as u64)<<44)|((pixel2_ok as u64)<<45));
+    bbc_ok&&nested_ok&&picture_ok&&pseudo_ok&&var_ok&&nav_ok&&typography_ok&&modern_grid_ok&&percentage_max_ok&&long_ok&&margin_ok&&expanded&&hi5script_ok&&images_ok&&lexical_ok&&modern_ok&&cascade_ok&&inline_ok&&flex_ok&&mixed_grid_ok&&media_ok&&tracks_ok&&ok&&css_ok&&form_ok&&result_ok&&interstitial_ok&&empty_ok&&layout_ok&&script_ok&&responsive_ok&&wide_ok&&box_ok&&child_ok&&grid_ok&&entity_ok&&rgb_ok&&coreweb::self_test()&&pixel_ok&&webp_ok&&webfont_ok&&pixel_targets_ok&&s7_ok&&s8_ok&&s9_ok&&s10_ok&&pixel2_ok&&Bitmap::parse(b"BM").is_none()
 }
