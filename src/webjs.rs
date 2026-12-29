@@ -347,7 +347,7 @@ impl NativeSession{
         req.extend_from_slice(&self.id.to_le_bytes());req.extend_from_slice(&(src.len()as u32).to_le_bytes());
         req.extend_from_slice(&ms.to_le_bytes());req.extend_from_slice(src);
         if !self.rt.worker_send(self.pid,&req){return Err("Native JS request rejected");}
-        Ok(crate::platform::ticks().saturating_add(ms as u64/10+200))
+        Ok(crate::platform::ticks().saturating_add(ms as u64/10+50))
     }
     fn validate_reply(&self,reply:Vec<u8>)->Result<Vec<u8>,&'static str>{
                 if reply.len()<16||&reply[..4]!=b"H5QR"||reply[4]!=1||reply[6]!=0||reply[7]!=0||
@@ -376,6 +376,7 @@ impl NativeSession{
         // turn can handle input, then resume the same isolated worker.
         let start=crate::platform::ticks();
         for _ in 0..64{
+            if crate::platform::ticks()>=deadline{return Err("JavaScript time slice exceeded");}
             if let Some(reply)=self.rt.worker_take(self.pid){return self.validate_reply(reply).map(Some);}
             if crate::platform::ticks()>=deadline{return Err("JavaScript time slice exceeded");}
             if !self.rt.run_one(){
@@ -388,7 +389,7 @@ impl NativeSession{
     }
     fn exchange(&mut self,op:u8,src:&[u8])->Result<Vec<u8>,&'static str>{
         if self.deferred.is_some(){return Err("Native JS request already active");}
-        let deadline=self.send_request(op,src,if self.short{1000}else{15000}.min(self.slice_ms))?;
+        let deadline=self.send_request(op,src,(if self.short{1000}else{15000}).min(self.slice_ms))?;
         loop{if let Some(reply)=self.poll_request(deadline)?{return Ok(reply);} }
     }
     // Real guest CPU preemption: one runtime dispatch per poll, retaining the
@@ -403,7 +404,12 @@ impl NativeSession{
                 actual=6;payload=b"";
             }
         }
-        self.deferred=Some(self.send_request(actual,payload,if matches!(op,1|10|12){30000}else if self.short{1000}else{15000}.min(self.slice_ms))?);Ok(())
+        // Cycle 2: the per-script slice cap must bound eval/module/job ops.
+        // Previously `.min(slice_ms)` bound only to the final else arm, so
+        // op 1/10/12 always ran with a 30s worker budget regardless of the
+        // armed slice (YouTube 1.26MB bundle stall, ordinal 29/43).
+        let ms=(if matches!(op,1|10|12){30000}else if self.short{1000}else{15000}).min(self.slice_ms);
+        self.deferred=Some(self.send_request(actual,payload,ms)?);Ok(())
     }
     fn poll_deferred(&mut self)->Result<Option<Vec<u8>>,&'static str>{
         let deadline=self.deferred.ok_or("Native JS request not active")?;

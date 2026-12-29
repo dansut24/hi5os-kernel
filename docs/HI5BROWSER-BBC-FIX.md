@@ -369,3 +369,55 @@ Batch 5 addendum (screenshot-loop cycle 1, corpus 2026-12-28):
   flex-grow/max-width container centring (Menu/search right-aligned),
   skip-link `:not(:focus)` visually-hidden, SVG even-odd counters in
   the crown, cookie-banner JS sync-back, `insertAdjacentHTML`.
+
+Cycle 2 (2026-12-29, Daniel priority HTML/CSS/JS + YouTube staged):
+- JS eval containment: root cause of the YouTube stall (1.26MB bundle,
+  ordinal 29/43, queue never finished, no thumbnails requested) was
+  operator precedence in `NativeSession::start_deferred`: `.min(slice_ms)`
+  bound only to the final else arm, so eval/module/job ops always ran
+  with a 30s worker budget regardless of the armed slice. Fixed in
+  webjs.rs (also sync exchange, deadline slack 200->50 ticks, deadline
+  checked inside the poll loop). Per-script cap 30s->12s, >256KB
+  bundles 6s, essential floor 15s->8s, plus a step_js watchdog that
+  finishes degraded (banner, image stage, scroll) if a slice overruns
+  its cap by >1s even if the worker interrupt never reports.
+- Layout: flex-grow/flex shorthand, justify-content
+  (center/end/space-between/space-around/evenly) in flex rows and
+  packing, container max-width/width propagation to children (centred
+  containers no longer run full viewport width), group max/centre in
+  grid/equal tracks.
+- Skip-link: `left/top:-9999px` absolute pattern hides; `:not(:focus)`
+  already matched correctly (fixture covers both).
+- SVG: combined-subpath fill with fill-rule evenodd/nonzero (winding),
+  so counters/holes (GOV.UK crown) no longer paint solid.
+- Video stage 1: `<video poster>` image block + play badge, dark
+  placeholder + badge without poster. No playback claim.
+- JS DOM: insertAdjacentHTML/Text, innerHTML text-level, append/
+  prepend/remove/replaceWith/before/after, style object + dataset +
+  hidden, sync-back of hidden/display:none/visibility and style
+  colour/background. customElements define/upgrade, attachShadow,
+  Intersection/Mutation/ResizeObserver shims, Event/CustomEvent,
+  performance timing/mark/measure, URL/URLSearchParams,
+  TextEncoder/Decoder, geometry stubs.
+- YouTube S1 (site-specific, labelled): native ytInitialData
+  extraction of bounded title/thumbnail/related entries with watch
+  links; watch page og:title + poster/related + honest
+  playback-not-supported note. Not the YouTube app, not playback.
+Fixtures: detail bits 28-33 (flex/justify/container, skip-link, SVG
+fill-rule crown, video poster, YouTube extraction, JS DOM shims +
+sync-back), detail 0x3ffffffff when all pass.
+Qualification (final code): host 46/46, Hi5FS PASS, UEFI build exit 0,
+smoke 512 PASS detail 0x3ffffffff, network length PASS, plain browse
+PASS 10, perturbed-latency (queued-image 0.35s->1.0s) browse PASS 10
+(network.py restored hash-identical).
+Screenshot gate after-cycle2 (GOV.UK, example, HN, Wikipedia, Bing,
+YouTube home/watch): GOV.UK skip-link gone (escaped-ident selector
+fix for :not(.\:focus)), crown detailed, search restored, Popular
+3-col; example insertAdjacentHTML runs; YouTube watch title/poster
+thumbnails with play badge/related + honest note, queue finishes
+degraded with slice death reported and images loaded; YouTube home
+signed-out feed has no video list for this client, honest note shown,
+queue finishes degraded (was blank JS wall, queue never finished).
+Known: Wikipedia RL bundle now dies in slice (executed 0, static
+readable, images loaded) - containment holds, execution regression
+recorded for next cycle. No playback claim.
