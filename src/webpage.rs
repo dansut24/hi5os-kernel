@@ -20,7 +20,7 @@ struct PhotoView<'a>{w:usize,h:usize,bytes:&'a[u8]}
 const CSS_LIMIT:usize=32;
 fn css_link_cap()->usize{if crate::heap::capacity()>=512*1024*1024{CSS_LIMIT}else{8}}
 fn rule_cap()->usize{let h=crate::heap::capacity();if h>=768*1024*1024{32768}else if h>=512*1024*1024{16384}else{RULE_CAP}}
-const PIX_W:usize=320;const PIX_H:usize=180;const PIX_CAP:usize=PIX_W*PIX_H*3;
+const PIX_W:usize=480;const PIX_H:usize=270;const PIX_CAP:usize=PIX_W*PIX_H*3;
 #[derive(Clone,Copy)]struct Photo{w:usize,h:usize,bytes:[u8;PIX_CAP]}
 const NO_PHOTO:Photo=Photo{w:0,h:0,bytes:[0;PIX_CAP]};
 static mut PHOTOS:[Photo;BASE_IMAGES]=[NO_PHOTO;BASE_IMAGES];
@@ -35,10 +35,13 @@ const TEXT:usize=192;
 #[derive(Clone,Copy)]struct LayoutGroup{id:u16,item:u16,cols:u8,tracks:[u16;4],gap:u8,justify:u8,max_w:u16,center:bool,align:u8}
 const NO_GROUP:LayoutGroup=LayoutGroup{id:0,item:0,cols:0,tracks:[0;4],gap:0,justify:0,max_w:0,center:false,align:0};
 const GROUP_DEPTH:usize=3;
-#[derive(Clone,Copy)]struct Block{buf:[u8;TEXT],len:usize,kind:u8,color:Option<Color>,bg:Option<Color>,id:[u8;32],id_len:usize,link:u16,image:u8,align:u8,padding:u8,margin:u8,hidden:bool,display:Option<bool>,align_set:bool,layout:u8,columns:u8,tracks:[u16;4],gap:u8,group:u16,item:u16,group_cols:u8,group_tracks:[u16;4],group_gap:u8,outer:[LayoutGroup;GROUP_DEPTH-1],outer_len:u8,flow:u16,node:u16,width_px:u16,width_pct:u8,max_px:u16,max_pct:u8,min_h:u16,auto_margin:bool,list_none:bool,abs_pos:bool,clip_hidden:bool,button:bool,declared:u32,flex_column:bool,inline_display:bool,underline:Option<bool>,font_px:u8,font_bold:Option<bool>,line_h_pct:u16,line_h_px:u16,indent_hidden:bool,float_pack:bool,vis_hidden:bool,opacity_zero:bool,gone:bool,bg2:Option<Color>,border_color:Option<Color>,border_w:u8,radius:u8,shadow:bool,flex_grow:u8,justify:u8,pack_justify:u8,group_justify:u8,group_max:u16,group_center:bool,neg_offset:bool,video:bool,anc_bg:Option<Color>,pad_v:u8,mar_v:u8,push_right:bool,push_left:bool,align_items:u8,group_align:u8,brk:u16,box_sizing:bool,colspan:u8}
-const EMPTY:Block=Block{buf:[0;TEXT],len:0,kind:0,color:None,bg:None,id:[0;32],id_len:0,link:0,image:0,align:0,padding:0,margin:0,hidden:false,display:None,align_set:false,layout:0,columns:0,tracks:[0;4],gap:0,group:0,item:0,group_cols:0,group_tracks:[0;4],group_gap:0,outer:[NO_GROUP;GROUP_DEPTH-1],outer_len:0,flow:0,node:0,width_px:0,width_pct:0,max_px:0,max_pct:0,min_h:0,auto_margin:false,list_none:false,abs_pos:false,clip_hidden:false,button:false,declared:0,flex_column:false,inline_display:false,underline:None,font_px:0,font_bold:None,line_h_pct:0,line_h_px:0,indent_hidden:false,float_pack:false,vis_hidden:false,opacity_zero:false,gone:false,bg2:None,border_color:None,border_w:0,radius:0,shadow:false,flex_grow:0,justify:0,pack_justify:0,group_justify:0,group_max:0,group_center:false,neg_offset:false,video:false,anc_bg:None,pad_v:0,mar_v:0,push_right:false,push_left:false,align_items:0,group_align:0,brk:0,box_sizing:false,colspan:0};
+#[derive(Clone,Copy)]struct Block{buf:[u8;TEXT],len:usize,kind:u8,color:Option<Color>,bg:Option<Color>,id:[u8;32],id_len:usize,link:u16,image:u8,align:u8,padding:u8,margin:u8,hidden:bool,display:Option<bool>,align_set:bool,layout:u8,columns:u8,tracks:[u16;4],gap:u8,group:u16,item:u16,group_cols:u8,group_tracks:[u16;4],group_gap:u8,outer:[LayoutGroup;GROUP_DEPTH-1],outer_len:u8,flow:u16,node:u16,width_px:u16,width_pct:u8,max_px:u16,max_pct:u8,min_h:u16,auto_margin:bool,list_none:bool,abs_pos:bool,clip_hidden:bool,button:bool,declared:u32,flex_column:bool,inline_display:bool,underline:Option<bool>,font_px:u8,font_bold:Option<bool>,line_h_pct:u16,line_h_px:u16,indent_hidden:bool,float_pack:bool,vis_hidden:bool,opacity_zero:bool,gone:bool,bg2:Option<Color>,border_color:Option<Color>,border_w:u8,radius:u8,shadow:bool,flex_grow:u8,justify:u8,pack_justify:u8,group_justify:u8,group_max:u16,group_center:bool,neg_offset:bool,video:bool,anc_bg:Option<Color>,pad_v:u8,mar_v:u8,push_right:bool,push_left:bool,align_items:u8,group_align:u8,brk:u16,box_sizing:bool,colspan:u8,pos_x:i16,pos_y:i16,pos_flags:u8,z:i16,rel_pos:bool,aspect_w:u16,aspect_h:u16,min_px:u16}
+const EMPTY:Block=Block{buf:[0;TEXT],len:0,kind:0,color:None,bg:None,id:[0;32],id_len:0,link:0,image:0,align:0,padding:0,margin:0,hidden:false,display:None,align_set:false,layout:0,columns:0,tracks:[0;4],gap:0,group:0,item:0,group_cols:0,group_tracks:[0;4],group_gap:0,outer:[NO_GROUP;GROUP_DEPTH-1],outer_len:0,flow:0,node:0,width_px:0,width_pct:0,max_px:0,max_pct:0,min_h:0,auto_margin:false,list_none:false,abs_pos:false,clip_hidden:false,button:false,declared:0,flex_column:false,inline_display:false,underline:None,font_px:0,font_bold:None,line_h_pct:0,line_h_px:0,indent_hidden:false,float_pack:false,vis_hidden:false,opacity_zero:false,gone:false,bg2:None,border_color:None,border_w:0,radius:0,shadow:false,flex_grow:0,justify:0,pack_justify:0,group_justify:0,group_max:0,group_center:false,neg_offset:false,video:false,anc_bg:None,pad_v:0,mar_v:0,push_right:false,push_left:false,align_items:0,group_align:0,brk:0,box_sizing:false,colspan:0,pos_x:0,pos_y:0,pos_flags:0,z:0,rel_pos:false,aspect_w:0,aspect_h:0,min_px:0};
 #[derive(Clone,Copy)]pub struct Page{viewport:usize,links:[(u32,u16);PAGE_LINK_CAP],link_count:usize,link_bytes:[u8;PAGE_URL_BYTES],link_used:usize,blocks:[Block;MAX],pub count:usize,pub styled:usize,pub css_rules:usize,pub images:usize,pub scripts:usize,pub stylesheets:[Link;CSS_LIMIT],pub stylesheet_count:usize,pub image_urls:[Link;IMAGE_LIMIT],pub image_count:usize,pub loaded_images:usize,pub dom_nodes:usize,pub requires_js:bool,pub empty_document:bool,pub truncated:bool,pub form:Form,pub form_focus:bool,title:[u8;96],title_len:usize,pub diag_dropped_selector:usize,pub diag_dropped_at:usize,pub diag_dropped_decl:usize,pub diag_hidden_dropped:usize,pub diag_first_heading:usize,pub diag_rule_cap_dropped:usize,pub bg_image:u8,pub page_bg:Option<Color>}
 pub static mut PAGE:Page=Page::new();
+// Host-injected document.cookie value for the next JS bootstrap.
+static mut COOKIE_INIT:[u8;4096]=[0;4096];static mut COOKIE_INIT_LEN:usize=0;
+pub fn set_cookie_init(v:&[u8]){unsafe{let n=v.len().min(4096);(*core::ptr::addr_of_mut!(COOKIE_INIT))[..n].copy_from_slice(&v[..n]);*core::ptr::addr_of_mut!(COOKIE_INIT_LEN)=n;}}
 // Cache storage has no initial Page value. Keep multi-MiB tab snapshots in
 // zero-fill/uninitialised PE storage rather than four prebuilt .data images.
 // Only slots explicitly written by cache_save/cache_move may be read.
@@ -112,7 +115,7 @@ fn track(s:&[u8])->Option<u16>{
     let s=if let Some(inner)=s.strip_prefix(b"minmax(").and_then(|v|v.strip_suffix(b")")){
         let at=css_delimiter(inner,b',')?;let min=trim(&inner[..at]);let max=trim(&inner[at+1..]);
         if max==b"auto"{return Some(AUTO_TRACK);}
-        if !matches!(min,b"0"|b"0px"|b"auto"){return None;}if !max.ends_with(b"fr"){return None;}max
+        let _=min;if !max.ends_with(b"fr"){return None;}max
     }else{s};
     if s==b"auto"{return Some(AUTO_TRACK);}
     let (n,fixed)=if let Some(v)=s.strip_suffix(b"px"){(v,true)}else{(s.strip_suffix(b"fr")?,false)};
@@ -123,7 +126,13 @@ fn track(s:&[u8])->Option<u16>{
 fn grid_tracks(s:&[u8])->Option<(u8,[u16;4])>{
     let s=trim(s);let mut tracks=[0u16;4];let mut n=0;
     if let Some(inner)=s.strip_prefix(b"repeat(").and_then(|v|v.strip_suffix(b")")){
-        let comma=inner.iter().position(|b|*b==b',')?;let count=trim(&inner[..comma]);if count.len()!=1||!(b'1'..=b'4').contains(&count[0]){return None;}
+        let comma=inner.iter().position(|b|*b==b',')?;let count=trim(&inner[..comma]);
+        if count==b"auto-fill"||count==b"auto-fit"{
+            // repeat(auto-fill,minmax(200px,1fr)): bounded 3-col approx;
+            // row former wraps remaining items to following rows.
+            let t=track(trim(&inner[comma+1..]))?;tracks=[t,t,t,0];return Some((3,tracks));
+        }
+        if count.len()!=1||!(b'1'..=b'4').contains(&count[0]){return None;}
         n=(count[0]-48)as usize;let t=track(trim(&inner[comma+1..]))?;tracks[..n].fill(t);
      }else{
         let mut start=0;let mut depth=0usize;
@@ -272,7 +281,7 @@ fn style(b:&mut Block,s:&[u8],important:bool,vars:Option<&[CssVar]>){
         else if k.eq_ignore_ascii_case(b"text-indent"){let neg=v.starts_with(b"-");let n=dim(v.strip_prefix(b"-").unwrap_or(v)).unwrap_or(0);b.indent_hidden=neg&&n>=100;TEXT_INDENT}
         else if k.eq_ignore_ascii_case(b"text-align"){if matches!(v,b"left"|b"start"|b"center"|b"right"|b"end"|b"justify"){b.align_set=true;b.align=if v==b"center"{1}else if matches!(v,b"right"|b"end"){2}else{0};ALIGN}else{0}}
         else if k.eq_ignore_ascii_case(b"text-decoration")||k.eq_ignore_ascii_case(b"text-decoration-line"){if matches!(v,b"none"|b"underline"){b.underline=Some(v==b"underline");DECORATION}else{0}}
-        else if k.eq_ignore_ascii_case(b"position"){if matches!(v,b"static"|b"relative"|b"absolute"|b"fixed"|b"sticky"){b.abs_pos=matches!(v,b"absolute"|b"fixed");POSITION}else{0}}
+        else if k.eq_ignore_ascii_case(b"position"){if matches!(v,b"static"|b"relative"|b"absolute"|b"fixed"|b"sticky"){b.abs_pos=matches!(v,b"absolute"|b"fixed");b.rel_pos=matches!(v,b"relative"|b"sticky");POSITION}else{0}}
         else if k.eq_ignore_ascii_case(b"clip")||k.eq_ignore_ascii_case(b"clip-path"){if v.starts_with(b"rect(0")||v.starts_with(b"inset(50%"){b.clip_hidden=true;CLIP}else if matches!(v,b"auto"|b"none"){b.clip_hidden=false;CLIP}else{0}}
         else if k.eq_ignore_ascii_case(b"width"){if v==b"auto"{b.width_px=0;b.width_pct=0;WIDTH}else if let Some(n)=v.strip_suffix(b"%").and_then(dim).filter(|n|*n>0){b.width_pct=n.min(100)as u8;b.width_px=0;WIDTH}else if let Some(n)=dim(v).filter(|n|*n>0){b.width_px=n;b.width_pct=0;WIDTH}else{0}}
         else if k.eq_ignore_ascii_case(b"max-width"){if v==b"none"{b.max_px=0;b.max_pct=0;MAX_WIDTH}else if let Some(n)=v.strip_suffix(b"%").and_then(dim).filter(|n|*n>0){b.max_pct=n.min(100)as u8;b.max_px=0;MAX_WIDTH}else if let Some(n)=dim(v){b.max_px=n;b.max_pct=0;MAX_WIDTH}else{0}}
@@ -318,7 +327,22 @@ fn style(b:&mut Block,s:&[u8],important:bool,vars:Option<&[CssVar]>){
             if a!=255{b.align_items=a;ALIGN_ITEMS}else{0}}
         else if k.eq_ignore_ascii_case(b"box-sizing"){if matches!(v,b"border-box"|b"content-box"){b.box_sizing=v==b"border-box";BOX_SIZING}else{0}}
         else if k.eq_ignore_ascii_case(b"justify-content"){let j=if matches!(v,b"center"){1}else if matches!(v,b"flex-end"|b"end"|b"right"){2}else if v==b"space-between"{3}else if matches!(v,b"space-around"|b"space-evenly"){4}else if matches!(v,b"flex-start"|b"start"|b"left"|b"normal"){0}else{255};if j!=255{b.justify=j;JUSTIFY}else{0}}
-        else if k.eq_ignore_ascii_case(b"left")||k.eq_ignore_ascii_case(b"top")||k.eq_ignore_ascii_case(b"right")||k.eq_ignore_ascii_case(b"bottom")||k.eq_ignore_ascii_case(b"inset-inline-start")||k.eq_ignore_ascii_case(b"inset-block-start"){let neg=v.starts_with(b"-");let n=dim(v.strip_prefix(b"-").unwrap_or(v)).unwrap_or(0);if neg&&n>=100{b.neg_offset=true;OFFSET}else if !neg{b.neg_offset=false;OFFSET}else{0}}
+        else if k.eq_ignore_ascii_case(b"left")||k.eq_ignore_ascii_case(b"top")||k.eq_ignore_ascii_case(b"right")||k.eq_ignore_ascii_case(b"bottom")||k.eq_ignore_ascii_case(b"inset-inline-start")||k.eq_ignore_ascii_case(b"inset-block-start"){
+            let neg=v.starts_with(b"-");let n=dim(v.strip_prefix(b"-").unwrap_or(v)).unwrap_or(0);
+            let signed=if neg{-(n as i32)}else{n as i32};
+            if k.eq_ignore_ascii_case(b"left")||k.eq_ignore_ascii_case(b"inset-inline-start"){b.pos_x=signed.clamp(-2048,2048)as i16;b.pos_flags|=1;}
+            else if k.eq_ignore_ascii_case(b"right"){b.pos_x=signed.clamp(-2048,2048)as i16;b.pos_flags|=4;}
+            else if k.eq_ignore_ascii_case(b"top")||k.eq_ignore_ascii_case(b"inset-block-start"){b.pos_y=signed.clamp(-2048,2048)as i16;b.pos_flags|=2;}
+            else{b.pos_y=signed.clamp(-2048,2048)as i16;b.pos_flags|=8;}
+            if neg&&n>=100{b.neg_offset=true;}else if !neg{b.neg_offset=false;}
+            OFFSET}
+        else if k.eq_ignore_ascii_case(b"z-index"){let t=trim(v);let neg=t.starts_with(b"-");let n=dim(t.strip_prefix(b"-").unwrap_or(t)).unwrap_or(0)as i32;b.z=(if neg{-n}else{n}).clamp(-999,999)as i16;OFFSET}
+        else if k.eq_ignore_ascii_case(b"aspect-ratio"){
+            let mut it=v.split(|c|*c==b'/');let a=it.next().and_then(dim);let bb=it.next().and_then(dim);
+            if let (Some(a),Some(bb))=(a,bb){if a>0&&bb>0{b.aspect_w=a;b.aspect_h=bb;OFFSET}else{0}}else{0}}
+        else if k.eq_ignore_ascii_case(b"min-width"){if let Some(n)=dim(v){b.min_px=n;WIDTH}else{0}}
+        else if k.eq_ignore_ascii_case(b"max-height"){if let Some(n)=dim(v){b.min_h=b.min_h.min(n.min(600));HEIGHT}else{0}}
+        else if k.eq_ignore_ascii_case(b"flex-wrap")||k.eq_ignore_ascii_case(b"order")||k.eq_ignore_ascii_case(b"align-content")||k.eq_ignore_ascii_case(b"object-fit")||k.eq_ignore_ascii_case(b"overflow")||k.eq_ignore_ascii_case(b"overflow-x")||k.eq_ignore_ascii_case(b"overflow-y"){OFFSET}
         else if k.eq_ignore_ascii_case(b"display"){if v==b"none"{b.display=Some(false);b.layout=0;b.inline_display=false;DISPLAY}else if [b"block".as_slice(),b"inline",b"inline-block",b"flex",b"inline-flex",b"grid",b"inline-grid",b"table",b"table-row",b"table-cell",b"list-item",b"contents"].contains(&v){b.display=Some(true);b.inline_display=matches!(v,b"inline"|b"inline-block"|b"inline-flex"|b"inline-grid"|b"table-cell");b.layout=if matches!(v,b"flex"|b"inline-flex"|b"table"|b"table-row"){1}else if matches!(v,b"grid"|b"inline-grid"){2}else if v==b"contents"{4}else{0};DISPLAY}else{0}}
         else{0};b.declared|=bit;
     }
@@ -330,7 +354,7 @@ fn merge_style(b:&mut Block,s:&Block){
     if f&WIDTH!=0{b.width_px=s.width_px;b.width_pct=s.width_pct;}if f&MAX_WIDTH!=0{b.max_px=s.max_px;b.max_pct=s.max_pct;}if f&HEIGHT!=0{b.min_h=s.min_h;}
     if f&LIST!=0{b.list_none=s.list_none;}if f&PADDING!=0{b.padding=s.padding;b.pad_v=s.pad_v;}if f&MARGIN!=0{b.margin=s.margin;b.mar_v=s.mar_v;b.auto_margin=s.auto_margin;b.push_right=s.push_right;b.push_left=s.push_left;}
     if f&GAP!=0{b.gap=s.gap;}if f&GRID!=0{b.columns=s.columns;b.tracks=s.tracks;}if f&DIRECTION!=0{b.flex_column=s.flex_column;}
-    if f&DECORATION!=0{b.underline=s.underline;}if f&FONT_SIZE!=0{b.font_px=s.font_px;}if f&FONT_WEIGHT!=0{b.font_bold=s.font_bold;}if f&LINE_HEIGHT!=0{b.line_h_pct=s.line_h_pct;b.line_h_px=s.line_h_px;}if f&TEXT_INDENT!=0{b.indent_hidden=s.indent_hidden;}if f&DISPLAY!=0{b.display=s.display;b.layout=s.layout;b.inline_display=s.inline_display;}if f&FLOAT!=0{b.float_pack=s.float_pack;}if f&VISIBILITY!=0{b.vis_hidden=s.vis_hidden;}if f&OPACITY!=0{b.opacity_zero=s.opacity_zero;}if f&BORDER!=0{b.border_w=s.border_w;b.border_color=s.border_color;}if f&RADIUS!=0{b.radius=s.radius;}if f&SHADOW!=0{b.shadow=s.shadow;}if f&FLEX_GROW!=0{b.flex_grow=s.flex_grow;}if f&JUSTIFY!=0{b.justify=s.justify;}if f&OFFSET!=0{b.neg_offset=s.neg_offset;}if f&ALIGN_ITEMS!=0{b.align_items=s.align_items;}if f&BOX_SIZING!=0{b.box_sizing=s.box_sizing;}b.declared|=f;
+    if f&DECORATION!=0{b.underline=s.underline;}if f&FONT_SIZE!=0{b.font_px=s.font_px;}if f&FONT_WEIGHT!=0{b.font_bold=s.font_bold;}if f&LINE_HEIGHT!=0{b.line_h_pct=s.line_h_pct;b.line_h_px=s.line_h_px;}if f&TEXT_INDENT!=0{b.indent_hidden=s.indent_hidden;}if f&DISPLAY!=0{b.display=s.display;b.layout=s.layout;b.inline_display=s.inline_display;}if f&FLOAT!=0{b.float_pack=s.float_pack;}if f&VISIBILITY!=0{b.vis_hidden=s.vis_hidden;}if f&OPACITY!=0{b.opacity_zero=s.opacity_zero;}if f&BORDER!=0{b.border_w=s.border_w;b.border_color=s.border_color;}if f&RADIUS!=0{b.radius=s.radius;}if f&SHADOW!=0{b.shadow=s.shadow;}if f&FLEX_GROW!=0{b.flex_grow=s.flex_grow;}if f&JUSTIFY!=0{b.justify=s.justify;}if f&OFFSET!=0{b.neg_offset=s.neg_offset;b.pos_x=s.pos_x;b.pos_y=s.pos_y;b.pos_flags=s.pos_flags;if s.z!=0{b.z=s.z;}if s.aspect_w>0{b.aspect_w=s.aspect_w;b.aspect_h=s.aspect_h;}}if f&POSITION!=0{b.rel_pos=s.rel_pos;}if f&WIDTH!=0&&s.min_px>0{b.min_px=s.min_px;}if f&ALIGN_ITEMS!=0{b.align_items=s.align_items;}if f&BOX_SIZING!=0{b.box_sizing=s.box_sizing;}b.declared|=f;
 }
 #[derive(Clone,Copy)]struct Cell{index:usize,start:usize,end:usize,x:usize,w:usize,last:usize,dy:usize}
 const FLOW_CELLS:usize=12;
@@ -344,6 +368,7 @@ struct LayoutRow{cells:[Cell;FLOW_CELLS],len:usize,h:usize}
 // remaining defer/async/module scripts are skipped, not fetched or run.
 // Slice kind codes for diagnostics (S2): 0 essential, 1 defer, 2 async,
 // 3 module, 4 bootstrap, 5 lifecycle, 6 DOM sync.
+pub struct ApiRequest{pub url:alloc::vec::Vec<u8>,pub method:alloc::vec::Vec<u8>,pub body:alloc::vec::Vec<u8>,pub headers:alloc::vec::Vec<(alloc::vec::Vec<u8>,alloc::vec::Vec<u8>)>,pub creds:bool}
 pub const JS_EXEC_BUDGET_TICKS:u64=6000;
 // Batch 5: banner policy. "Partial" is reserved for slice/budget stops;
 // skipped-only and error reports after essentials complete are neutral
@@ -602,7 +627,7 @@ impl Page{
             if depth>=coreweb::DEPTH&&!void{self.push(&mut b);overflow=1;continue;}
             // Keep each source element with explicit parent/child/sibling relationships.
             let node=dom.append(parents[depth-1],start,p-start,false).unwrap_or(parents[depth-1]);
-            let mut next=computed[depth-1];next.len=0;next.id_len=0;next.image=0;next.node=node as u16;next.padding=0;next.margin=0;next.pad_v=0;next.mar_v=0;next.align_items=0;next.display=None;next.align_set=false;next.declared=0;next.flex_column=false;next.inline_display=false;next.layout=0;next.columns=0;next.tracks=[0;4];next.gap=0;next.width_px=0;next.width_pct=0;next.max_px=0;next.max_pct=0;next.auto_margin=false;next.min_h=0;next.abs_pos=false;next.clip_hidden=false;next.indent_hidden=false;next.opacity_zero=false;next.border_w=0;next.border_color=None;next.radius=0;next.shadow=false;next.justify=0;next.anc_bg=match computed[depth-1].bg{Some(c)if c!=[255,255,255]=>Some(c),_=>computed[depth-1].anc_bg.or(computed[depth-1].bg)};next.neg_offset=false;next.video=false;next.pack_justify=computed[depth-1].justify;next.button=tag.eq_ignore_ascii_case(b"button");if !void&&!inline_tag(tag){next.flow=node as u16;}let parent=computed[depth-1];if parent.layout==1||parent.layout==2{
+            let mut next=computed[depth-1];next.len=0;next.id_len=0;next.image=0;next.node=node as u16;next.padding=0;next.margin=0;next.pad_v=0;next.mar_v=0;next.align_items=0;next.display=None;next.align_set=false;next.declared=0;next.flex_column=false;next.inline_display=false;next.layout=0;next.columns=0;next.tracks=[0;4];next.gap=0;next.width_px=0;next.width_pct=0;next.max_px=0;next.max_pct=0;next.auto_margin=false;next.min_h=0;next.abs_pos=false;next.rel_pos=false;next.pos_x=0;next.pos_y=0;next.pos_flags=0;next.z=0;next.min_px=0;next.clip_hidden=false;next.indent_hidden=false;next.opacity_zero=false;next.border_w=0;next.border_color=None;next.radius=0;next.shadow=false;next.justify=0;next.anc_bg=match computed[depth-1].bg{Some(c)if c!=[255,255,255]=>Some(c),_=>computed[depth-1].anc_bg.or(computed[depth-1].bg)};next.neg_offset=false;next.video=false;next.pack_justify=computed[depth-1].justify;next.button=tag.eq_ignore_ascii_case(b"button");if !void&&!inline_tag(tag){next.flow=node as u16;}let parent=computed[depth-1];if parent.layout==1||parent.layout==2{
                 if parent.group!=0&&parent.group!=parent.node{
                     if (next.outer_len as usize)<next.outer.len(){let n=next.outer_len as usize;next.outer[n]=LayoutGroup{id:parent.group,item:parent.item,cols:parent.group_cols,tracks:parent.group_tracks,gap:parent.group_gap,justify:parent.group_justify,max_w:parent.group_max,center:parent.group_center,align:parent.group_align};next.outer_len+=1;}
                 }
@@ -654,6 +679,16 @@ impl Page{
             }
             if next.layout==1&&next.flex_column{next.layout=3;}if next.layout==4{next.layout=parent.layout;next.columns=parent.columns;next.tracks=parent.tracks;next.gap=parent.gap;next.flex_column=parent.flex_column;next.flow=parent.flow;}else if next.inline_display{next.flow=parent.flow;}else if next.display==Some(true)&&!void{next.flow=if inline_tag(tag)&&next.layout==0&&(parent.float_pack||parent.inline_display){parent.flow}else{node as u16};}
             if let Some(v)=attr(a,b"id"){let n=v.len().min(32);next.id[..n].copy_from_slice(&v[..n]);next.id_len=n;}
+            // Cosmetic ad hiding (general, token-based to avoid false
+            // positives like "header"/"shadow"): class/id tokens that
+            // are exactly ad markers hide the element subtree root.
+            {
+                let ad_token=|v:&[u8]|v.split(|c|matches!(c,b' '|b'-'|b'_'|b'\t')).any(|t|
+                    [b"ad".as_slice(),b"ads",b"advert",b"advertisement",b"adslot",b"adbanner",b"sponsored",b"taboola",b"outbrain"].iter().any(|m|t.eq_ignore_ascii_case(m)));
+                if attr(a,b"class").is_some_and(ad_token)||attr(a,b"id").is_some_and(ad_token){
+                    next.gone=true;next.hidden=true;
+                }
+            }
             // aria-hidden affects accessibility, not visual display. An ancestor display:none cannot be overridden by a descendant.
             // Batch 5: visually-hidden (.sr-only) detection no longer requires
             // position:absolute: a clip alone, or a declared 1px width with a
@@ -661,15 +696,18 @@ impl Page{
             // declared on this element (unset is 0/auto, not <=1).
             {let cap=container_cap(&computed[depth-1],self.viewport);if cap>0&&(next.max_px==0||next.max_px>cap){next.max_px=cap;if computed[depth-1].auto_margin{next.auto_margin=true;}}}
             if tag.eq_ignore_ascii_case(b"html")||tag.eq_ignore_ascii_case(b"body"){if let Some(c)=next.bg{self.page_bg=Some(c);}}
-            next.gone=computed[depth-1].gone||next.display==Some(false)||attr(a,b"hidden").is_some()||next.clip_hidden||(next.abs_pos&&next.neg_offset)||(next.width_px==1&&next.min_h<=1&&next.declared&HEIGHT!=0)||(tag.eq_ignore_ascii_case(b"img")&&attr(a,b"width").and_then(dim).is_some_and(|n|n<=1)&&attr(a,b"height").and_then(dim).is_some_and(|n|n<=1));next.hidden=next.gone||next.vis_hidden||next.opacity_zero;
+            next.gone=next.gone||computed[depth-1].gone||next.display==Some(false)||attr(a,b"hidden").is_some()||next.clip_hidden||(next.abs_pos&&next.neg_offset)||(next.width_px==1&&next.min_h<=1&&next.declared&HEIGHT!=0)||(tag.eq_ignore_ascii_case(b"img")&&attr(a,b"width").and_then(dim).is_some_and(|n|n<=1)&&attr(a,b"height").and_then(dim).is_some_and(|n|n<=1));next.hidden=next.gone||next.vis_hidden||next.opacity_zero;
             if tag.eq_ignore_ascii_case(b"form")&&!self.form.ready&&!in_form&&!next.hidden{
                 let method=attr(a,b"method").unwrap_or(b"get");let action=match attr(a,b"action"){None|Some(b"")=>url(base,base),Some(v)=>url(base,v)};
-                if method.eq_ignore_ascii_case(b"get"){if let Some(l)=action{if coreweb::same_origin(base,&l.url[..l.len])||(base.starts_with(b"https://")&&l.url[..l.len].starts_with(b"https://")){self.form=Form::new();self.form.action=l;in_form=true;submit=false;}}}
+                if method.eq_ignore_ascii_case(b"get")||method.eq_ignore_ascii_case(b"post"){if let Some(l)=action{if coreweb::same_origin(base,&l.url[..l.len])||(base.starts_with(b"https://")&&l.url[..l.len].starts_with(b"https://")){self.form=Form::new();self.form.action=l;self.form.post=method.eq_ignore_ascii_case(b"post");in_form=true;submit=false;}}}
+            }
+            if tag.eq_ignore_ascii_case(b"input")&&in_form&&attr(a,b"type").is_some_and(|v|v.eq_ignore_ascii_case(b"hidden")){
+                if let Some(n)=attr(a,b"name"){self.form.add_hidden(n,attr(a,b"value").unwrap_or(&[]));}
             }
             if tag.eq_ignore_ascii_case(b"input")&&in_form&&attr(a,b"type").is_some_and(|v|v.eq_ignore_ascii_case(b"submit"))&&next.hidden{submit=true;}
             if (tag.eq_ignore_ascii_case(b"input")||tag.eq_ignore_ascii_case(b"textarea"))&&in_form&&!next.hidden&&attr(a,b"disabled").is_none()&&attr(a,b"readonly").is_none(){
                 let typ=if tag.eq_ignore_ascii_case(b"textarea"){b"text".as_slice()}else{attr(a,b"type").unwrap_or(b"text")};
-                if !self.form.ready&&(typ.eq_ignore_ascii_case(b"text")||typ.eq_ignore_ascii_case(b"search")){
+                if !self.form.ready&&[b"text".as_slice(),b"search",b"email",b"password",b"tel",b"url",b"number"].iter().any(|t|typ.eq_ignore_ascii_case(t)){
                     if let Some(n)=attr(a,b"name"){if !n.is_empty()&&n.len()<=48&&n.iter().all(|v|v.is_ascii_alphanumeric()||matches!(*v,b'_'|b'-')){self.form.name[..n.len()].copy_from_slice(n);self.form.name_len=n.len();self.form.ready=true;if let Some(v)=attr(a,b"value"){for &byte in v{self.form.input(byte);}}let mut field=next;field.kind=3;
                         if field.width_px==0&&field.width_pct==0{if let Some(n)=attr(a,b"size").and_then(dim).filter(|n|(1..=80).contains(n)){field.width_px=n*8+16;}}
                         // Batch 5: no invented placeholder. A single-space
@@ -828,12 +866,28 @@ impl Page{
             if !id.iter().all(|c|c.is_ascii_alphanumeric()||matches!(*c,b'-'|b'_')){continue;}
             let mut key=[0u8;11];key.copy_from_slice(id);
             if seen.contains(&key){continue;}
+            // Renderer-context gate: bare videoId mentions (menus,
+            // concert/event shelves, "hide" actions) produced junk
+            // titles in cycle 3. Require a video renderer or a
+            // thumbnail object near the id.
+            let ctx_from=at.saturating_sub(400);
+            let ctx=&src[ctx_from..(at+2500).min(src.len())];
+            let renderer=ctx.windows(13).any(|w|w==b"videoRenderer")||ctx.windows(20).any(|w|w==b"compactVideoRenderer")||ctx.windows(11).any(|w|w==b"\"thumbnail\"");
+            if !renderer{continue;}
+            // Watch page: skip the main video in the related list.
+            if is_watch{
+                if let Some(vp)=base.windows(2).position(|w|w==b"v="){
+                    if base.get(vp+2..vp+13)==Some(id){seen.push(key);continue;}
+                }
+            }
             // Title near this id (renderer objects put title after id).
             let title=json_str(src,at,b"\"title\":{\"runs\":[{\"text\":\"",3000)
                 .or_else(||json_str(src,at,b"\"title\":{\"simpleText\":\"",3000))
                 .or_else(||json_str(src,at,b"\"title\":\"",1200));
             let Some(title)=title else{continue;};
             if title.len()<3{continue;}
+            // Reject UI-action / shelf labels mistaken for titles.
+            if [b"Hide".as_slice(),b"Show more",b"You may also like",b"Nearest event"].iter().any(|j|title.starts_with(j)){continue;}
             seen.push(key);
             let mut watch=alloc::vec::Vec::new();
             watch.extend_from_slice(b"https://www.youtube.com/watch?v=");
@@ -842,8 +896,69 @@ impl Page{
             // Thumbnail: i.ytimg.com URL near the id, else canonical.
             let thumb=json_str(src,at,b"\"url\":\"https://i.ytimg.com/",3000)
                 .map(|rest|{let mut u=alloc::vec::Vec::new();u.extend_from_slice(b"https://i.ytimg.com/");u.extend_from_slice(&rest);u})
-                .unwrap_or_else(||{let mut u=alloc::vec::Vec::new();u.extend_from_slice(b"https://i.ytimg.com/vi/");u.extend_from_slice(id);u.extend_from_slice(b"/hqdefault.jpg");u});
-            let mut pic=EMPTY;pic.kind=2;pic.video=true;pic.link=link;pic.width_px=320;pic.color=Some([0,0,0]);pic.bg=Some([255,255,255]);
+                .unwrap_or_else(||{let mut u=alloc::vec::Vec::new();u.extend_from_slice(b"https://i.ytimg.com/vi/");u.extend_from_slice(id);u.extend_from_slice(b"/mqdefault.jpg");u});
+            let mut pic=EMPTY;pic.kind=2;pic.video=true;pic.link=link;pic.width_px=320;pic.min_h=180;pic.color=Some([0,0,0]);pic.bg=Some([255,255,255]);
+            if let Some(l)=url(base,&thumb){
+                if let Some(i)=self.image_urls[..self.image_count].iter().position(|v|v.url[..v.len]==l.url[..l.len]){pic.image=(i+1)as u8;}
+                else if self.image_count<image_cap(){self.image_urls[self.image_count]=l;self.image_count+=1;pic.image=self.image_count as u8;}
+            }
+            self.images+=1;
+            self.text(&mut pic,b"[Video] ");
+            self.text(&mut pic,&title);
+            made.push(pic);
+            let mut h=EMPTY;h.kind=1;h.font_px=18;h.link=link;h.color=Some([0,0,0]);h.bg=Some([255,255,255]);
+            self.text(&mut h,&title);
+            made.push(h);
+            // Channel / views / duration metadata when present.
+            let chan=json_str(src,at,b"\"ownerText\":{\"runs\":[{\"text\":\"",4000)
+                .or_else(||json_str(src,at,b"\"shortBylineText\":{\"runs\":[{\"text\":\"",4000))
+                .or_else(||json_str(src,at,b"\"longBylineText\":{\"runs\":[{\"text\":\"",4000));
+            let views=json_str(src,at,b"\"viewCountText\":{\"simpleText\":\"",4000)
+                .or_else(||json_str(src,at,b"\"shortViewCountText\":{\"simpleText\":\"",4000));
+            let dur=json_str(src,at,b"\"lengthText\":{\"simpleText\":\"",4000);
+            if chan.is_some()||views.is_some()||dur.is_some(){
+                let mut meta=EMPTY;meta.color=Some([80,80,80]);meta.bg=Some([255,255,255]);
+                let mut first=true;
+                for part in [chan,views,dur].into_iter().flatten(){
+                    if !first{self.text(&mut meta,b" - ");}
+                    first=false;self.text(&mut meta,&part);
+                }
+                made.push(meta);
+            }
+        }
+        // Lockup schema (current home/search/related): ID is
+        // "contentId", title is lockupMetadataViewModel.title.content,
+        // thumbnail may precede the ID. Legacy videoRenderer loop
+        // above misses these entirely (cycle-3 home extracted 0).
+        let mut lpos=0usize;
+        while made.len()<52&&lpos<src.len(){
+            let Some(rel)=src[lpos..].windows(13).position(|w|w==b"\"contentId\":\"")else{break;};
+            let at=lpos+rel+13;lpos=at;
+            if at+11>src.len(){break;}
+            let id=&src[at..at+11];
+            if !id.iter().all(|c|c.is_ascii_alphanumeric()||matches!(*c,b'-'|b'_')){continue;}
+            let mut key=[0u8;11];key.copy_from_slice(id);
+            if seen.contains(&key){continue;}
+            if is_watch{
+                if let Some(vp)=base.windows(2).position(|w|w==b"v="){
+                    if base.get(vp+2..vp+13)==Some(id){seen.push(key);continue;}
+                }
+            }
+            let title=json_str(src,at,b"\"title\":{\"content\":\"",3000)
+                .or_else(||json_str(src,at,b"\"lockupMetadataViewModel\":{\"title\":{\"content\":\"",4000));
+            let Some(title)=title else{continue;};
+            if title.len()<3{continue;}
+            if [b"Hide".as_slice(),b"Show more",b"You may also like",b"Nearest event"].iter().any(|j|title.starts_with(j)){continue;}
+            seen.push(key);
+            let mut watch=alloc::vec::Vec::new();
+            watch.extend_from_slice(b"https://www.youtube.com/watch?v=");
+            watch.extend_from_slice(id);
+            let link=url(base,&watch).map_or(0,|l|self.intern_link(l));
+            let mut thumb=alloc::vec::Vec::new();
+            thumb.extend_from_slice(b"https://i.ytimg.com/vi/");
+            thumb.extend_from_slice(id);
+            thumb.extend_from_slice(b"/mqdefault.jpg");
+            let mut pic=EMPTY;pic.kind=2;pic.video=true;pic.link=link;pic.width_px=320;pic.min_h=180;pic.color=Some([0,0,0]);pic.bg=Some([255,255,255]);
             if let Some(l)=url(base,&thumb){
                 if let Some(i)=self.image_urls[..self.image_count].iter().position(|v|v.url[..v.len]==l.url[..l.len]){pic.image=(i+1)as u8;}
                 else if self.image_count<image_cap(){self.image_urls[self.image_count]=l;self.image_count+=1;pic.image=self.image_count as u8;}
@@ -860,7 +975,7 @@ impl Page{
             let mut h=EMPTY;h.kind=1;h.font_px=24;h.color=Some([0,0,0]);h.bg=Some([255,255,255]);
             self.text(&mut h,b"YouTube");made.insert(0,h);
             let mut note=EMPTY;note.color=Some([0,0,0]);note.bg=Some([255,255,255]);
-            self.text(&mut note,b"[Video] No home feed list for this client yet. Open a watch link for title, poster and related. Playback not yet supported.");
+            self.text(&mut note,b"[Video] YouTube sent no home feed to this client (no cookies/consent yet). Use search: youtube.com/results?search_query=... or open a watch link. Playback not yet supported.");
             made.insert(1,note);
         }
         if made.is_empty(){return;}
@@ -1059,23 +1174,41 @@ constructor(){Object.defineProperty(this,'signal',{value:new AbortSignal(__h5abo
 abort(reason){const signal=this.signal,s=__h5abortState.get(signal);if(s.aborted)return;s.aborted=true;s.reason=reason===undefined?new DOMException('The operation was aborted','AbortError'):reason;
 for(const id of s.ids){const r=__h5requests.get(id);if(r){__h5requests.delete(id);r.reject(s.reason)}}s.ids.clear();
 const e={type:'abort',target:signal,currentTarget:signal};for(const f of [signal.onabort,...s.listeners.slice()]){if(typeof f==='function')try{f.call(signal,e)}catch(_){}}}};
-const __h5response=(status,body)=>{let used=false;const take=()=>{if(used)return Promise.reject(new TypeError('Body already used'));used=true;return Promise.resolve(body)};
-return {status,ok:status>=200&&status<300,url:'',redirected:false,type:'basic',headers:{get(){return null},has(){return false},forEach(){}},get bodyUsed(){return used},text:take,json:()=>take().then(JSON.parse),arrayBuffer:()=>take().then(t=>new TextEncoder().encode(t).buffer),blob:()=>take().then(t=>new Blob([t])),clone(){if(used)throw new TypeError('Body already used');return __h5response(status,body)}}};
-globalThis.fetch=(input,init={})=>new Promise((resolve,reject)=>{if(input&&typeof input==='object'){init=Object.assign({},input,init);input=input.url||input.href||'';}input=String(input);const method=String(init.method||'GET').toUpperCase();if(input.length>2048||!input.length||(method!=='GET'&&method!=='HEAD')||init.body!=null||init.credentials==='include'||init.mode==='no-cors'||__h5requests.size>=8||__h5requestId>=64){reject(new TypeError('Unsupported request or request budget'));return}
+const __h5response=(status,body,hdrs)=>{const _h=new Map((hdrs||[]).map(([k,v])=>[String(k).toLowerCase(),String(v)]));let used=false;const take=()=>{if(used)return Promise.reject(new TypeError('Body already used'));used=true;return Promise.resolve(body)};
+return {status,ok:status>=200&&status<300,url:'',redirected:false,type:'basic',headers:{get(k){return _h.get(String(k).toLowerCase())??null},has(k){return _h.has(String(k).toLowerCase())},forEach(f){for(const[k,v]of _h)f(v,k,this)}},get bodyUsed(){return used},text:take,json:()=>take().then(JSON.parse),arrayBuffer:()=>take().then(t=>new TextEncoder().encode(t).buffer),blob:()=>take().then(t=>new Blob([t])),clone(){if(used)throw new TypeError('Body already used');return __h5response(status,body,hdrs)}}};
+const __h5bodyText=b=>{if(b==null)return'';if(typeof b==='string')return b;
+if(b instanceof URLSearchParams)return b.toString();
+if(typeof FormData!=='undefined'&&b instanceof FormData){const p=new URLSearchParams();for(const[k,v]of b.entries())p.append(k,typeof v==='string'?v:(v&&v._text)||'');return p.toString()}
+if(b&&typeof b._text==='string')return b._text;
+if(b instanceof ArrayBuffer||ArrayBuffer.isView(b)){const u=b instanceof ArrayBuffer?new Uint8Array(b):new Uint8Array(b.buffer,b.byteOffset,b.byteLength);let t='';for(let i=0;i<u.length;i+=8192)t+=String.fromCharCode.apply(null,u.subarray(i,i+8192));return t}
+return String(b)};
+const __h5headerPairs=h=>{const out=[];if(!h)return out;
+if(typeof h.forEach==='function'){h.forEach((v,k)=>out.push([String(k),String(v)]));return out}
+if(Array.isArray(h)){for(const p of h)if(p&&p.length>=2)out.push([String(p[0]),String(p[1])]);return out}
+for(const k of Object.keys(h))out.push([k,String(h[k])]);return out};
+globalThis.fetch=(input,init={})=>new Promise((resolve,reject)=>{
+if(input&&typeof input==='object'){const base={url:input.url||input.href||'',method:input.method,headers:input.headers,body:input.body,credentials:input.credentials,mode:input.mode,signal:input.signal};init=Object.assign(base,init);input=base.url;}
+input=String(input);const method=String(init.method||'GET').toUpperCase();
+const body=__h5bodyText(init.body);
+const creds=init.credentials==='omit'?'omit':(init.credentials==='include'?'include':'same-origin');
+if(input.length>2048||!input.length||!['GET','HEAD','POST','PUT','PATCH','DELETE'].includes(method)||((method==='GET'||method==='HEAD')&&body)||body.length>65536||init.mode==='no-cors'||__h5requests.size>=8||__h5requestId>=64){reject(new TypeError('Unsupported request or request budget'));return}
 let state=null;if(init.signal!=null){state=__h5abortState.get(init.signal);if(!state){reject(new TypeError('Invalid AbortSignal'));return}if(state.aborted){reject(state.reason);return}}
-const id=++__h5requestId;__h5requests.set(id,{url:input,resolve,reject,state});if(state)state.ids.add(id)});
-const __h5requestNext=()=>{for(const [id,r] of __h5requests)return String(id)+':'+r.url;return ''};
-const __h5requestDone=(id,status,body)=>{const r=__h5requests.get(id);if(!r)return;__h5requests.delete(id);if(r.state)r.state.ids.delete(id);if(!status){r.reject(new TypeError('Network or origin policy'));return}r.resolve(__h5response(status,body))};
-globalThis.XMLHttpRequest=class{constructor(){this.readyState=0;this.status=0;this.responseText='';this.response=null;this.responseType='';this.onload=null;this.onerror=null;this.onreadystatechange=null;this._listeners={};this._sent=false;this._aborted=false;this._controller=null}
+const headers=__h5headerPairs(init.headers);
+if(body&&!headers.some(([k])=>k.toLowerCase()==='content-type')){
+  headers.push(['Content-Type',typeof init.body==='string'?'text/plain;charset=UTF-8':(init.body instanceof URLSearchParams||(typeof FormData!=='undefined'&&init.body instanceof FormData))?'application/x-www-form-urlencoded;charset=UTF-8':'application/octet-stream']);}
+const id=++__h5requestId;__h5requests.set(id,{url:input,method,headers,body,creds,resolve,reject,state});if(state)state.ids.add(id)});
+const __h5requestNext=()=>{for(const [id,r] of __h5requests)return JSON.stringify({id,url:r.url,method:r.method,headers:r.headers,body:r.body,creds:r.creds});return ''};
+const __h5requestDone=(id,status,body,hdrs)=>{const r=__h5requests.get(id);if(!r)return;__h5requests.delete(id);if(r.state)r.state.ids.delete(id);if(!status){r.reject(new TypeError('Network or origin policy'));return}r.resolve(__h5response(status,r.method==='HEAD'?'':body,hdrs))};
+globalThis.XMLHttpRequest=class{constructor(){this.readyState=0;this.status=0;this.responseText='';this.response=null;this.responseType='';this.onload=null;this.onerror=null;this.onreadystatechange=null;this._listeners={};this._sent=false;this._aborted=false;this._controller=null;this.withCredentials=false;this._method='GET';this._headers={};this._respHeaders=null}
 addEventListener(t,f){if(typeof f==='function'&&['load','error','readystatechange','abort'].includes(t)){const a=this._listeners[t]||(this._listeners[t]=[]);if(a.length<8&&!a.includes(f))a.push(f)}}
 removeEventListener(t,f){if(this._listeners[t])this._listeners[t]=this._listeners[t].filter(h=>h!==f)}
 _fire(t){const e={type:t,target:this,currentTarget:this};const f=this['on'+t];if(typeof f==='function')f.call(this,e);for(const h of (this._listeners[t]||[]).slice())h.call(this,e)}
-open(method,url,async=true){if(String(method).toUpperCase()!=='GET'||async===false||this._sent)throw new TypeError('Only asynchronous GET supported');this._url=String(url);this.readyState=1;this._fire('readystatechange')}
-send(body=null){if(this.readyState!==1||this._sent||body!=null)throw new TypeError('Unsupported XHR request');this._sent=true;this._controller=new AbortController();fetch(this._url,{signal:this._controller.signal}).then(async r=>{const text=await r.text();if(this._aborted)return;this.status=r.status;this.responseText=text;this.response=this.responseType==='json'?JSON.parse(text):text;this.readyState=4;this._fire('readystatechange');this._fire('load')}).catch(()=>{if(!this._aborted){this.status=0;this.readyState=4;this._fire('readystatechange');this._fire('error')}})}
+open(method,url,async=true){const m=String(method).toUpperCase();if(!['GET','HEAD','POST','PUT','PATCH','DELETE'].includes(m)||async===false||this._sent)throw new TypeError('Unsupported XHR method');this._method=m;this._url=String(url);this._headers={};this.readyState=1;this._fire('readystatechange')}
+send(body=null){if(this.readyState!==1||this._sent)throw new TypeError('Unsupported XHR request');this._sent=true;this._controller=new AbortController();fetch(this._url,{method:this._method||'GET',body:(this._method==='GET'||this._method==='HEAD')?null:body,headers:this._headers,credentials:this.withCredentials?'include':'same-origin',signal:this._controller.signal}).then(async r=>{const text=await r.text();if(this._aborted)return;this.status=r.status;this._respHeaders=r.headers;this.responseText=text;this.response=this.responseType==='json'?JSON.parse(text):text;this.readyState=4;this._fire('readystatechange');this._fire('load')}).catch(()=>{if(!this._aborted){this.status=0;this.readyState=4;this._fire('readystatechange');this._fire('error')}})}
 abort(){if(this._aborted)return;this._aborted=true;if(this._controller)this._controller.abort();this.readyState=0;this.status=0;this._fire('abort')}
-setRequestHeader(){}getResponseHeader(){return null}getAllResponseHeaders(){return ''}overrideMimeType(){}};
+setRequestHeader(k,v){this._headers=this._headers||{};const key=String(k);this._headers[key]=this._headers[key]?this._headers[key]+', '+String(v):String(v)}getResponseHeader(k){return this._respHeaders?this._respHeaders.get(k):null}getAllResponseHeaders(){let o='';if(this._respHeaders)this._respHeaders.forEach((v,k)=>o+=k+': '+v+'\r\n');return o}overrideMimeType(){}};
 "#);
-        bootstrap.extend_from_slice(b"document.title=");js_quote(&mut bootstrap,&self.title[..self.title_len]);bootstrap.extend_from_slice(b";globalThis.location={href:");js_quote(&mut bootstrap,base);bootstrap.extend_from_slice(br#"};{const href=location.href;const m=/^(https?):\/\/([^/?#]+)([^?#]*)(\?[^#]*)?(#.*)?$/.exec(href);if(m){location.protocol=m[1]+':';location.host=m[2];location.hostname=m[2].split(':')[0];location.port=m[2].split(':')[1]||'';location.origin=location.protocol+'//'+location.host;location.pathname=m[3]||'/';location.search=m[4]||'';location.hash=m[5]||'';}document.URL=href;document.documentURI=href;document.baseURI=href;globalThis.navigator={userAgent:'Hi5Browser/0.3.5',language:'en',languages:['en'],platform:'Hi5OS',cookieEnabled:false};}
+        bootstrap.extend_from_slice(b"document.title=");js_quote(&mut bootstrap,&self.title[..self.title_len]);bootstrap.extend_from_slice(b";globalThis.location={href:");js_quote(&mut bootstrap,base);bootstrap.extend_from_slice(br#"};{const href=location.href;const m=/^(https?):\/\/([^/?#]+)([^?#]*)(\?[^#]*)?(#.*)?$/.exec(href);if(m){location.protocol=m[1]+':';location.host=m[2];location.hostname=m[2].split(':')[0];location.port=m[2].split(':')[1]||'';location.origin=location.protocol+'//'+location.host;location.pathname=m[3]||'/';location.search=m[4]||'';location.hash=m[5]||'';}document.URL=href;document.documentURI=href;document.baseURI=href;globalThis.navigator={userAgent:'Hi5Browser/0.3.5',language:'en',languages:['en'],platform:'Hi5OS',cookieEnabled:true};}
 const __h5location=globalThis.location;let __h5navigation='';
 const __h5navigate=v=>{const s=String(v);if(s.length>0&&s.length<=2048)__h5navigation=s};
 const __h5readNavigation=()=>{const s=__h5navigation;__h5navigation='';return s};
@@ -1105,7 +1238,7 @@ globalThis.history={length:1,state:null,scrollRestoration:'auto',
  back(){},forward(){},go(){}};
 __h5location.reload=()=>{};
 Object.assign(navigator,{onLine:true,hardwareConcurrency:4,maxTouchPoints:0,vendor:'',product:'Gecko',appName:'Netscape',appVersion:'5.0',doNotTrack:null,
- sendBeacon(){return false},
+ sendBeacon(url,data){try{fetch(String(url),{method:'POST',body:data==null?'':data,credentials:'same-origin'}).catch(()=>{});return true}catch(_){return false}},
  clipboard:{writeText(){return Promise.reject(new DOMException('Clipboard unavailable','NotAllowedError'))},readText(){return Promise.reject(new DOMException('Clipboard unavailable','NotAllowedError'))}},
  permissions:{query(){return Promise.resolve({state:'prompt',addEventListener(){},removeEventListener(){}})}}});
 globalThis.getComputedStyle=(el)=>{const st=(el&&el.style)||{};const defaults={display:'block',visibility:'visible',opacity:'1',position:'static',color:'rgb(0, 0, 0)',backgroundColor:'rgba(0, 0, 0, 0)',fontSize:'16px',fontFamily:'sans-serif',fontWeight:'400',lineHeight:'normal',width:(innerWidth)+'px',height:'100px',margin:'0px',padding:'0px',overflow:'visible',zIndex:'auto',transform:'none',transition:'none',animation:'none',cursor:'auto',pointerEvents:'auto',textAlign:'left',whiteSpace:'normal',boxSizing:'content-box',borderWidth:'0px',borderStyle:'none',borderColor:'rgb(0, 0, 0)',borderRadius:'0px',flexDirection:'row',justifyContent:'normal',alignItems:'normal',gap:'normal',objectFit:'fill',verticalAlign:'baseline',float:'none',clear:'none',top:'auto',left:'auto',right:'auto',bottom:'auto',maxWidth:'none',minWidth:'0px',maxHeight:'none',minHeight:'0px'};
@@ -1138,7 +1271,7 @@ globalThis.Headers=class Headers{constructor(init){this._m=new Map();
  delete(k){this._m.delete(String(k).toLowerCase());}
  forEach(f){for(const[k,v]of this._m)f(v,k,this);}};
 globalThis.Request=class Request{constructor(input,init={}){this.url=String(typeof input==='object'?(input.url||input.href||''):input);this.method=String(init.method||'GET').toUpperCase();this.headers=new Headers(init.headers);this.body=init.body??null;this.credentials=init.credentials||'same-origin';this.mode=init.mode||'cors';this.signal=init.signal||null;}
- clone(){return new Request(this.url,{method:this.method,body:this.body,credentials:this.credentials,mode:this.mode});}};
+ clone(){return new Request(this.url,{method:this.method,headers:this.headers,body:this.body,credentials:this.credentials,mode:this.mode,signal:this.signal});}};
 globalThis.Response=class Response{constructor(body=null,init={}){this._body=body===null?'':String(body);this.status=init.status||200;this.ok=this.status>=200&&this.status<300;this.headers=new Headers(init.headers);this.url='';this.redirected=false;this.type='basic';}
  text(){return Promise.resolve(this._body)}json(){return Promise.resolve().then(()=>JSON.parse(this._body))}
  arrayBuffer(){return Promise.resolve(new TextEncoder().encode(this._body).buffer)}
@@ -1157,13 +1290,15 @@ globalThis.EventTarget=class EventTarget{constructor(){this._l={};}
 for(const name of ['KeyboardEvent','MouseEvent','PointerEvent','InputEvent','FocusEvent','TouchEvent','WheelEvent','DragEvent','ClipboardEvent','UIEvent','HashChangeEvent','PopStateEvent','StorageEvent','MessageEvent','ErrorEvent','ProgressEvent','AnimationEvent','TransitionEvent']){
  globalThis[name]=class extends Event{constructor(type,opts={}){super(type,opts);Object.assign(this,opts);}};}
 globalThis.structuredClone=v=>v===undefined?undefined:JSON.parse(JSON.stringify(v));
-document.cookie='';document.referrer='';document.visibilityState='visible';document.hidden=false;
+let __h5cookieCache='';const __h5cookieWrites=[];Object.defineProperty(document,'cookie',{get:()=>__h5cookieCache,set:v=>{v=String(v);if(__h5cookieWrites.length<32)__h5cookieWrites.push(v);const pair=v.split(';')[0];const eq=pair.indexOf('=');if(eq>0){const name=pair.slice(0,eq).trim();const val=pair.slice(eq+1).trim();const kept=__h5cookieCache.split('; ').filter(c=>c&&c.split('=')[0]!==name);if(!/max-age=0/i.test(v))kept.push(name+'='+val);__h5cookieCache=kept.join('; ');}},configurable:true});const __h5cookieInit=v=>{__h5cookieCache=String(v||'')};const __h5takeCookieWrites=()=>{const w=__h5cookieWrites.slice();__h5cookieWrites.length=0;return JSON.stringify(w)};document.referrer='';document.visibilityState='visible';document.hidden=false;
 document.activeElement=null;document.forms=[];document.images=[];document.links=[];document.scripts=[];document.styleSheets=[];
 document.getElementsByName=n=>__h5all('*').filter(el=>el.getAttribute&&el.getAttribute('name')===String(n));
 document.elementFromPoint=()=>null;document.elementsFromPoint=()=>[];
 document.hasFocus=()=>true;
 document.createRange=()=>({setStart(){},setEnd(){},selectNodeContents(){},collapse(){},cloneRange(){return document.createRange();},getBoundingClientRect(){return{x:0,y:0,top:0,left:0,right:0,bottom:0,width:0,height:0};},createContextualFragment(html){const f=document.createDocumentFragment();f.textContent=__h5strip(html);return f;}});
 "#);
+        {let (buf,len)=unsafe{(&*core::ptr::addr_of!(COOKIE_INIT),*core::ptr::addr_of!(COOKIE_INIT_LEN))};
+         bootstrap.extend_from_slice(b"__h5cookieInit(");js_quote(&mut bootstrap,&buf[..len]);bootstrap.extend_from_slice(b");");}
         let mut targets=[0usize;512];let target_cap=if crate::heap::capacity()>=512*1024*1024{512}else{96};let mut target_count=0;
         // Preserve existing ID targets first, then bind additional visible classed/tagged blocks.
         // Each target maps to one native text block; this is not a full tree DOM.
@@ -1492,16 +1627,45 @@ document.createRange=()=>({setStart(){},setEnd(){},selectNodeContents(){},collap
         let mut target=[0u8;crate::http::URL_CAP];let n=live.session.eval(b"__h5readNavigation()",&mut target)?;if n>0&&n<=target.len(){let mut link=EMPTY_LINK;link.url[..n].copy_from_slice(&target[..n]);link.len=n;live.navigation=Some(link);}Ok(())}
     // Read one request from the document's private queue. The host validates the URL
     // independently of all JavaScript-visible state. Only bounded UTF-8 text is returned.
-    pub fn dispatch_api(&mut self,live:&mut LivePage,base:&[u8],mut fetch:impl FnMut(&[u8])->Option<(u16,alloc::vec::Vec<u8>)>)->Result<(bool,usize),&'static str>{
-        let mut request=[0u8;crate::http::URL_CAP+16];let n=live.session.eval(b"__h5requestNext()",&mut request)?;
+    pub fn dispatch_api(&mut self,live:&mut LivePage,base:&[u8],mut fetch:impl FnMut(&ApiRequest)->Option<(u16,alloc::vec::Vec<u8>,alloc::vec::Vec<(alloc::vec::Vec<u8>,alloc::vec::Vec<u8>)>)>,mut cookie_write:impl FnMut(&[u8]))->Result<(bool,usize),&'static str>{
+        // Drain document.cookie writes into the host jar first.
+        let mut cw=[0u8;8192];if let Ok(n)=live.session.eval(b"__h5takeCookieWrites()", &mut cw){
+            if let Ok(text)=core::str::from_utf8(&cw[..n]){
+                for w in json_string_array(text){cookie_write(w.as_bytes());}
+            }
+        }
+        let mut request=alloc::vec![0u8;131072];
+        let n=live.session.eval(b"__h5requestNext()",&mut request)?;
         if n==0{Self::refresh_timer(live)?;return Ok((false,0));}
-        let request=&request[..n];let split=request.iter().position(|&b|b==b':').ok_or("Invalid API request")?;
-        let id=core::str::from_utf8(&request[..split]).ok().and_then(|v|v.parse::<u32>().ok()).filter(|&id|(1..=64).contains(&id)).ok_or("Invalid API request ID")?;
-        let mut target=[0u8;crate::http::URL_CAP];let result=crate::http::resolve_url(base,&request[split+1..],&mut target).filter(|&n|crate::hi5webcore::same_origin(base,&target[..n])).and_then(|n|fetch(&target[..n]));
+        let text=core::str::from_utf8(&request[..n]).map_err(|_|"Invalid API request")?;
+        let id=json_num(text,"id").filter(|&id|(1..=64).contains(&id)).ok_or("Invalid API request ID")?;
+        let url=json_field(text,"url").ok_or("Invalid API URL")?;
+        let method=json_field(text,"method").unwrap_or_else(||alloc::string::String::from("GET"));
+        let body=json_field(text,"body").unwrap_or_default();
+        let creds=json_field(text,"creds").map(|c|c!="omit").unwrap_or(true);
+        let headers=json_header_pairs(text);
+        let mut target=[0u8;crate::http::URL_CAP];
+        let result=crate::http::resolve_url(base,url.as_bytes(),&mut target)
+            .filter(|&n|crate::hi5webcore::same_origin(base,&target[..n]))
+            .and_then(|n|fetch(&ApiRequest{url:target[..n].to_vec(),method:method.into_bytes(),body:body.into_bytes(),headers,creds}));
         let mut command=alloc::format!("__h5requestDone({},",id).into_bytes();
         let mut success=false;
-        if let Some((status,body))=result{if (200..=599).contains(&status)&&body.len()<=65536{if let Ok(text)=core::str::from_utf8(&body){command.extend_from_slice(alloc::format!("{},",status).as_bytes());js_utf8_quote(&mut command,text);success=true;}}}
-        if !success{command.extend_from_slice(b"0,' '");}
+        if let Some((status,body,hdrs))=result{
+            if (200..=599).contains(&status)&&body.len()<=65536{
+                if let Ok(text)=core::str::from_utf8(&body){
+                    command.extend_from_slice(alloc::format!("{},",status).as_bytes());
+                    js_utf8_quote(&mut command,text);
+                    command.push(b',');command.push(b'[');
+                    for (i,(k,v)) in hdrs.iter().enumerate(){
+                        if i>0{command.push(b',');}
+                        command.push(b'[');js_quote(&mut command,k);command.push(b',');
+                        js_utf8_quote(&mut command,core::str::from_utf8(v).unwrap_or(""));command.push(b']');
+                    }
+                    command.push(b']');success=true;
+                }
+            }
+        }
+        if !success{command.extend_from_slice(b"0,' ',[]");}
         command.push(b')');live.session.exec(&command)?;live.session.drain_jobs()?;let changed=self.sync_live(live)?;Self::refresh_timer(live)?;Ok((success,changed))
     }
     pub fn dispatch_timers(&mut self,live:&mut LivePage,now:u64)->Result<(usize,usize),&'static str>{
@@ -1607,6 +1771,7 @@ document.createRange=()=>({setStart(){},setEnd(){},selectNodeContents(){},collap
         };
         if b.max_px>0{w=w.min(b.max_px as usize);}
         if b.max_pct>0&&b.max_pct<100{w=w.min((width*b.max_pct as usize/100).max(1));}
+        if b.min_px>0{w=w.max((b.min_px as usize).min(width));}
         w.max(1)
     }
     // Batch 5: control paint uses declared background/colour (contrast
@@ -1618,7 +1783,14 @@ document.createRange=()=>({setStart(){},setEnd(){},selectNodeContents(){},collap
         if (lum(ink)-lum(fill)).abs()<45{ink=if lum(fill)>128{[30,34,40]}else{[240,243,247]};}
         (fill,ink)
     }
-    fn cell_height(b:&Block,width:usize)->usize{Self::photo(b).map_or(Self::height(b),|p|Self::image_size(b,&p,width).1+8)}
+    fn cell_height(b:&Block,width:usize)->usize{
+        if let Some(p)=Self::photo(b){return Self::image_size(b,&p,width).1+8;}
+        if b.aspect_w>0&&b.aspect_h>0&&(b.kind==2||b.video){
+            let w=if b.width_px>0{(b.width_px as usize).min(width)}else{width};
+            return (w*b.aspect_h as usize/b.aspect_w as usize).clamp(24,360)+8;
+        }
+        Self::height(b)
+    }
     fn line_end(b:&Block,width:usize,off:usize)->usize{
         if Self::photo(b).is_some()||matches!(b.kind,3|4){return b.len;}
         // Poster-less video/image placeholder text wraps like prose.
@@ -1868,6 +2040,7 @@ document.createRange=()=>({setStart(){},setEnd(){},selectNodeContents(){},collap
         for (i,b) in self.blocks[..self.count].iter().enumerate(){if b.kind==2{n+=1;if first==self.count{first=i;}}}
         (n,first)
     }
+    pub fn has_video_blocks(&self)->bool{self.blocks[..self.count].iter().any(|b|b.video)}
     pub fn rows(&self,width:usize)->usize{let(mut i,mut off,mut n)=(0,0,0);while self.next_row(width,&mut i,&mut off).is_some(){n+=1;}n}
     pub fn control_hit_xy(&self,width:usize,y:usize,floor:usize,scroll:usize,x:usize,click:usize)->u8{self.cell_hit(width,y,floor,scroll,x,click).map_or(0,|b|if matches!(b.kind,3|4){b.kind}else{0})}
     pub fn image_hit(&self,width:usize,y:usize,floor:usize,scroll:usize,x:usize,click:usize)->Option<Link>{let b=self.cell_hit(width,y,floor,scroll,x,click)?;if b.kind!=2||b.image==0{return None;}self.image_urls.get(b.image as usize-1).copied().filter(|l|l.len>0)}
@@ -1897,9 +2070,22 @@ document.createRange=()=>({setStart(){},setEnd(){},selectNodeContents(){},collap
             row+=1;
         }None
     }
+    fn sample(p:&PhotoView<'_>,fx:usize,fy:usize,scale:usize)->Color{
+        // Bilinear sample at fixed-point coords (scale=256 per pixel).
+        let x0=(fx/scale).min(p.w-1);let y0=(fy/scale).min(p.h-1);
+        let x1=(x0+1).min(p.w-1);let y1=(y0+1).min(p.h-1);
+        let tx=fx%scale;let ty=fy%scale;
+        let px=|x:usize,y:usize|{let at=(y*p.w+x)*3;[p.bytes[at]as usize,p.bytes[at+1]as usize,p.bytes[at+2]as usize]};
+        let (a,b,c,d)=(px(x0,y0),px(x1,y0),px(x0,y1),px(x1,y1));
+        let mut out=[0u8;3];
+        for k in 0..3{
+            let top=a[k]*(scale-tx)+b[k]*tx;let bot=c[k]*(scale-tx)+d[k]*tx;
+            out[k]=((top*(scale-ty)+bot*ty)/(scale*scale))as u8;
+        }out
+    }
     fn draw_line(&self,c:&Canvas,b:&Block,x:usize,y:usize,width:usize,start:usize,end:usize,floor:usize,ink:Color,sub:Color){
         if y>=floor{return;}let right=x+width;let height=Self::cell_height(b,width);let visible=height.min(floor-y);
-        if let Some(p)=Self::photo(b){let(w,h)=Self::image_size(b,&p,width);let ox=if b.align==1{x+(width-w)/2}else if b.align==2{x+width-w}else{x+3.min(width.saturating_sub(w))};if b.shadow{c.rect(ox+2,y+3,w,h.min(floor-y),[198,204,212]);}for j in 0..h.min(floor-y){for k in 0..w{let at=((j*p.h/h)*p.w+k*p.w/w)*3;c.pixel(ox+k,y+j,[p.bytes[at],p.bytes[at+1],p.bytes[at+2]]);}}if b.border_w>0{let bc=b.border_color.unwrap_or([120,128,138]);let bw=(b.border_w as usize).min(4);let hh=h.min(floor-y);c.rect(ox,y,w,bw.min(hh),bc);if hh>bw{c.rect(ox,y+hh-bw,w,bw,bc);}c.rect(ox,y,bw.min(w),hh,bc);if w>bw{c.rect(ox+w-bw,y,bw,hh,bc);}}
+        if let Some(p)=Self::photo(b){let(w,h)=Self::image_size(b,&p,width);let ox=if b.align==1{x+(width-w)/2}else if b.align==2{x+width-w}else{x+3.min(width.saturating_sub(w))};if b.shadow{c.rect(ox+2,y+3,w,h.min(floor-y),[198,204,212]);}for j in 0..h.min(floor-y){for k in 0..w{let col=if w>p.w||h>p.h{Self::sample(&p,k*p.w*256/w,j*p.h*256/h,256)}else{let at=((j*p.h/h)*p.w+k*p.w/w)*3;[p.bytes[at],p.bytes[at+1],p.bytes[at+2]]};c.pixel(ox+k,y+j,col);}}if b.border_w>0{let bc=b.border_color.unwrap_or([120,128,138]);let bw=(b.border_w as usize).min(4);let hh=h.min(floor-y);c.rect(ox,y,w,bw.min(hh),bc);if hh>bw{c.rect(ox,y+hh-bw,w,bw,bc);}c.rect(ox,y,bw.min(w),hh,bc);if w>bw{c.rect(ox+w-bw,y,bw,hh,bc);}}
             if b.video&&w>=48&&h>=32{let bw2=44.min(w);let bh2=32.min(h);let bx=ox+(w-bw2)/2;let by=y+(h.min(floor-y).saturating_sub(bh2))/2;c.round(bx,by,bw2,bh2,6,[20,20,20]);for j in 0..14{let tw=if j<7{j+1}else{14-j};c.rect(bx+bw2/2-4,by+bh2/2-7+j,tw,1,[255,255,255]);}}
             return;}
         // Chrome-lite (batch 3): shadow offset, border frame, radius-clipped
@@ -1978,18 +2164,37 @@ document.createRange=()=>({setStart(){},setEnd(){},selectNodeContents(){},collap
                 let dw=(ph.w*scale/1000).max(width);let dh=(ph.h*scale/1000).max(vh);
                 let ox=(dw-width)/2;let oy=(dh-vh)/2;
                 for j in 0..vh{
-                    let sy=((j+oy)*ph.h/dh).min(ph.h-1);
                     for k in 0..width{
-                        let sx=((k+ox)*ph.w/dw).min(ph.w-1);
-                        let at=(sy*ph.w+sx)*3;
-                        c.pixel(x+k,y+j,[ph.bytes[at],ph.bytes[at+1],ph.bytes[at+2]]);
+                        c.pixel(x+k,y+j,Self::sample(&ph,(k+ox)*ph.w*256/dw,(j+oy)*ph.h*256/dh,256));
                     }
                 }
             }
         }
+        let top=y;
         let(mut i,mut off,mut row)=(0,0,0);
         while let Some(r)=self.next_row(width,&mut i,&mut off){
-            if row>=scroll{if y>=floor{return;}self.draw_row(c,&r,x,y,width,floor,ink,sub,0);y=y.saturating_add(r.h);}row+=1;
+            if row>=scroll{if y>=floor{break;}self.draw_row(c,&r,x,y,width,floor,ink,sub,0);y=y.saturating_add(r.h);}row+=1;
+        }
+        // Positioning overlay (cycle 4): absolutely/fixed positioned leaf
+        // blocks with explicit offsets paint above flow content in
+        // z-index order, anchored to the viewport top. Bounded count;
+        // containing-block geometry beyond the viewport is approximated.
+        let mut overlay:[usize;32]=[0;32];let mut on=0usize;
+        for (idx,b) in self.blocks[..self.count].iter().enumerate(){
+            if b.abs_pos&&b.pos_flags!=0&&!b.hidden&&b.len>0&&!matches!(b.kind,3|4)&&on<32{overlay[on]=idx;on+=1;}
+        }
+        // insertion sort by z
+        for a in 1..on{let mut b=a;while b>0&&self.blocks[overlay[b-1]].z>self.blocks[overlay[b]].z{overlay.swap(b-1,b);b-=1;}}
+        for &idx in &overlay[..on]{
+            let b=&self.blocks[idx];
+            let bw=Self::intrinsic_width(b,width).min(width);
+            let bx=if b.pos_flags&1!=0{x.saturating_add(b.pos_x.max(0)as usize)}
+                else if b.pos_flags&4!=0{x+width.saturating_sub(bw+b.pos_x.max(0)as usize)}
+                else{x};
+            let by=if b.pos_flags&2!=0{top.saturating_add(b.pos_y.max(0)as usize)}
+                else if b.pos_flags&8!=0{floor.saturating_sub(Self::cell_height(b,bw)+b.pos_y.max(0)as usize)}
+                else{top};
+            if by<floor{self.draw_line(c,b,bx.min(x+width.saturating_sub(bw)),by,bw,0,b.len,floor,ink,sub);}
         }
     }
 
@@ -2040,6 +2245,66 @@ fn numeric_entity(s:&[u8])->Option<(u8,usize)>{
     let n=tail[skip..].iter().take(9).position(|v|*v==b';')?;if n==0{return None;}let mut cp=0u32;for b in &tail[skip..skip+n]{cp=cp.checked_mul(radix)?.checked_add((*b as char).to_digit(radix)?)?;}if char::from_u32(cp).is_none(){return None;}Some((ascii_codepoint(cp),2+skip+n+1))
 }
 fn utf8_ascii(s:&[u8])->Option<(u8,usize)>{let first=*s.first()?;let n=match first{0xc2..=0xdf=>2,0xe0..=0xef=>3,0xf0..=0xf4=>4,_=>return None};let c=core::str::from_utf8(s.get(..n)?).ok()?.chars().next()?;Some((ascii_codepoint(c as u32),n))}
+
+fn json_unescape(s:&str)->alloc::string::String{
+    let mut out=alloc::string::String::new();let mut chars=s.chars();
+    while let Some(c)=chars.next(){
+        if c!='\\'{out.push(c);continue;}
+        match chars.next(){
+            Some('n')=>out.push('\n'),Some('t')=>out.push('\t'),Some('r')=>out.push('\r'),
+            Some('u')=>{let hex:alloc::string::String=chars.by_ref().take(4).collect();
+                if let Some(cp)=u32::from_str_radix(&hex,16).ok().and_then(char::from_u32){out.push(cp);}}
+            Some(other)=>out.push(other),None=>{}
+        }
+    }out
+}
+fn json_field(text:&str,key:&str)->Option<alloc::string::String>{
+    let pat=alloc::format!("\"{}\":\"",key);
+    let at=text.find(&pat)?+pat.len();
+    let mut i=at;let bytes=text.as_bytes();
+    while i<bytes.len(){
+        if bytes[i]==b'\\'{i+=2;continue;}
+        if bytes[i]==b'"'{return Some(json_unescape(&text[at..i]));}
+        i+=1;
+    }None
+}
+fn json_num(text:&str,key:&str)->Option<u32>{
+    let pat=alloc::format!("\"{}\":",key);
+    let at=text.find(&pat)?+pat.len();
+    let digits:alloc::string::String=text[at..].chars().take_while(|c|c.is_ascii_digit()).collect();
+    digits.parse().ok()
+}
+fn json_string_array(text:&str)->alloc::vec::Vec<alloc::string::String>{
+    let mut out=alloc::vec::Vec::new();let bytes=text.as_bytes();let mut i=0;
+    while i<bytes.len()&&out.len()<32{
+        if bytes[i]==b'"'{
+            let start=i+1;i=start;
+            while i<bytes.len(){if bytes[i]==b'\\'{i+=2;continue;}if bytes[i]==b'"'{break;}i+=1;}
+            if i<bytes.len(){out.push(json_unescape(&text[start..i]));i+=1;continue;}
+        }
+        i+=1;
+    }out
+}
+fn json_header_pairs(text:&str)->alloc::vec::Vec<(alloc::vec::Vec<u8>,alloc::vec::Vec<u8>)>{
+    // headers:[["k","v"],...] — strings after the headers key, paired.
+    let Some(at)=text.find("\"headers\":")else{return alloc::vec::Vec::new();};
+    let rest=&text[at..];
+    let mut depth=0i32;let mut end=rest.len();let mut in_str=false;let mut esc=false;
+    for (i,c) in rest.char_indices(){
+        if esc{esc=false;continue;}
+        if c=='\\'&&in_str{esc=true;continue;}
+        match c{'"'=>in_str=!in_str,'[' if !in_str=>depth+=1,']' if !in_str=>{depth-=1;if depth==0{end=i+1;break;}}_=>{}}
+    }
+    let strings=json_string_array(&rest[..end]);
+    // first string is "headers" itself only if quoted in slice; it is.
+    let strings=&strings[1.min(strings.len())..];
+    let mut out=alloc::vec::Vec::new();
+    let mut it=strings.iter();
+    while let (Some(k),Some(v))=(it.next(),it.next()){
+        if out.len()>=32{break;}
+        out.push((k.clone().into_bytes(),v.clone().into_bytes()));
+    }out
+}
 fn js_quote(out:&mut alloc::vec::Vec<u8>,s:&[u8]){out.push(b'"');const H:&[u8;16]=b"0123456789abcdef";for &b in s{match b{b'"'|b'\\'=>{out.push(b'\\');out.push(b);},32..=126=>out.push(b),_=>{out.extend_from_slice(b"\\u00");out.push(H[(b>>4)as usize]);out.push(H[(b&15)as usize]);}}}out.push(b'"');}
 fn js_utf8_quote(out:&mut alloc::vec::Vec<u8>,s:&str){
     const H:&[u8;16]=b"0123456789abcdef";out.push(b'"');
@@ -3305,7 +3570,7 @@ pub fn self_test()->bool{
     let percentage_max_ok={let(mut i,mut off)=(0,0);p.next_row(400,&mut i,&mut off).is_some_and(|r|r.cells[0].w==200&&r.cells[0].x==100)};
     crate::serial::line(if percentage_max_ok{"H5K: BROWSER_RESPONSIVE_PERCENT_MAX_OK"}else{"H5K: BROWSER_RESPONSIVE_PERCENT_MAX_FAILED"});
     p.parse_at_width(b"<div class='cards'><a href='/first' data-kind='nav active'>One</a><a href='/second' data-kind='news'>Two</a></div>",b"https://example.test/",b".cards{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}a[data-kind~='active']{color:#123456;text-decoration:none}a[href$='second']{color:#445566}",600);
-    let modern_grid_ok=p.count==2&&p.rows(600)==1&&p.blocks[0].color==Some([18,52,86])&&p.blocks[0].underline==Some(false)&&p.blocks[1].color==Some([68,85,102])&&grid_tracks(b"minmax(0, 1fr) 2fr")==Some((2,[1,2,0,0]))&&grid_tracks(b"minmax(50px, 1fr)").is_none();
+    let modern_grid_ok=p.count==2&&p.rows(600)==1&&p.blocks[0].color==Some([18,52,86])&&p.blocks[0].underline==Some(false)&&p.blocks[1].color==Some([68,85,102])&&grid_tracks(b"minmax(0, 1fr) 2fr")==Some((2,[1,2,0,0]))&&grid_tracks(b"minmax(50px, 1fr)")==Some((1,[1,0,0,0]));
     crate::serial::line(if modern_grid_ok{"H5K: BROWSER_MODERN_GRID_SELECTORS_OK"}else{"H5K: BROWSER_MODERN_GRID_SELECTORS_FAILED"});
     p.parse_at_width(b"<div style='font-size:20px;font-weight:700'><a href='/a'>First</a><span style='font-size:12px;font-weight:400'>Second</span></div>",b"https://example.test/",&[],600);
     let typography_ok=p.count==2&&p.blocks[0].font_px==20&&p.blocks[0].font_bold==Some(true)&&p.blocks[1].font_px==12&&p.blocks[1].font_bold==Some(false)&&Page::height(&p.blocks[0])>Page::height(&p.blocks[1]);
@@ -3576,13 +3841,65 @@ pub fn self_test()->bool{
         Ok((r,_))=>r.errors==0&&p.blocks[..p.count].iter().any(|b|trim(&b.buf[..b.len])==b"APIs OK"),
         Err(_)=>false,
     };
+    // Cycle 4: cookies/adblock, lockup extraction, POST form + hidden
+    // fields, positioning offsets/z, grid auto-fill, aspect-ratio,
+    // cosmetic ad hiding, fetch POST queue shape.
+    let c4_cookie_ok=crate::cookies::self_test();
+    let yt_lockup=b"<html><body><script>var ytInitialData={\"contents\":[{\"lockupViewModel\":{\"contentId\":\"abcdefghijk\",\"contentImage\":{\"thumbnailViewModel\":{\"image\":{\"sources\":[{\"url\":\"https://i.ytimg.com/vi/abcdefghijk/hqdefault.jpg\"}]}}},\"metadata\":{\"lockupMetadataViewModel\":{\"title\":{\"content\":\"Lockup Video Title\"},\"metadata\":{\"contentMetadataViewModel\":{\"metadataRows\":[{\"metadataParts\":[{\"text\":{\"content\":\"1.2M views\"}}]}]}}}}}}]};</script></body></html>";
+    p.parse_at(yt_lockup,b"https://www.youtube.com/",&[]);
+    let c4_lockup_ok=p.blocks[..p.count].iter().any(|b|trim(&b.buf[..b.len])==b"Lockup Video Title")
+        &&p.image_urls[..p.image_count].iter().any(|l|l.url[..l.len].windows(13).any(|w|w==b"mqdefault.jpg"));
+    p.parse_at(b"<form method='post' action='/login'><input type='hidden' name='csrf' value='tok123'><input type='email' name='user' value='a@b.c'><input type='submit' value='Sign in'></form>",b"https://example.test/",&[]);
+    let c4_form_ok=p.form.ready&&p.form.post&&p.form.hidden_count==1
+        &&p.form.body()==b"csrf=tok123&user=a%40b.c";
+    p.parse_at(b"<div style='position:absolute;left:20px;top:30px;z-index:5'>Overlay</div><p style='position:relative;left:4px'>Rel</p>",b"https://example.test/",&[]);
+    let c4_pos_ok=p.blocks[..p.count].iter().any(|b|trim(&b.buf[..b.len])==b"Overlay"&&b.abs_pos&&b.pos_x==20&&b.pos_y==30&&b.z==5&&b.pos_flags==3)
+        &&p.blocks[..p.count].iter().any(|b|trim(&b.buf[..b.len])==b"Rel"&&b.rel_pos);
+    let c4_grid_ok=grid_tracks(b"repeat(auto-fill,minmax(200px,1fr))").is_some_and(|(n,_)|n==3);
+    p.parse_at(b"<div style='aspect-ratio:16/9;width:320px'><img src='/t.jpg' alt='Thumb'></div>",b"https://example.test/",&[]);
+    let c4_aspect_ok=p.blocks[..p.count].iter().any(|b|b.aspect_w==16&&b.aspect_h==9);
+    p.parse_at(b"<div class='ad-slot'>Buy things</div><div class='header'>Site header</div><div id='sponsored-box'>Promo</div>",b"https://example.test/",&[]);
+    let c4_cosmetic_ok=!p.blocks[..p.count].iter().any(|b|trim(&b.buf[..b.len])==b"Buy things"||trim(&b.buf[..b.len])==b"Promo")
+        &&p.blocks[..p.count].iter().any(|b|trim(&b.buf[..b.len])==b"Site header");
+    let c4_js_src=b"<h1 id='t'>Before</h1><script>document.cookie='a=1; Path=/';if(document.cookie.indexOf('a=1')<0)throw new Error('cookie');fetch('/api',{method:'POST',headers:{'Content-Type':'application/json','X-Test':'1'},body:JSON.stringify({q:1}),credentials:'include'}).then(r=>{if(r.status!==201)throw new Error('status');if(r.headers.get('x-reply')!=='yes')throw new Error('hdr');return r.text();}).then(t=>{document.getElementById('t').textContent='POST '+t;});</script>";
+    p.parse_at(c4_js_src,b"https://example.test/",&[]);
+    let c4_fetch_ok={
+        let mut ok=false;
+        if let Ok(Ok(mut pending))=p.begin_js(c4_js_src,b"https://example.test/",2048){
+            loop{
+                match p.step_js(&mut pending,c4_js_src,b"https://example.test/",2048,|_|None){
+                    Ok(JsStep::Pending)=>{},
+                    Ok(JsStep::AwaitingImages)=>pending.resume_after_images(),
+                    Ok(JsStep::Done(r,Some(mut live)))=>{
+                        let mut cookie_writes=0usize;
+                        for _ in 0..4{
+                            let _=p.dispatch_api(&mut live,b"https://example.test/",|req|{
+                                if req.method==b"POST"&&req.body==b"{\"q\":1}"&&req.creds
+                                    &&req.headers.iter().any(|(k,v)|k.eq_ignore_ascii_case(b"x-test")&&v==b"1"){
+                                    Some((201,b"ok".to_vec(),alloc::vec![(b"x-reply".to_vec(),b"yes".to_vec())]))
+                                }else{None}
+                            },|_|cookie_writes+=1);
+                        }
+                        ok=r.errors==0&&cookie_writes>=1
+                            &&p.blocks[..p.count].iter().any(|b|trim(&b.buf[..b.len])==b"POST ok");
+                        break;
+                    },
+                    _=>break,
+                }
+            }
+        }
+        ok
+    };
+    let c4_ok=c4_cookie_ok&&c4_lockup_ok&&c4_form_ok&&c4_pos_ok&&c4_grid_ok&&c4_aspect_ok&&c4_cosmetic_ok&&c4_fetch_ok;
     let bbc_ok=bbc_nav_ok&&bbc_at_ok&&bbc_hidden_ok&&bbc_height_ok&&bbc_srcset_ok&&bbc_flex_ok
         &&b2_trap_ok&&b2_contents_ok&&b2_block_a_ok&&b2_pack_ok&&b2_media_ok&&b2_selector_ok
         &&b3_nav_ok&&b3_media_ok&&b3_svg_ok&&b3_chrome_ok&&b4_size_ok&&b4_logo_ok&&b4_nav_ok&&b4_search_ok
         &&b5_line_ok&&b5_image_ok&&b5_control_ok&&b5_hidden_ok&&b5_banner_ok&&b5_flex_ok&&b5_grid_ok&&b5_govuk_ok
         &&c2_flex_ok&&c2_skip_ok&&c2_svg_ok&&c2_video_ok&&c2_yt_ok&&c2_js_ok
-        &&c3_inline_ok&&c3_table_ok&&c3_flex_ok&&c3_container_ok&&c3_bg_ok&&c3_type_ok&&c3_submit_ok&&c3_js_ok;
-    crate::serial::metric("H5K: BROWSER_BBC_LAYOUT_DETAIL=",(bbc_nav_ok as u64)|((bbc_at_ok as u64)<<1)|((bbc_hidden_ok as u64)<<2)|((bbc_height_ok as u64)<<3)|((bbc_srcset_ok as u64)<<4)|((bbc_flex_ok as u64)<<5)|((b2_trap_ok as u64)<<6)|((b2_contents_ok as u64)<<7)|((b2_block_a_ok as u64)<<8)|((b2_pack_ok as u64)<<9)|((b2_media_ok as u64)<<10)|((b2_selector_ok as u64)<<11)|((b3_nav_ok as u64)<<12)|((b3_media_ok as u64)<<13)|((b3_svg_ok as u64)<<14)|((b3_chrome_ok as u64)<<15)|((b4_size_ok as u64)<<16)|((b4_logo_ok as u64)<<17)|((b4_nav_ok as u64)<<18)|((b4_search_ok as u64)<<19)|((b5_line_ok as u64)<<20)|((b5_image_ok as u64)<<21)|((b5_control_ok as u64)<<22)|((b5_hidden_ok as u64)<<23)|((b5_banner_ok as u64)<<24)|((b5_flex_ok as u64)<<25)|((b5_grid_ok as u64)<<26)|((b5_govuk_ok as u64)<<27)|((c2_flex_ok as u64)<<28)|((c2_skip_ok as u64)<<29)|((c2_svg_ok as u64)<<30)|((c2_video_ok as u64)<<31)|((c2_yt_ok as u64)<<32)|((c2_js_ok as u64)<<33)|((c3_inline_ok as u64)<<34)|((c3_table_ok as u64)<<35)|((c3_flex_ok as u64)<<36)|((c3_container_ok as u64)<<37)|((c3_bg_ok as u64)<<38)|((c3_type_ok as u64)<<39)|((c3_submit_ok as u64)<<40)|((c3_js_ok as u64)<<41));
+        &&c3_inline_ok&&c3_table_ok&&c3_flex_ok&&c3_container_ok&&c3_bg_ok&&c3_type_ok&&c3_submit_ok&&c3_js_ok&&c4_ok;
+    crate::serial::metric("H5K: BROWSER_BBC_LAYOUT_DETAIL=",(bbc_nav_ok as u64)|((bbc_at_ok as u64)<<1)|((bbc_hidden_ok as u64)<<2)|((bbc_height_ok as u64)<<3)|((bbc_srcset_ok as u64)<<4)|((bbc_flex_ok as u64)<<5)|((b2_trap_ok as u64)<<6)|((b2_contents_ok as u64)<<7)|((b2_block_a_ok as u64)<<8)|((b2_pack_ok as u64)<<9)|((b2_media_ok as u64)<<10)|((b2_selector_ok as u64)<<11)|((b3_nav_ok as u64)<<12)|((b3_media_ok as u64)<<13)|((b3_svg_ok as u64)<<14)|((b3_chrome_ok as u64)<<15)|((b4_size_ok as u64)<<16)|((b4_logo_ok as u64)<<17)|((b4_nav_ok as u64)<<18)|((b4_search_ok as u64)<<19)|((b5_line_ok as u64)<<20)|((b5_image_ok as u64)<<21)|((b5_control_ok as u64)<<22)|((b5_hidden_ok as u64)<<23)|((b5_banner_ok as u64)<<24)|((b5_flex_ok as u64)<<25)|((b5_grid_ok as u64)<<26)|((b5_govuk_ok as u64)<<27)|((c2_flex_ok as u64)<<28)|((c2_skip_ok as u64)<<29)|((c2_svg_ok as u64)<<30)|((c2_video_ok as u64)<<31)|((c2_yt_ok as u64)<<32)|((c2_js_ok as u64)<<33)|((c3_inline_ok as u64)<<34)|((c3_table_ok as u64)<<35)|((c3_flex_ok as u64)<<36)|((c3_container_ok as u64)<<37)|((c3_bg_ok as u64)<<38)|((c3_type_ok as u64)<<39)|((c3_submit_ok as u64)<<40)|((c3_js_ok as u64)<<41)|((c4_cookie_ok as u64)<<42)|((c4_lockup_ok as u64)<<43)|((c4_form_ok as u64)<<44)|((c4_pos_ok as u64)<<45)|((c4_grid_ok as u64)<<46)|((c4_aspect_ok as u64)<<47)|((c4_cosmetic_ok as u64)<<48)|((c4_fetch_ok as u64)<<49));
     crate::serial::line(if bbc_ok{"H5K: BROWSER_BBC_LAYOUT_OK"}else{"H5K: BROWSER_BBC_LAYOUT_FAILED"});
-    let hi5script_ok=hi5script_page_fixture(p)&&isolated_page_fixture(p);p.clear();bbc_ok&&nested_ok&&picture_ok&&pseudo_ok&&var_ok&&nav_ok&&typography_ok&&modern_grid_ok&&percentage_max_ok&&long_ok&&margin_ok&&expanded&&hi5script_ok&&images_ok&&lexical_ok&&modern_ok&&cascade_ok&&inline_ok&&flex_ok&&mixed_grid_ok&&media_ok&&tracks_ok&&ok&&css_ok&&form_ok&&result_ok&&interstitial_ok&&empty_ok&&layout_ok&&script_ok&&responsive_ok&&wide_ok&&box_ok&&child_ok&&grid_ok&&entity_ok&&rgb_ok&&coreweb::self_test()&&Bitmap::parse(b"BM").is_none()
+    let hi5script_ok=hi5script_page_fixture(p)&&isolated_page_fixture(p);p.clear();
+    crate::serial::metric("H5K: BROWSER_SELFTEST_DETAIL=",(nested_ok as u64)|((picture_ok as u64)<<1)|((pseudo_ok as u64)<<2)|((var_ok as u64)<<3)|((nav_ok as u64)<<4)|((typography_ok as u64)<<5)|((modern_grid_ok as u64)<<6)|((percentage_max_ok as u64)<<7)|((long_ok as u64)<<8)|((margin_ok as u64)<<9)|((expanded as u64)<<10)|((hi5script_ok as u64)<<11)|((images_ok as u64)<<12)|((lexical_ok as u64)<<13)|((modern_ok as u64)<<14)|((cascade_ok as u64)<<15)|((inline_ok as u64)<<16)|((flex_ok as u64)<<17)|((mixed_grid_ok as u64)<<18)|((media_ok as u64)<<19)|((tracks_ok as u64)<<20)|((ok as u64)<<21)|((css_ok as u64)<<22)|((form_ok as u64)<<23)|((result_ok as u64)<<24)|((interstitial_ok as u64)<<25)|((empty_ok as u64)<<26)|((layout_ok as u64)<<27)|((script_ok as u64)<<28)|((responsive_ok as u64)<<29)|((wide_ok as u64)<<30)|((box_ok as u64)<<31)|((child_ok as u64)<<32)|((grid_ok as u64)<<33)|((entity_ok as u64)<<34)|((rgb_ok as u64)<<35)|((coreweb::self_test() as u64)<<36));
+    bbc_ok&&nested_ok&&picture_ok&&pseudo_ok&&var_ok&&nav_ok&&typography_ok&&modern_grid_ok&&percentage_max_ok&&long_ok&&margin_ok&&expanded&&hi5script_ok&&images_ok&&lexical_ok&&modern_ok&&cascade_ok&&inline_ok&&flex_ok&&mixed_grid_ok&&media_ok&&tracks_ok&&ok&&css_ok&&form_ok&&result_ok&&interstitial_ok&&empty_ok&&layout_ok&&script_ok&&responsive_ok&&wide_ok&&box_ok&&child_ok&&grid_ok&&entity_ok&&rgb_ok&&coreweb::self_test()&&Bitmap::parse(b"BM").is_none()
 }

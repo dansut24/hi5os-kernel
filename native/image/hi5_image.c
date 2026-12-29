@@ -35,7 +35,7 @@ int hi5_image_decode(const unsigned char *data,size_t len,unsigned char *out,siz
     if(!len||len>4*1024*1024||!stbi_info_from_memory(data,(int)len,&w,&h,&n)||w<=0||h<=0||w>2048||h>2048)return 0;
     used=0;unsigned char *p=stbi_load_from_memory(data,(int)len,&w,&h,&n,4);
     if(!p)return 0;unsigned int dw=(unsigned)w,dh=(unsigned)h;
-    if(dw>320){dh=dh*320/dw;dw=320;}if(dh>180){dw=dw*180/dh;dh=180;}if(!dw)dw=1;if(!dh)dh=1;
+    if(dw>480){dh=dh*480/dw;dw=480;}if(dh>270){dw=dw*270/dh;dh=270;}if(!dw)dw=1;if(!dh)dh=1;
     if((size_t)dw*dh*3>cap)return 0;
     for(unsigned int y=0;y<dh;y++)for(unsigned int x=0;x<dw;x++){
         const unsigned char *s=p+((size_t)(y*(unsigned)h/dh)*(unsigned)w+x*(unsigned)w/dw)*4;unsigned char *d=out+((size_t)y*dw+x)*3;

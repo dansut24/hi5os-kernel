@@ -16,15 +16,33 @@ impl Tree{
         let old=self.nodes[parent].last as usize;if old==0{self.nodes[parent].first=i as u16;}else{self.nodes[old].next=i as u16;}self.nodes[parent].last=i as u16;Some(i)
     }
 }
-#[derive(Clone,Copy)]pub struct Form{pub action:Link,pub name:[u8;48],pub name_len:usize,pub value:[u8;96],pub len:usize,pub ready:bool}
+#[derive(Clone,Copy)]pub struct Form{pub action:Link,pub name:[u8;48],pub name_len:usize,pub value:[u8;96],pub len:usize,pub ready:bool,pub post:bool,pub hidden:[([u8;48],usize,[u8;192],usize);8],pub hidden_count:usize}
 impl Form{
-    pub const fn new()->Self{Self{action:EMPTY_LINK,name:[0;48],name_len:0,value:[0;96],len:0,ready:false}}
+    pub const fn new()->Self{Self{action:EMPTY_LINK,name:[0;48],name_len:0,value:[0;96],len:0,ready:false,post:false,hidden:[([0;48],0,[0;192],0);8],hidden_count:0}}
     pub fn input(&mut self,b:u8){if self.len<self.value.len()&&(32..127).contains(&b){self.value[self.len]=b;self.len+=1;}}
     pub fn backspace(&mut self){if self.len>0{self.len-=1;self.value[self.len]=0;}}
+    pub fn add_hidden(&mut self,name:&[u8],value:&[u8]){
+        if self.hidden_count>=8||name.is_empty()||name.len()>48||value.len()>192{return;}
+        let slot=&mut self.hidden[self.hidden_count];
+        slot.0[..name.len()].copy_from_slice(name);slot.1=name.len();
+        slot.2[..value.len()].copy_from_slice(value);slot.3=value.len();
+        self.hidden_count+=1;
+    }
+    fn pairs(&self,out:&mut alloc::vec::Vec<u8>){
+        fn enc(out:&mut alloc::vec::Vec<u8>,s:&[u8]){const HEX:&[u8;16]=b"0123456789ABCDEF";for b in s{if b.is_ascii_alphanumeric()||matches!(*b,b'-'|b'_'|b'.'|b'*'){out.push(*b);}else if *b==b' '{out.push(b'+');}else{out.push(b'%');out.push(HEX[(b>>4)as usize]);out.push(HEX[(b&15)as usize]);}}}
+        let mut first=true;
+        for (n,nl,v,vl) in &self.hidden[..self.hidden_count]{
+            if !first{out.push(b'&');}first=false;enc(out,&n[..*nl]);out.push(b'=');enc(out,&v[..*vl]);
+        }
+        if self.name_len>0{if !first{out.push(b'&');}enc(out,&self.name[..self.name_len]);out.push(b'=');enc(out,&self.value[..self.len]);}
+    }
+    pub fn body(&self)->alloc::vec::Vec<u8>{let mut out=alloc::vec::Vec::new();self.pairs(&mut out);out}
     pub fn target(&self)->Option<Link>{if !self.ready||self.action.len==0||self.name_len==0{return None;}
         let mut out=EMPTY_LINK;let base=self.action.url[..self.action.len].split(|b|*b==b'?').next()?;
         if base.len()+2>out.url.len(){return None;}out.url[..base.len()].copy_from_slice(base);out.len=base.len();
-        append(&mut out,b'?')?;encode(&mut out,&self.name[..self.name_len])?;append(&mut out,b'=')?;encode(&mut out,&self.value[..self.len])?;Some(out)
+        append(&mut out,b'?')?;
+        for b in self.body(){append(&mut out,b)?;}
+        Some(out)
     }
 }
 fn append(l:&mut Link,b:u8)->Option<()>{if l.len>=l.url.len(){return None;}l.url[l.len]=b;l.len+=1;Some(())}

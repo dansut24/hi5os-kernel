@@ -69,6 +69,7 @@ mod wingraph;
 mod wincompat;
 mod live_registry;
 mod net;
+mod cookies;
 mod rmm_protocol;
 mod rmm_agent;
 mod http;

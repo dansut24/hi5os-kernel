@@ -62,7 +62,7 @@ const RX_CAP:usize=8192;
 struct Conn{state:ConnState,local_port:u16,remote_ip:[u8;4],remote_port:u16,mac:[u8;6],seq:u32,remote:u32,peer_fin:bool,fin_acked:bool,rst:bool,synack:bool,ack_failed:bool,rx:[u8;RX_CAP],rx_pos:usize,rx_len:usize}
 const EMPTY_CONN:Conn=Conn{state:ConnState::Closed,local_port:0,remote_ip:ZERO,remote_port:0,mac:[0;6],seq:0,remote:0,peer_fin:false,fin_acked:false,rst:false,synack:false,ack_failed:false,rx:[0;RX_CAP],rx_pos:0,rx_len:0};
 fn conn_index(conns:&[Conn;MAX_CONN],local_port:u16,ip:[u8;4],port:u16)->Option<usize>{conns.iter().position(|c|c.state!=ConnState::Closed&&c.local_port==local_port&&c.remote_ip==ip&&c.remote_port==port)}
-pub struct Nic{dns_cache:[DnsEntry;DNS_CACHE_CAP],cached:Option<CachedConn>,conns:[Conn;MAX_CONN],base:usize,mac:[u8;6],rx:usize,tx:usize,next_seq:u32,next_port:u16,ip:[u8;4],mask:[u8;4],gateway:[u8;4],dns:[u8;4],until:u64,fetch_seq:u64,t_dns:u64,t_dns_hit:bool,t_arp:u64,t_tcp:u64}
+pub struct Nic{pub jar:crate::cookies::Jar,pub adblock:bool,pub blocked:u64,last_headers:alloc::vec::Vec<(alloc::vec::Vec<u8>,alloc::vec::Vec<u8>)>,last_redirect_preserve:bool,dns_cache:[DnsEntry;DNS_CACHE_CAP],cached:Option<CachedConn>,conns:[Conn;MAX_CONN],base:usize,mac:[u8;6],rx:usize,tx:usize,next_seq:u32,next_port:u16,ip:[u8;4],mask:[u8;4],gateway:[u8;4],dns:[u8;4],until:u64,fetch_seq:u64,t_dns:u64,t_dns_hit:bool,t_arp:u64,t_tcp:u64}
 impl Nic{
     pub fn open()->Option<Self>{
         for d in 0..32u32{for f in 0..8u32{
@@ -103,7 +103,7 @@ impl Nic{
             wr(base+0x410,0x0060200a);
             wr(base+0x400,2|8|(0x10<<4)|(0x40<<12)); // TCTL
             wr(base+0x100,2|(1<<15)|(1<<26)); // RCTL: 2048 buffers, broadcast, strip CRC
-            serial::line("H5K: E1000_READY");serial::line(if rd(base+8)&2!=0{"H5K: E1000_LINK_UP"}else{"H5K: E1000_LINK_DOWN"});return Some(Self{dns_cache:[EMPTY_DNS;DNS_CACHE_CAP],cached:None,conns:core::array::from_fn(|_|EMPTY_CONN),base,mac,rx:0,tx:0,next_seq:0x48350000,next_port:49152,ip:ZERO,mask:ZERO,gateway:ZERO,dns:ZERO,until:0,fetch_seq:0,t_dns:0,t_dns_hit:false,t_arp:0,t_tcp:0});
+            serial::line("H5K: E1000_READY");serial::line(if rd(base+8)&2!=0{"H5K: E1000_LINK_UP"}else{"H5K: E1000_LINK_DOWN"});return Some(Self{jar:crate::cookies::Jar::new(),adblock:true,blocked:0,last_headers:alloc::vec::Vec::new(),last_redirect_preserve:false,dns_cache:[EMPTY_DNS;DNS_CACHE_CAP],cached:None,conns:core::array::from_fn(|_|EMPTY_CONN),base,mac,rx:0,tx:0,next_seq:0x48350000,next_port:49152,ip:ZERO,mask:ZERO,gateway:ZERO,dns:ZERO,until:0,fetch_seq:0,t_dns:0,t_dns_hit:false,t_arp:0,t_tcp:0});
         }}None
     }
     fn send(&mut self,b:&[u8])->bool{
@@ -326,7 +326,7 @@ impl Nic{
         let mut tls=TlsSocket{tcp,stash:[0;B],pos:0,len:0,deadline:p::ticks()+1200};
         let code=unsafe{hi5_tls_request((&mut tls as *mut TlsSocket).cast(),name.as_ptr(),epoch,seed.as_ptr(),req.as_ptr(),req.len())};
         crate::account::wipe(&mut seed);if code!=0{return Err("RMM TLS verification failed");}
-        let mut stream=WebStream::Secure(tls);let end=p::ticks()+1200;let mut used=0;let mut buf=[0u8;B];
+        let mut stream=WebStream::Secure(tls);let end=p::ticks()+1200;let mut used=0;let mut buf=[0u8;B];let mut head:alloc::vec::Vec<u8>=alloc::vec::Vec::new();
         let result=(||{loop{
             if crate::desktop::browser_poll(){return Err("RMM operation cancelled");}
             let(n,fin)=stream.read(&mut buf,end)?;if n>response.len().saturating_sub(used){return Err("RMM response too large");}
@@ -350,10 +350,72 @@ impl Nic{
         if c.secure==secure&&c.port==port&&c.host[..c.host_len].eq_ignore_ascii_case(host)&&before(c.expires){Some(c)}
         else{if before(c.expires){self.cached=Some(c);}None}
     }
+
+    // Cycle 4 general request core: method/body/headers/credentials.
+    // kind: 0 document, 1 subresource, 2 script, 3 api.
+    // creds: send/store cookies (document + same-origin api/subresource).
+    fn request(&mut self,url:&[u8],response:&mut[u8;MAX_RESPONSE],method:&[u8],body:&[u8],headers:&[(&[u8],&[u8])],kind:u8,creds:bool,script:Option<Option<&[u8]>>)->Result<Result<(usize,u16,crate::http::Metadata),([u8;crate::http::URL_CAP],usize)>,&'static str>{
+        let idempotent=method==b"GET"||method==b"HEAD";
+        match self.request_inner(url,response,method,body,headers,kind,creds,script,true){
+            Err("Hi5 stale pooled connection")if idempotent=>{serial::line("H5K: HTTP_CONN_STALE_RETRY");self.request_inner(url,response,method,body,headers,kind,creds,script,false)},
+            r=>r,
+        }
+    }
+    pub fn post_document(&mut self,url:&[u8],body:&[u8],content_type:&[u8],response:&mut[u8;MAX_RESPONSE])->Result<(usize,[u8;crate::http::URL_CAP],usize,u16,crate::http::Metadata),&'static str>{
+        if url.len()>crate::http::URL_CAP||body.len()>65536{return Err("POST too large");}
+        let mut current=[0;crate::http::URL_CAP];current[..url.len()].copy_from_slice(url);let mut n=url.len();
+        let mut method:&[u8]=b"POST";let mut payload:alloc::vec::Vec<u8>=body.to_vec();
+        for _ in 0..5{
+            let hdrs:[(&[u8],&[u8]);1]=[(b"Content-Type",content_type)];
+            match self.request(&current[..n],response,method,&payload,&hdrs,0,true,None)?{
+                Ok((size,status,meta))=>return Ok((size,current,n,status,meta)),
+                Err((next,len))=>{
+                    if current[..n].starts_with(b"https://")&&!next[..len].starts_with(b"https://"){return Err("HTTPS downgrade blocked");}
+                    // 301/302/303 semantics handled by status in redirect marker:
+                    // request() only returns redirect for 3xx; POST becomes GET
+                    // except 307/308 which http::redirect_status distinguishes.
+                    current=next;n=len;serial::line("H5K: HTTP_REDIRECT_FOLLOWED");
+                    if !self.last_redirect_preserve{method=b"GET";payload.clear();}
+                }
+            }
+        }Err("HTTP redirect limit")
+    }
+    pub fn web_api(&mut self,base:&[u8],url:&[u8],method:&[u8],body:&[u8],headers:&[(&[u8],&[u8])],creds:bool,response:&mut[u8;MAX_RESPONSE])->Result<(usize,u16,alloc::vec::Vec<(alloc::vec::Vec<u8>,alloc::vec::Vec<u8>)>),&'static str>{
+        if url.len()>crate::http::URL_CAP||!crate::hi5webcore::same_origin(base,url){return Err("API origin policy");}
+        if body.len()>65536{return Err("API body too large");}
+        let mut current=[0u8;crate::http::URL_CAP];let mut len=url.len();current[..len].copy_from_slice(url);
+        let mut m:alloc::vec::Vec<u8>=method.to_vec();let mut payload:alloc::vec::Vec<u8>=body.to_vec();
+        for _ in 0..3{
+            match self.request(&current[..len],response,&m,&payload,headers,3,creds,None)?{
+                Ok((n,status,_))=>return Ok((n,status,core::mem::take(&mut self.last_headers))),
+                Err((next,n))=>{
+                    if !crate::hi5webcore::same_origin(base,&next[..n])||next[..n]==current[..len]{return Err("API redirect blocked");}
+                    current=next;len=n;
+                    if !self.last_redirect_preserve{m=b"GET".to_vec();payload.clear();}
+                }
+            }
+        }Err("API redirect limit")
+    }
+    pub fn get_range(&mut self,url:&[u8],start:u64,end:u64,response:&mut[u8;MAX_RESPONSE])->Result<(usize,u16),&'static str>{
+        let range=alloc::format!("bytes={}-{}",start,end);
+        let hdrs:[(&[u8],&[u8]);1]=[(b"Range",range.as_bytes())];
+        match self.request(url,response,b"GET",&[],&hdrs,1,false,None)?{
+            Ok((n,status,_))=>Ok((n,status)),
+            Err(_)=>Err("Range redirect unsupported"),
+        }
+    }
+    pub fn document_cookie(&self,url:&[u8])->alloc::string::String{
+        let secure=url.starts_with(b"https://");
+        match parse_url(url){Some((host,_,path))=>self.jar.document_cookie(host,path,secure,crate::security::now().unwrap_or(0)),None=>alloc::string::String::new()}
+    }
+    pub fn store_js_cookie(&mut self,url:&[u8],value:&[u8])->bool{
+        let secure=url.starts_with(b"https://");
+        match parse_url(url){Some((host,_,path))=>self.jar.store_js(value,host,path,secure,crate::security::now().unwrap_or(0)),None=>false}
+    }
     pub fn get_follow(&mut self,url:&[u8],response:&mut[u8;MAX_RESPONSE])->Result<(usize,[u8;crate::http::URL_CAP],usize,u16),&'static str>{self.get_document(url,response).map(|(n,u,l,s,_)|(n,u,l,s))}
     pub fn get_document(&mut self,url:&[u8],response:&mut[u8;MAX_RESPONSE])->Result<(usize,[u8;crate::http::URL_CAP],usize,u16,crate::http::Metadata),&'static str>{
         if url.len()>crate::http::URL_CAP{return Err("URL too long");}let mut current=[0;crate::http::URL_CAP];current[..url.len()].copy_from_slice(url);let mut n=url.len();
-        for _ in 0..5{match self.get_once(&current[..n],response,None,false)?{Ok((size,status,meta))=>return Ok((size,current,n,status,meta)),Err((next,len))=>{if current[..n].starts_with(b"https://")&&!next[..len].starts_with(b"https://"){return Err("HTTPS downgrade blocked");}if next[..len]==current[..n]{return Err("HTTP redirect loop");}current=next;n=len;serial::line("H5K: HTTP_REDIRECT_FOLLOWED");}}}Err("HTTP redirect limit")
+        for _ in 0..5{match self.request(&current[..n],response,b"GET",&[],&[],0,true,None)?{Ok((size,status,meta))=>return Ok((size,current,n,status,meta)),Err((next,len))=>{if current[..n].starts_with(b"https://")&&!next[..len].starts_with(b"https://"){return Err("HTTPS downgrade blocked");}if next[..len]==current[..n]{return Err("HTTP redirect loop");}current=next;n=len;serial::line("H5K: HTTP_REDIRECT_FOLLOWED");}}}Err("HTTP redirect limit")
     }
     // Declared script resources only: cross-origin requires HTTPS, public IPv4,
     // verified TLS, explicit CORS response, JS MIME and same-resource-origin redirects.
@@ -363,7 +425,7 @@ impl Nic{
         let mut current=[0u8;crate::http::URL_CAP];let mut len=url.len();current[..len].copy_from_slice(url);
         let cross=!crate::hi5webcore::same_origin(base,url);
         let origin=if cross{Some(crate::hi5webcore::origin(base).ok_or("Document origin")?)}else{None};
-        for _ in 0..3{match self.get_once(&current[..len],response,Some(origin),false)?{
+        for _ in 0..3{match self.request(&current[..len],response,b"GET",&[],&[],2,origin.is_none(),Some(origin))?{
             Ok((n,200,_))=>return Ok(n),Ok(_)=>return Err("Script HTTP status"),
             Err((next,n))=>{if !crate::hi5webcore::same_origin(url,&next[..n])||next[..n]==current[..len]{return Err("Script redirect blocked");}current=next;len=n;}
         }}Err("Script redirect limit")
@@ -372,29 +434,54 @@ impl Nic{
     pub fn get_web_api(&mut self,base:&[u8],url:&[u8],response:&mut[u8;MAX_RESPONSE])->Result<(usize,u16),&'static str>{
         if url.len()>crate::http::URL_CAP||!crate::hi5webcore::same_origin(base,url){return Err("API origin policy");}
         let mut current=[0u8;crate::http::URL_CAP];let mut len=url.len();current[..len].copy_from_slice(url);
-        for _ in 0..3{match self.get_once(&current[..len],response,None,true)?{
+        for _ in 0..3{match self.request(&current[..len],response,b"GET",&[],&[],3,true,None)?{
             Ok((n,status,_))=>return Ok((n,status)),
             Err((next,n))=>{if !crate::hi5webcore::same_origin(base,&next[..n])||next[..n]==current[..len]{return Err("API redirect blocked");}current=next;len=n;}
         }}Err("API redirect limit")
     }
     pub fn get(&mut self,url:&[u8],response:&mut[u8;MAX_RESPONSE])->Result<usize,&'static str>{self.get_follow(url,response).and_then(|v|if v.3==200{Ok(v.0)}else{Err("HTTP response not successful")})}
-    fn get_once(&mut self,url:&[u8],response:&mut[u8;MAX_RESPONSE],script:Option<Option<&[u8]>>,api:bool)->Result<Result<(usize,u16,crate::http::Metadata),([u8;crate::http::URL_CAP],usize)>,&'static str>{
-        // GET is idempotent: a pooled connection the peer closed while idle is
-        // retried once on a fresh connection, never surfaced to the caller.
-        match self.get_once_inner(url,response,script,api,true){
-            Err("Hi5 stale pooled connection")=>{serial::line("H5K: HTTP_CONN_STALE_RETRY");self.get_once_inner(url,response,script,api,false)},
-            r=>r,
-        }
-    }
-    fn get_once_inner(&mut self,url:&[u8],response:&mut[u8;MAX_RESPONSE],script:Option<Option<&[u8]>>,api:bool,allow_reuse:bool)->Result<Result<(usize,u16,crate::http::Metadata),([u8;crate::http::URL_CAP],usize)>,&'static str>{
+    fn request_inner(&mut self,url:&[u8],response:&mut[u8;MAX_RESPONSE],method:&[u8],body:&[u8],headers:&[(&[u8],&[u8])],kind:u8,creds:bool,script:Option<Option<&[u8]>>,allow_reuse:bool)->Result<Result<(usize,u16,crate::http::Metadata),([u8;crate::http::URL_CAP],usize)>,&'static str>{
         let fetch_start=p::ticks();self.fetch_seq+=1;
         serial::metric("H5K: FETCH_SEQ=",self.fetch_seq);
         if crate::desktop::browser_poll(){return Err("Navigation cancelled");}let secure=url.starts_with(b"https://");
         serial::metric("H5K: FETCH_SECURE=",secure as u64);let (host,port,path)=parse_url(url).ok_or("Use http:// or https://host/path")?;let scheme=if secure{8}else{7};
-        let mut req=[0u8;4096];let mut k=0;let cors=script.flatten();
-        for part in [b"GET ".as_slice(),path,b" HTTP/1.1\r\nHost: ".as_slice(),&url[scheme..url.iter().enumerate().skip(scheme).find(|(_,b)|**b==b'/').map(|(i,_)|i).unwrap_or(url.len())],b"\r\nUser-Agent: Hi5Browser/0.3.5\r\nAccept: text/html,application/xhtml+xml,application/octet-stream,*/*\r\nAccept-Encoding: gzip\r\nConnection: keep-alive\r\n".as_slice()]{if k+part.len()+2>req.len(){return Err("URL too long");}req[k..k+part.len()].copy_from_slice(part);k+=part.len();}
-        if let Some(origin)=cors{for part in [b"Origin: ".as_slice(),origin,b"\r\n"]{if k+part.len()+2>req.len(){return Err("Origin too long");}req[k..k+part.len()].copy_from_slice(part);k+=part.len();}}req[k..k+2].copy_from_slice(b"\r\n");k+=2;
-        let budget=if api{1000}else if script.is_some(){3000}else{24000};
+        // Ad/tracker blocking: subresources only, never top-level navigation.
+        if self.adblock&&kind!=0&&crate::cookies::ad_host_blocked(host){
+            self.blocked+=1;serial::metric("H5K: ADBLOCK_BLOCKED=",self.blocked);
+            return Err("Blocked by ad/tracker filter");
+        }
+        let mut req:alloc::vec::Vec<u8>=alloc::vec::Vec::new();
+        let hostport=&url[scheme..url.iter().enumerate().skip(scheme).find(|(_,b)|**b==b'/').map(|(i,_)|i).unwrap_or(url.len())];
+        req.extend_from_slice(method);req.push(b' ');req.extend_from_slice(path);
+        req.extend_from_slice(b" HTTP/1.1\r\nHost: ");req.extend_from_slice(hostport);
+        req.extend_from_slice(b"\r\nUser-Agent: Hi5Browser/0.3.5\r\nAccept: ");
+        req.extend_from_slice(if kind==3{b"*/*".as_slice()}else{b"text/html,application/xhtml+xml,application/octet-stream,*/*".as_slice()});
+        req.extend_from_slice(b"\r\nAccept-Encoding: gzip\r\nConnection: keep-alive\r\n");
+        let cors=script.flatten();
+        if let Some(origin)=cors{req.extend_from_slice(b"Origin: ");req.extend_from_slice(origin);req.extend_from_slice(b"\r\n");}
+        // Caller headers: validated, forbidden names dropped (never trusted).
+        for (name,value) in headers{
+            let forbidden=[b"host".as_slice(),b"content-length",b"connection",b"cookie",b"transfer-encoding",b"accept-encoding"].iter().any(|f|name.eq_ignore_ascii_case(f))
+                ||name.to_ascii_lowercase().starts_with(b"sec-")||name.to_ascii_lowercase().starts_with(b"proxy-");
+            let valid=!name.is_empty()&&name.len()<=64&&name.iter().all(|c|c.is_ascii_graphic()&&*c!=b':')
+                &&value.len()<=2048&&!value.iter().any(|c|matches!(c,b'\r'|b'\n'|0));
+            if forbidden||!valid{continue;}
+            req.extend_from_slice(name);req.extend_from_slice(b": ");req.extend_from_slice(value);req.extend_from_slice(b"\r\n");
+        }
+        if creds{
+            if let Some(cookie)=self.jar.header(host,path,secure,crate::security::now().unwrap_or(0)){
+                req.extend_from_slice(b"Cookie: ");req.extend_from_slice(cookie.as_bytes());req.extend_from_slice(b"\r\n");
+                serial::line("H5K: COOKIE_SENT");
+            }
+        }
+        if !body.is_empty()||method==b"POST"||method==b"PUT"||method==b"PATCH"{
+            req.extend_from_slice(alloc::format!("Content-Length: {}\r\n",body.len()).as_bytes());
+        }
+        req.extend_from_slice(b"\r\n");
+        if req.len()>16384{return Err("Request head too large");}
+        req.extend_from_slice(body);
+        let k=req.len();
+        let budget=if kind==3{1000}else if script.is_some(){3000}else{24000};
         let mut initial=0;let mut reused=false;
         let pooled=if allow_reuse{self.take_cached(host,port,secure)}else{None};
         let mut stream=match pooled{
@@ -435,12 +522,12 @@ impl Nic{
             }
         };
         let overall=p::ticks()+budget;let request_sent=p::ticks();let mut first_byte=if initial>0{Some(request_sent)}else{None};let mut decode_ticks=0u64;let mut headers_checked=false;let mut used=initial;let mut next_log=65536;let mut status=0u16;
-        let mut buf=[0u8;B];
+        let mut buf=[0u8;B];let mut head:alloc::vec::Vec<u8>=alloc::vec::Vec::new();
         enum Outcome{Done(usize,u16,crate::http::Metadata,usize,bool),Redirect([u8;crate::http::URL_CAP],usize)}
         // Done carries the left-byte count: coalesced next-response bytes
         // sit at response[len..len+left], after the decoded body.
         let outcome={
-            let stream=&mut stream;let response=&mut *response;let used=&mut used;let first_byte=&mut first_byte;let decode_ticks=&mut decode_ticks;
+            let stream=&mut stream;let response=&mut *response;let head=&mut head;let used=&mut used;let first_byte=&mut first_byte;let decode_ticks=&mut decode_ticks;
             let mut first=true;
             (||->Result<Outcome,&'static str>{loop{
                 if crate::desktop::browser_poll(){return Err("Navigation cancelled");}
@@ -457,6 +544,7 @@ impl Nic{
                 }
                 if fin{serial::metric("H5K: HTTP_FIN_BYTES=",*used as u64);}
                 if status==0&&response[..*used].windows(2).any(|w|w==b"\r\n"){status=crate::http::status_code(&response[..*used]).ok_or("Invalid HTTP status")?;serial::metric("H5K: HTTP_STATUS=",status as u64);}
+                if head.is_empty(){if let Some(e)=response[..*used].windows(4).position(|v|v==b"\r\n\r\n"){head.extend_from_slice(&response[..e+4]);}}
                 if let Some(location)=crate::http::redirect(&response[..*used])?{let mut next=[0;crate::http::URL_CAP];let n=crate::http::resolve_url(url,location,&mut next).ok_or("Redirect invalid or too long")?;return Ok(Outcome::Redirect(next,n));}
                 if let Some(origin)=script{if !headers_checked&&status==200&&response[..*used].windows(4).any(|v|v==b"\r\n\r\n"){if !crate::http::script_headers(&response[..*used],origin){return Err("Script MIME/CORS policy");}headers_checked=true;}}
                 let meta=crate::http::metadata(&response[..*used]);
@@ -480,7 +568,7 @@ impl Nic{
             serial::metric("H5K: FETCH_BODY_BYTES=",body as u64);
             serial::metric("H5K: FETCH_TOTAL_TICKS=",now.saturating_sub(fetch_start));
         };
-        match outcome{
+        let result=match outcome{
             Ok(Outcome::Done(len,status,meta,left,reusable))=>{
                 emit_timings(len);
                 if reusable&&left<=B{park_conn(&mut stream,host,port,secure,&response[len..len+left]);}
@@ -495,7 +583,29 @@ impl Nic{
                 emit_timings(0);
                 if reused&&used==initial&&e!="Navigation cancelled"{Err("Hi5 stale pooled connection")}else{Err(e)}
             }
+        };
+        drop(stream);
+        // Cookies + response headers captured from the head before body
+        // compaction destroyed it. Store only when credentials allowed
+        // (document / same-origin); third-party Set-Cookie is dropped.
+        if creds&&!head.is_empty(){
+            let stored=self.jar.store_head(&head,host,path,secure,crate::security::now().unwrap_or(0));
+            if stored>0{serial::metric("H5K: COOKIE_STORED=",stored as u64);}
         }
+        self.last_redirect_preserve=matches!(status,307|308);
+        self.last_headers.clear();
+        if kind==3{
+            for line in head.split(|v|*v==b'\n').skip(1){
+                let line=line.strip_suffix(b"\r").unwrap_or(line);
+                if let Some(i)=line.iter().position(|v|*v==b':'){
+                    let name=&line[..i];
+                    if name.eq_ignore_ascii_case(b"set-cookie"){continue;}
+                    let mut v=&line[i+1..];while v.first()==Some(&b' '){v=&v[1..];}
+                    if self.last_headers.len()<64{self.last_headers.push((name.to_ascii_lowercase(),v.to_vec()));}
+                }
+            }
+        }
+        result
     }
 }
 // Park a reusable connection in the Nic instead of closing it. Tcp::drop

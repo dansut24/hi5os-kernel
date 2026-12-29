@@ -500,3 +500,67 @@ two-column boxes and account cluster, Bing logo/footer/search
 pill and photo resolution, example CJK/Arabic "???", YouTube
 app shell/playback (unchanged tier), absolute/fixed overlay
 model, per-element background images, WebP decode.
+
+## Cycle 4 + YouTube Y2/Y3 + ad blocking (2026-12-29)
+
+General engine work only; the two labelled site-specific
+extractions remain YouTube (ytInitialData) and Bing iotdUrl.
+
+- Request core (net.rs): method/body/headers on the wire with
+  Rust-side header validation and forbidden-header dropping,
+  response-head capture before body compaction, redirect
+  semantics (301/302/303 POST->GET, 307/308 preserve), no
+  stale-pool retry for non-idempotent methods, Range requests
+  (`get_range`, for media), HEAD sent as HEAD with body blanked
+  in the JS layer (transport framing of HEAD Content-Length is
+  a known residual).
+- Cookie jar (src/cookies.rs, session-only, never persisted):
+  Set-Cookie store/send, host-only default, Domain suffix
+  match with public-suffix denylist, Secure https-only and
+  rejected over http, HttpOnly hidden from document.cookie,
+  Max-Age/Expires, __Secure-/__Host- prefixes, bounded
+  128/32-per-domain. document.cookie getter/setter wired
+  through the jar; cookieEnabled true. Cross-origin scripts
+  and API calls send/store no cookies; same-origin and
+  top-level navigation do.
+- fetch/XHR: POST/PUT/PATCH/DELETE with bodies (string,
+  URLSearchParams, FormData urlencoded, Blob text), real
+  request headers, credentials omit/same-origin/include
+  (include honoured same-origin; cross-origin API remains
+  blocked until CORS preflight exists), real response headers,
+  XHR setRequestHeader/getResponseHeader(s)/withCredentials,
+  sendBeacon POST fire-and-forget. Binary bodies corrupt
+  through the text path (documented limit).
+- Forms: method=post, hidden fields (CSRF) captured even when
+  CSS-hidden, email/password/tel/url/number main field,
+  urlencoded body, POST navigation with redirect handling.
+  Single visible field + hidden fields; multi-field editing
+  and password masking are next.
+- Ad/tracker blocking (Daniel-directed product feature):
+  network-level suffix match against a curated known
+  ad/tracker host list in src/cookies.rs, blocked before
+  connect for scripts/API/subresources (top-level navigation
+  never blocked), cosmetic hiding of ad-token class/id
+  elements, user-controllable in Browser settings ("Block ads
+  and trackers", default on, persisted), serial
+  ADBLOCK_BLOCKED=<count>. This blocks ad requests; it is not
+  YouTube ad-skip via client impersonation (separate decision,
+  not implemented).
+- YouTube Y2: lockupViewModel extraction (current home/
+  search/related schema), renderer-context gate, junk-title
+  rejection, main-video dedupe, channel/views/duration,
+  mqdefault 320x180 thumbnails, thumbnail prioritisation
+  (early image batch 12 when video blocks present). Still
+  extraction, not the Polymer app; no playback/MSE/codecs.
+- Layout: positioning offsets (left/top/right/bottom,
+  z-index, relative/sticky flags) with a bounded overlay
+  paint pass for absolutely/fixed positioned leaf blocks in
+  z order; grid repeat(auto-fill/auto-fit,minmax(..)) and
+  minmax with non-zero minimum; aspect-ratio (inherited to
+  thumbnail child); min-width; max-height; image decode cap
+  320x180 -> 480x270 with bilinear upscale for images and
+  page background (Bing photo less pixelated; WebP decode
+  still absent - stb_image has no WebP).
+Fixtures: detail bits 42-49 (cookies/adblock, lockup, POST
+form+hidden, positioning, grid auto-fill, aspect-ratio,
+cosmetic hiding, fetch POST queue+cookie write).
