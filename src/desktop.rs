@@ -2426,7 +2426,7 @@ impl Ui{
     fn load_stylesheet(nic:&mut Nic,l:&crate::http::Link,buffer:&mut[u8;MAX_RESPONSE],css:&mut[u8],used:&mut usize,sheets:&mut usize,attempted:&mut usize,viewport:usize,depth:usize,secure:bool){
         if browser_poll()||depth>3||*attempted>=48||*used>=css.len().saturating_sub(1){return;}
         *attempted+=1;
-        let (bytes,final_url,len)=match nic.get_document(&l.url[..l.len],buffer){
+        let (bytes,final_url,len)=match nic.get_subresource(&l.url[..l.len],buffer){
             Ok((n,final_url,len,200,meta)) if (!secure||final_url[..len].starts_with(b"https://"))&&!meta.attachment&&matches!(meta.media,crate::http::Media::Css|crate::http::Media::Unknown)=>{
                 match crate::http::decode_text(&buffer[..n],meta.charset,css.len().saturating_sub(*used+1)){Ok(bytes)=>(bytes,final_url,len),Err(_)=>{serial::line("H5K: BROWSER_STYLESHEET_ENCODING_OR_LIMIT");return;}}
             },Ok(_)=>{serial::line("H5K: BROWSER_STYLESHEET_STATUS_OR_MIME_REJECTED");return;},
@@ -2446,7 +2446,7 @@ impl Ui{
             let nic=self.nic.as_mut().unwrap();
             let buffer=unsafe{&mut *ptr::addr_of_mut!(WEB_ASSET)};
             let l=self.page.image_urls[i];
-            if let Ok((n,final_url,len,status))=nic.get_follow(&l.url[..l.len],buffer){if status==200&&(!self.source[..self.source_len].starts_with(b"https://")||final_url[..len].starts_with(b"https://")){self.page.load_image(i,&buffer[..n]);}}
+            if let Ok((n,final_url,len,status,_))=nic.get_subresource(&l.url[..l.len],buffer){if status==200&&(!self.source[..self.source_len].starts_with(b"https://")||final_url[..len].starts_with(b"https://")){self.page.load_image(i,&buffer[..n]);}}
         }
         self.browser_busy_end()
     }

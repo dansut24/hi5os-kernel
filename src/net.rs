@@ -62,7 +62,8 @@ const RX_CAP:usize=8192;
 struct Conn{state:ConnState,local_port:u16,remote_ip:[u8;4],remote_port:u16,mac:[u8;6],seq:u32,remote:u32,peer_fin:bool,fin_acked:bool,rst:bool,synack:bool,ack_failed:bool,rx:[u8;RX_CAP],rx_pos:usize,rx_len:usize}
 const EMPTY_CONN:Conn=Conn{state:ConnState::Closed,local_port:0,remote_ip:ZERO,remote_port:0,mac:[0;6],seq:0,remote:0,peer_fin:false,fin_acked:false,rst:false,synack:false,ack_failed:false,rx:[0;RX_CAP],rx_pos:0,rx_len:0};
 fn conn_index(conns:&[Conn;MAX_CONN],local_port:u16,ip:[u8;4],port:u16)->Option<usize>{conns.iter().position(|c|c.state!=ConnState::Closed&&c.local_port==local_port&&c.remote_ip==ip&&c.remote_port==port)}
-pub struct Nic{pub jar:crate::cookies::Jar,pub adblock:bool,pub blocked:u64,last_headers:alloc::vec::Vec<(alloc::vec::Vec<u8>,alloc::vec::Vec<u8>)>,last_redirect_preserve:bool,dns_cache:[DnsEntry;DNS_CACHE_CAP],cached:Option<CachedConn>,conns:[Conn;MAX_CONN],base:usize,mac:[u8;6],rx:usize,tx:usize,next_seq:u32,next_port:u16,ip:[u8;4],mask:[u8;4],gateway:[u8;4],dns:[u8;4],until:u64,fetch_seq:u64,t_dns:u64,t_dns_hit:bool,t_arp:u64,t_tcp:u64}
+struct CacheEntry{url:alloc::vec::Vec<u8>,body:alloc::vec::Vec<u8>,expires:u64,etag:alloc::vec::Vec<u8>,meta:crate::http::Metadata}
+pub struct Nic{pub jar:crate::cookies::Jar,pub adblock:bool,pub blocked:u64,cache:alloc::vec::Vec<CacheEntry>,pub cache_hits:u64,last_headers:alloc::vec::Vec<(alloc::vec::Vec<u8>,alloc::vec::Vec<u8>)>,last_redirect_preserve:bool,dns_cache:[DnsEntry;DNS_CACHE_CAP],cached:Option<CachedConn>,conns:[Conn;MAX_CONN],base:usize,mac:[u8;6],rx:usize,tx:usize,next_seq:u32,next_port:u16,ip:[u8;4],mask:[u8;4],gateway:[u8;4],dns:[u8;4],until:u64,fetch_seq:u64,t_dns:u64,t_dns_hit:bool,t_arp:u64,t_tcp:u64}
 impl Nic{
     pub fn open()->Option<Self>{
         for d in 0..32u32{for f in 0..8u32{
@@ -103,7 +104,7 @@ impl Nic{
             wr(base+0x410,0x0060200a);
             wr(base+0x400,2|8|(0x10<<4)|(0x40<<12)); // TCTL
             wr(base+0x100,2|(1<<15)|(1<<26)); // RCTL: 2048 buffers, broadcast, strip CRC
-            serial::line("H5K: E1000_READY");serial::line(if rd(base+8)&2!=0{"H5K: E1000_LINK_UP"}else{"H5K: E1000_LINK_DOWN"});return Some(Self{jar:crate::cookies::Jar::new(),adblock:true,blocked:0,last_headers:alloc::vec::Vec::new(),last_redirect_preserve:false,dns_cache:[EMPTY_DNS;DNS_CACHE_CAP],cached:None,conns:core::array::from_fn(|_|EMPTY_CONN),base,mac,rx:0,tx:0,next_seq:0x48350000,next_port:49152,ip:ZERO,mask:ZERO,gateway:ZERO,dns:ZERO,until:0,fetch_seq:0,t_dns:0,t_dns_hit:false,t_arp:0,t_tcp:0});
+            serial::line("H5K: E1000_READY");serial::line(if rd(base+8)&2!=0{"H5K: E1000_LINK_UP"}else{"H5K: E1000_LINK_DOWN"});return Some(Self{jar:crate::cookies::Jar::new(),adblock:true,blocked:0,cache:alloc::vec::Vec::new(),cache_hits:0,last_headers:alloc::vec::Vec::new(),last_redirect_preserve:false,dns_cache:[EMPTY_DNS;DNS_CACHE_CAP],cached:None,conns:core::array::from_fn(|_|EMPTY_CONN),base,mac,rx:0,tx:0,next_seq:0x48350000,next_port:49152,ip:ZERO,mask:ZERO,gateway:ZERO,dns:ZERO,until:0,fetch_seq:0,t_dns:0,t_dns_hit:false,t_arp:0,t_tcp:0});
         }}None
     }
     fn send(&mut self,b:&[u8])->bool{
@@ -412,6 +413,72 @@ impl Nic{
         let secure=url.starts_with(b"https://");
         match parse_url(url){Some((host,_,path))=>self.jar.store_js(value,host,path,secure,crate::security::now().unwrap_or(0)),None=>false}
     }
+    // Subresource GET (CSS/images) with bounded HTTP cache (M2c stage):
+    // Cache-Control max-age honoured, no-store/private/Set-Cookie never
+    // stored, ETag revalidation via If-None-Match. 32 entries, 512KiB
+    // per body, session only.
+    pub fn get_subresource(&mut self,url:&[u8],response:&mut[u8;MAX_RESPONSE])->Result<(usize,[u8;crate::http::URL_CAP],usize,u16,crate::http::Metadata),&'static str>{
+        let now=crate::security::now().unwrap_or(0);
+        if now>0{
+            if let Some(e)=self.cache.iter().find(|e|e.url==url){
+                if e.expires>now&&e.body.len()<=response.len(){
+                    response[..e.body.len()].copy_from_slice(&e.body);
+                    self.cache_hits+=1;serial::metric("H5K: HTTP_CACHE_HITS=",self.cache_hits);
+                    let mut u=[0;crate::http::URL_CAP];u[..url.len()].copy_from_slice(url);
+                    return Ok((e.body.len(),u,url.len(),200,e.meta));
+                }
+            }
+        }
+        let etag=self.cache.iter().find(|e|e.url==url).map(|e|e.etag.clone()).unwrap_or_default();
+        let mut current=[0;crate::http::URL_CAP];if url.len()>current.len(){return Err("URL too long");}
+        current[..url.len()].copy_from_slice(url);let mut n=url.len();
+        for hop in 0..5{
+            let hdrs:[(&[u8],&[u8]);1]=[(b"If-None-Match",etag.as_slice())];
+            let headers:&[(&[u8],&[u8])]=if hop==0&&!etag.is_empty(){&hdrs}else{&[]};
+            match self.request(&current[..n],response,b"GET",&[],headers,1,true,None)?{
+                Ok((size,status,meta))=>{
+                    if status==304{
+                        if let Some(e)=self.cache.iter().find(|e|e.url==url){
+                            if e.body.len()<=response.len(){
+                                let body=e.body.clone();let meta=e.meta;response[..body.len()].copy_from_slice(&body);
+                                self.cache_hits+=1;serial::metric("H5K: HTTP_CACHE_REVALIDATED=",self.cache_hits);
+                                return Ok((body.len(),current,n,200,meta));
+                            }
+                        }
+                        return Err("Cache revalidation without entry");
+                    }
+                    if status==200&&size<=512*1024&&now>0{
+                        let mut max_age:Option<u64>=None;let mut store=true;let mut new_etag=alloc::vec::Vec::new();
+                        for (k,v) in &self.last_headers{
+                            if k==b"cache-control"{
+                                let text=alloc::string::String::from_utf8_lossy(v).to_ascii_lowercase();
+                                if text.contains("no-store")||text.contains("private")||text.contains("no-cache"){store=false;}
+                                if let Some(i)=text.find("max-age="){
+                                    max_age=text[i+8..].split(|c:char|!c.is_ascii_digit()).next().and_then(|d|d.parse().ok());
+                                }
+                            }else if k==b"etag"{new_etag=v.clone();}
+                            else if k==b"set-cookie"{store=false;}
+                        }
+                        if store{
+                            if let Some(ma)=max_age.filter(|ma|*ma>0){
+                                self.cache.retain(|e|e.url!=url);
+                                if self.cache.len()>=32{self.cache.remove(0);}
+                                self.cache.push(CacheEntry{url:url.to_vec(),body:response[..size].to_vec(),expires:now+ma.min(86400),etag:new_etag,meta});
+                                serial::metric("H5K: HTTP_CACHE_ENTRIES=",self.cache.len() as u64);
+                            }
+                        }
+                    }
+                    return Ok((size,current,n,status,meta));
+                },
+                Err((next,len))=>{
+                    if current[..n].starts_with(b"https://")&&!next[..len].starts_with(b"https://"){return Err("HTTPS downgrade blocked");}
+                    if next[..len]==current[..n]{return Err("HTTP redirect loop");}
+                    current=next;n=len;
+                }
+            }
+        }
+        Err("HTTP redirect limit")
+    }
     pub fn get_follow(&mut self,url:&[u8],response:&mut[u8;MAX_RESPONSE])->Result<(usize,[u8;crate::http::URL_CAP],usize,u16),&'static str>{self.get_document(url,response).map(|(n,u,l,s,_)|(n,u,l,s))}
     pub fn get_document(&mut self,url:&[u8],response:&mut[u8;MAX_RESPONSE])->Result<(usize,[u8;crate::http::URL_CAP],usize,u16,crate::http::Metadata),&'static str>{
         if url.len()>crate::http::URL_CAP{return Err("URL too long");}let mut current=[0;crate::http::URL_CAP];current[..url.len()].copy_from_slice(url);let mut n=url.len();
@@ -594,7 +661,7 @@ impl Nic{
         }
         self.last_redirect_preserve=matches!(status,307|308);
         self.last_headers.clear();
-        if kind==3{
+        if kind==1||kind==2||kind==3{
             for line in head.split(|v|*v==b'\n').skip(1){
                 let line=line.strip_suffix(b"\r").unwrap_or(line);
                 if let Some(i)=line.iter().position(|v|*v==b':'){
