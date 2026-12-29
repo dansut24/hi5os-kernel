@@ -270,3 +270,102 @@ run number is a multiple of 5, so batch 4 CI is a full checkpoint.
 Deferred: SVG external sprite files, tspan positioning, textPath,
 fill-rule nonzero, background-image url(), positioning/box model,
 cookies/storage, video (programme).
+
+## Batch 5 (layout/JS quick wins, audit follow-up)
+
+Six audit findings, no real-site claim (BBC retest is Daniel's):
+
+1. Line height: row height was `2 * font_size` per wrapped line and
+   `line-height` was unparsed. Normal is now 5/4 of font size (16px text
+   20px/line, headings unchanged at 30px); `line-height` parses unitless
+   factors, percentages, and px/rem/em lengths, inherits (unitless as a
+   factor, lengths as px), and `normal` resets. The `font:` shorthand
+   slash form is still not parsed.
+2. Image cap: `image_size` capped width by `cap_w * aspect`, which does
+   not cap wide images at all. Now `min(desired, cap_w, cap_h * aspect)`;
+   a 600px-declared 320x100 image displays 480x150, not 600x187.
+3. Controls: input/button paint capped at 420/180px grey with dark text
+   regardless of declared colours, and a missing placeholder invented
+   "Enter search text". Paint now uses the cell width and declared
+   background/colour (contrast-guarded, focus tint only when no declared
+   background); no placeholder paints blank (single-space sentinel keeps
+   the field in layout/hit-testing), and the `size` attribute gives an
+   intrinsic width when CSS declares none.
+4. Visually-hidden: `.sr-only` detection required `position:absolute`
+   plus clip or exactly 1x1. Now a clip alone, or declared 1px width with
+   declared <=1px height/min-height, or a 1x1 `img` attribute pair, is
+   gone; unset width/height (0/auto) never counts. CSS rule-cap drops
+   are counted (`BROWSER_DIAG_RULE_CAP_DROPPED`, appended after the
+   BLOCK0..7 markers) instead of silently truncating the sheet; scanning
+   continues after the cap so the count is real (per-rule, per-selector
+   once the cap fills mid-rule).
+5. JS banner: any skipped/error script reported "JavaScript partial".
+   The policy is now a pure `js_banner` in `webpage.rs`: "partial" is
+   reserved for slice-exceeded and budget-skipped stops; skipped-only
+   and errors-after-essentials are neutral "JavaScript active - ..."
+   status, and executed==0 stays "No supported JavaScript executed".
+6. Flex/grid: the flex former and inline packing rejected
+   images/controls, so a search input+button could never share a row.
+   Both now accept kind 2/3/4 at intrinsic width (declared width, else
+   placeholder/label/alt text plus padding, bounded; multi-block flex
+   items containing a control/image sum their blocks). `button`/`img`/
+   form controls are inline-level for flow packing. Grid `auto` is a
+   sentinel resolved to the item's intrinsic width when feasible (short,
+   control or image items, leaving >=24px per remaining fr track),
+   otherwise 1fr; `minmax(..., auto)` also maps to auto. Track minimum
+   drops 80px -> 24px, so icon columns (40px 1fr) form.
+
+Fixtures: webpage self-tests add one bit per item under
+`BROWSER_BBC_LAYOUT_OK` (detail bits 20-26, so
+`BROWSER_BBC_LAYOUT_DETAIL=0x7ffffff` when all pass): line-height
+plain/unitless/px/inherited/rem, wide+tall image caps, blank
+placeholder + declared control colours + 600/300px packed cells,
+clip-only/1x1/tracker hidden with narrow-visible retained + rule-cap
+count, banner skipped/errors/budget/slice policy, flex and packed
+search rows + flex logo row, grid auto intrinsic + 40px track.
+
+Deferred unchanged: M2b stage 2+ / M2c cache / M4 incremental paint,
+JS worker restart, background-image url(), positioning/box model,
+cookies/storage/POST, picture/source, video (programme).
+
+Batch 5 addendum (screenshot-loop cycle 1, corpus 2026-12-28):
+- Empty-body 302 hang (Google Images): first TLS read filled the
+  2048-byte buffer, redirect was found, then `stream.finish()` never
+  returned. Root cause is BearSSL `br_sslio_close()`: it loops while
+  the engine is not CLOSED and ignores `run_until()` failure, so a
+  failed record write after `shutdown_recv` (or any failure leaving
+  the engine unclosed with unread app data buffered) spins forever.
+  `hi5_tls_close` is now a bounded discard loop over `br_sslio_read`
+  (64 iterations, recv-callback deadline bounds the close_notify
+  wait, every failure breaks); TCP FIN follows in Rust as before.
+  Fixture: `navigation_test` covers an empty-body 302 whose headers
+  exceed one 2048-byte read (partial headers -> no redirect yet,
+  complete headers -> Location). No Google claim: the redirect target
+  is the /sorry/ bot wall, recorded not chased.
+- example.com: current HTML has no H1 and no link at all (one
+  paragraph + `/s.js`); the translations and "Learn more" link are
+  JS-injected via `insertAdjacentHTML`, which does not exist yet
+  (Batch C innerHTML/fragment work). `LAYOUT_BLOCKS=1`/`LINKS=0` is
+  correct static parse, not a layout defect. The misleading
+  "JavaScript partial" banner is fixed by item 5 above: the script
+  errors with executed==0, so the banner is now "No supported
+  JavaScript executed" (fixture added to the banner self-test).
+- GOV.UK screenshot-gate follow-up (Daniel ask, same batch): compared
+  against live gov.uk HTML/CSS. Fixes: `display:table/table-row` is a
+  flex row and `table-cell` an inline item (search item-wrapper);
+  `text-indent:-5000px` hides the submit label (was truncated "Sea");
+  absolutely-positioned 100%x100% SVG icon displays at intrinsic raster
+  size, never column-wide (giant magnifier band); a section heading no
+  longer packs into a preceding control/image row ("Popular on GOV.UK"
+  joined the search row); dominant non-white row background paints
+  across the full row (ancestor-bg approximation: blue header band was
+  islands on white); `HTMLElement`/`HTMLScriptElement`/`Element`/
+  `Node`/`HTMLInputElement`/`HTMLButtonElement`/`HTMLAnchorElement`/
+  `HTMLImageElement`/`Image` globals exist and bound nodes carry the
+  matching prototype (GOV.UK scripts died on `HTMLElement is not
+  defined`). Fixture bit 27 (detail `0xfffffff`): table search row,
+  indent-hidden 50px submit, heading separation; browse api fixture
+  asserts `instanceof HTMLElement`. Ranked next, not this cycle:
+  flex-grow/max-width container centring (Menu/search right-aligned),
+  skip-link `:not(:focus)` visually-hidden, SVG even-odd counters in
+  the crown, cookie-banner JS sync-back, `insertAdjacentHTML`.

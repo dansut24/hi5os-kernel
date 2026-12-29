@@ -2208,7 +2208,7 @@ impl Ui{
     }
     fn script_report(&mut self,result:Result<(crate::webpage::JsReport,Option<crate::webpage::LivePage>),&'static str>){
         match result{Ok((r,live))=>{self.live_js[self.tab_index]=live;if self.live_js[self.tab_index].is_some(){self.touch_script(self.tab_index);}serial::metric("H5K: WEB_CORE_JS_LIVE_TABS=",self.live_js.iter().filter(|v|v.is_some()).count()as u64);
-            self.web_msg=if r.slice_exceeded>0&&r.essentials_done{"JavaScript partial - deferred scripts stopped, static page retained"}else if r.slice_exceeded>0{"JavaScript time slice exceeded - static page retained"}else if self.page.requires_js{"JavaScript pass - website browser APIs still incomplete"}else if r.errors>0||r.skipped>0||r.skipped_budget>0{"JavaScript partial - unsupported or over-budget scripts skipped"}else if r.executed==0{"No supported JavaScript executed"}else{"JavaScript active - limited click and DOM bindings"};
+            self.web_msg=crate::webpage::js_banner(&r,self.page.requires_js);
             serial::metric("H5K: WEB_CORE_JS_EXECUTED=",r.executed as u64);serial::metric("H5K: WEB_CORE_JS_DOM_UPDATES=",r.changes as u64);serial::metric("H5K: WEB_CORE_JS_EXTERNAL=",r.external as u64);serial::metric("H5K: WEB_CORE_JS_SKIPPED=",r.skipped as u64);serial::metric("H5K: WEB_CORE_JS_ERRORS=",r.errors as u64);serial::metric("H5K: WEB_CORE_JS_MODULES=",r.modules as u64);serial::metric("H5K: WEB_CORE_JS_MODULE_ERRORS=",r.module_errors as u64);serial::metric("H5K: WEB_CORE_JS_SKIPPED_BUDGET=",r.skipped_budget as u64);serial::metric("H5K: WEB_CORE_JS_SLICE_EXCEEDED=",r.slice_exceeded as u64);serial::metric("H5K: WEB_CORE_JS_EXEC_TICKS=",r.exec_ticks);serial::metric("H5K: WEB_CORE_JS_SLICE_PHASE=",r.slice_phase as u64);serial::metric("H5K: WEB_CORE_JS_SLICE_KIND=",r.slice_kind as u64);serial::metric("H5K: WEB_CORE_JS_SLICE_INDEX=",r.slice_index as u64);serial::metric("H5K: WEB_CORE_JS_SLICE_BYTES=",r.slice_bytes as u64);serial::metric("H5K: WEB_CORE_JS_ESSENTIALS_DONE=",r.essentials_done as u64);
         },Err(e)=>{self.web_msg=e;serial::line("H5K: WEB_CORE_JS_FAILED");serial::line(e);}}self.draw();
     }
@@ -2498,6 +2498,7 @@ impl Ui{
         serial::metric("H5K: BROWSER_DIAG_IMAGE_BLOCKS=",diag_images as u64);
         serial::metric("H5K: BROWSER_DIAG_FIRST_IMAGE=",diag_first_image as u64);
         for i in 0..8{serial::metric(match i{0=>"H5K: BROWSER_DIAG_BLOCK0=",1=>"H5K: BROWSER_DIAG_BLOCK1=",2=>"H5K: BROWSER_DIAG_BLOCK2=",3=>"H5K: BROWSER_DIAG_BLOCK3=",4=>"H5K: BROWSER_DIAG_BLOCK4=",5=>"H5K: BROWSER_DIAG_BLOCK5=",6=>"H5K: BROWSER_DIAG_BLOCK6=",_=>"H5K: BROWSER_DIAG_BLOCK7="},self.page.diag_block(i));}
+        serial::metric("H5K: BROWSER_DIAG_RULE_CAP_DROPPED=",self.page.diag_rule_cap_dropped as u64);
         self.draw();
         if cancelled{return;}
         serial::line("H5K: BROWSER_NATIVE_PAINT_CSS");serial::metric("H5K: BROWSER_NATIVE_CSS_TICKS=",crate::platform::ticks().saturating_sub(start));

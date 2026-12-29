@@ -53,4 +53,21 @@ int hi5_tls_read(void *ctx,unsigned char *out,size_t len){
     if((br_ssl_engine_current_state(&client.eng)&BR_SSL_CLOSED)&&br_ssl_engine_last_error(&client.eng)==0)return 0;
     return -error_code();
 }
-void hi5_tls_close(void *ctx){br_sslio_context io;io_init(&io,ctx);(void)br_sslio_close(&io);}
+/* Bounded graceful close. br_sslio_close() loops while the engine is not
+   CLOSED and ignores run_until() failure, so a failed record write after
+   shutdown_recv (or any failure that leaves the engine unclosed) spins
+   forever with unread application data buffered -- the empty-body 302
+   hang (first read filled the 2048-byte buffer, redirect found, then
+   finish() never returned). Discard incoming app data through
+   br_sslio_read instead: every failure path returns <0 and breaks, the
+   recv callback deadline bounds the wait for peer close_notify, and the
+   iteration cap bounds buffered-data discard. TCP FIN follows in Rust. */
+void hi5_tls_close(void *ctx){
+    br_sslio_context io;unsigned char scratch[512];int i;
+    io_init(&io,ctx);
+    br_ssl_engine_close(&client.eng);
+    for(i=0;i<64;i++){
+        if(br_ssl_engine_current_state(&client.eng)==BR_SSL_CLOSED)break;
+        if(br_sslio_read(&io,scratch,sizeof scratch)<0)break;
+    }
+}
