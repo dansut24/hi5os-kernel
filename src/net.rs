@@ -1,6 +1,7 @@
 //! Hi5Net: experimental polled E1000 with a TCP connection table and RX
-//! demultiplexing (M2b stage 1: still one active fetch, behaviour-preserving).
-//! DHCP, DNS A lookup and IPv4 routing. Bounded HTTP preview.
+//! demultiplexing. M2b stage 3b adds a cooperative parallel fetch
+//! scheduler (per-connection BearSSL contexts, priority order, per-host
+//! cap) on top of the stage 1 table. DHCP, DNS A lookup, IPv4 routing.
 use crate::{platform as p,serial};
 use core::{ptr,sync::atomic::{fence,Ordering}};
 const N:usize=16;
@@ -46,10 +47,10 @@ fn dns_store(entries:&mut[DnsEntry],host:&[u8],ip:[u8;4],ttl:u32,now:u64){
     let i=entries.iter().position(|e|e.host[..e.len].eq_ignore_ascii_case(host)).or_else(||entries.iter().position(|e|e.len==0||e.expires<=now)).unwrap_or_else(||entries.iter().enumerate().min_by_key(|(_,e)|e.expires).unwrap().0);
     let mut e=EMPTY_DNS;e.host[..host.len()].copy_from_slice(host);e.len=host.len();e.ip=ip;e.expires=now.saturating_add(u64::from(ttl.min(300))*100);entries[i]=e;
 }
-// One idle keep-alive connection (M2a). The TLS session itself lives in the
-// static BearSSL client, so a parked secure connection is only valid until
-// the next fresh TLS handshake; get_once and rmm_request invalidate it then.
-struct CachedConn{host:[u8;253],host_len:usize,port:u16,secure:bool,mac:[u8;6],ip:[u8;4],local_port:u16,seq:u32,remote:u32,stash:[u8;B],stash_pos:usize,stash_len:usize,left:[u8;B],left_len:usize,expires:u64}
+// One idle keep-alive connection (M2a). Since M2b stage 3b the TLS
+// session lives in its own BearSSL context (tls_id, -1 when plain), so a
+// parked secure connection survives other handshakes and parallel fetches.
+struct CachedConn{host:[u8;253],host_len:usize,port:u16,secure:bool,mac:[u8;6],ip:[u8;4],local_port:u16,seq:u32,remote:u32,stash:[u8;B],stash_pos:usize,stash_len:usize,left:[u8;B],left_len:usize,expires:u64,tls_id:i32}
 // M2b stage 1 connection table. Conn is plain state with no borrow of Nic;
 // Nic::poll() is the only reader of the RX ring and demultiplexes segments
 // by (local_port, remote_ip, remote_port) into per-connection buffers.
@@ -59,11 +60,11 @@ struct CachedConn{host:[u8;253],host_len:usize,port:u16,secure:bool,mac:[u8;6],i
 const MAX_CONN:usize=4;
 const RX_CAP:usize=8192;
 #[derive(Clone,Copy,PartialEq)]enum ConnState{Closed,SynSent,Established,FinWait}
-struct Conn{state:ConnState,local_port:u16,remote_ip:[u8;4],remote_port:u16,mac:[u8;6],seq:u32,remote:u32,peer_fin:bool,fin_acked:bool,rst:bool,synack:bool,ack_failed:bool,rx:[u8;RX_CAP],rx_pos:usize,rx_len:usize}
-const EMPTY_CONN:Conn=Conn{state:ConnState::Closed,local_port:0,remote_ip:ZERO,remote_port:0,mac:[0;6],seq:0,remote:0,peer_fin:false,fin_acked:false,rst:false,synack:false,ack_failed:false,rx:[0;RX_CAP],rx_pos:0,rx_len:0};
+struct Conn{state:ConnState,local_port:u16,remote_ip:[u8;4],remote_port:u16,mac:[u8;6],seq:u32,acked:u32,remote:u32,peer_fin:bool,fin_acked:bool,rst:bool,synack:bool,ack_failed:bool,rx:[u8;RX_CAP],rx_pos:usize,rx_len:usize}
+const EMPTY_CONN:Conn=Conn{state:ConnState::Closed,local_port:0,remote_ip:ZERO,remote_port:0,mac:[0;6],seq:0,acked:0,remote:0,peer_fin:false,fin_acked:false,rst:false,synack:false,ack_failed:false,rx:[0;RX_CAP],rx_pos:0,rx_len:0};
 fn conn_index(conns:&[Conn;MAX_CONN],local_port:u16,ip:[u8;4],port:u16)->Option<usize>{conns.iter().position(|c|c.state!=ConnState::Closed&&c.local_port==local_port&&c.remote_ip==ip&&c.remote_port==port)}
 struct CacheEntry{url:alloc::vec::Vec<u8>,body:alloc::vec::Vec<u8>,expires:u64,etag:alloc::vec::Vec<u8>,meta:crate::http::Metadata}
-pub struct Nic{pub jar:crate::cookies::Jar,pub adblock:bool,pub blocked:u64,cache:alloc::vec::Vec<CacheEntry>,pub cache_hits:u64,last_headers:alloc::vec::Vec<(alloc::vec::Vec<u8>,alloc::vec::Vec<u8>)>,last_redirect_preserve:bool,dns_cache:[DnsEntry;DNS_CACHE_CAP],cached:Option<CachedConn>,conns:[Conn;MAX_CONN],base:usize,mac:[u8;6],rx:usize,tx:usize,next_seq:u32,next_port:u16,ip:[u8;4],mask:[u8;4],gateway:[u8;4],dns:[u8;4],until:u64,fetch_seq:u64,t_dns:u64,t_dns_hit:bool,t_arp:u64,t_tcp:u64}
+pub struct Nic{pub jar:crate::cookies::Jar,pub adblock:bool,pub blocked:u64,cache:alloc::vec::Vec<CacheEntry>,pub cache_hits:u64,last_headers:alloc::vec::Vec<(alloc::vec::Vec<u8>,alloc::vec::Vec<u8>)>,last_redirect_preserve:bool,dns_cache:[DnsEntry;DNS_CACHE_CAP],cached:Option<CachedConn>,prefetch:alloc::vec::Vec<(alloc::vec::Vec<u8>,alloc::vec::Vec<u8>)>,conns:[Conn;MAX_CONN],base:usize,mac:[u8;6],rx:usize,tx:usize,next_seq:u32,next_port:u16,ip:[u8;4],mask:[u8;4],gateway:[u8;4],dns:[u8;4],until:u64,fetch_seq:u64,t_dns:u64,t_dns_hit:bool,t_arp:u64,t_tcp:u64}
 impl Nic{
     pub fn open()->Option<Self>{
         for d in 0..32u32{for f in 0..8u32{
@@ -104,7 +105,7 @@ impl Nic{
             wr(base+0x410,0x0060200a);
             wr(base+0x400,2|8|(0x10<<4)|(0x40<<12)); // TCTL
             wr(base+0x100,2|(1<<15)|(1<<26)); // RCTL: 2048 buffers, broadcast, strip CRC
-            serial::line("H5K: E1000_READY");serial::line(if rd(base+8)&2!=0{"H5K: E1000_LINK_UP"}else{"H5K: E1000_LINK_DOWN"});return Some(Self{jar:crate::cookies::Jar::new(),adblock:true,blocked:0,cache:alloc::vec::Vec::new(),cache_hits:0,last_headers:alloc::vec::Vec::new(),last_redirect_preserve:false,dns_cache:[EMPTY_DNS;DNS_CACHE_CAP],cached:None,conns:core::array::from_fn(|_|EMPTY_CONN),base,mac,rx:0,tx:0,next_seq:0x48350000,next_port:49152,ip:ZERO,mask:ZERO,gateway:ZERO,dns:ZERO,until:0,fetch_seq:0,t_dns:0,t_dns_hit:false,t_arp:0,t_tcp:0});
+            serial::line("H5K: E1000_READY");serial::line(if rd(base+8)&2!=0{"H5K: E1000_LINK_UP"}else{"H5K: E1000_LINK_DOWN"});return Some(Self{jar:crate::cookies::Jar::new(),adblock:true,blocked:0,cache:alloc::vec::Vec::new(),cache_hits:0,last_headers:alloc::vec::Vec::new(),last_redirect_preserve:false,dns_cache:[EMPTY_DNS;DNS_CACHE_CAP],cached:None,prefetch:alloc::vec::Vec::new(),conns:core::array::from_fn(|_|EMPTY_CONN),base,mac,rx:0,tx:0,next_seq:0x48350000,next_port:49152,ip:ZERO,mask:ZERO,gateway:ZERO,dns:ZERO,until:0,fetch_seq:0,t_dns:0,t_dns_hit:false,t_arp:0,t_tcp:0});
         }}None
     }
     fn send(&mut self,b:&[u8])->bool{
@@ -131,12 +132,27 @@ impl Nic{
             if valid{len}else{0}
         }
     }
+    // Receive one frame, answering ARP and demultiplexing any TCP segment
+    // into the connection table. Used by the ARP/DNS/DHCP wait loops so a
+    // lookup issued while parallel connections are active cannot consume
+    // (and lose) their segments.
+    fn recv_dispatch(&mut self,r:&mut[u8;B])->usize{
+        let n=self.recv(r);if n==0{return 0;}
+        self.answer_arp(&r[..n]);
+        if let Some((src,src_port,dst_port,seq,ack,flags,off,len))=self.parse_tcp(&r[..n]){
+            if let Some(i)=conn_index(&self.conns,dst_port,src,src_port){
+                let mut data=[0;B];data[..len].copy_from_slice(&r[off..off+len]);
+                self.process(i,seq,ack,flags,&data[..len]);
+            }
+        }
+        n
+    }
     fn arp(&mut self,ip:[u8;4])->Option<[u8;6]>{
         let mut b=[0u8;42];b[..6].fill(255);b[6..12].copy_from_slice(&self.mac);put16(&mut b,12,0x806);
         put16(&mut b,14,1);put16(&mut b,16,0x800);b[18]=6;b[19]=4;put16(&mut b,20,1);b[22..28].copy_from_slice(&self.mac);b[28..32].copy_from_slice(&self.ip);b[38..42].copy_from_slice(&ip);
         let mut r=[0;B];
         for _ in 0..3{if !self.send(&b){return None;}let end=p::ticks()+100;
-            while before(end){let n=self.recv(&mut r);if n>=42&&be16(&r,12)==0x806&&be16(&r,14)==1&&be16(&r,16)==0x800&&r[18]==6&&r[19]==4&&be16(&r,20)==2&&r[28..32]==ip&&r[38..42]==self.ip&&r[32..38]==self.mac&&r[6..12]==r[22..28]{let mut m=[0;6];m.copy_from_slice(&r[22..28]);if m[0]&1==0&&m!=[0;6]{return Some(m);}}if n==0{p::wait_tick();}}
+            while before(end){let n=self.recv_dispatch(&mut r);if n>=42&&be16(&r,12)==0x806&&be16(&r,14)==1&&be16(&r,16)==0x800&&r[18]==6&&r[19]==4&&be16(&r,20)==2&&r[28..32]==ip&&r[38..42]==self.ip&&r[32..38]==self.mac&&r[6..12]==r[22..28]{let mut m=[0;6];m.copy_from_slice(&r[22..28]);if m[0]&1==0&&m!=[0;6]{return Some(m);}}if n==0{p::wait_tick();}}
         }None
     }
     fn answer_arp(&mut self,r:&[u8]){
@@ -194,12 +210,13 @@ impl Nic{
                 else if f&0x12==0x12&&a==c.seq.wrapping_add(1){c.remote=s.wrapping_add(1);c.synack=true;c.state=ConnState::Established;}
             },
             ConnState::Established|ConnState::FinWait=>{
+                if f&16!=0&&(a.wrapping_sub(c.acked)as i32)>0&&(a.wrapping_sub(c.seq)as i32)<=0{c.acked=a;}
                 if f&4!=0{
                     if c.state==ConnState::FinWait||(f&16!=0&&a==c.seq){c.rst=true;}
                     return;
                 }
                 if c.state==ConnState::FinWait&&f&16!=0&&a==c.seq{c.fin_acked=true;}
-                if c.state==ConnState::Established&&(f&16==0||a!=c.seq){return;}
+                if c.state==ConnState::Established&&(f&16==0||(a.wrapping_sub(c.seq)as i32)>0){return;}
                 if s!=c.remote{
                     if c.state==ConnState::Established{let (seq,remote)=(c.seq,c.remote);let _=self.packet(mac,ip,port,local,seq,remote,0x10,&[]);}
                     return;
@@ -224,7 +241,7 @@ impl Nic{
     }
     fn alloc_conn(&mut self,state:ConnState,local_port:u16,mac:[u8;6],ip:[u8;4],port:u16,seq:u32,remote:u32)->Option<usize>{
         let i=self.conns.iter().position(|c|c.state==ConnState::Closed)?;
-        self.conns[i]=Conn{state,local_port,remote_ip:ip,remote_port:port,mac,seq,remote,..EMPTY_CONN};
+        self.conns[i]=Conn{state,local_port,remote_ip:ip,remote_port:port,mac,seq,acked:seq,remote,..EMPTY_CONN};
         Some(i)
     }
     pub fn link_up(&self)->bool{rd(self.base+8)&2!=0}
@@ -243,14 +260,14 @@ impl Nic{
         b[i..i+6].copy_from_slice(&[55,4,1,3,6,51]);i+=6;b[i]=255;self.udp_send([255;6],ZERO,[255;4],68,67,&b)
     }
     fn dhcp_wait(&mut self,xid:u32,kind:u8,offer:Option<Lease>)->Option<Lease>{
-        let mut r=[0;B];let end=p::ticks()+250;while before(end){let n=self.recv(&mut r);if n==0{p::wait_tick();continue;}
+        let mut r=[0;B];let end=p::ticks()+250;while before(end){let n=self.recv_dispatch(&mut r);if n==0{p::wait_tick();continue;}
             if r[..6]!=self.mac&&r[..6]!=[255;6]{continue;}
             if let Some((_,_,67,68,b))=udp(&r[..n]){if let Some(v)=lease(b,xid,self.mac,kind){if offer.map_or(true,|a|a.ip==v.ip&&a.server==v.server){return Some(v);}}}
         }None
     }
     pub fn configure(&mut self)->Result<(),&'static str>{
         if self.ip!=ZERO&&before(self.until){return Ok(());}
-        self.ip=ZERO;self.mask=ZERO;self.gateway=ZERO;self.dns=ZERO;self.dns_cache=[EMPTY_DNS;DNS_CACHE_CAP];self.cached=None;for c in &mut self.conns{*c=EMPTY_CONN;}
+        self.ip=ZERO;self.mask=ZERO;self.gateway=ZERO;self.dns=ZERO;self.dns_cache=[EMPTY_DNS;DNS_CACHE_CAP];self.drop_cached();self.prefetch.clear();for c in &mut self.conns{*c=EMPTY_CONN;}
         let xid=0x48354448^(p::ticks()as u32).rotate_left(9)^u32::from_be_bytes([self.mac[2],self.mac[3],self.mac[4],self.mac[5]]);
         let mut offer=None;for _ in 0..2{if !self.dhcp_send(xid,None){return Err("DHCP send failed");}if let Some(v)=self.dhcp_wait(xid,2,None){offer=Some(v);break;}}
         let o=offer.ok_or("DHCP offer timeout")?;serial::line("H5K: DHCP_OFFER_OK");
@@ -273,7 +290,7 @@ impl Nic{
         for label in host.split(|b|*b==b'.'){if label.is_empty()||label.len()>63||end+label.len()+6>q.len(){return Err("Invalid DNS name");}q[end]=label.len()as u8;end+=1;q[end..end+label.len()].copy_from_slice(label);end+=label.len();}
         end+=1;put16(&mut q,end,1);put16(&mut q,end+2,1);end+=4;
         let mut r=[0;B];for _ in 0..2{if !self.udp_send(mac,self.ip,dns,sp,53,&q[..end]){return Err("DNS send failed");}let until=p::ticks()+250;
-            while before(until){let n=self.recv(&mut r);if n==0{p::wait_tick();continue;}self.answer_arp(&r[..n]);if r[..6]!=self.mac{continue;}
+            while before(until){let n=self.recv_dispatch(&mut r);if n==0{p::wait_tick();continue;}if r[..6]!=self.mac{continue;}
                 if let Some((s,d,53,dp,b))=udp(&r[..n]){if s==dns&&d==self.ip&&dp==sp{if let Some((ip,ttl))=dns_answer(b,&q[..end]){dns_store(&mut self.dns_cache,host,ip,ttl,p::ticks());serial::metric("H5K: DNS_IPV4=",u32::from_be_bytes(ip)as u64);serial::line("H5K: DNS_A_OK");return Ok(ip);}}}
             }
         }Err("DNS A lookup failed")
@@ -306,7 +323,7 @@ impl Nic{
             if connected{break;}
         }
         if !connected{self.conns[idx]=EMPTY_CONN;return Err("TCP connect timeout");}
-        self.conns[idx].seq=seq.wrapping_add(1);let remote=self.conns[idx].remote;
+        self.conns[idx].seq=seq.wrapping_add(1);self.conns[idx].acked=seq.wrapping_add(1);let remote=self.conns[idx].remote;
         if !self.packet(mac,ip,port,local_port,seq.wrapping_add(1),remote,0x10,&[]){self.conns[idx]=EMPTY_CONN;return Err("ACK failed");}
         self.t_tcp=p::ticks().saturating_sub(tcp_start);serial::line("H5K: NET_TCP_OK");
         // Per-phase fetch timings (10 ms ticks). Emitted here because the
@@ -315,17 +332,35 @@ impl Nic{
         Ok(Tcp{nic:self,conn:idx,closed:false})
     }
 
+    // Per-connection BearSSL context pool (M2b stage 3b). If every context
+    // is in use and one is held by the parked connection, evict the parked
+    // connection rather than failing the fetch.
+    fn tls_alloc(&mut self)->Option<i32>{
+        let id=unsafe{hi5_tls_alloc()};
+        if id>=0{return Some(id);}
+        if self.cached.as_ref().is_some_and(|c|c.secure){
+            self.drop_cached();
+            let id=unsafe{hi5_tls_alloc()};
+            if id>=0{return Some(id);}
+        }
+        None
+    }
+    fn drop_cached(&mut self){
+        if let Some(c)=self.cached.take(){
+            if c.tls_id>=0{unsafe{hi5_tls_free(c.tls_id);}}
+        }
+    }
     // Private RMM transport, separate from browser state. Exact HTTPS origin,
     // verified CA and hostname, bounded response, no redirects or auth forwarding.
     pub fn rmm_request(&mut self,host:&[u8],req:&[u8],response:&mut[u8])->Result<(u16,usize),&'static str>{
-        if self.cached.as_ref().is_some_and(|c|c.secure){self.cached=None;}
         if host!=crate::rmm_protocol::host().as_bytes()||req.is_empty()||req.len()>2048||response.len()>16384{return Err("RMM request policy");}
         let epoch=crate::security::now().ok_or("RMM requires UTC clock")?;
         let mut name=[0u8;254];name[..host.len()].copy_from_slice(host);
-        let tcp=self.connect_policy(host,443,!crate::rmm_protocol::fixture())?;
-        let mut seed=[0;48];if !crate::security::random(&mut seed){crate::account::wipe(&mut seed);return Err("RMM requires hardware entropy");}
-        let mut tls=TlsSocket{tcp,stash:[0;B],pos:0,len:0,deadline:p::ticks()+1200};
-        let code=unsafe{hi5_tls_request((&mut tls as *mut TlsSocket).cast(),name.as_ptr(),epoch,seed.as_ptr(),req.as_ptr(),req.len())};
+        let tls_id=self.tls_alloc().ok_or("TLS context pool exhausted")?;
+        let tcp=match self.connect_policy(host,443,!crate::rmm_protocol::fixture()){Ok(t)=>t,Err(e)=>{unsafe{hi5_tls_free(tls_id);}return Err(e);}};
+        let mut seed=[0;48];if !crate::security::random(&mut seed){crate::account::wipe(&mut seed);unsafe{hi5_tls_free(tls_id);}return Err("RMM requires hardware entropy");}
+        let mut tls=TlsSocket{tcp,tls:tls_id,stash:[0;B],pos:0,len:0,deadline:p::ticks()+1200};
+        let code=unsafe{hi5_tls_request(tls_id,(&mut tls as *mut TlsSocket).cast(),name.as_ptr(),epoch,seed.as_ptr(),req.as_ptr(),req.len())};
         crate::account::wipe(&mut seed);if code!=0{return Err("RMM TLS verification failed");}
         let mut stream=WebStream::Secure(tls);let end=p::ticks()+1200;let mut used=0;let mut buf=[0u8;B];let mut head:alloc::vec::Vec<u8>=alloc::vec::Vec::new();
         let result=(||{loop{
@@ -349,7 +384,8 @@ impl Nic{
     fn take_cached(&mut self,host:&[u8],port:u16,secure:bool)->Option<CachedConn>{
         let c=self.cached.take()?;
         if c.secure==secure&&c.port==port&&c.host[..c.host_len].eq_ignore_ascii_case(host)&&before(c.expires){Some(c)}
-        else{if before(c.expires){self.cached=Some(c);}None}
+        else if before(c.expires){self.cached=Some(c);None}
+        else{if c.tls_id>=0{unsafe{hi5_tls_free(c.tls_id);}}None}
     }
 
     // Cycle 4 general request core: method/body/headers/credentials.
@@ -481,6 +517,7 @@ impl Nic{
     }
     pub fn get_follow(&mut self,url:&[u8],response:&mut[u8;MAX_RESPONSE])->Result<(usize,[u8;crate::http::URL_CAP],usize,u16),&'static str>{self.get_document(url,response).map(|(n,u,l,s,_)|(n,u,l,s))}
     pub fn get_document(&mut self,url:&[u8],response:&mut[u8;MAX_RESPONSE])->Result<(usize,[u8;crate::http::URL_CAP],usize,u16,crate::http::Metadata),&'static str>{
+        self.prefetch.clear();
         if url.len()>crate::http::URL_CAP{return Err("URL too long");}let mut current=[0;crate::http::URL_CAP];current[..url.len()].copy_from_slice(url);let mut n=url.len();
         for _ in 0..5{match self.request(&current[..n],response,b"GET",&[],&[],0,true,None)?{Ok((size,status,meta))=>return Ok((size,current,n,status,meta)),Err((next,len))=>{if current[..n].starts_with(b"https://")&&!next[..len].starts_with(b"https://"){return Err("HTTPS downgrade blocked");}if next[..len]==current[..n]{return Err("HTTP redirect loop");}current=next;n=len;serial::line("H5K: HTTP_REDIRECT_FOLLOWED");}}}Err("HTTP redirect limit")
     }
@@ -489,6 +526,10 @@ impl Nic{
     // No credentials or arbitrary requests from JS.
     pub fn get_script(&mut self,base:&[u8],url:&[u8],response:&mut[u8;MAX_RESPONSE])->Result<usize,&'static str>{
         if url.len()>crate::http::URL_CAP||!crate::hi5webcore::script_allowed(base,url){return Err("Script origin policy");}
+        if let Some(i)=self.prefetch.iter().position(|(u,_)|u.as_slice()==url){
+            let (_,body)=self.prefetch.remove(i);
+            if body.len()<=response.len(){response[..body.len()].copy_from_slice(&body);serial::line("H5K: SCRIPT_PREFETCH_HIT");return Ok(body.len());}
+        }
         let mut current=[0u8;crate::http::URL_CAP];let mut len=url.len();current[..len].copy_from_slice(url);
         let cross=!crate::hi5webcore::same_origin(base,url);
         let origin=if cross{Some(crate::hi5webcore::origin(base).ok_or("Document origin")?)}else{None};
@@ -555,7 +596,7 @@ impl Nic{
             Some(c)=>{
                 reused=true;initial=c.left_len;response[..initial].copy_from_slice(&c.left[..initial]);
                 let tcp=self.tcp_from_cached(&c).ok_or("Hi5 stale pooled connection")?;
-                let mut s=if c.secure{WebStream::Secure(TlsSocket{tcp,stash:c.stash,pos:c.stash_pos,len:c.stash_len,deadline:p::ticks()+budget})}else{WebStream::Plain(tcp)};
+                let mut s=if c.secure{WebStream::Secure(TlsSocket{tcp,tls:c.tls_id,stash:c.stash,pos:c.stash_pos,len:c.stash_len,deadline:p::ticks()+budget})}else{WebStream::Plain(tcp)};
                 if s.write_all(&req[..k],p::ticks()+budget).is_err(){return Err("Hi5 stale pooled connection");}
                 serial::line("H5K: HTTP_CONN_REUSED");
                 serial::metric("H5K: FETCH_REUSED=",1);serial::metric("H5K: FETCH_DNS_TICKS=",0);serial::metric("H5K: FETCH_DNS_CACHE_HIT=",0);serial::metric("H5K: FETCH_ARP_TICKS=",0);serial::metric("H5K: FETCH_TCP_TICKS=",0);serial::metric("H5K: FETCH_TLS_TICKS=",0);s
@@ -563,16 +604,16 @@ impl Nic{
             None=>{
                 if secure{
                     if numeric(host).is_some(){return Err("HTTPS requires a DNS hostname");}
-                    // A fresh handshake reuses the static BearSSL client and
-                    // would corrupt a parked secure connection.
-                    if self.cached.as_ref().is_some_and(|c|c.secure){self.cached=None;}
+                    // Per-connection context: a fresh handshake no longer
+                    // disturbs a parked secure connection.
                     let mut seed=[0;48];if !crate::security::random(&mut seed){return Err("HTTPS requires hardware entropy");}
                     let epoch=crate::security::now().ok_or("HTTPS requires a valid UTC clock")?;
                     let mut name=[0u8;254];name[..host.len()].copy_from_slice(host);
-                    let tcp=self.connect_policy(host,port,cors.is_some())?;
-                    let mut tls=TlsSocket{tcp,stash:[0;B],pos:0,len:0,deadline:p::ticks()+budget};
+                    let tls_id=self.tls_alloc().ok_or("TLS context pool exhausted")?;
+                    let tcp=match self.connect_policy(host,port,cors.is_some()){Ok(t)=>t,Err(e)=>{unsafe{hi5_tls_free(tls_id);}return Err(e);}};
+                    let mut tls=TlsSocket{tcp,tls:tls_id,stash:[0;B],pos:0,len:0,deadline:p::ticks()+budget};
                     let tls_start=p::ticks();
-                    let code=unsafe{hi5_tls_request((&mut tls as *mut TlsSocket).cast(),name.as_ptr(),epoch,seed.as_ptr(),req.as_ptr(),k)};
+                    let code=unsafe{hi5_tls_request(tls_id,(&mut tls as *mut TlsSocket).cast(),name.as_ptr(),epoch,seed.as_ptr(),req.as_ptr(),k)};
                     crate::account::wipe(&mut seed);
                     // Includes handshake, verification and request write.
                     serial::metric("H5K: FETCH_TLS_TICKS=",p::ticks().saturating_sub(tls_start));
@@ -674,16 +715,650 @@ impl Nic{
         }
         result
     }
+    // ---- M2b stage 3b: cooperative parallel fetch scheduler ----
+    // Jobs are GET subresources (kind 1, CSS/images) or scripts (kind 2).
+    // Admission is in priority order (lower prio first: CSS 0, JS 1,
+    // images 2) under a global cap of MAX_CONN and a per-host cap of 2.
+    // Each active job is an explicit state machine stepped once per
+    // scheduler round after a single Nic::poll() demultiplexes the RX
+    // ring; secure jobs drive their own BearSSL context through the
+    // non-blocking engine API, so handshakes and downloads genuinely
+    // overlap. No threads, no async runtime; Esc cancellation is polled
+    // every round and aborts every job without parking half-read state.
+    pub fn get_parallel(&mut self,jobs:&mut[ParJob]){
+        if jobs.is_empty(){return;}
+        let batch_start=p::ticks();
+        serial::metric("H5K: PARALLEL_JOBS=",jobs.len()as u64);
+        serial::metric("H5K: PARALLEL_PER_HOST_CAP=",PAR_PER_HOST as u64);
+        if let Err(e)=self.configure(){
+            for j in jobs.iter_mut(){j.result=Some(Err(e));}
+            return;
+        }
+        // Per-job waiting state: current URL (redirects rewrite it), hop
+        // count, cache validator, fallback flag.
+        let mut waits:alloc::vec::Vec<Option<ParWait>>=alloc::vec::Vec::new();
+        for j in jobs.iter_mut(){
+            j.result=None;
+            let mut wait=ParWait{current:j.url.clone(),hop:0,etag:alloc::vec::Vec::new(),fallback:false};
+            if j.url.len()>crate::http::URL_CAP{j.result=Some(Err("URL too long"));}
+            else if j.kind==2&&!crate::hi5webcore::script_allowed(&j.base,&j.url){j.result=Some(Err("Script origin policy"));}
+            else if self.adblock&&parse_url(&j.url).is_some_and(|(h,_,_)|crate::cookies::ad_host_blocked(h)){
+                self.blocked+=1;serial::metric("H5K: ADBLOCK_BLOCKED=",self.blocked);
+                j.result=Some(Err("Blocked by ad/tracker filter"));
+            }else if j.kind==1{
+                // HTTP cache (stage 3a) is consulted before any connection.
+                let now=crate::security::now().unwrap_or(0);
+                if now>0{
+                    if let Some(e)=self.cache.iter().find(|e|e.url==j.url){
+                        if e.expires>now{
+                            let body=e.body.clone();let meta=e.meta;
+                            self.cache_hits+=1;serial::metric("H5K: HTTP_CACHE_HITS=",self.cache_hits);
+                            j.result=Some(Ok(ParOut{body,final_url:j.url.clone(),status:200,meta}));
+                        }
+                    }
+                }
+                if j.result.is_none(){
+                    wait.etag=self.cache.iter().find(|e|e.url==j.url).map(|e|e.etag.clone()).unwrap_or_default();
+                }
+            }
+            waits.push(if j.result.is_some(){None}else{Some(wait)});
+        }
+        let mut active:alloc::vec::Vec<Option<ParActive>>=alloc::vec::Vec::new();
+        let mut max_active=0usize;let mut max_secure=0usize;let mut done=0usize;
+        let mut cancelled=false;
+        loop{
+            if waits.iter().all(|w|w.is_none())&&active.iter().all(|a|a.is_none()){break;}
+            if crate::desktop::browser_poll(){cancelled=true;break;}
+            // Admission, highest priority first.
+            let mut order:alloc::vec::Vec<usize>=(0..jobs.len()).filter(|&i|waits[i].is_some()).collect();
+            order.sort_by_key(|&i|(jobs[i].prio,i));
+            for i in order{
+                let active_count=active.iter().filter(|a|a.is_some()).count();
+                if active_count>=MAX_CONN{break;}
+                let Some(wait)=waits[i].as_ref()else{continue;};
+                let Some((host,port,_))=parse_url(&wait.current)else{
+                    jobs[i].result=Some(Err("Use http:// or https://host/path"));waits[i]=None;done+=1;continue;
+                };
+                let host=host.to_vec();
+                let active_hosts:alloc::vec::Vec<&[u8]>=active.iter().filter_map(|a|a.as_ref().map(|a|a.host.as_slice())).collect();
+                if !par_admit(active_count,&active_hosts,&host){continue;}
+                let secure=wait.current.starts_with(b"https://");
+                if secure&&numeric(&host).is_some(){
+                    jobs[i].result=Some(Err("HTTPS requires a DNS hostname"));waits[i]=None;done+=1;continue;
+                }
+                // Reserve a TLS context before connecting; if the pool is
+                // exhausted by other jobs, wait for a slot to free.
+                let tls=if secure{
+                    match self.tls_alloc(){Some(id)=>id,None=>continue}
+                }else{-1};
+                let wait=waits[i].take().unwrap();
+                match self.par_start(i,&jobs[i],wait,host,port,secure,tls){
+                    Ok(a)=>{
+                        serial::metric("H5K: PARALLEL_JOB_BEGIN=",i as u64);
+                        serial::metric("H5K: PARALLEL_JOB_PRIO=",jobs[i].prio as u64);
+                        if let Some(slot)=active.iter_mut().find(|s|s.is_none()){*slot=Some(a);}
+                        else{active.push(Some(a));}
+                    },
+                    Err((e,wait))=>{
+                        if tls>=0{unsafe{hi5_tls_free(tls);}}
+                        // A redirect target that fails to start is a job
+                        // error; the waiting state is discarded.
+                        let _=wait;
+                        jobs[i].result=Some(Err(e));done+=1;
+                    }
+                }
+            }
+            let active_count=active.iter().filter(|a|a.is_some()).count();
+            let secure_count=active.iter().filter_map(|a|a.as_ref()).filter(|a|a.secure).count();
+            max_active=max_active.max(active_count);
+            max_secure=max_secure.max(secure_count);
+            if active_count==0{
+                if waits.iter().all(|w|w.is_none()){break;}
+                // Waiting jobs could not be admitted (TLS pool held by a
+                // parked connection was already evicted in tls_alloc, so
+                // this is a genuine stall): fail them rather than spin.
+                serial::line("H5K: PARALLEL_STALL");
+                for i in 0..jobs.len(){
+                    if waits[i].is_some(){jobs[i].result=Some(Err("Parallel scheduler stall"));waits[i]=None;done+=1;}
+                }
+                break;
+            }
+            let any=self.poll();
+            let mut progressed=any;
+            for slot in 0..active.len(){
+                let Some(mut a)=active[slot].take()else{continue;};
+                match self.par_step(&mut a){
+                    ParStep::Pending=>{active[slot]=Some(a);},
+                    ParStep::Done(result)=>{
+                        progressed=true;done+=1;
+                        serial::metric("H5K: PARALLEL_JOB_END=",a.job as u64);
+                        jobs[a.job].result=Some(result);
+                    },
+                    ParStep::Redirect(next)=>{
+                        progressed=true;
+                        serial::metric("H5K: PARALLEL_JOB_REDIRECT=",a.job as u64);
+                        let hop=a.hop+1;
+                        waits[a.job]=Some(ParWait{current:next,hop,etag:alloc::vec::Vec::new(),fallback:false});
+                    },
+                    ParStep::Fallback=>{
+                        progressed=true;
+                        serial::metric("H5K: PARALLEL_JOB_FALLBACK=",a.job as u64);
+                        waits[a.job]=Some(ParWait{current:a.current.clone(),hop:a.hop,etag:a.etag.clone(),fallback:true});
+                    }
+                }
+            }
+            if !progressed{p::wait_tick();}
+        }
+        if cancelled{
+            serial::line("H5K: PARALLEL_CANCELLED");
+            for slot in active.iter_mut(){
+                if let Some(mut a)=slot.take(){self.par_close(&mut a,false,&[]);}
+            }
+            for i in 0..jobs.len(){
+                if jobs[i].result.is_none(){jobs[i].result=Some(Err("Navigation cancelled"));}
+            }
+        }
+        // Oversize responses fall back to the sequential path, which has
+        // the full MAX_RESPONSE buffer and pooled-connection reuse.
+        for i in 0..jobs.len(){
+            let fallback=waits.get(i).and_then(|w|w.as_ref()).is_some_and(|w|w.fallback);
+            if !fallback||cancelled{continue;}
+            serial::metric("H5K: PARALLEL_FALLBACK_RUN=",i as u64);
+            let mut buf=alloc::vec::Vec::new();
+            if buf.try_reserve_exact(MAX_RESPONSE).is_err(){jobs[i].result=Some(Err("Response exceeds preview limit"));continue;}
+            buf.resize(MAX_RESPONSE,0);
+            let response:&mut[u8;MAX_RESPONSE]=buf.as_mut_slice().try_into().unwrap();
+            jobs[i].result=Some(if jobs[i].kind==2{
+                let base=jobs[i].base.clone();let url=jobs[i].url.clone();
+                self.get_script(&base,&url,response).map(|n|ParOut{body:response[..n].to_vec(),final_url:url,status:200,meta:crate::http::Metadata::UNKNOWN})
+            }else{
+                let url=jobs[i].url.clone();
+                self.get_subresource(&url,response).map(|(n,final_url,len,status,meta)|ParOut{body:response[..n].to_vec(),final_url:final_url[..len].to_vec(),status,meta})
+            });
+            done+=1;
+        }
+        serial::metric("H5K: PARALLEL_MAX_ACTIVE=",max_active as u64);
+        serial::metric("H5K: PARALLEL_MAX_SECURE=",max_secure as u64);
+        serial::metric("H5K: PARALLEL_DONE=",done as u64);
+        serial::metric("H5K: PARALLEL_TICKS=",p::ticks().saturating_sub(batch_start));
+        if max_active>=2{serial::line("H5K: PARALLEL_OVERLAP_OK");}
+    }
+    // Resolve, ARP and SYN one job. DNS/ARP waits dispatch TCP segments
+    // for already-active jobs (recv_dispatch), so starting a job does not
+    // lose their data.
+    fn par_start(&mut self,job:usize,spec:&ParJob,wait:ParWait,host:alloc::vec::Vec<u8>,port:u16,secure:bool,tls:i32)->Result<ParActive,(&'static str,ParWait)>{
+        let cross=spec.kind==2&&!crate::hi5webcore::same_origin(&spec.base,&spec.url);
+        let ip=match numeric(&host){Some(ip)=>ip,None=>match self.resolve(&host){Ok(ip)=>ip,Err(e)=>return Err((e,wait))}};
+        if !valid(ip)||ip==self.ip||(cross&&!public_resource_ip(ip)){return Err(("Unsupported destination",wait));}
+        let hop=match self.hop(ip){Some(h)=>h,None=>return Err(("No route to destination",wait))};
+        let mac=match self.arp(hop){Some(m)=>m,None=>return Err(("ARP timeout",wait))};
+        serial::line("H5K: NET_ARP_OK");
+        if !self.conns.iter().any(|c|c.state==ConnState::Closed){return Err(("TCP connection table full",wait));}
+        self.next_port=if self.next_port==65535{49152}else{self.next_port+1};
+        self.next_seq=self.next_seq.wrapping_add(0x10001);
+        let (local_port,seq)=(self.next_port,self.next_seq);
+        let conn=match self.alloc_conn(ConnState::SynSent,local_port,mac,ip,port,seq,0){Some(c)=>c,None=>return Err(("TCP connection table full",wait))};
+        // Build the GET request exactly as request_inner does for kind 1/2.
+        let req=match self.par_request(spec,&wait,secure){Ok(r)=>r,Err(e)=>{self.conns[conn]=EMPTY_CONN;return Err((e,wait));}};
+        if !self.packet(mac,ip,port,local_port,seq,0,2,&[]){
+            self.conns[conn]=EMPTY_CONN;
+            return Err(("TX timeout",wait));
+        }
+        self.fetch_seq+=1;
+        serial::metric("H5K: FETCH_SEQ=",self.fetch_seq);
+        serial::metric("H5K: FETCH_SECURE=",secure as u64);
+        let budget=if spec.kind==2{3000}else{24000};
+        let mut wire=alloc::vec::Vec::new();
+        if wire.try_reserve_exact(PAR_WIRE).is_err(){self.conns[conn]=EMPTY_CONN;return Err(("Parallel buffer allocation",wait));}
+        wire.resize(PAR_WIRE,0);
+        Ok(ParActive{
+            job,kind:spec.kind,prio:spec.prio,orig:spec.url.clone(),base:spec.base.clone(),
+            current:wait.current,hop:wait.hop,etag:wait.etag,host,port,secure,conn,tls,
+            phase:ParPhase::Connecting,retries:1,req,req_off:0,req_flushed:false,
+            wire,used:0,head:alloc::vec::Vec::new(),status:0,headers_checked:false,
+            verified:false,fetch_start:p::ticks(),request_sent:0,first_byte:None,
+            deadline:p::ticks()+budget,last_progress:p::ticks(),syn_deadline:p::ticks()+200,
+        })
+    }
+    fn par_request(&mut self,spec:&ParJob,wait:&ParWait,secure:bool)->Result<alloc::vec::Vec<u8>,&'static str>{
+        let url=&wait.current;
+        let (host,_,path)=parse_url(url).ok_or("Use http:// or https://host/path")?;
+        let scheme=if secure{8}else{7};
+        let hostport=&url[scheme..url.iter().enumerate().skip(scheme).find(|(_,b)|**b==b'/').map(|(i,_)|i).unwrap_or(url.len())];
+        let mut req=alloc::vec::Vec::new();
+        req.extend_from_slice(b"GET ");req.extend_from_slice(path);
+        req.extend_from_slice(b" HTTP/1.1\r\nHost: ");req.extend_from_slice(hostport);
+        req.extend_from_slice(b"\r\nUser-Agent: Hi5Browser/0.3.5\r\nAccept: text/html,application/xhtml+xml,application/octet-stream,*/*\r\nAccept-Encoding: gzip\r\nConnection: keep-alive\r\n");
+        let cross=spec.kind==2&&!crate::hi5webcore::same_origin(&spec.base,&spec.url);
+        if cross{
+            let origin=crate::hi5webcore::origin(&spec.base).ok_or("Document origin")?;
+            req.extend_from_slice(b"Origin: ");req.extend_from_slice(origin);req.extend_from_slice(b"\r\n");
+        }
+        if wait.hop==0&&!wait.etag.is_empty(){
+            req.extend_from_slice(b"If-None-Match: ");req.extend_from_slice(&wait.etag);req.extend_from_slice(b"\r\n");
+        }
+        let creds=spec.kind==1||!cross;
+        if creds{
+            if let Some(cookie)=self.jar.header(host,path,secure,crate::security::now().unwrap_or(0)){
+                req.extend_from_slice(b"Cookie: ");req.extend_from_slice(cookie.as_bytes());req.extend_from_slice(b"\r\n");
+                serial::line("H5K: COOKIE_SENT");
+            }
+        }
+        req.extend_from_slice(b"\r\n");
+        if req.len()>16384{return Err("Request head too large");}
+        Ok(req)
+    }
+    fn conn_send(&mut self,conn:usize,data:&[u8])->bool{
+        if data.is_empty()||data.len()>1000{return false;}
+        let c=&self.conns[conn];
+        let (mac,ip,port,local,seq,remote)=(c.mac,c.remote_ip,c.remote_port,c.local_port,c.seq,c.remote);
+        if !self.packet(mac,ip,port,local,seq,remote,0x18,data){return false;}
+        self.conns[conn].seq=seq.wrapping_add(data.len()as u32);
+        true
+    }
+    // Drain in-order bytes from a connection buffer. Returns (n, fin, rst).
+    fn conn_drain(&mut self,conn:usize,out:&mut[u8])->(usize,bool,bool){
+        let c=&mut self.conns[conn];
+        if c.rx_pos<c.rx_len{
+            let n=(c.rx_len-c.rx_pos).min(out.len());
+            out[..n].copy_from_slice(&c.rx[c.rx_pos..c.rx_pos+n]);
+            c.rx_pos+=n;
+            let fin=c.peer_fin&&c.rx_pos==c.rx_len;
+            if c.rx_pos==c.rx_len{c.rx_pos=0;c.rx_len=0;}
+            return (n,fin,false);
+        }
+        (0,c.peer_fin,c.rst)
+    }
+    fn par_step(&mut self,a:&mut ParActive)->ParStep{
+        let now=p::ticks();
+        if now>=a.deadline{
+            self.par_close(a,false,&[]);
+            return ParStep::Done(Err("Parallel fetch deadline"));
+        }
+        match a.phase{
+            ParPhase::Connecting=>{
+                if self.conns[a.conn].rst{self.par_close(a,false,&[]);return ParStep::Done(Err("TCP reset"));}
+                if self.conns[a.conn].synack{
+                    let c=&mut self.conns[a.conn];
+                    c.seq=c.seq.wrapping_add(1);c.acked=c.seq;
+                    let (mac,ip,port,local,seq,remote)=(c.mac,c.remote_ip,c.remote_port,c.local_port,c.seq,c.remote);
+                    if !self.packet(mac,ip,port,local,seq,remote,0x10,&[]){
+                        self.par_close(a,false,&[]);return ParStep::Done(Err("ACK failed"));
+                    }
+                    serial::line("H5K: NET_TCP_OK");
+                    a.last_progress=now;
+                    if a.secure{
+                        // Start this job's own BearSSL context.
+                        let mut seed=[0;48];
+                        if !crate::security::random(&mut seed){self.par_close(a,false,&[]);return ParStep::Done(Err("HTTPS requires hardware entropy"));}
+                        let epoch=match crate::security::now(){Some(e)=>e,None=>{crate::account::wipe(&mut seed);self.par_close(a,false,&[]);return ParStep::Done(Err("HTTPS requires a valid UTC clock"));}};
+                        let mut name=[0u8;254];name[..a.host.len()].copy_from_slice(&a.host);
+                        let code=unsafe{hi5_tls_start(a.tls,name.as_ptr(),epoch,seed.as_ptr())};
+                        crate::account::wipe(&mut seed);
+                        if code!=0{serial::metric("H5K: TLS_ERROR=",code as u64);self.par_close(a,false,&[]);return ParStep::Done(Err("TLS handshake or certificate verification failed"));}
+                        a.phase=ParPhase::Tls;
+                    }else{
+                        a.phase=ParPhase::Send;
+                    }
+                    return ParStep::Pending;
+                }
+                if now>=a.syn_deadline{
+                    if a.retries==0{self.par_close(a,false,&[]);return ParStep::Done(Err("TCP connect timeout"));}
+                    a.retries-=1;a.syn_deadline=now+200;
+                    let c=&self.conns[a.conn];
+                    let (mac,ip,port,local,seq)=(c.mac,c.remote_ip,c.remote_port,c.local_port,c.seq);
+                    if !self.packet(mac,ip,port,local,seq,0,2,&[]){self.par_close(a,false,&[]);return ParStep::Done(Err("TX timeout"));}
+                }
+                ParStep::Pending
+            },
+            ParPhase::Send=>{
+                // One outstanding write: wait until the peer ACKs what we
+                // sent, as the demux drops data acking beyond our seq.
+                if self.conns[a.conn].acked==self.conns[a.conn].seq&&a.req_off<a.req.len(){
+                    let end=(a.req_off+1000).min(a.req.len());
+                    let chunk=a.req[a.req_off..end].to_vec();
+                    if !self.conn_send(a.conn,&chunk){self.par_close(a,false,&[]);return ParStep::Done(Err("Request failed"));}
+                    a.req_off=end;a.last_progress=now;
+                    if a.req_off>=a.req.len(){a.request_sent=now;a.phase=ParPhase::Read;}
+                }
+                ParStep::Pending
+            },
+            ParPhase::Read=>{
+                let mut buf=[0u8;B];
+                let (n,fin,rst)=self.conn_drain(a.conn,&mut buf);
+                if rst&&n==0{self.par_close(a,false,&[]);return ParStep::Done(Err("TCP reset"));}
+                if n>0{
+                    if a.used+n>PAR_WIRE{self.par_close(a,false,&[]);return ParStep::Fallback;}
+                    a.wire[a.used..a.used+n].copy_from_slice(&buf[..n]);a.used+=n;
+                    if a.first_byte.is_none(){a.first_byte=Some(now);}
+                    a.last_progress=now;
+                    if let Some(step)=self.par_check(a,fin){return step;}
+                }else if fin{
+                    if let Some(step)=self.par_check(a,true){return step;}
+                    self.par_close(a,false,&[]);return ParStep::Done(Err("Incomplete HTTP body"));
+                }else if now.saturating_sub(a.last_progress)>1000{
+                    self.par_close(a,false,&[]);return ParStep::Done(Err("TCP read timeout"));
+                }
+                ParStep::Pending
+            },
+            ParPhase::Tls=>self.par_step_tls(a),
+        }
+    }
+    // Drive one BearSSL engine until it needs network input we do not
+    // have, our one outstanding TCP write is unacked, or the HTTP
+    // response completes. Bounded iterations keep other jobs moving.
+    fn par_step_tls(&mut self,a:&mut ParActive)->ParStep{
+        for _ in 0..64{
+            let now=p::ticks();
+            let state=unsafe{hi5_tls_state(a.tls)};
+            if state&1!=0{
+                // BR_SSL_CLOSED
+                let err=unsafe{hi5_tls_error(a.tls)};
+                if err!=0{
+                    serial::metric("H5K: TLS_ERROR=",err as u64);
+                    self.par_close(a,false,&[]);
+                    return ParStep::Done(Err("TLS handshake or certificate verification failed"));
+                }
+                if let Some(step)=self.par_check(a,true){return step;}
+                self.par_close(a,false,&[]);
+                return ParStep::Done(Err("Incomplete HTTP body"));
+            }
+            if !a.verified&&state&(8|16)!=0{
+                a.verified=true;serial::line("H5K: TLS_VERIFIED");
+            }
+            let mut progressed=false;
+            if state&2!=0{
+                // SENDREC: one outstanding TCP write at a time.
+                if self.conns[a.conn].acked!=self.conns[a.conn].seq{return ParStep::Pending;}
+                let mut len=0usize;
+                let ptr=unsafe{hi5_tls_sendrec_buf(a.tls,&mut len)};
+                if ptr.is_null()||len==0{return ParStep::Pending;}
+                let n=len.min(1000);
+                let chunk=unsafe{core::slice::from_raw_parts(ptr,n)}.to_vec();
+                if !self.conn_send(a.conn,&chunk){self.par_close(a,false,&[]);return ParStep::Done(Err("Request failed"));}
+                unsafe{hi5_tls_sendrec_ack(a.tls,n);}
+                a.last_progress=now;progressed=true;
+            }
+            // SENDAPP before RECVREC: both bits are set after the
+            // handshake, and waiting for record input first would
+            // starve the request queue forever (GOV.UK CSS timeout).
+            if state&8!=0&&a.req_off<a.req.len(){
+                // SENDAPP: queue the HTTP request once the handshake allows.
+                let mut len=0usize;
+                let ptr=unsafe{hi5_tls_sendapp_buf(a.tls,&mut len)};
+                if ptr.is_null()||len==0{return ParStep::Pending;}
+                let n=len.min(a.req.len()-a.req_off);
+                unsafe{core::ptr::copy_nonoverlapping(a.req.as_ptr().add(a.req_off),ptr,n);hi5_tls_sendapp_ack(a.tls,n);}
+                a.req_off+=n;progressed=true;
+                if a.req_off>=a.req.len()&&!a.req_flushed{
+                    unsafe{hi5_tls_flush(a.tls);}
+                    a.req_flushed=true;a.request_sent=now;
+                }
+            }
+            if state&16!=0{
+                // RECVAPP: decrypted response bytes.
+                let mut len=0usize;
+                let ptr=unsafe{hi5_tls_recvapp_buf(a.tls,&mut len)};
+                if ptr.is_null()||len==0{return ParStep::Pending;}
+                if a.used+len>PAR_WIRE{self.par_close(a,false,&[]);return ParStep::Fallback;}
+                let src=unsafe{core::slice::from_raw_parts(ptr,len)};
+                a.wire[a.used..a.used+len].copy_from_slice(src);
+                a.used+=len;
+                unsafe{hi5_tls_recvapp_ack(a.tls,len);}
+                if a.first_byte.is_none(){a.first_byte=Some(now);}
+                a.last_progress=now;progressed=true;
+                if let Some(step)=self.par_check(a,false){return step;}
+            }
+            if state&4!=0{
+                // RECVREC: feed decrypted-record input from the conn buffer.
+                let mut len=0usize;
+                let ptr=unsafe{hi5_tls_recvrec_buf(a.tls,&mut len)};
+                if ptr.is_null()||len==0{return ParStep::Pending;}
+                let out=unsafe{core::slice::from_raw_parts_mut(ptr,len)};
+                let (n,fin,rst)=self.conn_drain(a.conn,out);
+                if n>0{
+                    unsafe{hi5_tls_recvrec_ack(a.tls,n);}
+                    a.last_progress=now;progressed=true;
+                }else if rst{
+                    self.par_close(a,false,&[]);return ParStep::Done(Err("TCP reset"));
+                }else if fin{
+                    if let Some(step)=self.par_check(a,true){return step;}
+                    self.par_close(a,false,&[]);return ParStep::Done(Err("Incomplete HTTP body"));
+                }else if now.saturating_sub(a.last_progress)>1000{
+                    self.par_close(a,false,&[]);return ParStep::Done(Err("TCP read timeout"));
+                }else{
+                    return ParStep::Pending;
+                }
+            }
+            if !progressed{return ParStep::Pending;}
+        }
+        ParStep::Pending
+    }
+    // HTTP completion / redirect / policy checks over the wire buffer,
+    // mirroring request_inner. Returns Some only on a terminal outcome.
+    fn par_check(&mut self,a:&mut ParActive,fin:bool)->Option<ParStep>{
+        if a.status==0&&a.wire[..a.used].windows(2).any(|w|w==b"\r\n"){
+            match crate::http::status_code(&a.wire[..a.used]){
+                Some(s)=>{a.status=s;serial::metric("H5K: HTTP_STATUS=",s as u64);},
+                None=>{self.par_close(a,false,&[]);return Some(ParStep::Done(Err("Invalid HTTP status")));}
+            }
+        }
+        if a.head.is_empty(){
+            if let Some(e)=a.wire[..a.used].windows(4).position(|v|v==b"\r\n\r\n"){
+                a.head.extend_from_slice(&a.wire[..e+4]);
+            }
+        }
+        match crate::http::redirect(&a.wire[..a.used]){
+            Ok(Some(location))=>{
+                let mut next=[0;crate::http::URL_CAP];
+                let n=match crate::http::resolve_url(&a.current,location,&mut next){Some(n)=>n,None=>{self.par_close(a,false,&[]);return Some(ParStep::Done(Err("Redirect invalid or too long")));}};
+                let next=next[..n].to_vec();
+                let limit=if a.kind==2{3}else{5};
+                let blocked=a.hop+1>=limit
+                    ||(a.current.starts_with(b"https://")&&!next.starts_with(b"https://"))
+                    ||next==a.current
+                    ||(a.kind==2&&!crate::hi5webcore::same_origin(&a.orig,&next));
+                self.par_close(a,false,&[]);
+                if blocked{return Some(ParStep::Done(Err("HTTP redirect blocked or limit")));}
+                serial::line("H5K: HTTP_REDIRECT_FOLLOWED");
+                return Some(ParStep::Redirect(next));
+            },
+            Ok(None)=>{},
+            Err(e)=>{self.par_close(a,false,&[]);return Some(ParStep::Done(Err(e)));}
+        }
+        if a.kind==2&&!a.headers_checked&&a.status==200&&!a.head.is_empty(){
+            let cross=!crate::hi5webcore::same_origin(&a.base,&a.orig);
+            let origin=if cross{crate::hi5webcore::origin(&a.base)}else{None};
+            if !crate::http::script_headers(&a.wire[..a.used],origin){
+                self.par_close(a,false,&[]);
+                return Some(ParStep::Done(Err("Script MIME/CORS policy")));
+            }
+            a.headers_checked=true;
+        }
+        let meta=crate::http::metadata(&a.wire[..a.used]);
+        match crate::http::complete_reuse(&mut a.wire,a.used,fin){
+            Ok(Some((len,mode,_consumed,left,reusable)))=>{
+                serial::line(match mode{0=>"H5K: HTTP_LENGTH_OK",1=>"H5K: HTTP_CLOSE_OK",_=>"H5K: HTTP_CHUNKED_OK"});
+                serial::metric("H5K: HTTP_DOWNLOAD_BYTES=",len as u64);
+                let body=a.wire[..len].to_vec();
+                let left_bytes=if left<=B{a.wire[len..len+left].to_vec()}else{alloc::vec::Vec::new()};
+                let now=p::ticks();
+                let fb=a.first_byte.unwrap_or(now);
+                serial::metric("H5K: FETCH_TTFB_TICKS=",fb.saturating_sub(a.request_sent));
+                serial::metric("H5K: FETCH_DOWNLOAD_TICKS=",now.saturating_sub(fb));
+                serial::metric("H5K: FETCH_WIRE_BYTES=",a.used as u64);
+                serial::metric("H5K: FETCH_BODY_BYTES=",len as u64);
+                serial::metric("H5K: FETCH_TOTAL_TICKS=",now.saturating_sub(a.fetch_start));
+                // Cookies from the captured head, same policy as sequential.
+                let cross=a.kind==2&&!crate::hi5webcore::same_origin(&a.base,&a.orig);
+                if (a.kind==1||!cross)&&!a.head.is_empty(){
+                    if let Some((host,_,path))=parse_url(&a.current){
+                        let host=host.to_vec();let path=path.to_vec();
+                        let stored=self.jar.store_head(&a.head,&host,&path,a.secure,crate::security::now().unwrap_or(0));
+                        if stored>0{serial::metric("H5K: COOKIE_STORED=",stored as u64);}
+                    }
+                }
+                let out=self.par_finalize(a,body,a.status,meta);
+                // Park only when nothing decrypted/encrypted is stranded
+                // in the engine or conn buffer beyond the left bytes.
+                let stranded=self.conns[a.conn].rx_pos<self.conns[a.conn].rx_len
+                    ||(a.secure&&unsafe{hi5_tls_state(a.tls)}&16!=0);
+                self.par_close(a,reusable&&left<=B&&!stranded,&left_bytes);
+                if a.status==200{serial::line("H5K: HTTP_DOWNLOAD_OK");}else{serial::line("H5K: HTTP_ERROR_PAGE");}
+                Some(ParStep::Done(out))
+            },
+            Ok(None)=>{
+                if fin{self.par_close(a,false,&[]);Some(ParStep::Done(Err("Incomplete HTTP body")))}
+                else{None}
+            },
+            Err(e)=>{
+                // A gzip body that expands past the parallel wire cap is
+                // retried on the sequential full-size path.
+                self.par_close(a,false,&[]);
+                if e=="Decoded body exceeds buffer"{Some(ParStep::Fallback)}
+                else{Some(ParStep::Done(Err(e)))}
+            }
+        }
+    }
+    // Cache store / 304 revalidation / script status, as get_subresource
+    // and get_script apply on the sequential path.
+    fn par_finalize(&mut self,a:&ParActive,body:alloc::vec::Vec<u8>,status:u16,meta:crate::http::Metadata)->Result<ParOut,&'static str>{
+        if a.kind==2{
+            if status!=200{return Err("Script HTTP status");}
+            return Ok(ParOut{body,final_url:a.current.clone(),status,meta});
+        }
+        if status==304{
+            if let Some(e)=self.cache.iter().find(|e|e.url==a.orig){
+                let body=e.body.clone();let meta=e.meta;
+                self.cache_hits+=1;serial::metric("H5K: HTTP_CACHE_REVALIDATED=",self.cache_hits);
+                return Ok(ParOut{body,final_url:a.current.clone(),status:200,meta});
+            }
+            return Err("Cache revalidation without entry");
+        }
+        let now=crate::security::now().unwrap_or(0);
+        if status==200&&body.len()<=512*1024&&now>0{
+            let mut max_age:Option<u64>=None;let mut store=true;let mut new_etag=alloc::vec::Vec::new();
+            for line in a.head.split(|v|*v==b'\n').skip(1){
+                let line=line.strip_suffix(b"\r").unwrap_or(line);
+                let Some(i)=line.iter().position(|v|*v==b':')else{continue;};
+                let name=&line[..i];let mut v=&line[i+1..];
+                while v.first()==Some(&b' '){v=&v[1..];}
+                if name.eq_ignore_ascii_case(b"cache-control"){
+                    let text=alloc::string::String::from_utf8_lossy(v).to_ascii_lowercase();
+                    if text.contains("no-store")||text.contains("private")||text.contains("no-cache"){store=false;}
+                    if let Some(i)=text.find("max-age="){
+                        max_age=text[i+8..].split(|c:char|!c.is_ascii_digit()).next().and_then(|d|d.parse().ok());
+                    }
+                }else if name.eq_ignore_ascii_case(b"etag"){new_etag=v.to_vec();}
+                else if name.eq_ignore_ascii_case(b"set-cookie"){store=false;}
+            }
+            if store{
+                if let Some(ma)=max_age.filter(|ma|*ma>0){
+                    self.cache.retain(|e|e.url!=a.orig);
+                    if self.cache.len()>=32{self.cache.remove(0);}
+                    self.cache.push(CacheEntry{url:a.orig.clone(),body:body.clone(),expires:now+ma.min(86400),etag:new_etag,meta});
+                    serial::metric("H5K: HTTP_CACHE_ENTRIES=",self.cache.len() as u64);
+                }
+            }
+        }
+        Ok(ParOut{body,final_url:a.current.clone(),status,meta})
+    }
+    // Close one parallel connection: park it for keep-alive reuse when
+    // asked and the pool slot is free, else FIN (plus TLS close_notify
+    // when it can be sent immediately) and free the context.
+    fn par_close(&mut self,a:&mut ParActive,park:bool,left:&[u8]){
+        let conn=a.conn;
+        if park&&left.len()<=B&&a.host.len()<=253&&self.cached.is_none(){
+            let e=&self.conns[conn];
+            let mut c=CachedConn{host:[0;253],host_len:a.host.len(),port:a.port,secure:a.secure,mac:e.mac,ip:e.remote_ip,local_port:e.local_port,seq:e.seq,remote:e.remote,stash:[0;B],stash_pos:0,stash_len:0,left:[0;B],left_len:left.len(),expires:p::ticks()+3000,tls_id:a.tls};
+            c.host[..a.host.len()].copy_from_slice(&a.host);
+            c.left[..left.len()].copy_from_slice(left);
+            a.tls=-1;
+            self.cached=Some(c);
+            self.conns[conn]=EMPTY_CONN;
+            serial::line("H5K: HTTP_CONN_POOLED");
+            return;
+        }
+        if a.secure&&a.tls>=0{
+            unsafe{hi5_tls_engine_close(a.tls);}
+            // Best-effort close_notify: send one record if the engine
+            // offers it and no write is outstanding. Never blocks.
+            if self.conns[conn].acked==self.conns[conn].seq&&unsafe{hi5_tls_state(a.tls)}&2!=0{
+                let mut len=0usize;
+                let ptr=unsafe{hi5_tls_sendrec_buf(a.tls,&mut len)};
+                if !ptr.is_null()&&len>0{
+                    let n=len.min(1000);
+                    let chunk=unsafe{core::slice::from_raw_parts(ptr,n)}.to_vec();
+                    let _=self.conn_send(conn,&chunk);
+                }
+            }
+            unsafe{hi5_tls_free(a.tls);}
+            a.tls=-1;
+        }
+        let c=&self.conns[conn];
+        let (mac,ip,port,local,seq,remote)=(c.mac,c.remote_ip,c.remote_port,c.local_port,c.seq,c.remote);
+        self.next_port=local;self.next_seq=seq;
+        self.conns[conn]=EMPTY_CONN;
+        let _=self.packet(mac,ip,port,local,seq,remote,0x11,&[]);
+    }
+    // Prefetch external scripts in parallel (priority 1) into a bounded
+    // cache that get_script consumes in execution order. Execution order
+    // and policy are unchanged; only the network waits overlap.
+    pub fn prefetch_scripts(&mut self,base:&[u8],urls:&[alloc::vec::Vec<u8>]){
+        let job_urls:alloc::vec::Vec<alloc::vec::Vec<u8>>=urls.iter()
+            .filter(|u|!self.prefetch.iter().any(|(p,_)|p==*u))
+            .take(32).cloned().collect();
+        let mut jobs:alloc::vec::Vec<ParJob>=job_urls.iter()
+            .map(|u|ParJob{url:u.clone(),prio:1,kind:2,base:base.to_vec(),result:None})
+            .collect();
+        if jobs.len()<2{return;}
+        serial::metric("H5K: SCRIPT_PREFETCH_JOBS=",jobs.len()as u64);
+        self.get_parallel(&mut jobs);
+        let mut stored=0usize;let mut bytes=0usize;
+        for (job,url) in jobs.into_iter().zip(job_urls.iter()){
+            if let Some(Ok(out))=job.result{
+                bytes+=out.body.len();
+                if bytes<=8*1024*1024&&self.prefetch.len()<32{
+                    self.prefetch.push((url.clone(),out.body));stored+=1;
+                }
+            }
+        }
+        serial::metric("H5K: SCRIPT_PREFETCH_STORED=",stored as u64);
+    }
+}
+// M2b stage 3b parallel fetch types. Priority: CSS 0, JS 1, images 2.
+pub const PAR_PER_HOST:usize=2;
+const PAR_WIRE:usize=1024*1024+128*1024;
+pub struct ParJob{pub url:alloc::vec::Vec<u8>,pub prio:u8,pub kind:u8,pub base:alloc::vec::Vec<u8>,pub result:Option<Result<ParOut,&'static str>>}
+pub struct ParOut{pub body:alloc::vec::Vec<u8>,pub final_url:alloc::vec::Vec<u8>,pub status:u16,pub meta:crate::http::Metadata}
+struct ParWait{current:alloc::vec::Vec<u8>,hop:u8,etag:alloc::vec::Vec<u8>,fallback:bool}
+#[derive(Clone,Copy,PartialEq)]
+enum ParPhase{Connecting,Send,Read,Tls}
+struct ParActive{
+    job:usize,kind:u8,prio:u8,orig:alloc::vec::Vec<u8>,base:alloc::vec::Vec<u8>,
+    current:alloc::vec::Vec<u8>,hop:u8,etag:alloc::vec::Vec<u8>,
+    host:alloc::vec::Vec<u8>,port:u16,secure:bool,conn:usize,tls:i32,
+    phase:ParPhase,retries:u8,req:alloc::vec::Vec<u8>,req_off:usize,req_flushed:bool,
+    wire:alloc::vec::Vec<u8>,used:usize,head:alloc::vec::Vec<u8>,status:u16,
+    headers_checked:bool,verified:bool,fetch_start:u64,request_sent:u64,
+    first_byte:Option<u64>,deadline:u64,last_progress:u64,syn_deadline:u64,
+}
+enum ParStep{Pending,Done(Result<ParOut,&'static str>),Redirect(alloc::vec::Vec<u8>),Fallback}
+// Scheduler admission: global cap MAX_CONN, per-host cap PAR_PER_HOST
+// (host comparison case-insensitive, as DNS names are).
+fn par_admit(active_total:usize,active_hosts:&[&[u8]],host:&[u8])->bool{
+    active_total<MAX_CONN
+        &&active_hosts.iter().filter(|h|h.eq_ignore_ascii_case(host)).count()<PAR_PER_HOST
 }
 // Park a reusable connection in the Nic instead of closing it. Tcp::drop
 // would reset it, so closed is set without sending FIN/RST.
 fn park_conn(stream:&mut WebStream,host:&[u8],port:u16,secure:bool,left:&[u8]){
     if host.len()>253||left.len()>B{stream.finish();return;}
-    let mut c=CachedConn{host:[0;253],host_len:host.len(),port,secure,mac:[0;6],ip:ZERO,local_port:0,seq:0,remote:0,stash:[0;B],stash_pos:0,stash_len:0,left:[0;B],left_len:left.len(),expires:p::ticks()+3000};
+    let mut c=CachedConn{host:[0;253],host_len:host.len(),port,secure,mac:[0;6],ip:ZERO,local_port:0,seq:0,remote:0,stash:[0;B],stash_pos:0,stash_len:0,left:[0;B],left_len:left.len(),expires:p::ticks()+3000,tls_id:-1};
     c.host[..host.len()].copy_from_slice(host);c.left[..left.len()].copy_from_slice(left);
     match stream{
-        WebStream::Plain(t)=>{let e=&t.nic.conns[t.conn];c.mac=e.mac;c.ip=e.remote_ip;c.remote=e.remote;c.local_port=e.local_port;c.seq=e.seq;t.closed=true;t.nic.cached=Some(c);},
-        WebStream::Secure(s)=>{let e=&s.tcp.nic.conns[s.tcp.conn];c.mac=e.mac;c.ip=e.remote_ip;c.remote=e.remote;c.local_port=e.local_port;c.seq=e.seq;c.stash=s.stash;c.stash_pos=s.pos;c.stash_len=s.len;s.tcp.closed=true;s.tcp.nic.cached=Some(c);},
+        WebStream::Plain(t)=>{let e=&t.nic.conns[t.conn];c.mac=e.mac;c.ip=e.remote_ip;c.remote=e.remote;c.local_port=e.local_port;c.seq=e.seq;t.closed=true;t.nic.drop_cached();t.nic.cached=Some(c);},
+        WebStream::Secure(s)=>{let e=&s.tcp.nic.conns[s.tcp.conn];c.mac=e.mac;c.ip=e.remote_ip;c.remote=e.remote;c.local_port=e.local_port;c.seq=e.seq;c.stash=s.stash;c.stash_pos=s.pos;c.stash_len=s.len;c.tls_id=s.tls;s.tls=-1;s.tcp.closed=true;s.tcp.nic.drop_cached();s.tcp.nic.cached=Some(c);},
     }
     serial::line("H5K: HTTP_CONN_POOLED");
 }
@@ -824,19 +1499,55 @@ pub fn self_test()->bool{
     let ok=ok&&conn_index(&conns,49153,[192,0,2,1],80)==Some(1)&&conn_index(&conns,49154,[192,0,2,1],443)==Some(3)
         &&conn_index(&conns,49153,[192,0,2,1],443).is_none()&&conn_index(&conns,49153,[192,0,2,2],80).is_none()
         &&conn_index(&conns,49155,[192,0,2,1],80).is_none();
-    if ok{serial::line("H5K: DNS_TTL_CACHE_OK");serial::line("H5K: NET_CONN_DEMUX_OK");}ok
+    // M2b stage 3b scheduler admission: priority order is the caller's
+    // iteration order; admission enforces the global and per-host caps.
+    let hosts:[&[u8];3]=[b"a.test",b"a.test",b"b.test"];
+    let ok=ok&&par_admit(0,&hosts[..0],b"a.test")&&par_admit(3,&hosts,b"b.test")
+        &&!par_admit(3,&hosts,b"a.test")&&!par_admit(4,&hosts[..0],b"c.test")
+        &&par_admit(2,&hosts[..2],b"A.TEST")==false;
+    // Per-connection TLS context pool: four independent contexts, fifth
+    // refused, freed context reusable. Runs before any network use.
+    let mut ids=[-1i32;4];let mut pool_ok=true;
+    for i in 0..4{ids[i]=unsafe{hi5_tls_alloc()};if ids[i]<0{pool_ok=false;}}
+    if unsafe{hi5_tls_alloc()}>=0{pool_ok=false;}
+    for i in 0..4{if ids[..i].contains(&ids[i]){pool_ok=false;}}
+    unsafe{hi5_tls_free(ids[1]);}
+    let again=unsafe{hi5_tls_alloc()};if again!=ids[1]{pool_ok=false;}
+    for i in 0..4{unsafe{hi5_tls_free(ids[i]);}}
+    let ok=ok&&pool_ok;
+    if ok{serial::line("H5K: DNS_TTL_CACHE_OK");serial::line("H5K: NET_CONN_DEMUX_OK");serial::line("H5K: PARALLEL_SCHED_OK");serial::line("H5K: TLS_CTX_POOL_OK");}ok
 }
 
-// Native TLS transport: BearSSL owns record and X.509 processing. No proxy, no verification bypass.
-// One synchronous TLS session at a time, matching the existing single-socket browser.
+// Native TLS transport: BearSSL owns record and X.509 processing. No proxy,
+// no verification bypass. M2b stage 3b: a pool of per-connection contexts;
+// each TlsSocket owns one context id and frees it on drop (park_conn
+// transfers ownership to the CachedConn by setting tls=-1).
 #[link(name="hi5tls",kind="static")]
 extern "C" {
-    fn hi5_tls_request(ctx:*mut core::ffi::c_void,host:*const u8,epoch:u64,seed:*const u8,request:*const u8,len:usize)->i32;
-    fn hi5_tls_read(ctx:*mut core::ffi::c_void,out:*mut u8,len:usize)->i32;
-    fn hi5_tls_write(ctx:*mut core::ffi::c_void,request:*const u8,len:usize)->i32;
-    fn hi5_tls_close(ctx:*mut core::ffi::c_void);
+    fn hi5_tls_alloc()->i32;
+    fn hi5_tls_free(id:i32);
+    fn hi5_tls_request(id:i32,ctx:*mut core::ffi::c_void,host:*const u8,epoch:u64,seed:*const u8,request:*const u8,len:usize)->i32;
+    fn hi5_tls_read(id:i32,ctx:*mut core::ffi::c_void,out:*mut u8,len:usize)->i32;
+    fn hi5_tls_write(id:i32,ctx:*mut core::ffi::c_void,request:*const u8,len:usize)->i32;
+    fn hi5_tls_close(id:i32,ctx:*mut core::ffi::c_void);
+    fn hi5_tls_start(id:i32,host:*const u8,epoch:u64,seed:*const u8)->i32;
+    fn hi5_tls_state(id:i32)->i32;
+    fn hi5_tls_error(id:i32)->i32;
+    fn hi5_tls_sendrec_buf(id:i32,len:*mut usize)->*mut u8;
+    fn hi5_tls_sendrec_ack(id:i32,len:usize);
+    fn hi5_tls_recvrec_buf(id:i32,len:*mut usize)->*mut u8;
+    fn hi5_tls_recvrec_ack(id:i32,len:usize);
+    fn hi5_tls_sendapp_buf(id:i32,len:*mut usize)->*mut u8;
+    fn hi5_tls_sendapp_ack(id:i32,len:usize);
+    fn hi5_tls_recvapp_buf(id:i32,len:*mut usize)->*mut u8;
+    fn hi5_tls_recvapp_ack(id:i32,len:usize);
+    fn hi5_tls_flush(id:i32);
+    fn hi5_tls_engine_close(id:i32);
 }
-struct TlsSocket<'a>{tcp:Tcp<'a>,stash:[u8;B],pos:usize,len:usize,deadline:u64}
+struct TlsSocket<'a>{tcp:Tcp<'a>,tls:i32,stash:[u8;B],pos:usize,len:usize,deadline:u64}
+impl Drop for TlsSocket<'_>{
+    fn drop(&mut self){if self.tls>=0{unsafe{hi5_tls_free(self.tls);}self.tls=-1;}}
+}
 #[no_mangle]
 unsafe extern "C" fn hi5_tls_recv(ctx:*mut core::ffi::c_void,dst:*mut u8,len:usize)->i32{
     let s=&mut *ctx.cast::<TlsSocket>();if len==0{return 0;}
@@ -851,8 +1562,8 @@ enum WebStream<'a>{Plain(Tcp<'a>),Secure(TlsSocket<'a>)}
 impl WebStream<'_>{
     fn write_all(&mut self,data:&[u8],deadline:u64)->Result<(),&'static str>{match self{
         Self::Plain(t)=>{for part in data.chunks(1000){t.write_request(part)?;}Ok(())},
-        Self::Secure(s)=>{s.deadline=deadline;let code=unsafe{hi5_tls_write((s as *mut TlsSocket).cast(),data.as_ptr(),data.len())};if code!=0{serial::metric("H5K: TLS_WRITE_ERROR=",code as u64);Err("TLS write failed")}else{Ok(())}},
+        Self::Secure(s)=>{s.deadline=deadline;let code=unsafe{hi5_tls_write(s.tls,(s as *mut TlsSocket).cast(),data.as_ptr(),data.len())};if code!=0{serial::metric("H5K: TLS_WRITE_ERROR=",code as u64);Err("TLS write failed")}else{Ok(())}},
     }}
-    fn read(&mut self,out:&mut[u8;B],deadline:u64)->Result<(usize,bool),&'static str>{match self{Self::Plain(t)=>t.read(out,deadline),Self::Secure(s)=>{s.deadline=deadline;let n=unsafe{hi5_tls_read((s as *mut TlsSocket).cast(),out.as_mut_ptr(),out.len())};if n<0{serial::metric("H5K: TLS_READ_ERROR=",(-n)as u64);Err("TLS response incomplete or invalid")}else{Ok((n as usize,n==0))}}}}
-    fn finish(&mut self){match self{Self::Plain(t)=>t.finish(),Self::Secure(s)=>{s.deadline=p::ticks()+100;unsafe{hi5_tls_close((s as *mut TlsSocket).cast());}s.tcp.finish();}}}
+    fn read(&mut self,out:&mut[u8;B],deadline:u64)->Result<(usize,bool),&'static str>{match self{Self::Plain(t)=>t.read(out,deadline),Self::Secure(s)=>{s.deadline=deadline;let n=unsafe{hi5_tls_read(s.tls,(s as *mut TlsSocket).cast(),out.as_mut_ptr(),out.len())};if n<0{serial::metric("H5K: TLS_READ_ERROR=",(-n)as u64);Err("TLS response incomplete or invalid")}else{Ok((n as usize,n==0))}}}}
+    fn finish(&mut self){match self{Self::Plain(t)=>t.finish(),Self::Secure(s)=>{s.deadline=p::ticks()+100;unsafe{hi5_tls_close(s.tls,(s as *mut TlsSocket).cast());hi5_tls_free(s.tls);}s.tls=-1;s.tcp.finish();}}}
 }

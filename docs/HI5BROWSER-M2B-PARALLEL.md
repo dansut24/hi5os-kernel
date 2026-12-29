@@ -194,3 +194,52 @@ stale x0, gzip x8, download-ok x50, close-ok x2, close-timeout x0;
 `FETCH_*` marker shape (14 markers x53) and the fetch body-size
 sequence identical. No speed claim: this stage is behaviour-preserving
 by design. CI qualification is the next kernel.yml run on this branch.
+
+## Stage 3b status (2026-12-29): per-connection TLS + parallel scheduler
+
+Implemented on top of stage 3a (HTTP cache):
+
+- `native/tls/hi5_tls.c`: fixed pool of 4 independent BearSSL
+  client/validator/buffer contexts (`hi5_tls_alloc/free`). The blocking
+  sslio API is unchanged per context; a new non-blocking engine-stepping
+  API (`hi5_tls_start/state/*_buf/*_ack/flush/engine_close`) exposes
+  SENDREC/RECVREC/SENDAPP/RECVAPP so the scheduler can interleave
+  handshakes. Certificate/hostname/epoch/entropy policy is identical on
+  both paths (shared `client_setup`).
+- `src/net.rs`: `TlsSocket`/`CachedConn` own a context id; a fresh
+  handshake no longer invalidates a parked secure connection (pool
+  exhaustion evicts the parked connection instead). `Conn` tracks the
+  peer ACK (`acked`) and accepts data whose ACK lags our sends.
+  ARP/DNS/DHCP waits dispatch TCP segments into the table
+  (`recv_dispatch`) so lookups cannot lose active connections' data.
+- Cooperative scheduler `Nic::get_parallel`: GET subresource/script
+  jobs admitted in priority order (CSS 0 > JS 1 > images 2), global cap
+  `MAX_CONN` (4), per-host cap 2. Each job is a Connecting/Tls/Send/Read
+  state machine stepped after one `poll()` demultiplex; one outstanding
+  TCP write per connection. Redirects (same limits/policy as sequential,
+  HTTPS downgrade blocked, script same-origin), ad blocking, cookies,
+  HTTP cache lookup/store/304 revalidation, script MIME/CORS checks and
+  Esc cancellation (aborts all, parks nothing half-read) are preserved.
+  One reusable connection is parked per batch when nothing is stranded
+  in the engine/conn buffers. Responses over the 1.125 MiB parallel wire
+  cap (or gzip expanding past it) fall back to the sequential
+  full-buffer path (`PARALLEL_FALLBACK_RUN`).
+- Desktop: top-level stylesheets fetch in parallel and apply in
+  document order (@import children sequential after their parent);
+  image stages fetch in batches of 4 and paint between batches (queued
+  stage keeps its cooperative queue/scroll semantics); external scripts
+  are prefetched in parallel before JS execution and consumed in
+  execution order via `get_script` (`SCRIPT_PREFETCH_HIT`). Single
+  stylesheet/image keeps the sequential pooled-reuse path.
+- Markers: `PARALLEL_JOBS/PER_HOST_CAP/JOB_BEGIN/JOB_PRIO/JOB_END/
+  JOB_REDIRECT/JOB_FALLBACK/FALLBACK_RUN/MAX_ACTIVE/MAX_SECURE/DONE/
+  TICKS`, `PARALLEL_OVERLAP_OK` when max active >= 2,
+  `PARALLEL_SCHED_OK` + `TLS_CTX_POOL_OK` boot self-tests,
+  `SCRIPT_PREFETCH_JOBS/STORED/HIT`, `BROWSER_CSS_PARALLEL_JOBS`.
+
+Known gaps: DNS/ARP for a newly admitted job still resolve sequentially
+(segments for active jobs are dispatched, not lost); module-graph
+imports are not prefetched (discovered during execution); only one
+parked keep-alive connection (pool generalisation is stage 6); no
+reorder/retransmission beyond dup-ACK (stage 3 of the original plan);
+parallel jobs do not reuse the parked connection.

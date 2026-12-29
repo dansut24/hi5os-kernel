@@ -9,7 +9,7 @@ const PAGE_URL_BYTES:usize=512*1024;
 const BASE_IMAGES:usize=4;
 const IMAGE_LIMIT:usize=128;
 const EXTRA_IMAGES:usize=IMAGE_LIMIT-BASE_IMAGES;
-fn image_cap()->usize{let h=crate::heap::capacity();if h>=768*1024*1024{IMAGE_LIMIT}else if h>=512*1024*1024{64}else{BASE_IMAGES}}
+fn image_cap()->usize{let h=crate::heap::capacity();if h>=768*1024*1024{IMAGE_LIMIT}else if h>=512*1024*1024{64}else if h>=128*1024*1024{32}else if h>=64*1024*1024{16}else{BASE_IMAGES}}
 struct ExtraPhoto{w:usize,h:usize,bytes:alloc::vec::Vec<u8>}
 type ExtraSlots=[Option<alloc::rc::Rc<ExtraPhoto>>;EXTRA_IMAGES];
 const fn empty_extras()->ExtraSlots{[const {None};EXTRA_IMAGES]}
@@ -18,8 +18,8 @@ static mut TAB_EXTRA_PHOTOS:[ExtraSlots;4]=[const {empty_extras()};4];
 static mut IMAGE_SCRATCH:[u8;PIX_CAP]=[0;PIX_CAP];
 struct PhotoView<'a>{w:usize,h:usize,bytes:&'a[u8]}
 const CSS_LIMIT:usize=32;
-fn css_link_cap()->usize{if crate::heap::capacity()>=512*1024*1024{CSS_LIMIT}else{8}}
-fn rule_cap()->usize{let h=crate::heap::capacity();if h>=768*1024*1024{32768}else if h>=512*1024*1024{16384}else{RULE_CAP}}
+fn css_link_cap()->usize{if crate::heap::capacity()>=128*1024*1024{CSS_LIMIT}else{8}}
+fn rule_cap()->usize{let h=crate::heap::capacity();if h>=768*1024*1024{32768}else if h>=512*1024*1024{16384}else if h>=128*1024*1024{8192}else{RULE_CAP}}
 const PIX_W:usize=480;const PIX_H:usize=270;const PIX_CAP:usize=PIX_W*PIX_H*3;
 #[derive(Clone,Copy)]struct Photo{w:usize,h:usize,bytes:[u8;PIX_CAP]}
 const NO_PHOTO:Photo=Photo{w:0,h:0,bytes:[0;PIX_CAP]};
@@ -35,8 +35,8 @@ const TEXT:usize=192;
 #[derive(Clone,Copy)]struct LayoutGroup{id:u16,item:u16,cols:u8,tracks:[u16;4],gap:u8,justify:u8,max_w:u16,center:bool,align:u8}
 const NO_GROUP:LayoutGroup=LayoutGroup{id:0,item:0,cols:0,tracks:[0;4],gap:0,justify:0,max_w:0,center:false,align:0};
 const GROUP_DEPTH:usize=3;
-#[derive(Clone,Copy)]struct Block{buf:[u8;TEXT],len:usize,kind:u8,color:Option<Color>,bg:Option<Color>,id:[u8;32],id_len:usize,link:u16,image:u8,align:u8,padding:u8,margin:u8,hidden:bool,display:Option<bool>,align_set:bool,layout:u8,columns:u8,tracks:[u16;4],gap:u8,group:u16,item:u16,group_cols:u8,group_tracks:[u16;4],group_gap:u8,outer:[LayoutGroup;GROUP_DEPTH-1],outer_len:u8,flow:u16,node:u16,width_px:u16,width_pct:u8,max_px:u16,max_pct:u8,min_h:u16,auto_margin:bool,list_none:bool,abs_pos:bool,clip_hidden:bool,button:bool,declared:u32,flex_column:bool,inline_display:bool,underline:Option<bool>,font_px:u8,font_bold:Option<bool>,line_h_pct:u16,line_h_px:u16,indent_hidden:bool,float_pack:bool,vis_hidden:bool,opacity_zero:bool,gone:bool,bg2:Option<Color>,border_color:Option<Color>,border_w:u8,radius:u8,shadow:bool,flex_grow:u8,justify:u8,pack_justify:u8,group_justify:u8,group_max:u16,group_center:bool,neg_offset:bool,video:bool,anc_bg:Option<Color>,pad_v:u8,mar_v:u8,push_right:bool,push_left:bool,align_items:u8,group_align:u8,brk:u16,box_sizing:bool,colspan:u8,pos_x:i16,pos_y:i16,pos_flags:u8,z:i16,rel_pos:bool,aspect_w:u16,aspect_h:u16,min_px:u16,js_hidden:bool}
-const EMPTY:Block=Block{buf:[0;TEXT],len:0,kind:0,color:None,bg:None,id:[0;32],id_len:0,link:0,image:0,align:0,padding:0,margin:0,hidden:false,display:None,align_set:false,layout:0,columns:0,tracks:[0;4],gap:0,group:0,item:0,group_cols:0,group_tracks:[0;4],group_gap:0,outer:[NO_GROUP;GROUP_DEPTH-1],outer_len:0,flow:0,node:0,width_px:0,width_pct:0,max_px:0,max_pct:0,min_h:0,auto_margin:false,list_none:false,abs_pos:false,clip_hidden:false,button:false,declared:0,flex_column:false,inline_display:false,underline:None,font_px:0,font_bold:None,line_h_pct:0,line_h_px:0,indent_hidden:false,float_pack:false,vis_hidden:false,opacity_zero:false,gone:false,bg2:None,border_color:None,border_w:0,radius:0,shadow:false,flex_grow:0,justify:0,pack_justify:0,group_justify:0,group_max:0,group_center:false,neg_offset:false,video:false,anc_bg:None,pad_v:0,mar_v:0,push_right:false,push_left:false,align_items:0,group_align:0,brk:0,box_sizing:false,colspan:0,pos_x:0,pos_y:0,pos_flags:0,z:0,rel_pos:false,aspect_w:0,aspect_h:0,min_px:0,js_hidden:false};
+#[derive(Clone,Copy)]struct Block{buf:[u8;TEXT],len:usize,kind:u8,color:Option<Color>,bg:Option<Color>,id:[u8;32],id_len:usize,link:u16,image:u8,align:u8,padding:u8,margin:u8,hidden:bool,display:Option<bool>,align_set:bool,layout:u8,columns:u8,tracks:[u16;4],gap:u8,group:u16,item:u16,group_cols:u8,group_tracks:[u16;4],group_gap:u8,outer:[LayoutGroup;GROUP_DEPTH-1],outer_len:u8,flow:u16,node:u16,width_px:u16,width_pct:u8,max_px:u16,max_pct:u8,min_h:u16,auto_margin:bool,list_none:bool,abs_pos:bool,clip_hidden:bool,button:bool,declared:u32,flex_column:bool,inline_display:bool,underline:Option<bool>,font_px:u8,font_bold:Option<bool>,line_h_pct:u16,line_h_px:u16,indent_hidden:bool,float_pack:bool,vis_hidden:bool,opacity_zero:bool,gone:bool,bg2:Option<Color>,border_color:Option<Color>,border_w:u8,radius:u8,shadow:bool,flex_grow:u8,justify:u8,pack_justify:u8,group_justify:u8,group_max:u16,group_center:bool,neg_offset:bool,video:bool,anc_bg:Option<Color>,pad_v:u8,mar_v:u8,push_right:bool,push_left:bool,align_items:u8,group_align:u8,brk:u16,box_sizing:bool,colspan:u8,pos_x:i16,pos_y:i16,pos_flags:u8,z:i16,rel_pos:bool,aspect_w:u16,aspect_h:u16,min_px:u16,js_hidden:bool,nowrap:bool}
+const EMPTY:Block=Block{buf:[0;TEXT],len:0,kind:0,color:None,bg:None,id:[0;32],id_len:0,link:0,image:0,align:0,padding:0,margin:0,hidden:false,display:None,align_set:false,layout:0,columns:0,tracks:[0;4],gap:0,group:0,item:0,group_cols:0,group_tracks:[0;4],group_gap:0,outer:[NO_GROUP;GROUP_DEPTH-1],outer_len:0,flow:0,node:0,width_px:0,width_pct:0,max_px:0,max_pct:0,min_h:0,auto_margin:false,list_none:false,abs_pos:false,clip_hidden:false,button:false,declared:0,flex_column:false,inline_display:false,underline:None,font_px:0,font_bold:None,line_h_pct:0,line_h_px:0,indent_hidden:false,float_pack:false,vis_hidden:false,opacity_zero:false,gone:false,bg2:None,border_color:None,border_w:0,radius:0,shadow:false,flex_grow:0,justify:0,pack_justify:0,group_justify:0,group_max:0,group_center:false,neg_offset:false,video:false,anc_bg:None,pad_v:0,mar_v:0,push_right:false,push_left:false,align_items:0,group_align:0,brk:0,box_sizing:false,colspan:0,pos_x:0,pos_y:0,pos_flags:0,z:0,rel_pos:false,aspect_w:0,aspect_h:0,min_px:0,js_hidden:false,nowrap:false};
 #[derive(Clone,Copy)]pub struct Page{viewport:usize,links:[(u32,u16);PAGE_LINK_CAP],link_count:usize,link_bytes:[u8;PAGE_URL_BYTES],link_used:usize,blocks:[Block;MAX],pub count:usize,pub styled:usize,pub css_rules:usize,pub images:usize,pub scripts:usize,pub stylesheets:[Link;CSS_LIMIT],pub stylesheet_count:usize,pub image_urls:[Link;IMAGE_LIMIT],pub image_count:usize,pub loaded_images:usize,pub dom_nodes:usize,pub requires_js:bool,pub empty_document:bool,pub truncated:bool,pub form:Form,pub form_focus:bool,title:[u8;96],title_len:usize,pub diag_dropped_selector:usize,pub diag_dropped_at:usize,pub diag_dropped_decl:usize,pub diag_hidden_dropped:usize,pub diag_first_heading:usize,pub diag_rule_cap_dropped:usize,pub bg_image:u8,pub page_bg:Option<Color>}
 pub static mut PAGE:Page=Page::new();
 // Host-injected document.cookie value for the next JS bootstrap.
@@ -279,6 +279,7 @@ fn style(b:&mut Block,s:&[u8],important:bool,vars:Option<&[CssVar]>){
             if let Some(n)=n{b.font_px=n.clamp(8,36)as u8;FONT_SIZE}else{0}}
         else if k.eq_ignore_ascii_case(b"line-height"){if let Some((pct,px))=line_height(v){b.line_h_pct=pct;b.line_h_px=px;LINE_HEIGHT}else{0}}
         else if k.eq_ignore_ascii_case(b"text-indent"){let neg=v.starts_with(b"-");let n=dim(v.strip_prefix(b"-").unwrap_or(v)).unwrap_or(0);b.indent_hidden=neg&&n>=100;TEXT_INDENT}
+        else if k.eq_ignore_ascii_case(b"white-space"){if matches!(v,b"nowrap"|b"pre"){b.nowrap=true;OFFSET}else if matches!(v,b"normal"|b"pre-wrap"|b"pre-line"|b"break-spaces"){b.nowrap=false;OFFSET}else{0}}
         else if k.eq_ignore_ascii_case(b"text-align"){if matches!(v,b"left"|b"start"|b"center"|b"right"|b"end"|b"justify"){b.align_set=true;b.align=if v==b"center"{1}else if matches!(v,b"right"|b"end"){2}else{0};ALIGN}else{0}}
         else if k.eq_ignore_ascii_case(b"text-decoration")||k.eq_ignore_ascii_case(b"text-decoration-line"){if matches!(v,b"none"|b"underline"){b.underline=Some(v==b"underline");DECORATION}else{0}}
         else if k.eq_ignore_ascii_case(b"position"){if matches!(v,b"static"|b"relative"|b"absolute"|b"fixed"|b"sticky"){b.abs_pos=matches!(v,b"absolute"|b"fixed");b.rel_pos=matches!(v,b"relative"|b"sticky");POSITION}else{0}}
@@ -354,7 +355,7 @@ fn merge_style(b:&mut Block,s:&Block){
     if f&WIDTH!=0{b.width_px=s.width_px;b.width_pct=s.width_pct;}if f&MAX_WIDTH!=0{b.max_px=s.max_px;b.max_pct=s.max_pct;}if f&HEIGHT!=0{b.min_h=s.min_h;}
     if f&LIST!=0{b.list_none=s.list_none;}if f&PADDING!=0{b.padding=s.padding;b.pad_v=s.pad_v;}if f&MARGIN!=0{b.margin=s.margin;b.mar_v=s.mar_v;b.auto_margin=s.auto_margin;b.push_right=s.push_right;b.push_left=s.push_left;}
     if f&GAP!=0{b.gap=s.gap;}if f&GRID!=0{b.columns=s.columns;b.tracks=s.tracks;}if f&DIRECTION!=0{b.flex_column=s.flex_column;}
-    if f&DECORATION!=0{b.underline=s.underline;}if f&FONT_SIZE!=0{b.font_px=s.font_px;}if f&FONT_WEIGHT!=0{b.font_bold=s.font_bold;}if f&LINE_HEIGHT!=0{b.line_h_pct=s.line_h_pct;b.line_h_px=s.line_h_px;}if f&TEXT_INDENT!=0{b.indent_hidden=s.indent_hidden;}if f&DISPLAY!=0{b.display=s.display;b.layout=s.layout;b.inline_display=s.inline_display;}if f&FLOAT!=0{b.float_pack=s.float_pack;}if f&VISIBILITY!=0{b.vis_hidden=s.vis_hidden;}if f&OPACITY!=0{b.opacity_zero=s.opacity_zero;}if f&BORDER!=0{b.border_w=s.border_w;b.border_color=s.border_color;}if f&RADIUS!=0{b.radius=s.radius;}if f&SHADOW!=0{b.shadow=s.shadow;}if f&FLEX_GROW!=0{b.flex_grow=s.flex_grow;}if f&JUSTIFY!=0{b.justify=s.justify;}if f&OFFSET!=0{b.neg_offset=s.neg_offset;b.pos_x=s.pos_x;b.pos_y=s.pos_y;b.pos_flags=s.pos_flags;if s.z!=0{b.z=s.z;}if s.aspect_w>0{b.aspect_w=s.aspect_w;b.aspect_h=s.aspect_h;}}if f&POSITION!=0{b.rel_pos=s.rel_pos;}if f&WIDTH!=0&&s.min_px>0{b.min_px=s.min_px;}if f&ALIGN_ITEMS!=0{b.align_items=s.align_items;}if f&BOX_SIZING!=0{b.box_sizing=s.box_sizing;}b.declared|=f;
+    if f&DECORATION!=0{b.underline=s.underline;}if f&FONT_SIZE!=0{b.font_px=s.font_px;}if f&FONT_WEIGHT!=0{b.font_bold=s.font_bold;}if f&LINE_HEIGHT!=0{b.line_h_pct=s.line_h_pct;b.line_h_px=s.line_h_px;}if f&TEXT_INDENT!=0{b.indent_hidden=s.indent_hidden;}if f&DISPLAY!=0{b.display=s.display;b.layout=s.layout;b.inline_display=s.inline_display;}if f&FLOAT!=0{b.float_pack=s.float_pack;}if f&VISIBILITY!=0{b.vis_hidden=s.vis_hidden;}if f&OPACITY!=0{b.opacity_zero=s.opacity_zero;}if f&BORDER!=0{b.border_w=s.border_w;b.border_color=s.border_color;}if f&RADIUS!=0{b.radius=s.radius;}if f&SHADOW!=0{b.shadow=s.shadow;}if f&FLEX_GROW!=0{b.flex_grow=s.flex_grow;}if f&JUSTIFY!=0{b.justify=s.justify;}if f&OFFSET!=0{b.neg_offset=s.neg_offset;b.pos_x=s.pos_x;b.pos_y=s.pos_y;b.pos_flags=s.pos_flags;if s.z!=0{b.z=s.z;}if s.aspect_w>0{b.aspect_w=s.aspect_w;b.aspect_h=s.aspect_h;}}if f&POSITION!=0{b.rel_pos=s.rel_pos;}if f&WIDTH!=0&&s.min_px>0{b.min_px=s.min_px;}if f&ALIGN_ITEMS!=0{b.align_items=s.align_items;}if f&BOX_SIZING!=0{b.box_sizing=s.box_sizing;}if s.nowrap{b.nowrap=true;}b.declared|=f;
 }
 #[derive(Clone,Copy)]struct Cell{index:usize,start:usize,end:usize,x:usize,w:usize,last:usize,dy:usize}
 const FLOW_CELLS:usize=12;
@@ -477,6 +478,10 @@ impl Page{
         let mut i=0;while i<t.len()&&self.count<MAX{let mut ch=t[i];let mut step=1;if ch==b'&'{if let Some((v,n))=numeric_entity(&t[i..]){ch=v;step=n;}else{for(s,v)in[(b"&amp;".as_slice(),b'&'),(b"&lt;",b'<'),(b"&gt;",b'>'),(b"&quot;",b'"'),(b"&#39;",b'\''),(b"&nbsp;",b' '),(b"&copy;",b'c')]{if t[i..].starts_with(s){ch=v;step=s.len();break;}}}}
             if ch.is_ascii_whitespace(){ch=b' ';if b.len==0||b.buf[b.len-1]==b' '{i+=step;continue;}}
             if ch>=128{if let Some((v,n))=utf8_ascii(&t[i..]){ch=v;step=n;}else if ch&0xc0==0x80{i+=step;continue;}else{ch=b'?';}}
+            // Collapse a run of unmapped non-ASCII glyphs (CJK/Arabic
+            // text in the ASCII atlas) to a single '?' per word instead
+            // of '?????' spam (example.com language list).
+            if ch==b'?'&&step>1&&b.len>0&&b.buf[b.len-1]==b'?'{i+=step;continue;}
             if ch>=32&&ch<127{if b.len==TEXT{let mut next=*b;next.len=0;next.id_len=0;self.push(b);*b=next;}b.buf[b.len]=ch;b.len+=1;}i+=step;
         }
     }
@@ -1801,8 +1806,8 @@ document.createRange=()=>({setStart(){},setEnd(){},selectNodeContents(){},collap
     }
     // Batch 5: control paint uses declared background/colour (contrast
     // guarded) instead of unconditional grey/dark.
-    fn control_paint(b:&Block,focused:bool)->(Color,Color){
-        let fill=b.bg.unwrap_or(if b.kind==3&&focused{[207,224,247]}else{[227,231,237]});
+    fn control_paint(b:&Block,_focused:bool)->(Color,Color){
+        let fill=b.bg.unwrap_or(if b.kind==3{[255,255,255]}else{[227,231,237]});
         let mut ink=b.color.unwrap_or([30,34,40]);
         let lum=|c:Color|(299*c[0]as i32+587*c[1]as i32+114*c[2]as i32)/1000;
         if (lum(ink)-lum(fill)).abs()<45{ink=if lum(fill)>128{[30,34,40]}else{[240,243,247]};}
@@ -1817,7 +1822,7 @@ document.createRange=()=>({setStart(){},setEnd(){},selectNodeContents(){},collap
         Self::height(b)
     }
     fn line_end(b:&Block,width:usize,off:usize)->usize{
-        if Self::photo(b).is_some()||matches!(b.kind,3|4){return b.len;}
+        if Self::photo(b).is_some()||matches!(b.kind,3|4)||b.nowrap{return b.len;}
         // Poster-less video/image placeholder text wraps like prose.
         let avail=width.saturating_sub(2*(b.padding as usize+b.margin as usize+3));
         off+crate::web_text::fit(&b.buf[off..b.len],Self::font_size(b),Self::font_bold(b),avail)
@@ -2157,7 +2162,7 @@ document.createRange=()=>({setStart(){},setEnd(){},selectNodeContents(){},collap
         if b.video&&Self::photo(b).is_none()&&width>=48&&visible>=32{c.round(x,y,width,visible,6,[24,24,28]);let bw2=44usize;let bh2=32usize;let bx=x+(width-bw2)/2;let by=y+(visible-bh2)/2;c.round(bx,by,bw2,bh2,6,[200,30,30]);for j in 0..14{let tw=if j<7{j+1}else{14-j};c.rect(bx+bw2/2-4,by+bh2/2-7+j,tw,1,[255,255,255]);}}
         if y+height>floor{return;}
         if let Ok(t)=core::str::from_utf8(trim(&b.buf[start..end])){let mut color=b.color.unwrap_or(if b.link!=0{[31,97,185]}else{ink});let bg=b.bg.or(b.anc_bg).unwrap_or(if b.kind==2{sub}else{[255,255,255]});let lum=|c:Color| (299*c[0]as i32+587*c[1]as i32+114*c[2]as i32)/1000;if (lum(color)-lum(bg)).abs()<45{color=if lum(bg)>128{[30,34,40]}else{[240,243,247]};}let inset=b.padding as usize+b.margin as usize+3;let tw=Self::text_width(b,t.as_bytes());let tx=if b.align==1{x+width.saturating_sub(tw)/2}else if b.align==2{right.saturating_sub(tw+inset).max(x)}else{x+inset};
-            if matches!(b.kind,3|4){let cw=width;let ox=x;if cw<14{return;}let (fill,cink)=Self::control_paint(b,self.form_focus);c.round(ox+2,y+2,cw-4,height-4,5,fill);let val=if b.indent_hidden{""}else if b.kind==3&&self.form.len>0{core::str::from_utf8(&self.form.value[..self.form.len]).unwrap_or("")}else{t};c.text_limit(ox+10,y+10,val,cink,false,ox+cw-5);}
+            if matches!(b.kind,3|4){let cw=width;let ox=x;if cw<14{return;}let (fill,cink)=Self::control_paint(b,self.form_focus);let edge=if b.kind==3&&self.form_focus{[30,34,40]}else{b.border_color.unwrap_or([120,128,138])};c.round(ox+1,y+1,cw-2,height-2,5,edge);c.round(ox+2,y+2,cw-4,height-4,5,fill);let val=if b.indent_hidden{""}else if b.kind==3&&self.form.len>0{core::str::from_utf8(&self.form.value[..self.form.len]).unwrap_or("")}else{t};c.text_limit(ox+10,y+10,val,cink,false,ox+cw-5);}
             else{crate::web_text::draw(c,tx,y+inset.min(12),t.as_bytes(),Self::font_size(b),Self::font_bold(b),color,right,(y+height).min(floor));if b.underline.unwrap_or(b.link!=0)&&tx<right{c.rect(tx,y+height-3,tw.min(right-tx),1,color);}}
         }
     }
@@ -2301,6 +2306,14 @@ fn ascii_codepoint(v:u32)->u8{match v{
     0x42b|0x44b=>b'y',0x42c|0x44c=>b'\'',0x42d|0x44d=>b'e',0x42e|0x44e=>b'u',
     0x42f|0x44f=>b'a',0x404|0x454=>b'e',0x406|0x456=>b'i',0x407|0x457=>b'i',
     0x490|0x491=>b'g',
+    // Symbols with a close ASCII rendering (nav arrows, ticks, stars,
+    // bullets, dashes, quotes) instead of '?'.
+    0x2190|0x21d0=>b'<',0x2192|0x21d2=>b'>',0x2191|0x25b2|0x25b4=>b'^',
+    0x2193|0x25bc|0x25be=>b'v',0x2194=>b'-',0x2713|0x2714=>b'v',
+    0x2717|0x2718|0xd7=>b'x',0x2605|0x2606=>b'*',0x2022|0xb7|0x2027=>b'.',
+    0x2013|0x2014|0x2212=>b'-',0x2018|0x2019=>b'\'',0x201c|0x201d=>b'"',
+    0x2026=>b'.',0xa0=>b' ',0x20ac=>b'E',0xa3=>b'L',0xa5=>b'Y',
+    0x25aa|0x25a0|0x25a1|0x2610=>b'#',0x2611=>b'v',0x2764=>b'*',
     _=>b'?'}}
 fn numeric_entity(s:&[u8])->Option<(u8,usize)>{
     let tail=s.strip_prefix(b"&#")?;let (radix,skip)=if tail.first().is_some_and(|b|matches!(*b,b'x'|b'X')){(16,1)}else{(10,0)};
@@ -2690,6 +2703,40 @@ fn media_clause(s:&[u8],width:usize)->bool{
 fn media_applies(s:&[u8],width:usize)->bool{s.split(|b|*b==b',').take(8).any(|q|media_clause(q,width))}
  // Leading CSS imports only; preserve source order and evaluate supported media conditions.
  // Reject unsupported import clauses rather than accidentally applying them globally.
+// External script URLs in document order, for parallel prefetch
+// (M2b stage 3b). Mirrors begin_js eligibility exactly: classic/module
+// types only, integrity-bearing and use-credentials scripts excluded,
+// script origin policy applied. Deduplicated, bounded at 32.
+pub fn external_script_urls(src:&[u8],base:&[u8])->alloc::vec::Vec<Link>{
+    let mut out=alloc::vec::Vec::new();let mut pos=0usize;
+    while pos<src.len()&&out.len()<32{
+        let Some(i)=src[pos..].iter().position(|b|*b==b'<')else{break;};pos+=i;
+        if src[pos..].starts_with(b"<!--"){if let Some(end)=src[pos+4..].windows(3).position(|v|v==b"-->"){pos+=end+7;continue;}break;}
+        let Some(e)=tag_end(&src[pos..])else{break;};let raw=trim(&src[pos+1..pos+e]);pos+=e+1;
+        let k=raw.iter().position(|b|b.is_ascii_whitespace()||*b==b'/').unwrap_or(raw.len());let tag=&raw[..k];
+        if tag.eq_ignore_ascii_case(b"style"){if let Some(end)=src[pos..].windows(7).position(|v|v.eq_ignore_ascii_case(b"</style")){pos+=end;continue;}break;}
+        if tag.eq_ignore_ascii_case(b"template")||tag.eq_ignore_ascii_case(b"noscript"){
+            let stop=if tag.eq_ignore_ascii_case(b"template"){b"</template".as_slice()}else{b"</noscript".as_slice()};
+            if let Some(end)=src[pos..].windows(stop.len()).position(|v|v.eq_ignore_ascii_case(stop)){pos+=end;continue;}break;
+        }
+        if !tag.eq_ignore_ascii_case(b"script"){continue;}
+        let Some(end)=src[pos..].windows(8).position(|v|v.eq_ignore_ascii_case(b"</script"))else{break;};
+        let a=&raw[k..];
+        let module=attr(a,b"type").is_some_and(|v|v.eq_ignore_ascii_case(b"module"));
+        let classic=attr(a,b"type").map_or(true,|v|[b"".as_slice(),b"text/javascript",b"application/javascript"].iter().any(|t|v.eq_ignore_ascii_case(t)));
+        if (classic||module)&&!(classic&&attr(a,b"nomodule").is_some()){
+            if attr(a,b"integrity").is_none()&&!attr(a,b"crossorigin").is_some_and(|v|v.eq_ignore_ascii_case(b"use-credentials")){
+                if let Some(href)=attr(a,b"src"){
+                    if let Some(l)=url(base,href).filter(|l|coreweb::script_allowed(base,&l.url[..l.len])){
+                        if !out.iter().any(|v:&Link|v.url[..v.len]==l.url[..l.len]){out.push(l);}
+                    }
+                }
+            }
+        }
+        pos+=end;
+    }
+    out
+}
 pub fn stylesheet_imports(css:&[u8],base:&[u8],viewport:usize)->alloc::vec::Vec<Link>{
     let cleaned=without_comments(css);let mut rest=trim(&cleaned);let mut out=alloc::vec::Vec::new();
     if out.try_reserve_exact(16).is_err(){return out;}
@@ -3975,6 +4022,11 @@ pub fn self_test()->bool{
     crate::serial::metric("H5K: BROWSER_BBC_LAYOUT_DETAIL=",(bbc_nav_ok as u64)|((bbc_at_ok as u64)<<1)|((bbc_hidden_ok as u64)<<2)|((bbc_height_ok as u64)<<3)|((bbc_srcset_ok as u64)<<4)|((bbc_flex_ok as u64)<<5)|((b2_trap_ok as u64)<<6)|((b2_contents_ok as u64)<<7)|((b2_block_a_ok as u64)<<8)|((b2_pack_ok as u64)<<9)|((b2_media_ok as u64)<<10)|((b2_selector_ok as u64)<<11)|((b3_nav_ok as u64)<<12)|((b3_media_ok as u64)<<13)|((b3_svg_ok as u64)<<14)|((b3_chrome_ok as u64)<<15)|((b4_size_ok as u64)<<16)|((b4_logo_ok as u64)<<17)|((b4_nav_ok as u64)<<18)|((b4_search_ok as u64)<<19)|((b5_line_ok as u64)<<20)|((b5_image_ok as u64)<<21)|((b5_control_ok as u64)<<22)|((b5_hidden_ok as u64)<<23)|((b5_banner_ok as u64)<<24)|((b5_flex_ok as u64)<<25)|((b5_grid_ok as u64)<<26)|((b5_govuk_ok as u64)<<27)|((c2_flex_ok as u64)<<28)|((c2_skip_ok as u64)<<29)|((c2_svg_ok as u64)<<30)|((c2_video_ok as u64)<<31)|((c2_yt_ok as u64)<<32)|((c2_js_ok as u64)<<33)|((c3_inline_ok as u64)<<34)|((c3_table_ok as u64)<<35)|((c3_flex_ok as u64)<<36)|((c3_container_ok as u64)<<37)|((c3_bg_ok as u64)<<38)|((c3_type_ok as u64)<<39)|((c3_submit_ok as u64)<<40)|((c3_js_ok as u64)<<41)|((c4_cookie_ok as u64)<<42)|((c4_lockup_ok as u64)<<43)|((c4_form_ok as u64)<<44)|((c4_pos_ok as u64)<<45)|((c4_grid_ok as u64)<<46)|((c4_aspect_ok as u64)<<47)|((c4_cosmetic_ok as u64)<<48)|((c4_fetch_ok as u64)<<49)|((c5_box_ok as u64)<<50)|((c5_live_ok as u64)<<51));
     crate::serial::line(if bbc_ok{"H5K: BROWSER_BBC_LAYOUT_OK"}else{"H5K: BROWSER_BBC_LAYOUT_FAILED"});
     let hi5script_ok=hi5script_page_fixture(p)&&isolated_page_fixture(p);p.clear();
+    // Pixel-exact burn-down: white-space:nowrap, symbol glyph mapping,
+    // unmapped-glyph run collapse.
+    p.parse_at("<p style='white-space:nowrap'>alpha beta gamma delta</p><p>up \u{25b2} down \u{25bc} \u{4e2d}\u{6587}\u{5b57} end</p>".as_bytes(),b"https://example.test/",&[]);
+    let pixel_ok=p.blocks[..p.count].iter().any(|b|b.nowrap&&trim(&b.buf[..b.len])==b"alpha beta gamma delta")
+        &&p.blocks[..p.count].iter().any(|b|trim(&b.buf[..b.len])==b"up ^ down v ? end");
     crate::serial::metric("H5K: BROWSER_SELFTEST_DETAIL=",(nested_ok as u64)|((picture_ok as u64)<<1)|((pseudo_ok as u64)<<2)|((var_ok as u64)<<3)|((nav_ok as u64)<<4)|((typography_ok as u64)<<5)|((modern_grid_ok as u64)<<6)|((percentage_max_ok as u64)<<7)|((long_ok as u64)<<8)|((margin_ok as u64)<<9)|((expanded as u64)<<10)|((hi5script_ok as u64)<<11)|((images_ok as u64)<<12)|((lexical_ok as u64)<<13)|((modern_ok as u64)<<14)|((cascade_ok as u64)<<15)|((inline_ok as u64)<<16)|((flex_ok as u64)<<17)|((mixed_grid_ok as u64)<<18)|((media_ok as u64)<<19)|((tracks_ok as u64)<<20)|((ok as u64)<<21)|((css_ok as u64)<<22)|((form_ok as u64)<<23)|((result_ok as u64)<<24)|((interstitial_ok as u64)<<25)|((empty_ok as u64)<<26)|((layout_ok as u64)<<27)|((script_ok as u64)<<28)|((responsive_ok as u64)<<29)|((wide_ok as u64)<<30)|((box_ok as u64)<<31)|((child_ok as u64)<<32)|((grid_ok as u64)<<33)|((entity_ok as u64)<<34)|((rgb_ok as u64)<<35)|((coreweb::self_test() as u64)<<36));
-    bbc_ok&&nested_ok&&picture_ok&&pseudo_ok&&var_ok&&nav_ok&&typography_ok&&modern_grid_ok&&percentage_max_ok&&long_ok&&margin_ok&&expanded&&hi5script_ok&&images_ok&&lexical_ok&&modern_ok&&cascade_ok&&inline_ok&&flex_ok&&mixed_grid_ok&&media_ok&&tracks_ok&&ok&&css_ok&&form_ok&&result_ok&&interstitial_ok&&empty_ok&&layout_ok&&script_ok&&responsive_ok&&wide_ok&&box_ok&&child_ok&&grid_ok&&entity_ok&&rgb_ok&&coreweb::self_test()&&Bitmap::parse(b"BM").is_none()
+    bbc_ok&&nested_ok&&picture_ok&&pseudo_ok&&var_ok&&nav_ok&&typography_ok&&modern_grid_ok&&percentage_max_ok&&long_ok&&margin_ok&&expanded&&hi5script_ok&&images_ok&&lexical_ok&&modern_ok&&cascade_ok&&inline_ok&&flex_ok&&mixed_grid_ok&&media_ok&&tracks_ok&&ok&&css_ok&&form_ok&&result_ok&&interstitial_ok&&empty_ok&&layout_ok&&script_ok&&responsive_ok&&wide_ok&&box_ok&&child_ok&&grid_ok&&entity_ok&&rgb_ok&&coreweb::self_test()&&pixel_ok&&Bitmap::parse(b"BM").is_none()
 }

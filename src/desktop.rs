@@ -2217,7 +2217,19 @@ impl Ui{
         if !self.web_text||self.page.scripts==0||!self.web_ok{return;}
         self.stop_pending_images();self.reserve_script_slot();
         self.web_msg="Preparing JavaScript - Esc to stop";self.draw();self.browser_busy_begin();
-        if let Some(nic)=&self.nic{crate::webpage::set_cookie_init(nic.document_cookie(&self.source[..self.source_len]).as_bytes());}let start=p::ticks();let result=self.page.begin_js(&self.web[..self.web_len],&self.source[..self.source_len],self.ram);
+        if let Some(nic)=&self.nic{crate::webpage::set_cookie_init(nic.document_cookie(&self.source[..self.source_len]).as_bytes());}
+        // M2b stage 3b: prefetch external scripts in parallel (priority 1)
+        // so execution-order fetches hit the prefetch cache. Policy and
+        // execution order are unchanged.
+        {
+            let urls:alloc::vec::Vec<alloc::vec::Vec<u8>>=crate::webpage::external_script_urls(&self.web[..self.web_len],&self.source[..self.source_len])
+                .iter().map(|l|l.url[..l.len].to_vec()).collect();
+            if urls.len()>1{
+                let base=self.source[..self.source_len].to_vec();
+                if let Some(nic)=&mut self.nic{nic.prefetch_scripts(&base,&urls);}
+            }
+        }
+        let start=p::ticks();let result=self.page.begin_js(&self.web[..self.web_len],&self.source[..self.source_len],self.ram);
         if self.browser_busy_end(){self.web_msg="JavaScript stopped - static page retained";self.draw();return;}
         match result{
             Ok(Ok(work))=>{self.web_msg=work.status();self.pending_js=Some(PendingBrowserJs{work,start,fetch_ticks:0,fetch_count:0});serial::line("H5K: BROWSER_JS_QUEUE_STARTED");self.draw();}
@@ -2432,11 +2444,45 @@ impl Ui{
             },Ok(_)=>{serial::line("H5K: BROWSER_STYLESHEET_STATUS_OR_MIME_REJECTED");return;},
             Err(e)=>{serial::line("H5K: BROWSER_STYLESHEET_REQUEST_FAILED");serial::line(e);return;}
         };
-        for child in crate::webpage::stylesheet_imports(&bytes,&final_url[..len],viewport){
+        Self::accept_stylesheet(nic,&bytes,&final_url[..len],buffer,css,used,sheets,attempted,viewport,depth,secure);
+    }
+    // Imports are processed before their importing sheet, then the sheet
+    // itself is appended: cascade order is document order regardless of
+    // the order parallel fetches completed in.
+    fn accept_stylesheet(nic:&mut Nic,bytes:&[u8],final_url:&[u8],buffer:&mut[u8;MAX_RESPONSE],css:&mut[u8],used:&mut usize,sheets:&mut usize,attempted:&mut usize,viewport:usize,depth:usize,secure:bool){
+        for child in crate::webpage::stylesheet_imports(bytes,final_url,viewport){
             if browser_poll(){return;}Self::load_stylesheet(nic,&child,buffer,css,used,sheets,attempted,viewport,depth+1,secure);
         }
-        if bytes.len()<css.len().saturating_sub(*used){css[*used..*used+bytes.len()].copy_from_slice(&bytes);*used+=bytes.len();css[*used]=b'\n';*used+=1;*sheets+=1;serial::line("H5K: BROWSER_STYLESHEET_ACCEPTED");}
+        if bytes.len()<css.len().saturating_sub(*used){css[*used..*used+bytes.len()].copy_from_slice(bytes);*used+=bytes.len();css[*used]=b'\n';*used+=1;*sheets+=1;serial::line("H5K: BROWSER_STYLESHEET_ACCEPTED");}
         else{serial::line("H5K: BROWSER_STYLESHEET_ENCODING_OR_LIMIT");}
+    }
+    // M2b stage 3b: top-level stylesheets fetch in parallel (priority 0,
+    // per-host cap 2, per-connection TLS contexts); results are applied
+    // in document order. @import children still load through the
+    // sequential path once their parent sheet is known.
+    fn load_stylesheets_parallel(nic:&mut Nic,links:&[crate::http::Link],buffer:&mut[u8;MAX_RESPONSE],css:&mut[u8],used:&mut usize,sheets:&mut usize,attempted:&mut usize,viewport:usize,secure:bool){
+        let mut jobs:alloc::vec::Vec<crate::net::ParJob>=alloc::vec::Vec::new();
+        for l in links{
+            if *attempted>=48{break;}
+            *attempted+=1;
+            jobs.push(crate::net::ParJob{url:l.url[..l.len].to_vec(),prio:0,kind:1,base:alloc::vec::Vec::new(),result:None});
+        }
+        serial::metric("H5K: BROWSER_CSS_PARALLEL_JOBS=",jobs.len()as u64);
+        nic.get_parallel(&mut jobs);
+        for job in jobs{
+            if browser_poll(){return;}
+            match job.result{
+                Some(Ok(out)) if out.status==200&&(!secure||out.final_url.starts_with(b"https://"))&&!out.meta.attachment&&matches!(out.meta.media,crate::http::Media::Css|crate::http::Media::Unknown)=>{
+                    match crate::http::decode_text(&out.body,out.meta.charset,css.len().saturating_sub(*used+1)){
+                        Ok(bytes)=>Self::accept_stylesheet(nic,&bytes,&out.final_url,buffer,css,used,sheets,attempted,viewport,0,secure),
+                        Err(_)=>serial::line("H5K: BROWSER_STYLESHEET_ENCODING_OR_LIMIT"),
+                    }
+                },
+                Some(Ok(_))=>serial::line("H5K: BROWSER_STYLESHEET_STATUS_OR_MIME_REJECTED"),
+                Some(Err(e))=>{serial::line("H5K: BROWSER_STYLESHEET_REQUEST_FAILED");serial::line(e);},
+                None=>{},
+            }
+        }
     }
     fn load_page_image(&mut self,i:usize)->bool{
         // Inline SVG slots are rasterised at parse time and carry no URL.
@@ -2447,6 +2493,38 @@ impl Ui{
             let buffer=unsafe{&mut *ptr::addr_of_mut!(WEB_ASSET)};
             let l=self.page.image_urls[i];
             if let Ok((n,final_url,len,status,_))=nic.get_subresource(&l.url[..l.len],buffer){if status==200&&(!self.source[..self.source_len].starts_with(b"https://")||final_url[..len].starts_with(b"https://")){self.page.load_image(i,&buffer[..n]);}}
+        }
+        self.browser_busy_end()
+    }
+    // M2b stage 3b: fetch a batch of page images in parallel (priority 2,
+    // per-host cap 2) and decode them in document order. Returns true if
+    // Esc cancelled the batch; scroll keys recorded during the batch are
+    // applied by browser_busy_end as with single-image fetches.
+    fn load_page_images_batch(&mut self,first:usize,count:usize)->bool{
+        let mut indices:alloc::vec::Vec<usize>=alloc::vec::Vec::new();
+        let mut jobs:alloc::vec::Vec<crate::net::ParJob>=alloc::vec::Vec::new();
+        for i in first..first+count{
+            if self.page.image_urls[i].len==0{continue;}
+            let l=self.page.image_urls[i];
+            indices.push(i);
+            jobs.push(crate::net::ParJob{url:l.url[..l.len].to_vec(),prio:2,kind:1,base:alloc::vec::Vec::new(),result:None});
+        }
+        if jobs.len()<=1{
+            // Single image: sequential path keeps pooled-connection reuse.
+            return if indices.is_empty(){false}else{self.load_page_image(indices[0])};
+        }
+        self.browser_busy_begin();
+        {
+            let nic=self.nic.as_mut().unwrap();
+            nic.get_parallel(&mut jobs);
+        }
+        let secure=self.source[..self.source_len].starts_with(b"https://");
+        for (job,i) in jobs.into_iter().zip(indices){
+            if let Some(Ok(out))=job.result{
+                if out.status==200&&(!secure||out.final_url.starts_with(b"https://")){
+                    self.page.load_image(i,&out.body);
+                }
+            }
         }
         self.browser_busy_end()
     }
@@ -2465,7 +2543,7 @@ impl Ui{
         let now=p::ticks();if self.pending_images.as_ref().is_some_and(|q|now<q.next_tick){return;}
         let Some(mut q)=self.pending_images.take()else{return;};
         if q.next>=q.end||q.end!=self.page.image_count||self.nic.is_none(){self.image_stage_done(q.start,q.image_ticks,q.status,true);return;}
-        let t=p::ticks();let stopped=self.load_page_image(q.next);q.image_ticks=q.image_ticks.saturating_add(p::ticks().saturating_sub(t));q.next+=1;
+        let t=p::ticks();let batch=(q.end-q.next).min(4);let stopped=self.load_page_images_batch(q.next,batch);q.image_ticks=q.image_ticks.saturating_add(p::ticks().saturating_sub(t));q.next+=batch;
         self.draw();serial::metric("H5K: BROWSER_NATIVE_PAINT_IMAGES=",self.page.loaded_images as u64);
         if stopped||q.next==q.end{serial::line(if stopped{"H5K: BROWSER_IMAGE_QUEUE_CANCELLED"}else{"H5K: BROWSER_IMAGE_QUEUE_COMPLETE"});self.image_stage_done(q.start,q.image_ticks,q.status,stopped);}
         else{q.next_tick=p::ticks();self.pending_images=Some(q);}
@@ -2480,9 +2558,15 @@ impl Ui{
         self.web_msg="Loading stylesheets - Esc to stop";self.draw();self.browser_busy_begin();
         {
             let nic=self.nic.as_mut().unwrap();
-            let buffer=unsafe{&mut *ptr::addr_of_mut!(WEB_ASSET)};let mut extra=alloc::vec::Vec::new();let css:&mut[u8]=if crate::heap::capacity()>=512*1024*1024&&extra.try_reserve_exact(8*1024*1024).is_ok(){extra.resize(8*1024*1024,0u8);&mut extra[..]}else{unsafe{&mut *ptr::addr_of_mut!(WEB_CSS)}};
+            let buffer=unsafe{&mut *ptr::addr_of_mut!(WEB_ASSET)};let mut extra=alloc::vec::Vec::new();let css_cap=if crate::heap::capacity()>=512*1024*1024{8*1024*1024}else if crate::heap::capacity()>=128*1024*1024{4*1024*1024}else{0};let css:&mut[u8]=if css_cap>0&&extra.try_reserve_exact(css_cap).is_ok(){extra.resize(css_cap,0u8);&mut extra[..]}else{unsafe{&mut *ptr::addr_of_mut!(WEB_CSS)}};
             let mut attempted=0usize;let viewport=self.win.w.saturating_sub(49);
-            for i in 0..self.page.stylesheet_count{if browser_poll(){break;}let l=self.page.stylesheets[i];Self::load_stylesheet(nic,&l,buffer,css,&mut used,&mut sheets,&mut attempted,viewport,0,self.source[..self.source_len].starts_with(b"https://"));}
+            let secure=self.source[..self.source_len].starts_with(b"https://");
+            if self.page.stylesheet_count>1{
+                let links=self.page.stylesheets[..self.page.stylesheet_count].to_vec();
+                Self::load_stylesheets_parallel(nic,&links,buffer,css,&mut used,&mut sheets,&mut attempted,viewport,secure);
+            }else{
+                for i in 0..self.page.stylesheet_count{if browser_poll(){break;}let l=self.page.stylesheets[i];Self::load_stylesheet(nic,&l,buffer,css,&mut used,&mut sheets,&mut attempted,viewport,0,secure);}
+            }
             serial::metric("H5K: BROWSER_GRAPHICS_STACK_HEADROOM=",crate::cpu::stack_headroom()as u64);serial::line("H5K: BROWSER_EXTERNAL_CSS_PARSE_BEGIN");
             self.page.parse_at_width(&self.web[..self.web_len],&self.source[..self.source_len],&css[..used],viewport);serial::line("H5K: BROWSER_EXTERNAL_CSS_PARSE_END");
         }
@@ -2516,8 +2600,11 @@ impl Ui{
         if early>0{
             self.web_msg="Loading initial images - Esc to stop";self.draw();
             let t=crate::platform::ticks();
-            for i in 0..early{
-                if self.load_page_image(i){self.web_msg="Graphics stopped - partial page retained";self.draw();return;}
+            let mut i=0;
+            while i<early{
+                let batch=(early-i).min(4);
+                if self.load_page_images_batch(i,batch){self.web_msg="Graphics stopped - partial page retained";self.draw();return;}
+                i+=batch;
                 self.draw();serial::metric("H5K: BROWSER_NATIVE_EARLY_IMAGE_PAINT=",self.page.loaded_images as u64);
             }
             image_ticks=crate::platform::ticks().saturating_sub(t);
@@ -2562,11 +2649,15 @@ impl Ui{
         if self.page.image_count>0{
             self.web_msg="Loading images progressively - Esc to stop";self.draw();
             serial::line("H5K: BROWSER_NATIVE_IMAGES_BEGIN");
-            // Existing synchronous transport: repaint in groups, preserve TLS and cancellation.
+            // Parallel batches of four; repaint between batches, preserve
+            // TLS verification and Esc cancellation.
             let t=crate::platform::ticks();
-            for i in early..self.page.image_count{
-                cancelled=self.load_page_image(i);
-                if cancelled||i==0||(i+1)%4==0||i+1==self.page.image_count{self.draw();serial::metric("H5K: BROWSER_NATIVE_PAINT_IMAGES=",self.page.loaded_images as u64);}
+            let mut i=early;
+            while i<self.page.image_count{
+                let batch=(self.page.image_count-i).min(4);
+                cancelled=self.load_page_images_batch(i,batch);
+                i+=batch;
+                self.draw();serial::metric("H5K: BROWSER_NATIVE_PAINT_IMAGES=",self.page.loaded_images as u64);
                 if cancelled{break;}
             }
             image_ticks=image_ticks.saturating_add(crate::platform::ticks().saturating_sub(t));
