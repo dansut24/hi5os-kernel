@@ -2567,6 +2567,24 @@ impl Ui{
             }else{
                 for i in 0..self.page.stylesheet_count{if browser_poll(){break;}let l=self.page.stylesheets[i];Self::load_stylesheet(nic,&l,buffer,css,&mut used,&mut sheets,&mut attempted,viewport,0,secure);}
             }
+            // Stage 6 @font-face: fetch declared faces (WOFF/TTF/OTF glyf)
+            // before the CSS reparse so font-family resolves to loaded
+            // faces. WOFF2-only faces are skipped at extraction.
+            crate::webfont::clear();
+            let mut decls=crate::webfont::font_faces(&css[..used],&self.source[..self.source_len]);
+            for d in crate::webfont::font_faces(&self.web[..self.web_len],&self.source[..self.source_len]){
+                if decls.len()<crate::webfont::MAX_FACES&&!decls.iter().any(|x|x.family.eq_ignore_ascii_case(&d.family)&&x.bold==d.bold&&x.italic==d.italic){decls.push(d);}
+            }
+            serial::metric("H5K: BROWSER_FONT_FACES_DECLARED=",decls.len()as u64);
+            for decl in &decls{
+                if browser_poll(){break;}
+                if let Ok((n,final_url,len,status,_))=nic.get_subresource(&decl.url.url[..decl.url.len],buffer){
+                    if status==200&&(!secure||final_url[..len].starts_with(b"https://")){
+                        crate::webfont::register(decl,&buffer[..n]);
+                    }
+                }
+            }
+            serial::metric("H5K: BROWSER_FONT_FACES_LOADED=",crate::webfont::loaded_count()as u64);
             serial::metric("H5K: BROWSER_GRAPHICS_STACK_HEADROOM=",crate::cpu::stack_headroom()as u64);serial::line("H5K: BROWSER_EXTERNAL_CSS_PARSE_BEGIN");
             self.page.parse_at_width(&self.web[..self.web_len],&self.source[..self.source_len],&css[..used],viewport);serial::line("H5K: BROWSER_EXTERNAL_CSS_PARSE_END");
         }

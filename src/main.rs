@@ -74,6 +74,7 @@ mod rmm_protocol;
 mod rmm_agent;
 mod http;
 mod webpage;
+mod webfont;
 mod web_text;
 mod hi5webcore;
 mod browser_engine;

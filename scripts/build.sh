@@ -206,6 +206,7 @@ rm -rf dist/7zip-notices
 cp -r target/hi5-fixture/7zip-notices dist/7zip-notices
 cp target/hi5-tls/bearssl-0.6/LICENSE.txt dist/BEARSSL-LICENSE.txt
 cp target/hi5-image/STB-LICENSE.txt dist/STB-LICENSE.txt
+cp target/hi5-image/WEBP-LICENSE.txt dist/WEBP-LICENSE.txt
 # A removable UEFI FAT32 image, not a physical-machine installer or an ISO.
 rm -f dist/hi5os-v0.3.4.img
 truncate -s 64M dist/hi5os-v0.3.4.img

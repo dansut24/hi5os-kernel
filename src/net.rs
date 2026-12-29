@@ -570,7 +570,7 @@ impl Nic{
         req.extend_from_slice(method);req.push(b' ');req.extend_from_slice(path);
         req.extend_from_slice(b" HTTP/1.1\r\nHost: ");req.extend_from_slice(hostport);
         req.extend_from_slice(b"\r\nUser-Agent: Hi5Browser/0.3.5\r\nAccept: ");
-        req.extend_from_slice(if kind==3{b"*/*".as_slice()}else{b"text/html,application/xhtml+xml,application/octet-stream,*/*".as_slice()});
+        req.extend_from_slice(if kind==3{b"*/*".as_slice()}else{b"text/html,application/xhtml+xml,image/webp,image/png,image/jpeg,image/gif,image/svg+xml,application/octet-stream,*/*;q=0.8".as_slice()});
         req.extend_from_slice(b"\r\nAccept-Encoding: gzip\r\nConnection: keep-alive\r\n");
         let cors=script.flatten();
         if let Some(origin)=cors{req.extend_from_slice(b"Origin: ");req.extend_from_slice(origin);req.extend_from_slice(b"\r\n");}
@@ -951,7 +951,7 @@ impl Nic{
         let mut req=alloc::vec::Vec::new();
         req.extend_from_slice(b"GET ");req.extend_from_slice(path);
         req.extend_from_slice(b" HTTP/1.1\r\nHost: ");req.extend_from_slice(hostport);
-        req.extend_from_slice(b"\r\nUser-Agent: Hi5Browser/0.3.5\r\nAccept: text/html,application/xhtml+xml,application/octet-stream,*/*\r\nAccept-Encoding: gzip\r\nConnection: keep-alive\r\n");
+        req.extend_from_slice(b"\r\nUser-Agent: Hi5Browser/0.3.5\r\nAccept: text/html,application/xhtml+xml,image/webp,image/png,image/jpeg,image/gif,image/svg+xml,application/octet-stream,*/*;q=0.8\r\nAccept-Encoding: gzip\r\nConnection: keep-alive\r\n");
         let cross=spec.kind==2&&!crate::hi5webcore::same_origin(&spec.base,&spec.url);
         if cross{
             let origin=crate::hi5webcore::origin(&spec.base).ok_or("Document origin")?;

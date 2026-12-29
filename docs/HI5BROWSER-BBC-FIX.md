@@ -611,3 +611,69 @@ cosmetic hiding, fetch POST queue+cookie write).
   pixel targets: GOV.UK pale icon bars + clipped header logo,
   Wikipedia search width/account cluster, HN submit wrap.
   Not pushed.
+
+## Stage 5 WebP + image pipeline, stage 6 @font-face, pixel burn-down (2026-12-29, local only)
+
+- Stage 5 WebP decode: pinned libwebp 1.4.0 (release tarball sha256
+  in scripts/prepare_image.py, same pattern as BearSSL/stb_image),
+  decode subset only (src/dec + portable DSP/utils; no encoder, mux,
+  demux, SIMD or threading; generated freestanding config.h). VP8
+  lossy, VP8L lossless and alpha decode; animated WebP renders its
+  first frame through the still path. Scaling to the 480x270 photo
+  box (1024x1024 for Photos) happens inside libwebp's rescaler so a
+  1920px hero never materialises a full RGBA frame; alpha composites
+  over white like the stb_image path. Bounds: 4 MiB input, 4096px per
+  side, 1920x1200 pixels, reset-per-decode 16 MiB arena (malloc/calloc/
+  realloc/free + heapsort qsort shims in native/image/hi5_image.c).
+  WEBP-LICENSE.txt ships in dist alongside STB-LICENSE.txt.
+- Image pipeline: Accept now advertises image/webp (plus png/jpeg/
+  gif/svg) on sequential and parallel subresource fetches; Bing
+  iotdUrl .webp is kept instead of rewritten to .jpg (only .avif
+  still rewrites); <picture> source selection picks the first source
+  whose type decodes (webp/png/jpeg/gif/svg/bmp) and whose media
+  matches, ahead of img srcset, which now wins over src per spec.
+- Stage 6 @font-face (src/webfont.rs, bounded general): declarations
+  extracted from external CSS and inline <style>, best supported
+  source fetched before the CSS reparse (woff preferred over
+  truetype/opentype; woff2-only faces skipped, never fetched and
+  dropped), sfnt/WOFF1 table parse (head/maxp/hhea/hmtx/cmap
+  format 4+12/loca/glyf), simple + composite TrueType outlines
+  rasterised unhinted with nonzero-winding 4x4 supersampling, glyph
+  mask cache (512). font-family resolves through the registry with
+  weight-variant selection; measure/fit/draw use the webfont, atlas
+  fallback otherwise. Bounds: 6 faces, 1 MiB/file, 8192 glyphs,
+  2048 points/glyph, composite depth 4. Honest gaps: WOFF2 (needs
+  Brotli), CFF-flavoured OpenType (needs CharString interpreter),
+  hinting, kerning/ligatures/shaping, unicode-range subsetting,
+  local() sources, variable-font axes. Serial:
+  BROWSER_FONT_FACES_DECLARED/LOADED.
+- Pixel: FLOW_CELLS 12->20 (HN nav is 14 inline blocks including
+  separators; "submit" wrapped to a second orange row). SVG with
+  width:100% rasterises at intrinsic viewBox size instead of
+  viewport-wide, and its canvas takes the ancestor band colour
+  (GOV.UK search-icon pale bars over the logo/hero). A grid/fr track
+  containing only a button resolves to intrinsic width (Wikipedia
+  search button stretched to half the search container).
+- Fixtures: BROWSER_WEBP_OK (lossy/lossless/alpha/large-scaled
+  decode + picture/srcset selection + garbage rejection),
+  BROWSER_WEBFONT_OK (synthetic sfnt + WOFF parse/cmap/glyf raster/
+  family resolution/source preference, no binary fixture),
+  BROWSER_PIXEL_TARGETS_OK (HN nav row, GOV.UK icon size, Wikipedia
+  search tracks). Detail bits 37-40; BBC detail bit 38 fixture now
+  expects .webp kept. Not pushed.
+- Qualification (final code): host 46/46, Hi5FS PASS, UEFI build
+  exit 0 (BASE.EFI 21,893,632 bytes), smoke 512 + 256 PASS detail
+  0x1ffffffffff, BBC detail 0x1ffffffffffffff, network length PASS,
+  plain browse PASS, perturbed-latency (queued-image 0.35s->1.0s)
+  browse PASS (network.py restored hash-identical). Screenshot gate
+  after-stage56 (GOV.UK, Wikipedia, HN, Bing, example): GOV.UK pale
+  icon bars gone, logo visible, hero wraps at word boundary in real
+  GDS Transport (font faces declared 2 / loaded 2); Wikipedia search
+  button intrinsic beside growing input; HN submit on the orange
+  nav row; example unchanged. Bing capture was taken while JS was
+  still preparing (fetch count 4, no photo/nav completion) - not a
+  WebP decode failure (fixture + GOV.UK/HN images pass), but Bing
+  needs a longer-wait recapture before claiming parity with cycle 4.
+  Remaining honest gaps: GOV.UK header still blue not black, search
+  input narrow with pale button, search icon overlaps crown;
+  Wikipedia sidebar/account cluster; WOFF2/CFF fonts; AVIF.
