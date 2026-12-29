@@ -421,3 +421,82 @@ queue finishes degraded (was blank JS wall, queue never finished).
 Known: Wikipedia RL bundle now dies in slice (executed 0, static
 readable, images loaded) - containment holds, execution regression
 recorded for next cycle. No playback claim.
+
+Cycle 3 (2026-12-29, reference-audit ranked fixes 1-6 + typography +
+Web APIs; local only at time of writing, CI #357 cycle-2 gate separate):
+- 1 Inline formatting: root cause was cycle-2 container-cap
+  propagation setting max_px on every descendant, which silently
+  disqualified inline packing site-wide. Packing now ignores
+  max-*, punctuation fragments join their line, <br> separates
+  lines (break generation), and cross-item nav packing is limited
+  to links/controls/images so headings/prose are not packed into
+  nav rows. Wikipedia welcome/counts/article text and HN rows now
+  form single lines.
+- 2 Table layout: tr is a flex row, td/th/table reset inherited
+  text-align, presentational bgcolor/width/align/colspan honoured
+  (CSS wins), flex item width sums inline fragments and takes
+  declared cell widths, right-aligned final cell takes leftover
+  (HN login), and a single nested item taller than a row surfaces
+  its inner rows instead of one giant card (HN story table).
+  HN: orange header, beige body, left-aligned ranked rows inline.
+- 3 Flex header: margin-left/right:auto (incl. 4-value shorthand)
+  pushes items, flex-grow inherits from item container to its
+  first text block (GOV.UK Menu/search right), align-items/
+  align-self centre/end via cell dy offset in flex and packed
+  rows, justify-content already present. Bing nav horizontal,
+  Wikipedia tabs/account links on rows.
+- 4 Container: ancestor background (nearest non-white ancestor)
+  paints the full row behind centred containers (GOV.UK hero has
+  no white notch, search row sits inside the hero), html/body
+  background fills the viewport, box-sizing parsed (model is
+  border-box), padding/margin split vertical/horizontal with
+  longhands. Note: GOV.UK's current header is brand blue
+  (#1d70b8), not black; the audit's black-header expectation was
+  outdated, verified against live CSS.
+- 5 Backgrounds: page background-image url() with cover fit for
+  body/html/full-page-container selectors or background-size:
+  cover rules, plus labelled Bing iotdUrl extraction (.jpg
+  variant; WebP decode unsupported). Per-element background
+  images/sprites are not page backgrounds. Decoded photo is
+  bounded 320x180, so cover upscales (pixelated on Bing).
+- 6 Positioning: hidden submit controls are recorded so no
+  synthetic full-width "Search / Submit" bar is added (Bing);
+  synthetic submit is bounded width. Absolute/fixed headers and
+  footers still lay out in flow; no overlay/z-index model yet.
+- Typography: pt/pc/in/cm/mm/vh/vw/ch/ex lengths, root font-size
+  pre-scan for rem scaling (62.5% pattern), font-size %/keywords,
+  light-dark() and more named colours, Latin diacritic folding
+  and Cyrillic/Greek transliteration instead of "???" (CJK/
+  Arabic/Hebrew/Indic still "?" until a Unicode font lands).
+- Web APIs added (bounded, honest stubs): localStorage/
+  sessionStorage (in-memory per page, not persisted), history
+  push/replaceState (same-document), getComputedStyle (inline
+  style + defaults, no cascade), extended matchMedia
+  (height/orientation/prefers-*/hover/pointer, and/comma/em),
+  generic element event listeners + dispatchEvent, fetch with
+  headers/Request/URL input and Response headers/arrayBuffer/
+  blob, XHR setRequestHeader/getResponseHeader, atob/btoa,
+  crypto.getRandomValues/randomUUID (Math.random-based, NOT
+  cryptographic), Blob/File/FormData/Headers/Request/Response,
+  URL.createObjectURL, CSS.escape/supports, DOMParser/
+  XMLSerializer shells, EventTarget + UI event classes,
+  structuredClone, document cookie/referrer/visibility/
+  collections/getElementsByName/createRange, element
+  cloneNode/removeChild/replaceChild/insertAdjacentElement,
+  navigator onLine/hardwareConcurrency/clipboard/permissions/
+  sendBeacon stubs, screen/scroll/innerHeight/devicePixelRatio.
+Fixtures: detail bits 34-41 (inline pack + br, HN table, flex
+grow/push, container ancestor bg, page bg CSS + iotd, typography
++ folding, hidden submit, JS APIs), detail 0x3ffffffffff when
+all pass.
+Screenshot gate after-cycle3 (GOV.UK, HN, Wikipedia, Bing,
+example, YouTube home/watch) vs after-cycle2 and the reference
+audit: GOV.UK Menu right + hero full width + search inside hero;
+HN orange/beige/left rows; Wikipedia welcome one line, article
+inline; Bing photo cover + horizontal nav, no giant submit;
+example grey page background. Remaining honest gaps: GOV.UK
+search input/button geometry and type scale, Wikipedia sidebar/
+two-column boxes and account cluster, Bing logo/footer/search
+pill and photo resolution, example CJK/Arabic "???", YouTube
+app shell/playback (unchanged tier), absolute/fixed overlay
+model, per-element background images, WebP decode.
