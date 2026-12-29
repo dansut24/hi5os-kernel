@@ -233,6 +233,68 @@ pub fn complete_reuse(b:&mut[u8],used:usize,fin:bool)->Result<Option<(usize,u8,u
     }
     Ok(Some((len,mode,consumed,if fits{left}else{0},reusable&&!fin&&fits)))
 }
+// Stage 4 streaming parse: decode the body bytes received so far from a
+// possibly-incomplete response, without mutating the wire buffer. Returns
+// None until the header is complete and valid. The result is a preview
+// for first paint / subresource discovery only: complete_reuse() remains
+// the sole authority on framing, gzip CRC and final length, and a
+// preview must never be saved, executed or treated as the document.
+pub fn partial_body(b:&[u8],used:usize)->Option<alloc::vec::Vec<u8>>{
+    if used>b.len(){return None;}
+    let (start,fr,_,gzip)=header(&b[..used]).ok()??;
+    let wire=&b[start..used];
+    let raw:alloc::vec::Vec<u8>=match fr{
+        Frame::Length(len)=>wire[..wire.len().min(len)].to_vec(),
+        Frame::Close=>wire.to_vec(),
+        Frame::Chunked=>{
+            let mut out=alloc::vec::Vec::new();let mut p=0usize;
+            loop{
+                let Some(e)=wire[p..].windows(2).position(|w|w==b"\r\n")else{break;};
+                if e>128{break;}
+                let Some(size)=number(wire[p..p+e].split(|x|*x==b';').next().unwrap_or(&[]),16)else{break;};
+                p+=e+2;
+                if size==0{break;}
+                let take=wire.len().saturating_sub(p).min(size);
+                out.extend_from_slice(&wire[p..p+take]);
+                if take<size||out.len()>MAX_BODY{break;}
+                p+=size;
+                if wire.get(p..p+2)!=Some(b"\r\n".as_slice()){break;}
+                p+=2;
+            }
+            out
+        }
+    };
+    if raw.len()>MAX_BODY{return None;}
+    if gzip{Some(gunzip_partial(&raw))}else{Some(raw)}
+}
+// Tolerant gzip for streaming preview: complete members decode fully,
+// a truncated final member decodes as far as its DEFLATE stream allows.
+// No CRC/length verification here (complete_reuse does that at the end).
+fn gunzip_partial(b:&[u8])->alloc::vec::Vec<u8>{
+    let mut out=alloc::vec::Vec::new();let mut at=0usize;
+    while at<b.len()&&out.len()<MAX_BODY{
+        let h=&b[at..];
+        if h.len()<10||h[0]!=0x1f||h[1]!=0x8b||h[2]!=8||h[3]&0xe0!=0{break;}
+        let flag=h[3];let mut p=10usize;let mut bad=false;
+        if flag&4!=0{match h.get(p..p+2){Some(x)=>{p+=2+u16::from_le_bytes(x.try_into().unwrap())as usize;},None=>bad=true}}
+        if !bad{for bit in [8u8,16]{if flag&bit!=0{match h[p.min(h.len())..].iter().position(|v|*v==0){Some(e)=>p+=e+1,None=>bad=true}}}}
+        if flag&2!=0{p+=2;}
+        if bad||p>h.len(){break;}
+        match crate::hi5archive::inflate_prefix(&h[p..],MAX_BODY-out.len()){
+            Ok((data,used))=>{
+                out.extend_from_slice(&data);
+                // Skip trailer; stop if it has not arrived yet.
+                if p+used+8>h.len(){break;}
+                at+=p+used+8;
+            },
+            Err(_)=>{
+                out.extend_from_slice(&crate::hi5archive::inflate_partial(&h[p..],MAX_BODY-out.len()));
+                break;
+            }
+        }
+    }
+    out
+}
 pub fn complete(b:&mut[u8],used:usize,fin:bool)->Result<Option<(usize,u8)>,&'static str>{
     match complete_reuse(b,used,fin)?{
         Some((len,mode,consumed,_,_))=>if consumed!=used{Err("Unexpected trailing bytes")}else{Ok(Some((len,mode)))},
@@ -326,6 +388,13 @@ fn gzip_test()->bool{
     check(b"HTTP/1.1 200 OK\r\nContent-Encoding: br\r\nContent-Length: 3\r\n\r\nabc",false,Err("Compressed response unsupported"),b"",b"")&&
     check(b"HTTP/1.1 200 OK\r\nContent-Encoding: gzip, br\r\nContent-Length: 3\r\n\r\nabc",false,Err("Compressed response unsupported"),b"",b"")&&
     check(b"HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\nContent-Encoding: gzip\r\nContent-Length: 3\r\n\r\nabc",false,Err("Duplicate Content-Encoding"),b"",b"")&&
+    {let full=response(length.as_bytes(),SMALL,b"");
+     partial_body(&full,full.len()-10).is_some_and(|v|v.len()<=17)
+     &&partial_body(b"HTTP/1.1 200 OK\r\nContent-Length: 11\r\n\r\nhello",44).is_some_and(|v|v==b"hello")
+     &&partial_body(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n5\r\n wor",64).is_some_and(|v|v==b"hello wor")
+     &&partial_body(b"HTTP/1.1 200 OK\r\nContent-Length: 3\r\n",36).is_none()
+     &&{let part=partial_body(&dynamic,dynamic.len()/2).unwrap_or_default();
+         !part.is_empty()&&part.len()<787}}&&
     check(b"HTTP/1.1 200 OK\r\nContent-Encoding: identity\r\nContent-Length: 3\r\n\r\nabc",false,Ok(Some((3,0,69,0,true))),b"abc",b"")
 }
 pub fn self_test()->bool{

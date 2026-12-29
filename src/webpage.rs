@@ -482,7 +482,18 @@ impl Page{
             // text in the ASCII atlas) to a single '?' per word instead
             // of '?????' spam (example.com language list).
             if ch==b'?'&&step>1&&b.len>0&&b.buf[b.len-1]==b'?'{i+=step;continue;}
-            if ch>=32&&ch<127{if b.len==TEXT{let mut next=*b;next.len=0;next.id_len=0;self.push(b);*b=next;}b.buf[b.len]=ch;b.len+=1;}i+=step;
+            if ch>=32&&ch<127{if b.len==TEXT{
+                // Break the 192-byte block at a word boundary, not
+                // mid-word: the tail word moves to the continuation
+                // block (Wikipedia "collabor/ated" across blocks).
+                let mut next=*b;next.len=0;next.id_len=0;
+                if let Some(pos)=b.buf[..b.len].iter().rposition(|c|*c==b' ').filter(|pos|*pos>TEXT/2){
+                    let tail_len=b.len-pos-1;let mut tail=[0u8;TEXT];
+                    tail[..tail_len].copy_from_slice(&b.buf[pos+1..b.len]);
+                    b.len=pos;self.push(b);*b=next;
+                    b.buf[..tail_len].copy_from_slice(&tail[..tail_len]);b.len=tail_len;
+                }else{self.push(b);*b=next;}
+            }b.buf[b.len]=ch;b.len+=1;}i+=step;
         }
     }
     pub fn parse(&mut self,src:&[u8]){self.parse_at(src,b"http://example.test/",&[]);}
@@ -1754,6 +1765,12 @@ document.createRange=()=>({setStart(){},setEnd(){},selectNodeContents(){},collap
         // Glyph cell needs font+4; declared line-height:1 rows clipped
         // HN nav / Bing results text in cycle-1 screenshots.
         let line=if matches!(b.kind,3|4){line}else{line.max(Self::font_size(b) as usize+4)};
+        // Controls: the 38px base already includes vertical padding;
+        // adding pad_v again made search inputs ~60px tall
+        // (Wikipedia). Declared font size still grows the control.
+        if matches!(b.kind,3|4){
+            return line.max(Self::font_size(b) as usize+18).clamp(34,52)+(2*b.mar_v as usize).min(12);
+        }
         line+(2*(b.pad_v.max(b.padding.min(12)) as usize+b.mar_v as usize)).min(40)
     }
     fn box_width(b:&Block,w:usize)->usize{let mut n=w;if b.width_px>0{n=n.min(b.width_px as usize);}else if b.width_pct>0{n=n.min(w*b.width_pct as usize/100);}if b.max_px>0{n=n.min(b.max_px as usize);}else if b.max_pct>0{n=n.min(w*b.max_pct as usize/100);}n.max(1)}
@@ -2076,7 +2093,32 @@ document.createRange=()=>({setStart(){},setEnd(){},selectNodeContents(){},collap
         let mut mix=|v:u64|{h^=v;h=h.wrapping_mul(0x100000001b3);};
         mix(self.count as u64);mix(self.loaded_images as u64);
         for b in &self.blocks[..self.count]{
-            mix(b.kind as u64|((b.hidden as u64)<<8)|((b.gone as u64)<<9)|((b.image as u64)<<16)|((b.len as u64)<<24));
+            // Geometry/style must be in the key: the CSS reparse has
+            // identical text, so a text-only hash reused pre-CSS rows
+            // and silently discarded stylesheet layout.
+            mix(b.kind as u64|((b.hidden as u64)<<8)|((b.gone as u64)<<9)|((b.js_hidden as u64)<<10)
+                |((b.image as u64)<<16)|((b.len as u64)<<24)|((b.align as u64)<<40)
+                |((b.padding as u64)<<44)|((b.margin as u64)<<52));
+            mix(b.width_px as u64|((b.width_pct as u64)<<16)|((b.max_px as u64)<<24)
+                |((b.max_pct as u64)<<40)|((b.min_px as u64)<<48));
+            mix(b.group as u64|((b.item as u64)<<16)|((b.group_cols as u64)<<32)
+                |((b.flow as u64)<<40)|((b.brk as u64)<<56));
+            mix(b.font_px as u64|((b.line_h_pct as u64)<<8)|((b.line_h_px as u64)<<24)
+                |((b.pad_v as u64)<<40)|((b.mar_v as u64)<<48)|((b.min_h as u64)<<56));
+            mix(b.flex_grow as u64|((b.justify as u64)<<8)|((b.pack_justify as u64)<<16)
+                |((b.group_justify as u64)<<24)|((b.align_items as u64)<<32)
+                |((b.group_align as u64)<<40)|((b.colspan as u64)<<48)
+                |((b.abs_pos as u64)<<56)|((b.nowrap as u64)<<57)
+                |((b.button as u64)<<58)|((b.video as u64)<<59)
+                |((b.auto_margin as u64)<<60)|((b.push_right as u64)<<61));
+            mix(b.aspect_w as u64|((b.aspect_h as u64)<<16)
+                |((b.pos_x as u16 as u64)<<32)|((b.pos_y as u16 as u64)<<48));
+            for g in &b.outer[..(b.outer_len as usize).min(GROUP_DEPTH-1)]{
+                mix(g.id as u64|((g.item as u64)<<16)|((g.cols as u64)<<32)
+                    |((g.gap as u64)<<40)|((g.justify as u64)<<48)|((g.align as u64)<<56));
+                mix(g.max_w as u64|((g.center as u64)<<16)
+                    |((g.tracks[0] as u64)<<24)|((g.tracks[1] as u64)<<40));
+            }
             for &c in &b.buf[..b.len.min(32)]{mix(c as u64);}
         }h
     }
@@ -4012,14 +4054,43 @@ pub fn self_test()->bool{
         },
         _=>false,
     };
+    // Stage 4 streaming parse: a truncated document prefix parses to
+    // paintable blocks and discovers subresources before the rest of
+    // the body arrives; the full parse then supersedes it.
+    let stream_src=b"<html><head><link rel='stylesheet' href='/s.css'><title>Stream</title></head><body><h1>First paint headline</h1><p>Above the fold text that arrives early in the document body.</p><img src='/hero.png' alt='Hero'>";
+    p.parse_at(stream_src,b"https://example.test/",&[]);
+    let c6_stream_ok=p.count>=2&&p.stylesheet_count==1&&p.image_count==1
+        &&p.blocks[..p.count].iter().any(|b|trim(&b.buf[..b.len])==b"First paint headline");
+    // Pixel: long prose chunks at word boundaries, never mid-word.
+    let mut prose=alloc::vec::Vec::new();prose.extend_from_slice(b"<p>");
+    for _ in 0..12{prose.extend_from_slice(b"collaborated families ");}prose.extend_from_slice(b"</p>");
+    p.parse_at(&prose,b"https://example.test/",&[]);
+    let c6_word_ok=p.count>=2&&p.blocks[..p.count].iter().all(|b|{
+        let t=trim(&b.buf[..b.len]);
+        t.split(|c|*c==b' ').all(|w|w==b"collaborated"||w==b"families")
+    });
+    // Pixel: control height does not double-count vertical padding;
+    // box-tree key changes when CSS geometry changes under same text.
+    p.parse_at(b"<form action='/s'><input name='q' style='padding:20px 8px;font-size:16px'><input type='submit' value='Go' style='padding:20px'></form>",b"https://example.test/",&[]);
+    let c6_control_ok=p.blocks[..p.count].iter().filter(|b|matches!(b.kind,3|4))
+        .all(|b|Page::height(b)<=52)&&p.count>=2;
+    p.parse_at(b"<p>Same text</p><p>Second</p>",b"https://example.test/",&[]);
+    let hash_plain=p.box_hash();
+    p.parse_at(b"<p style='font-size:28px;padding:12px'>Same text</p><p>Second</p>",b"https://example.test/",&[]);
+    let c6_boxhash_ok=p.box_hash()!=hash_plain;
+    // Pixel: example.com-shaped card (centred fixed-width div, h1+p+link).
+    p.parse_at_width(b"<html><head><title>Example Domain</title><meta charset='utf-8'><meta name='viewport' content='width=device-width, initial-scale=1'><style>body{background-color:#f0f0f2;margin:0;padding:0;font-family:sans-serif}div{width:600px;margin:5em auto;padding:2em;background-color:#fdfdff;border-radius:0.5em;box-shadow:2px 3px 7px 2px rgba(0,0,0,0.02)}a:link,a:visited{color:#38488f;text-decoration:none}@media (max-width:700px){div{margin:0 auto;width:auto}}</style></head><body><div><h1>Example Domain</h1><p>This domain is for use in documentation examples.</p><p><a href='https://iana.org/domains/example'>More information...</a></p></div></body></html>",b"https://example.com/",&[],1231);
+    let c6_card_ok=p.count>=3
+        &&p.blocks[..p.count].iter().any(|b|trim(&b.buf[..b.len])==b"Example Domain")
+        &&p.blocks[..p.count].iter().any(|b|trim(&b.buf[..b.len])==b"More information...");
     let c4_ok=c4_cookie_ok&&c4_lockup_ok&&c4_form_ok&&c4_pos_ok&&c4_grid_ok&&c4_aspect_ok&&c4_cosmetic_ok&&c4_fetch_ok;
     let bbc_ok=bbc_nav_ok&&bbc_at_ok&&bbc_hidden_ok&&bbc_height_ok&&bbc_srcset_ok&&bbc_flex_ok
         &&b2_trap_ok&&b2_contents_ok&&b2_block_a_ok&&b2_pack_ok&&b2_media_ok&&b2_selector_ok
         &&b3_nav_ok&&b3_media_ok&&b3_svg_ok&&b3_chrome_ok&&b4_size_ok&&b4_logo_ok&&b4_nav_ok&&b4_search_ok
         &&b5_line_ok&&b5_image_ok&&b5_control_ok&&b5_hidden_ok&&b5_banner_ok&&b5_flex_ok&&b5_grid_ok&&b5_govuk_ok
         &&c2_flex_ok&&c2_skip_ok&&c2_svg_ok&&c2_video_ok&&c2_yt_ok&&c2_js_ok
-        &&c3_inline_ok&&c3_table_ok&&c3_flex_ok&&c3_container_ok&&c3_bg_ok&&c3_type_ok&&c3_submit_ok&&c3_js_ok&&c4_ok&&c5_box_ok&&c5_live_ok;
-    crate::serial::metric("H5K: BROWSER_BBC_LAYOUT_DETAIL=",(bbc_nav_ok as u64)|((bbc_at_ok as u64)<<1)|((bbc_hidden_ok as u64)<<2)|((bbc_height_ok as u64)<<3)|((bbc_srcset_ok as u64)<<4)|((bbc_flex_ok as u64)<<5)|((b2_trap_ok as u64)<<6)|((b2_contents_ok as u64)<<7)|((b2_block_a_ok as u64)<<8)|((b2_pack_ok as u64)<<9)|((b2_media_ok as u64)<<10)|((b2_selector_ok as u64)<<11)|((b3_nav_ok as u64)<<12)|((b3_media_ok as u64)<<13)|((b3_svg_ok as u64)<<14)|((b3_chrome_ok as u64)<<15)|((b4_size_ok as u64)<<16)|((b4_logo_ok as u64)<<17)|((b4_nav_ok as u64)<<18)|((b4_search_ok as u64)<<19)|((b5_line_ok as u64)<<20)|((b5_image_ok as u64)<<21)|((b5_control_ok as u64)<<22)|((b5_hidden_ok as u64)<<23)|((b5_banner_ok as u64)<<24)|((b5_flex_ok as u64)<<25)|((b5_grid_ok as u64)<<26)|((b5_govuk_ok as u64)<<27)|((c2_flex_ok as u64)<<28)|((c2_skip_ok as u64)<<29)|((c2_svg_ok as u64)<<30)|((c2_video_ok as u64)<<31)|((c2_yt_ok as u64)<<32)|((c2_js_ok as u64)<<33)|((c3_inline_ok as u64)<<34)|((c3_table_ok as u64)<<35)|((c3_flex_ok as u64)<<36)|((c3_container_ok as u64)<<37)|((c3_bg_ok as u64)<<38)|((c3_type_ok as u64)<<39)|((c3_submit_ok as u64)<<40)|((c3_js_ok as u64)<<41)|((c4_cookie_ok as u64)<<42)|((c4_lockup_ok as u64)<<43)|((c4_form_ok as u64)<<44)|((c4_pos_ok as u64)<<45)|((c4_grid_ok as u64)<<46)|((c4_aspect_ok as u64)<<47)|((c4_cosmetic_ok as u64)<<48)|((c4_fetch_ok as u64)<<49)|((c5_box_ok as u64)<<50)|((c5_live_ok as u64)<<51));
+        &&c3_inline_ok&&c3_table_ok&&c3_flex_ok&&c3_container_ok&&c3_bg_ok&&c3_type_ok&&c3_submit_ok&&c3_js_ok&&c4_ok&&c5_box_ok&&c5_live_ok&&c6_stream_ok&&c6_word_ok&&c6_control_ok&&c6_boxhash_ok&&c6_card_ok;
+    crate::serial::metric("H5K: BROWSER_BBC_LAYOUT_DETAIL=",(bbc_nav_ok as u64)|((bbc_at_ok as u64)<<1)|((bbc_hidden_ok as u64)<<2)|((bbc_height_ok as u64)<<3)|((bbc_srcset_ok as u64)<<4)|((bbc_flex_ok as u64)<<5)|((b2_trap_ok as u64)<<6)|((b2_contents_ok as u64)<<7)|((b2_block_a_ok as u64)<<8)|((b2_pack_ok as u64)<<9)|((b2_media_ok as u64)<<10)|((b2_selector_ok as u64)<<11)|((b3_nav_ok as u64)<<12)|((b3_media_ok as u64)<<13)|((b3_svg_ok as u64)<<14)|((b3_chrome_ok as u64)<<15)|((b4_size_ok as u64)<<16)|((b4_logo_ok as u64)<<17)|((b4_nav_ok as u64)<<18)|((b4_search_ok as u64)<<19)|((b5_line_ok as u64)<<20)|((b5_image_ok as u64)<<21)|((b5_control_ok as u64)<<22)|((b5_hidden_ok as u64)<<23)|((b5_banner_ok as u64)<<24)|((b5_flex_ok as u64)<<25)|((b5_grid_ok as u64)<<26)|((b5_govuk_ok as u64)<<27)|((c2_flex_ok as u64)<<28)|((c2_skip_ok as u64)<<29)|((c2_svg_ok as u64)<<30)|((c2_video_ok as u64)<<31)|((c2_yt_ok as u64)<<32)|((c2_js_ok as u64)<<33)|((c3_inline_ok as u64)<<34)|((c3_table_ok as u64)<<35)|((c3_flex_ok as u64)<<36)|((c3_container_ok as u64)<<37)|((c3_bg_ok as u64)<<38)|((c3_type_ok as u64)<<39)|((c3_submit_ok as u64)<<40)|((c3_js_ok as u64)<<41)|((c4_cookie_ok as u64)<<42)|((c4_lockup_ok as u64)<<43)|((c4_form_ok as u64)<<44)|((c4_pos_ok as u64)<<45)|((c4_grid_ok as u64)<<46)|((c4_aspect_ok as u64)<<47)|((c4_cosmetic_ok as u64)<<48)|((c4_fetch_ok as u64)<<49)|((c5_box_ok as u64)<<50)|((c5_live_ok as u64)<<51)|((c6_stream_ok as u64)<<52)|((c6_word_ok as u64)<<53)|((c6_control_ok as u64)<<54)|((c6_boxhash_ok as u64)<<55)|((c6_card_ok as u64)<<56));
     crate::serial::line(if bbc_ok{"H5K: BROWSER_BBC_LAYOUT_OK"}else{"H5K: BROWSER_BBC_LAYOUT_FAILED"});
     let hi5script_ok=hi5script_page_fixture(p)&&isolated_page_fixture(p);p.clear();
     // Pixel-exact burn-down: white-space:nowrap, symbol glyph mapping,

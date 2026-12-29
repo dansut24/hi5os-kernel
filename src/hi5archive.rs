@@ -40,14 +40,24 @@ pub fn inflate(b:&[u8],cap:usize)->R<Vec<u8>>{let(out,used)=inflate_prefix(b,cap
 // Like inflate(), but the stream may be a prefix of b (gzip member framing);
 // returns the output and the whole bytes the DEFLATE stream occupied.
 pub fn inflate_prefix(b:&[u8],cap:usize)->R<(Vec<u8>,usize)>{
-    if cap>LIMIT||b.len()>LIMIT{return Err("DEFLATE limit");}let mut bits=Bits{b,pos:0};let mut out=Vec::new();
+    let mut out=Vec::new();let used=inflate_into(b,cap,&mut out)?;Ok((out,used))
+}
+// Streaming-parse support (stage 4): decode as much of a truncated
+// DEFLATE stream as the bytes received so far allow. The output is a
+// preview only; callers must still validate the complete stream
+// (CRC/length) before treating the body as final.
+pub fn inflate_partial(b:&[u8],cap:usize)->Vec<u8>{
+    let mut out=Vec::new();let _=inflate_into(b,cap,&mut out);out
+}
+fn inflate_into(b:&[u8],cap:usize,out:&mut Vec<u8>)->R<usize>{
+    if cap>LIMIT||b.len()>LIMIT{return Err("DEFLATE limit");}let mut bits=Bits{b,pos:0};
     for _ in 0..65536{let last=bits.get(1)?!=0;let kind=bits.get(2)?;
-        if kind==0{bits.pos=(bits.pos+7)&!7;let n=bits.get(16)? as usize;let inv=bits.get(16)? as u16;if n as u16!=!inv||out.len()+n>cap{return Err("Stored block length/limit");}let i=bits.pos/8;out.extend_from_slice(b.get(i..i+n).ok_or("Truncated stored block")?);bits.pos+=n*8;}
+        if kind==0{bits.pos=(bits.pos+7)&!7;let n=bits.get(16)? as usize;let inv=bits.get(16)? as u16;if n as u16!=!inv||out.len()+n>cap{return Err("Stored block length/limit");}let i=bits.pos/8;let avail=b.len().saturating_sub(i).min(n);out.extend_from_slice(&b[i..i+avail]);if avail<n{return Err("Truncated stored block");}bits.pos+=n*8;}
         else{let(lit,dist)=if kind==1{let mut l=[8u8;288];l[144..256].fill(9);l[256..280].fill(7);(Huff::new(&l)?,Huff::new(&[5;32])?)}
             else if kind==2{let nl=bits.get(5)? as usize+257;let nd=bits.get(5)? as usize+1;let nc=bits.get(4)? as usize+4;if nl>286{return Err("Invalid literal count");}let order=[16,17,18,0,8,7,9,6,10,5,11,4,12,3,13,2,14,1,15];let mut cl=[0u8;19];for &i in &order[..nc]{cl[i]=bits.get(3)? as u8;}let h=Huff::new(&cl)?;let mut lens=Vec::new();while lens.len()<nl+nd{let s=h.symbol(&mut bits)?;let(v,n)=match s{0..=15=>(s as u8,1),16=>(*lens.last().ok_or("Missing repeat")?,bits.get(2)? as usize+3),17=>(0,bits.get(3)? as usize+3),18=>(0,bits.get(7)? as usize+11),_=>return Err("Invalid code length")};if lens.len()+n>nl+nd{return Err("Code length overflow");}lens.resize(lens.len()+n,v);}if lens[256]==0{return Err("Missing end code");}(Huff::new(&lens[..nl])?,Huff::new(&lens[nl..])?)}
             else{return Err("Reserved DEFLATE block");};
             loop{match lit.symbol(&mut bits)?{s@0..=255=>{if out.len()==cap{return Err("Expansion limit");}out.push(s as u8);},256=>break,s@257..=285=>{let i=s-257;let n=LB[i]+bits.get(LE[i])? as usize;let d=dist.symbol(&mut bits)?;if d>=30{return Err("Invalid distance");}let back=DB[d]+bits.get(de(d))? as usize;if back>out.len()||out.len()+n>cap{return Err("Invalid backreference/limit");}for _ in 0..n{out.push(out[out.len()-back]);}},_=>return Err("Invalid literal")}}
-        }if last{return Ok((out,bits.pos.div_ceil(8)));}
+        }if last{return Ok(bits.pos.div_ceil(8));}
     }Err("Too many DEFLATE blocks")
 }
 struct Writer{b:Vec<u8>,pos:usize}

@@ -564,3 +564,50 @@ extractions remain YouTube (ytInitialData) and Bing iotdUrl.
 Fixtures: detail bits 42-49 (cookies/adblock, lockup, POST
 form+hidden, positioning, grid auto-fill, aspect-ratio,
 cosmetic hiding, fetch POST queue+cookie write).
+
+## Stage 4 streaming parse + pixel burn-down (2026-12-29, local only)
+
+- Streaming parse: `http::partial_body` decodes the body prefix
+  received so far (Content-Length / chunked incl. partial chunk /
+  close-delimited; gzip via tolerant `inflate_partial`, multi-member
+  aware) without mutating the wire buffer. `complete_reuse` remains
+  the sole authority on framing/CRC/final length; previews are never
+  saved, executed or retained as the document (failed/cancelled
+  downloads keep the workspace, classify reparses the final body).
+- net.rs `StreamHook` threaded through document GET/POST (redirects
+  and stale-pool retry included), throttled at 8 KiB decoded then
+  doubling thresholds, max 10 paints. Desktop hook parses the prefix
+  (1 MiB cap), paints content + "first content shown" status, and
+  records early subresource discovery
+  (`BROWSER_STREAM_PAINTS/FIRST_PAINT_TICKS/DISCOVERED_CSS/IMAGES`).
+  Evidence (after-stage4 corpus): GOV.UK 3 paints (2->5->75 blocks),
+  first paint tick 170 vs document complete 190, 2 CSS + 3 images
+  discovered early; Wikipedia 4 paints, first 195 vs complete 347,
+  2 CSS + 20 images; HN 1 paint; example.com served a 577-byte
+  variant in one read (0 paints, correct).
+  Remaining stage-4 depth: preload *fetching* interleaved with the
+  document download needs the document as a parallel-scheduler job
+  (the synchronous Tcp/TlsSocket borrows the Nic); discovery is
+  early, fetching still starts at document-complete.
+- Pixel: 192-byte text blocks now break at word boundaries (tail
+  word moves to the continuation block) — Wikipedia
+  "collabor/ated" and "argue/d" fixed in after-stage4 screenshot.
+- Pixel: control height no longer double-counts vertical padding
+  (38px base already includes it; Wikipedia/GOV.UK search inputs
+  were ~60px, now <=52px, more content above the fold).
+- Pixel: box-tree cache key now hashes geometry/style (width,
+  group/flow, font, padding, flex, aspect, position, outer groups),
+  not just text — the CSS reparse previously reused pre-CSS rows
+  under identical text, silently discarding stylesheet layout.
+- Fixtures: detail bits 52-56 (streaming prefix parse + discovery,
+  word-boundary chunking, control height, box-hash geometry,
+  example.com-shaped card h1+p+link). Detail 0x01ffffffffffffff.
+- Qualification: UEFI build OK, smoke 512 + 256 PASS, network
+  length PASS, network browse PASS. Screenshot gate
+  after-stage4 (GOV.UK, Wikipedia, HN, example) vs after-stage3b:
+  Wikipedia prose/control fixes visible, GOV.UK/HN unchanged apart
+  from shorter controls, example unchanged (served variant has a
+  single block; card fixture proves h1/link parse). Known next
+  pixel targets: GOV.UK pale icon bars + clipped header logo,
+  Wikipedia search width/account cluster, HN submit wrap.
+  Not pushed.

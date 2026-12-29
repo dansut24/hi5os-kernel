@@ -9,6 +9,10 @@ const B:usize=2048;
 const ZERO:[u8;4]=[0;4];
 pub const MAX_BODY:usize=4*1024*1024;
 pub const MAX_RESPONSE:usize=MAX_BODY+128*1024;
+// Stage 4 streaming parse hook: called with (request URL, decoded body
+// prefix, status, metadata) as document bytes arrive, throttled by
+// decoded growth. Preview only; see http::partial_body.
+pub type StreamHook<'a>=&'a mut dyn FnMut(&[u8],&[u8],u16,crate::http::Metadata);
 #[repr(C,align(128))]struct Descs([u8;N*16]);
 #[repr(C,align(4096))]struct Buffers([u8;N*B]);
 static mut RX:Descs=Descs([0;N*16]);
@@ -391,20 +395,20 @@ impl Nic{
     // Cycle 4 general request core: method/body/headers/credentials.
     // kind: 0 document, 1 subresource, 2 script, 3 api.
     // creds: send/store cookies (document + same-origin api/subresource).
-    fn request(&mut self,url:&[u8],response:&mut[u8;MAX_RESPONSE],method:&[u8],body:&[u8],headers:&[(&[u8],&[u8])],kind:u8,creds:bool,script:Option<Option<&[u8]>>)->Result<Result<(usize,u16,crate::http::Metadata),([u8;crate::http::URL_CAP],usize)>,&'static str>{
+    fn request(&mut self,url:&[u8],response:&mut[u8;MAX_RESPONSE],method:&[u8],body:&[u8],headers:&[(&[u8],&[u8])],kind:u8,creds:bool,script:Option<Option<&[u8]>>,mut stream:Option<StreamHook>)->Result<Result<(usize,u16,crate::http::Metadata),([u8;crate::http::URL_CAP],usize)>,&'static str>{
         let idempotent=method==b"GET"||method==b"HEAD";
-        match self.request_inner(url,response,method,body,headers,kind,creds,script,true){
-            Err("Hi5 stale pooled connection")if idempotent=>{serial::line("H5K: HTTP_CONN_STALE_RETRY");self.request_inner(url,response,method,body,headers,kind,creds,script,false)},
+        match self.request_inner(url,response,method,body,headers,kind,creds,script,true,stream.as_deref_mut().map(|h|h as StreamHook)){
+            Err("Hi5 stale pooled connection")if idempotent=>{serial::line("H5K: HTTP_CONN_STALE_RETRY");self.request_inner(url,response,method,body,headers,kind,creds,script,false,stream)},
             r=>r,
         }
     }
-    pub fn post_document(&mut self,url:&[u8],body:&[u8],content_type:&[u8],response:&mut[u8;MAX_RESPONSE])->Result<(usize,[u8;crate::http::URL_CAP],usize,u16,crate::http::Metadata),&'static str>{
+    pub fn post_document(&mut self,url:&[u8],body:&[u8],content_type:&[u8],response:&mut[u8;MAX_RESPONSE],mut stream:Option<StreamHook>)->Result<(usize,[u8;crate::http::URL_CAP],usize,u16,crate::http::Metadata),&'static str>{
         if url.len()>crate::http::URL_CAP||body.len()>65536{return Err("POST too large");}
         let mut current=[0;crate::http::URL_CAP];current[..url.len()].copy_from_slice(url);let mut n=url.len();
         let mut method:&[u8]=b"POST";let mut payload:alloc::vec::Vec<u8>=body.to_vec();
         for _ in 0..5{
             let hdrs:[(&[u8],&[u8]);1]=[(b"Content-Type",content_type)];
-            match self.request(&current[..n],response,method,&payload,&hdrs,0,true,None)?{
+            match self.request(&current[..n],response,method,&payload,&hdrs,0,true,None,stream.as_deref_mut().map(|h|h as StreamHook))?{
                 Ok((size,status,meta))=>return Ok((size,current,n,status,meta)),
                 Err((next,len))=>{
                     if current[..n].starts_with(b"https://")&&!next[..len].starts_with(b"https://"){return Err("HTTPS downgrade blocked");}
@@ -423,7 +427,7 @@ impl Nic{
         let mut current=[0u8;crate::http::URL_CAP];let mut len=url.len();current[..len].copy_from_slice(url);
         let mut m:alloc::vec::Vec<u8>=method.to_vec();let mut payload:alloc::vec::Vec<u8>=body.to_vec();
         for _ in 0..3{
-            match self.request(&current[..len],response,&m,&payload,headers,3,creds,None)?{
+            match self.request(&current[..len],response,&m,&payload,headers,3,creds,None,None)?{
                 Ok((n,status,_))=>return Ok((n,status,core::mem::take(&mut self.last_headers))),
                 Err((next,n))=>{
                     if !crate::hi5webcore::same_origin(base,&next[..n])||next[..n]==current[..len]{return Err("API redirect blocked");}
@@ -436,7 +440,7 @@ impl Nic{
     pub fn get_range(&mut self,url:&[u8],start:u64,end:u64,response:&mut[u8;MAX_RESPONSE])->Result<(usize,u16),&'static str>{
         let range=alloc::format!("bytes={}-{}",start,end);
         let hdrs:[(&[u8],&[u8]);1]=[(b"Range",range.as_bytes())];
-        match self.request(url,response,b"GET",&[],&hdrs,1,false,None)?{
+        match self.request(url,response,b"GET",&[],&hdrs,1,false,None,None)?{
             Ok((n,status,_))=>Ok((n,status)),
             Err(_)=>Err("Range redirect unsupported"),
         }
@@ -471,7 +475,7 @@ impl Nic{
         for hop in 0..5{
             let hdrs:[(&[u8],&[u8]);1]=[(b"If-None-Match",etag.as_slice())];
             let headers:&[(&[u8],&[u8])]=if hop==0&&!etag.is_empty(){&hdrs}else{&[]};
-            match self.request(&current[..n],response,b"GET",&[],headers,1,true,None)?{
+            match self.request(&current[..n],response,b"GET",&[],headers,1,true,None,None)?{
                 Ok((size,status,meta))=>{
                     if status==304{
                         if let Some(e)=self.cache.iter().find(|e|e.url==url){
@@ -517,9 +521,12 @@ impl Nic{
     }
     pub fn get_follow(&mut self,url:&[u8],response:&mut[u8;MAX_RESPONSE])->Result<(usize,[u8;crate::http::URL_CAP],usize,u16),&'static str>{self.get_document(url,response).map(|(n,u,l,s,_)|(n,u,l,s))}
     pub fn get_document(&mut self,url:&[u8],response:&mut[u8;MAX_RESPONSE])->Result<(usize,[u8;crate::http::URL_CAP],usize,u16,crate::http::Metadata),&'static str>{
+        self.get_document_streaming(url,response,None)
+    }
+    pub fn get_document_streaming(&mut self,url:&[u8],response:&mut[u8;MAX_RESPONSE],mut stream:Option<StreamHook>)->Result<(usize,[u8;crate::http::URL_CAP],usize,u16,crate::http::Metadata),&'static str>{
         self.prefetch.clear();
         if url.len()>crate::http::URL_CAP{return Err("URL too long");}let mut current=[0;crate::http::URL_CAP];current[..url.len()].copy_from_slice(url);let mut n=url.len();
-        for _ in 0..5{match self.request(&current[..n],response,b"GET",&[],&[],0,true,None)?{Ok((size,status,meta))=>return Ok((size,current,n,status,meta)),Err((next,len))=>{if current[..n].starts_with(b"https://")&&!next[..len].starts_with(b"https://"){return Err("HTTPS downgrade blocked");}if next[..len]==current[..n]{return Err("HTTP redirect loop");}current=next;n=len;serial::line("H5K: HTTP_REDIRECT_FOLLOWED");}}}Err("HTTP redirect limit")
+        for _ in 0..5{match self.request(&current[..n],response,b"GET",&[],&[],0,true,None,stream.as_deref_mut().map(|h|h as StreamHook))?{Ok((size,status,meta))=>return Ok((size,current,n,status,meta)),Err((next,len))=>{if current[..n].starts_with(b"https://")&&!next[..len].starts_with(b"https://"){return Err("HTTPS downgrade blocked");}if next[..len]==current[..n]{return Err("HTTP redirect loop");}current=next;n=len;serial::line("H5K: HTTP_REDIRECT_FOLLOWED");}}}Err("HTTP redirect limit")
     }
     // Declared script resources only: cross-origin requires HTTPS, public IPv4,
     // verified TLS, explicit CORS response, JS MIME and same-resource-origin redirects.
@@ -533,7 +540,7 @@ impl Nic{
         let mut current=[0u8;crate::http::URL_CAP];let mut len=url.len();current[..len].copy_from_slice(url);
         let cross=!crate::hi5webcore::same_origin(base,url);
         let origin=if cross{Some(crate::hi5webcore::origin(base).ok_or("Document origin")?)}else{None};
-        for _ in 0..3{match self.request(&current[..len],response,b"GET",&[],&[],2,origin.is_none(),Some(origin))?{
+        for _ in 0..3{match self.request(&current[..len],response,b"GET",&[],&[],2,origin.is_none(),Some(origin),None)?{
             Ok((n,200,_))=>return Ok(n),Ok(_)=>return Err("Script HTTP status"),
             Err((next,n))=>{if !crate::hi5webcore::same_origin(url,&next[..n])||next[..n]==current[..len]{return Err("Script redirect blocked");}current=next;len=n;}
         }}Err("Script redirect limit")
@@ -542,13 +549,13 @@ impl Nic{
     pub fn get_web_api(&mut self,base:&[u8],url:&[u8],response:&mut[u8;MAX_RESPONSE])->Result<(usize,u16),&'static str>{
         if url.len()>crate::http::URL_CAP||!crate::hi5webcore::same_origin(base,url){return Err("API origin policy");}
         let mut current=[0u8;crate::http::URL_CAP];let mut len=url.len();current[..len].copy_from_slice(url);
-        for _ in 0..3{match self.request(&current[..len],response,b"GET",&[],&[],3,true,None)?{
+        for _ in 0..3{match self.request(&current[..len],response,b"GET",&[],&[],3,true,None,None)?{
             Ok((n,status,_))=>return Ok((n,status)),
             Err((next,n))=>{if !crate::hi5webcore::same_origin(base,&next[..n])||next[..n]==current[..len]{return Err("API redirect blocked");}current=next;len=n;}
         }}Err("API redirect limit")
     }
     pub fn get(&mut self,url:&[u8],response:&mut[u8;MAX_RESPONSE])->Result<usize,&'static str>{self.get_follow(url,response).and_then(|v|if v.3==200{Ok(v.0)}else{Err("HTTP response not successful")})}
-    fn request_inner(&mut self,url:&[u8],response:&mut[u8;MAX_RESPONSE],method:&[u8],body:&[u8],headers:&[(&[u8],&[u8])],kind:u8,creds:bool,script:Option<Option<&[u8]>>,allow_reuse:bool)->Result<Result<(usize,u16,crate::http::Metadata),([u8;crate::http::URL_CAP],usize)>,&'static str>{
+    fn request_inner(&mut self,url:&[u8],response:&mut[u8;MAX_RESPONSE],method:&[u8],body:&[u8],headers:&[(&[u8],&[u8])],kind:u8,creds:bool,script:Option<Option<&[u8]>>,allow_reuse:bool,mut hook_in:Option<StreamHook>)->Result<Result<(usize,u16,crate::http::Metadata),([u8;crate::http::URL_CAP],usize)>,&'static str>{
         let fetch_start=p::ticks();self.fetch_seq+=1;
         serial::metric("H5K: FETCH_SEQ=",self.fetch_seq);
         if crate::desktop::browser_poll(){return Err("Navigation cancelled");}let secure=url.starts_with(b"https://");
@@ -636,6 +643,10 @@ impl Nic{
         // sit at response[len..len+left], after the decoded body.
         let outcome={
             let stream=&mut stream;let response=&mut *response;let head=&mut head;let used=&mut used;let first_byte=&mut first_byte;let decode_ticks=&mut decode_ticks;
+            let hook=&mut hook_in;
+            // Stage 4: first preview at 8 KiB decoded, then doubling
+            // thresholds (bounded reparses, no O(n^2) paint storm).
+            let mut stream_next=8192usize;let mut stream_paints=0usize;
             let mut first=true;
             (||->Result<Outcome,&'static str>{loop{
                 if crate::desktop::browser_poll(){return Err("Navigation cancelled");}
@@ -658,6 +669,18 @@ impl Nic{
                 let meta=crate::http::metadata(&response[..*used]);
                 let decode_start=p::ticks();
                 let complete=crate::http::complete_reuse(response,*used,fin)?;
+                if complete.is_none()&&kind==0&&status==200&&stream_paints<10{
+                    if let Some(h)=hook.as_deref_mut(){
+                        if let Some(partial)=crate::http::partial_body(response,*used){
+                            if partial.len()>=stream_next{
+                                stream_next=partial.len().saturating_mul(2).max(stream_next+8192);
+                                stream_paints+=1;
+                                serial::metric("H5K: FETCH_STREAM_PARTIAL_BYTES=",partial.len() as u64);
+                                h(url,&partial,status,meta);
+                            }
+                        }
+                    }
+                }
                 if complete.is_some(){*decode_ticks=p::ticks().saturating_sub(decode_start);}
                 if let Some((len,mode,_consumed,left,reusable))=complete{
                     serial::line(match mode{0=>"H5K: HTTP_LENGTH_OK",1=>"H5K: HTTP_CLOSE_OK",_=>"H5K: HTTP_CHUNKED_OK"});

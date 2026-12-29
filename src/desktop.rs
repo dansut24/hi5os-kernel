@@ -2708,8 +2708,44 @@ impl Ui{
         if !self.url[..self.url_len].starts_with(b"http://")&&!self.url[..self.url_len].starts_with(b"https://")&&self.url_len+8<=self.url.len(){self.url.copy_within(..self.url_len,8);self.url[..8].copy_from_slice(b"https://");self.url_len+=8;}
         let nav_start=p::ticks();self.browser_busy_begin();self.browser_download_progress_enable();if self.nic.is_none(){self.nic=Nic::open();if let Some(nic)=&mut self.nic{nic.adblock=self.adblock;}}
         let mut metadata=crate::http::Metadata::UNKNOWN;
-        if let Some(nic)=&mut self.nic{match match self.pending_post.take(){Some(body)=>nic.post_document(&self.url[..self.url_len],&body,b"application/x-www-form-urlencoded",self.web),None=>nic.get_document(&self.url[..self.url_len],self.web)}{Ok((n,url,len,status,meta))=>{metadata=meta;self.web_len=n;self.web_ok=true;self.web_status=status;self.source=url;self.source_len=len;self.url=url;self.url_len=len;self.web_msg=if status!=200{"Server returned an HTTP error page"}else if url[..len].starts_with(b"https://"){"HTTPS - certificate validated"}else{"HTTP response complete - not authenticated"};},Err(e)=>{self.web_msg=e;if !browser_poll(){serial::line("H5K: HTTP_DOWNLOAD_FAILED");serial::line(e);}}}}else{self.web_msg=if crate::net::adapter_supported(){"Intel E1000 initialisation failed - check serial log"}else{"No supported E1000 network adapter"};}
-        serial::metric("H5K: BROWSER_DOCUMENT_FETCH_TICKS=",p::ticks().saturating_sub(nav_start));let mut download_handled=false;
+        // Stage 4 streaming parse: paint decoded document prefixes as
+        // they arrive (throttled in net.rs) and record subresources
+        // discovered early. Preview only: classify_document reparses
+        // the validated final body, and a failed/cancelled download
+        // never retains the preview as the document.
+        let mut stream_paints=0usize;let mut stream_css=0usize;let mut stream_images=0usize;let mut stream_first=0u64;
+        if let Some(nic)=&mut self.nic{
+            let win=self.win;let dark=self.dark;
+            let mut hook=|url:&[u8],partial:&[u8],_status:u16,meta:crate::http::Metadata|{
+                if meta.attachment||matches!(meta.media,crate::http::Media::Binary|crate::http::Media::Css){return;}
+                let src=&partial[..partial.len().min(1024*1024)];
+                if !src.contains(&b'<'){return;}
+                self.page.parse_at_width(src,url,&[],win.w.saturating_sub(49));
+                stream_css=stream_css.max(self.page.stylesheet_count);
+                stream_images=stream_images.max(self.page.image_count);
+                if self.page.count==0{return;}
+                if stream_paints==0{stream_first=p::ticks().saturating_sub(nav_start);serial::metric("H5K: BROWSER_STREAM_FIRST_PAINT_TICKS=",stream_first);}
+                stream_paints+=1;
+                serial::metric("H5K: BROWSER_STREAM_PAINT_BLOCKS=",self.page.count as u64);
+                let c=&self.c;let x=win.x+22;let y=win.y+58;let right=win.x+win.w-14;
+                let top=y+130;let floor=win.y+win.h-25;let w=right.saturating_sub(x+13);
+                if w<40||floor<=top{return;}
+                if let Some(b)=unsafe{(&mut *ptr::addr_of_mut!(BUSY_CURSOR)).as_mut()}{busy_hide(b);}
+                let strip=if dark{[57,61,67]}else{[250,252,255]};
+                let muted=if dark{[175,184,196]}else{[93,108,126]};
+                c.rect(x,y+104,right.saturating_sub(x),22,strip);
+                c.text_limit(x,y+106,"Loading page - first content shown - Esc to stop",muted,false,right);
+                c.rect(x,top,w,floor.saturating_sub(top),WHITE);
+                self.page.draw(c,x,top+3,x+w,floor,0,[30,34,40],[235,238,242]);
+                c.present_rect(x,y+104,right.saturating_sub(x),floor.saturating_sub(y+104));
+                if let Some(b)=unsafe{(&mut *ptr::addr_of_mut!(BUSY_CURSOR)).as_mut()}{busy_show(b);}
+            };
+            match match self.pending_post.take(){Some(body)=>nic.post_document(&self.url[..self.url_len],&body,b"application/x-www-form-urlencoded",self.web,Some(&mut hook as crate::net::StreamHook)),None=>nic.get_document_streaming(&self.url[..self.url_len],self.web,Some(&mut hook as crate::net::StreamHook))}{Ok((n,url,len,status,meta))=>{metadata=meta;self.web_len=n;self.web_ok=true;self.web_status=status;self.source=url;self.source_len=len;self.url=url;self.url_len=len;self.web_msg=if status!=200{"Server returned an HTTP error page"}else if url[..len].starts_with(b"https://"){"HTTPS - certificate validated"}else{"HTTP response complete - not authenticated"};},Err(e)=>{self.web_msg=e;if !browser_poll(){serial::line("H5K: HTTP_DOWNLOAD_FAILED");serial::line(e);}}}}else{self.web_msg=if crate::net::adapter_supported(){"Intel E1000 initialisation failed - check serial log"}else{"No supported E1000 network adapter"};}
+        serial::metric("H5K: BROWSER_DOCUMENT_FETCH_TICKS=",p::ticks().saturating_sub(nav_start));
+        serial::metric("H5K: BROWSER_STREAM_PAINTS=",stream_paints as u64);
+        serial::metric("H5K: BROWSER_STREAM_DISCOVERED_CSS=",stream_css as u64);
+        serial::metric("H5K: BROWSER_STREAM_DISCOVERED_IMAGES=",stream_images as u64);
+        let mut download_handled=false;
         if self.web_ok&&self.web_status==200&&!browser_poll(){
             match crate::http::download_name(metadata,&self.source[..self.source_len]){
                 Ok(Some(name))=>{
