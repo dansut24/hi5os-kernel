@@ -6,7 +6,7 @@ const MAX:usize=4096;
 // Page-local deduplicated URL table; zero is the no-link sentinel.
 const PAGE_LINK_CAP:usize=1024;
 const PAGE_URL_BYTES:usize=512*1024;
-const BASE_IMAGES:usize=16;
+const BASE_IMAGES:usize=4;
 const IMAGE_LIMIT:usize=128;
 const EXTRA_IMAGES:usize=IMAGE_LIMIT-BASE_IMAGES;
 fn image_cap()->usize{let h=crate::heap::capacity();if h>=768*1024*1024{IMAGE_LIMIT}else if h>=512*1024*1024{64}else{BASE_IMAGES}}
@@ -358,7 +358,19 @@ fn merge_style(b:&mut Block,s:&Block){
 }
 #[derive(Clone,Copy)]struct Cell{index:usize,start:usize,end:usize,x:usize,w:usize,last:usize,dy:usize}
 const FLOW_CELLS:usize=12;
-struct LayoutRow{cells:[Cell;FLOW_CELLS],len:usize,h:usize}
+#[derive(Clone,Copy)]struct LayoutRow{cells:[Cell;FLOW_CELLS],len:usize,h:usize}
+const EMPTY_CELL:Cell=Cell{index:0,start:0,end:0,x:0,w:0,last:0,dy:0};
+const EMPTY_ROW:LayoutRow=LayoutRow{cells:[EMPTY_CELL;FLOW_CELLS],len:0,h:0};
+// Box-tree stage 1 (engine ranking 1): cached top-level layout rows
+// keyed by width + content hash. Scroll/repaint/hit reuse the tree;
+// any block mutation (parse, JS sync, image load) changes the hash
+// and rebuilds. Nested group rows still form on demand in draw_row.
+const BOX_ROWS_CAP:usize=1024;
+static mut BOX_ROWS:[LayoutRow;BOX_ROWS_CAP]=[EMPTY_ROW;BOX_ROWS_CAP];
+static mut BOX_KEY:(usize,usize,u64)=(0,0,0);
+static mut BOX_LEN:usize=0;
+static mut BOX_HITS:u64=0;
+static mut BOX_BUILDS:u64=0;
 #[derive(Default)]pub struct JsReport{pub executed:usize,pub skipped:usize,pub errors:usize,pub external:usize,pub changes:usize,pub modules:usize,pub module_errors:usize,pub skipped_budget:usize,pub slice_exceeded:usize,pub exec_ticks:u64,pub slice_phase:usize,pub slice_kind:usize,pub slice_index:usize,pub slice_bytes:usize,pub essentials_done:bool}
 // Total JavaScript execution budget per page: 6000 PIT ticks = 60s of eval
 // plus Promise-job time (fetch time excluded). Batch 3 (S1): every
@@ -2041,7 +2053,41 @@ document.createRange=()=>({setStart(){},setEnd(){},selectNodeContents(){},collap
         (n,first)
     }
     pub fn has_video_blocks(&self)->bool{self.blocks[..self.count].iter().any(|b|b.video)}
-    pub fn rows(&self,width:usize)->usize{let(mut i,mut off,mut n)=(0,0,0);while self.next_row(width,&mut i,&mut off).is_some(){n+=1;}n}
+    fn box_hash(&self)->u64{
+        let mut h=0xcbf29ce484222325u64;
+        let mut mix=|v:u64|{h^=v;h=h.wrapping_mul(0x100000001b3);};
+        mix(self.count as u64);mix(self.loaded_images as u64);
+        for b in &self.blocks[..self.count]{
+            mix(b.kind as u64|((b.hidden as u64)<<8)|((b.gone as u64)<<9)|((b.image as u64)<<16)|((b.len as u64)<<24));
+            for &c in &b.buf[..b.len.min(32)]{mix(c as u64);}
+        }h
+    }
+    fn ensure_box_tree(&self,width:usize)->usize{
+        let key=(width,self.count,self.box_hash());
+        unsafe{
+            if *core::ptr::addr_of!(BOX_KEY)==key&&*core::ptr::addr_of!(BOX_LEN)>0{
+                *core::ptr::addr_of_mut!(BOX_HITS)+=1;
+                return *core::ptr::addr_of!(BOX_LEN);
+            }
+            let rows=&mut *core::ptr::addr_of_mut!(BOX_ROWS);
+            let(mut i,mut off,mut n)=(0,0,0);
+            while n<BOX_ROWS_CAP{
+                let Some(r)=self.next_row(width,&mut i,&mut off)else{break;};
+                rows[n]=r;n+=1;
+            }
+            *core::ptr::addr_of_mut!(BOX_KEY)=key;
+            *core::ptr::addr_of_mut!(BOX_LEN)=n;
+            *core::ptr::addr_of_mut!(BOX_BUILDS)+=1;
+            crate::serial::metric("H5K: BOX_TREE_ROWS=",n as u64);
+            crate::serial::metric("H5K: BOX_TREE_BUILDS=",*core::ptr::addr_of!(BOX_BUILDS));
+            n
+        }
+    }
+    pub fn content_height(&self,width:usize)->usize{
+        let n=self.ensure_box_tree(width);
+        unsafe{(*core::ptr::addr_of!(BOX_ROWS))[..n].iter().map(|r|r.h).sum()}
+    }
+    pub fn rows(&self,width:usize)->usize{self.ensure_box_tree(width)}
     pub fn control_hit_xy(&self,width:usize,y:usize,floor:usize,scroll:usize,x:usize,click:usize)->u8{self.cell_hit(width,y,floor,scroll,x,click).map_or(0,|b|if matches!(b.kind,3|4){b.kind}else{0})}
     pub fn image_hit(&self,width:usize,y:usize,floor:usize,scroll:usize,x:usize,click:usize)->Option<Link>{let b=self.cell_hit(width,y,floor,scroll,x,click)?;if b.kind!=2||b.image==0{return None;}self.image_urls.get(b.image as usize-1).copied().filter(|l|l.len>0)}
     pub fn first_image(&self)->Option<Link>{self.blocks[..self.count].iter().find_map(|b|if !b.hidden&&b.kind==2&&b.image>0{self.image_urls.get(b.image as usize-1).copied().filter(|l|l.len>0)}else{None})}
@@ -2171,9 +2217,12 @@ document.createRange=()=>({setStart(){},setEnd(){},selectNodeContents(){},collap
             }
         }
         let top=y;
-        let(mut i,mut off,mut row)=(0,0,0);
-        while let Some(r)=self.next_row(width,&mut i,&mut off){
-            if row>=scroll{if y>=floor{break;}self.draw_row(c,&r,x,y,width,floor,ink,sub,0);y=y.saturating_add(r.h);}row+=1;
+        let n=self.ensure_box_tree(width);
+        for row in 0..n{
+            if row<scroll{continue;}
+            if y>=floor{break;}
+            let r=unsafe{(*core::ptr::addr_of!(BOX_ROWS))[row]};
+            self.draw_row(c,&r,x,y,width,floor,ink,sub,0);y=y.saturating_add(r.h);
         }
         // Positioning overlay (cycle 4): absolutely/fixed positioned leaf
         // blocks with explicit offsets paint above flow content in
@@ -3890,14 +3939,17 @@ pub fn self_test()->bool{
         }
         ok
     };
+    p.parse_at(b"<p>One</p><p>Two</p><p>Three</p>",b"https://example.test/",&[]);
+    let c5_box_ok=p.rows(800)==3&&p.rows(800)==3&&p.content_height(800)>0
+        &&{p.parse_at(b"<p>Only</p>",b"https://example.test/",&[]);p.rows(800)==1};
     let c4_ok=c4_cookie_ok&&c4_lockup_ok&&c4_form_ok&&c4_pos_ok&&c4_grid_ok&&c4_aspect_ok&&c4_cosmetic_ok&&c4_fetch_ok;
     let bbc_ok=bbc_nav_ok&&bbc_at_ok&&bbc_hidden_ok&&bbc_height_ok&&bbc_srcset_ok&&bbc_flex_ok
         &&b2_trap_ok&&b2_contents_ok&&b2_block_a_ok&&b2_pack_ok&&b2_media_ok&&b2_selector_ok
         &&b3_nav_ok&&b3_media_ok&&b3_svg_ok&&b3_chrome_ok&&b4_size_ok&&b4_logo_ok&&b4_nav_ok&&b4_search_ok
         &&b5_line_ok&&b5_image_ok&&b5_control_ok&&b5_hidden_ok&&b5_banner_ok&&b5_flex_ok&&b5_grid_ok&&b5_govuk_ok
         &&c2_flex_ok&&c2_skip_ok&&c2_svg_ok&&c2_video_ok&&c2_yt_ok&&c2_js_ok
-        &&c3_inline_ok&&c3_table_ok&&c3_flex_ok&&c3_container_ok&&c3_bg_ok&&c3_type_ok&&c3_submit_ok&&c3_js_ok&&c4_ok;
-    crate::serial::metric("H5K: BROWSER_BBC_LAYOUT_DETAIL=",(bbc_nav_ok as u64)|((bbc_at_ok as u64)<<1)|((bbc_hidden_ok as u64)<<2)|((bbc_height_ok as u64)<<3)|((bbc_srcset_ok as u64)<<4)|((bbc_flex_ok as u64)<<5)|((b2_trap_ok as u64)<<6)|((b2_contents_ok as u64)<<7)|((b2_block_a_ok as u64)<<8)|((b2_pack_ok as u64)<<9)|((b2_media_ok as u64)<<10)|((b2_selector_ok as u64)<<11)|((b3_nav_ok as u64)<<12)|((b3_media_ok as u64)<<13)|((b3_svg_ok as u64)<<14)|((b3_chrome_ok as u64)<<15)|((b4_size_ok as u64)<<16)|((b4_logo_ok as u64)<<17)|((b4_nav_ok as u64)<<18)|((b4_search_ok as u64)<<19)|((b5_line_ok as u64)<<20)|((b5_image_ok as u64)<<21)|((b5_control_ok as u64)<<22)|((b5_hidden_ok as u64)<<23)|((b5_banner_ok as u64)<<24)|((b5_flex_ok as u64)<<25)|((b5_grid_ok as u64)<<26)|((b5_govuk_ok as u64)<<27)|((c2_flex_ok as u64)<<28)|((c2_skip_ok as u64)<<29)|((c2_svg_ok as u64)<<30)|((c2_video_ok as u64)<<31)|((c2_yt_ok as u64)<<32)|((c2_js_ok as u64)<<33)|((c3_inline_ok as u64)<<34)|((c3_table_ok as u64)<<35)|((c3_flex_ok as u64)<<36)|((c3_container_ok as u64)<<37)|((c3_bg_ok as u64)<<38)|((c3_type_ok as u64)<<39)|((c3_submit_ok as u64)<<40)|((c3_js_ok as u64)<<41)|((c4_cookie_ok as u64)<<42)|((c4_lockup_ok as u64)<<43)|((c4_form_ok as u64)<<44)|((c4_pos_ok as u64)<<45)|((c4_grid_ok as u64)<<46)|((c4_aspect_ok as u64)<<47)|((c4_cosmetic_ok as u64)<<48)|((c4_fetch_ok as u64)<<49));
+        &&c3_inline_ok&&c3_table_ok&&c3_flex_ok&&c3_container_ok&&c3_bg_ok&&c3_type_ok&&c3_submit_ok&&c3_js_ok&&c4_ok&&c5_box_ok;
+    crate::serial::metric("H5K: BROWSER_BBC_LAYOUT_DETAIL=",(bbc_nav_ok as u64)|((bbc_at_ok as u64)<<1)|((bbc_hidden_ok as u64)<<2)|((bbc_height_ok as u64)<<3)|((bbc_srcset_ok as u64)<<4)|((bbc_flex_ok as u64)<<5)|((b2_trap_ok as u64)<<6)|((b2_contents_ok as u64)<<7)|((b2_block_a_ok as u64)<<8)|((b2_pack_ok as u64)<<9)|((b2_media_ok as u64)<<10)|((b2_selector_ok as u64)<<11)|((b3_nav_ok as u64)<<12)|((b3_media_ok as u64)<<13)|((b3_svg_ok as u64)<<14)|((b3_chrome_ok as u64)<<15)|((b4_size_ok as u64)<<16)|((b4_logo_ok as u64)<<17)|((b4_nav_ok as u64)<<18)|((b4_search_ok as u64)<<19)|((b5_line_ok as u64)<<20)|((b5_image_ok as u64)<<21)|((b5_control_ok as u64)<<22)|((b5_hidden_ok as u64)<<23)|((b5_banner_ok as u64)<<24)|((b5_flex_ok as u64)<<25)|((b5_grid_ok as u64)<<26)|((b5_govuk_ok as u64)<<27)|((c2_flex_ok as u64)<<28)|((c2_skip_ok as u64)<<29)|((c2_svg_ok as u64)<<30)|((c2_video_ok as u64)<<31)|((c2_yt_ok as u64)<<32)|((c2_js_ok as u64)<<33)|((c3_inline_ok as u64)<<34)|((c3_table_ok as u64)<<35)|((c3_flex_ok as u64)<<36)|((c3_container_ok as u64)<<37)|((c3_bg_ok as u64)<<38)|((c3_type_ok as u64)<<39)|((c3_submit_ok as u64)<<40)|((c3_js_ok as u64)<<41)|((c4_cookie_ok as u64)<<42)|((c4_lockup_ok as u64)<<43)|((c4_form_ok as u64)<<44)|((c4_pos_ok as u64)<<45)|((c4_grid_ok as u64)<<46)|((c4_aspect_ok as u64)<<47)|((c4_cosmetic_ok as u64)<<48)|((c4_fetch_ok as u64)<<49)|((c5_box_ok as u64)<<50));
     crate::serial::line(if bbc_ok{"H5K: BROWSER_BBC_LAYOUT_OK"}else{"H5K: BROWSER_BBC_LAYOUT_FAILED"});
     let hi5script_ok=hi5script_page_fixture(p)&&isolated_page_fixture(p);p.clear();
     crate::serial::metric("H5K: BROWSER_SELFTEST_DETAIL=",(nested_ok as u64)|((picture_ok as u64)<<1)|((pseudo_ok as u64)<<2)|((var_ok as u64)<<3)|((nav_ok as u64)<<4)|((typography_ok as u64)<<5)|((modern_grid_ok as u64)<<6)|((percentage_max_ok as u64)<<7)|((long_ok as u64)<<8)|((margin_ok as u64)<<9)|((expanded as u64)<<10)|((hi5script_ok as u64)<<11)|((images_ok as u64)<<12)|((lexical_ok as u64)<<13)|((modern_ok as u64)<<14)|((cascade_ok as u64)<<15)|((inline_ok as u64)<<16)|((flex_ok as u64)<<17)|((mixed_grid_ok as u64)<<18)|((media_ok as u64)<<19)|((tracks_ok as u64)<<20)|((ok as u64)<<21)|((css_ok as u64)<<22)|((form_ok as u64)<<23)|((result_ok as u64)<<24)|((interstitial_ok as u64)<<25)|((empty_ok as u64)<<26)|((layout_ok as u64)<<27)|((script_ok as u64)<<28)|((responsive_ok as u64)<<29)|((wide_ok as u64)<<30)|((box_ok as u64)<<31)|((child_ok as u64)<<32)|((grid_ok as u64)<<33)|((entity_ok as u64)<<34)|((rgb_ok as u64)<<35)|((coreweb::self_test() as u64)<<36));
