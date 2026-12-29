@@ -35,9 +35,9 @@ const TEXT:usize=192;
 #[derive(Clone,Copy)]struct LayoutGroup{id:u16,item:u16,cols:u8,tracks:[u16;4],gap:u8,justify:u8,max_w:u16,center:bool,align:u8}
 const NO_GROUP:LayoutGroup=LayoutGroup{id:0,item:0,cols:0,tracks:[0;4],gap:0,justify:0,max_w:0,center:false,align:0};
 const GROUP_DEPTH:usize=3;
-#[derive(Clone,Copy)]struct Block{buf:[u8;TEXT],len:usize,kind:u8,color:Option<Color>,bg:Option<Color>,id:[u8;32],id_len:usize,link:u16,image:u8,align:u8,padding:u8,margin:u8,hidden:bool,display:Option<bool>,align_set:bool,layout:u8,columns:u8,tracks:[u16;4],gap:u8,group:u16,item:u16,group_cols:u8,group_tracks:[u16;4],group_gap:u8,outer:[LayoutGroup;GROUP_DEPTH-1],outer_len:u8,flow:u16,node:u16,width_px:u16,width_pct:u8,max_px:u16,max_pct:u8,min_h:u16,auto_margin:bool,list_none:bool,abs_pos:bool,clip_hidden:bool,button:bool,declared:u32,flex_column:bool,inline_display:bool,underline:Option<bool>,font_px:u8,font_bold:Option<bool>,line_h_pct:u16,line_h_px:u16,indent_hidden:bool,float_pack:bool,vis_hidden:bool,opacity_zero:bool,gone:bool,bg2:Option<Color>,border_color:Option<Color>,border_w:u8,radius:u8,shadow:bool,flex_grow:u8,justify:u8,pack_justify:u8,group_justify:u8,group_max:u16,group_center:bool,neg_offset:bool,video:bool,anc_bg:Option<Color>,pad_v:u8,mar_v:u8,push_right:bool,push_left:bool,align_items:u8,group_align:u8,brk:u16,box_sizing:bool,colspan:u8,pos_x:i16,pos_y:i16,pos_flags:u8,z:i16,rel_pos:bool,aspect_w:u16,aspect_h:u16,min_px:u16,js_hidden:bool,nowrap:bool,font_face:u8,canvas:bool,media:u8,space_before:bool}
-const EMPTY:Block=Block{buf:[0;TEXT],len:0,kind:0,color:None,bg:None,id:[0;32],id_len:0,link:0,image:0,align:0,padding:0,margin:0,hidden:false,display:None,align_set:false,layout:0,columns:0,tracks:[0;4],gap:0,group:0,item:0,group_cols:0,group_tracks:[0;4],group_gap:0,outer:[NO_GROUP;GROUP_DEPTH-1],outer_len:0,flow:0,node:0,width_px:0,width_pct:0,max_px:0,max_pct:0,min_h:0,auto_margin:false,list_none:false,abs_pos:false,clip_hidden:false,button:false,declared:0,flex_column:false,inline_display:false,underline:None,font_px:0,font_bold:None,line_h_pct:0,line_h_px:0,indent_hidden:false,float_pack:false,vis_hidden:false,opacity_zero:false,gone:false,bg2:None,border_color:None,border_w:0,radius:0,shadow:false,flex_grow:0,justify:0,pack_justify:0,group_justify:0,group_max:0,group_center:false,neg_offset:false,video:false,anc_bg:None,pad_v:0,mar_v:0,push_right:false,push_left:false,align_items:0,group_align:0,brk:0,box_sizing:false,colspan:0,pos_x:0,pos_y:0,pos_flags:0,z:0,rel_pos:false,aspect_w:0,aspect_h:0,min_px:0,js_hidden:false,nowrap:false,font_face:0,canvas:false,media:0,space_before:false};
-#[derive(Clone,Copy)]pub struct Page{viewport:usize,links:[(u32,u16);PAGE_LINK_CAP],link_count:usize,link_bytes:[u8;PAGE_URL_BYTES],link_used:usize,blocks:[Block;MAX],pub count:usize,pub styled:usize,pub css_rules:usize,pub images:usize,pub scripts:usize,pub stylesheets:[Link;CSS_LIMIT],pub stylesheet_count:usize,pub image_urls:[Link;IMAGE_LIMIT],pub image_count:usize,pub loaded_images:usize,pub dom_nodes:usize,pub requires_js:bool,pub empty_document:bool,pub truncated:bool,pub form:Form,pub form_focus:bool,title:[u8;96],title_len:usize,pub diag_dropped_selector:usize,pub diag_dropped_at:usize,pub diag_dropped_decl:usize,pub diag_hidden_dropped:usize,pub diag_first_heading:usize,pub diag_rule_cap_dropped:usize,pub bg_image:u8,pub page_bg:Option<Color>,pub media_urls:[Link;8],pub media_flags:[u8;8],pub media_count:usize,pub canvas_count:usize,pub csp_blocked:usize}
+#[derive(Clone,Copy)]struct Block{buf:[u8;TEXT],len:usize,kind:u8,color:Option<Color>,bg:Option<Color>,id:[u8;32],id_len:usize,link:u16,image:u8,align:u8,padding:u8,margin:u8,hidden:bool,display:Option<bool>,align_set:bool,layout:u8,columns:u8,tracks:[u16;4],gap:u8,group:u16,item:u16,group_cols:u8,group_tracks:[u16;4],group_gap:u8,outer:[LayoutGroup;GROUP_DEPTH-1],outer_len:u8,flow:u16,node:u16,width_px:u16,width_pct:u8,max_px:u16,max_pct:u8,min_h:u16,auto_margin:bool,list_none:bool,abs_pos:bool,clip_hidden:bool,button:bool,declared:u32,flex_column:bool,inline_display:bool,underline:Option<bool>,font_px:u8,font_bold:Option<bool>,line_h_pct:u16,line_h_px:u16,indent_hidden:bool,float_pack:bool,vis_hidden:bool,opacity_zero:bool,gone:bool,bg2:Option<Color>,border_color:Option<Color>,border_w:u8,radius:u8,shadow:bool,flex_grow:u8,justify:u8,pack_justify:u8,group_justify:u8,group_max:u16,group_center:bool,neg_offset:bool,video:bool,anc_bg:Option<Color>,pad_v:u8,mar_v:u8,push_right:bool,push_left:bool,align_items:u8,group_align:u8,brk:u16,box_sizing:bool,colspan:u8,pos_x:i16,pos_y:i16,pos_flags:u8,z:i16,rel_pos:bool,aspect_w:u16,aspect_h:u16,min_px:u16,js_hidden:bool,nowrap:bool,font_face:u8,canvas:bool,media:u8,space_before:bool,float_right:bool,anc_w:u16,anc_center:bool,bg_pos_x:i16,bg_pos_y:i16}
+const EMPTY:Block=Block{buf:[0;TEXT],len:0,kind:0,color:None,bg:None,id:[0;32],id_len:0,link:0,image:0,align:0,padding:0,margin:0,hidden:false,display:None,align_set:false,layout:0,columns:0,tracks:[0;4],gap:0,group:0,item:0,group_cols:0,group_tracks:[0;4],group_gap:0,outer:[NO_GROUP;GROUP_DEPTH-1],outer_len:0,flow:0,node:0,width_px:0,width_pct:0,max_px:0,max_pct:0,min_h:0,auto_margin:false,list_none:false,abs_pos:false,clip_hidden:false,button:false,declared:0,flex_column:false,inline_display:false,underline:None,font_px:0,font_bold:None,line_h_pct:0,line_h_px:0,indent_hidden:false,float_pack:false,vis_hidden:false,opacity_zero:false,gone:false,bg2:None,border_color:None,border_w:0,radius:0,shadow:false,flex_grow:0,justify:0,pack_justify:0,group_justify:0,group_max:0,group_center:false,neg_offset:false,video:false,anc_bg:None,pad_v:0,mar_v:0,push_right:false,push_left:false,align_items:0,group_align:0,brk:0,box_sizing:false,colspan:0,pos_x:0,pos_y:0,pos_flags:0,z:0,rel_pos:false,aspect_w:0,aspect_h:0,min_px:0,js_hidden:false,nowrap:false,font_face:0,canvas:false,media:0,space_before:false,float_right:false,anc_w:0,anc_center:false,bg_pos_x:0,bg_pos_y:0};
+#[derive(Clone,Copy)]pub struct Page{viewport:usize,links:[(u32,u16);PAGE_LINK_CAP],link_count:usize,link_bytes:[u8;PAGE_URL_BYTES],link_used:usize,blocks:[Block;MAX],pub count:usize,pub styled:usize,pub css_rules:usize,pub images:usize,pub scripts:usize,pub stylesheets:[Link;CSS_LIMIT],pub stylesheet_count:usize,pub image_urls:[Link;IMAGE_LIMIT],pub image_count:usize,pub loaded_images:usize,pub dom_nodes:usize,pub requires_js:bool,pub empty_document:bool,pub truncated:bool,pub form:Form,pub form_focus:bool,title:[u8;96],title_len:usize,pub diag_dropped_selector:usize,pub diag_dropped_at:usize,pub diag_dropped_decl:usize,pub diag_hidden_dropped:usize,pub diag_first_heading:usize,pub diag_rule_cap_dropped:usize,pub bg_image:u8,pub page_bg:Option<Color>,pub media_urls:[Link;8],pub media_flags:[u8;8],pub media_count:usize,pub canvas_count:usize,pub csp_blocked:usize,pub inset_x:u16,pub inset_top:u16}
 pub static mut PAGE:Page=Page::new();
 // Host-injected document.cookie value for the next JS bootstrap.
 static mut COOKIE_INIT:[u8;4096]=[0;4096];static mut COOKIE_INIT_LEN:usize=0;
@@ -157,7 +157,7 @@ fn length(s:&[u8])->Option<u16>{
     for &b in v{if b==b'.'&&!dot{dot=true;continue;}if !b.is_ascii_digit(){return None;}digits+=1;if dot{if den<10000{frac=frac*10+(b-48)as u32;den*=10;}}else{whole=whole.checked_mul(10)?.checked_add((b-48)as u32)?;if whole>10000{return None;}}}
     if digits==0{return None;}Some(((whole*num+(frac*num+den/2)/den+uden/2)/uden).min(2048)as u16)
 }
-fn px(s:&[u8])->Option<u8>{Some(length(s)?.min(40)as u8)}
+fn px(s:&[u8])->Option<u8>{Some(length(s)?.min(96)as u8)}
 fn spacing(s:&[u8])->Option<u8>{let mut n=0;let mut max=0;for t in s.split(|b|b.is_ascii_whitespace()).filter(|v|!v.is_empty()){if n==4{return None;}max=max.max(px(t)?);n+=1;}if n==0{None}else{Some(max)}}
 fn dim(s:&[u8])->Option<u16>{length(s)}
 // Shorthand spacing split into vertical/horizontal (1-4 values, CSS order).
@@ -320,7 +320,7 @@ fn container_cap(parent:&Block,viewport:usize)->u16{
     let mut cap=0usize;
     for n in [parent.width_px as usize,parent.max_px as usize]{if n>0{cap=if cap==0{n}else{cap.min(n)};}}
     for pct in [parent.width_pct,parent.max_pct]{if pct>0&&pct<100{let n=viewport*pct as usize/100;if n>0{cap=if cap==0{n}else{cap.min(n)};}}}
-    if cap<120{0}else{cap.min(65535) as u16}
+    let cap=cap.saturating_sub(2*parent.padding as usize);if cap<120{0}else{cap.min(65535) as u16}
 }
 fn style(b:&mut Block,s:&[u8],important:bool,vars:Option<&[CssVar]>){
     for decl in css_parts(s,b';'){
@@ -331,6 +331,27 @@ fn style(b:&mut Block,s:&[u8],important:bool,vars:Option<&[CssVar]>){
         let bit=if k.eq_ignore_ascii_case(b"color"){if let Some(c)=rgb(v){b.color=Some(c);COLOR}else{0}}
         else if k.eq_ignore_ascii_case(b"background-color"){if v==b"transparent"||v==b"none"{b.bg=None;b.bg2=None;BG}else if let Some(c)=rgb(v){b.bg=Some(c);b.bg2=None;BG}else{0}}
         else if k.eq_ignore_ascii_case(b"background")||k.eq_ignore_ascii_case(b"background-image"){if v==b"transparent"||v==b"none"{b.bg=None;b.bg2=None;BG}else if let Some((c,c2))=gradient_stops(v){b.bg=Some(c);b.bg2=c2;BG}else if let Some(c)=rgb(v){b.bg=Some(c);b.bg2=None;BG}else{0}}
+        else if k.eq_ignore_ascii_case(b"fill"){if v==b"none"{COLOR}else if let Some(c)=rgb(v){b.color=Some(c);COLOR}else{0}}
+        else if k.eq_ignore_ascii_case(b"background-position")||k.eq_ignore_ascii_case(b"background-position-x")||k.eq_ignore_ascii_case(b"background-position-y"){
+            let toks:alloc::vec::Vec<&[u8]>=v.split(|c|c.is_ascii_whitespace()).filter(|t|!t.is_empty()).collect();
+            let val=|t:&[u8]|->Option<i16>{if t==b"left"||t==b"top"{Some(0)}else if t==b"center"{Some(0)}else{let neg=t.starts_with(b"-");let n=length(t.strip_prefix(b"-").unwrap_or(t))? as i32;Some((if neg{-n}else{n}).clamp(-2048,2048)as i16)}};
+            if k.ends_with(b"-x"){if let Some(n)=toks.first().and_then(|t|val(t)){b.bg_pos_x=n;OFFSET}else{0}}
+            else if k.ends_with(b"-y"){if let Some(n)=toks.first().and_then(|t|val(t)){b.bg_pos_y=n;OFFSET}else{0}}
+            else if toks.len()>=2{if let (Some(x),Some(y))=(val(toks[0]),val(toks[1])){b.bg_pos_x=x;b.bg_pos_y=y;OFFSET}else{0}}
+            else if toks.len()==1{if let Some(x)=val(toks[0]){b.bg_pos_x=x;OFFSET}else{0}}else{0}}
+        else if k.eq_ignore_ascii_case(b"font"){
+            // font: [style/weight] size[/line-height] family (example.com
+            // body{font:16px/1.6 system-ui}); take first size-like token.
+            let mut bit=0;
+            for t in v.split(|c|c.is_ascii_whitespace()).filter(|t|!t.is_empty()){
+                let (sz,lh)=match t.iter().position(|c|*c==b'/'){Some(i)=>(&t[..i],Some(&t[i+1..])),None=>(t,None)};
+                if let Some(n)=length(sz).filter(|n|*n>=6&&*n<=96){
+                    b.font_px=n.clamp(8,64)as u8;bit=FONT_SIZE;
+                    if let Some((pct,pxl))=lh.and_then(line_height){b.line_h_pct=pct;b.line_h_px=pxl;}
+                    break;
+                }
+                if matches!(t,b"bold"|b"bolder"|b"600"|b"700"|b"800"|b"900"){b.font_bold=Some(true);}
+            }bit|if bit!=0{LINE_HEIGHT}else{0}}
         else if k.eq_ignore_ascii_case(b"font-family"){let f=crate::webfont::resolve_family(v);if f!=0{b.font_face=f;}FONT_SIZE}
         else if k.eq_ignore_ascii_case(b"font-weight"){if matches!(v,b"bold"|b"bolder"|b"600"|b"700"|b"800"|b"900"){b.font_bold=Some(true);FONT_WEIGHT}else if matches!(v,b"normal"|b"lighter"|b"100"|b"200"|b"300"|b"400"|b"500"){b.font_bold=Some(false);FONT_WEIGHT}else{0}}
         else if k.eq_ignore_ascii_case(b"font-size"){
@@ -343,7 +364,7 @@ fn style(b:&mut Block,s:&[u8],important:bool,vars:Option<&[CssVar]>){
                 else if v==b"xx-large"{Some(32)}else if v==b"smaller"{Some(13)}
                 else if v==b"larger"{Some(19)}
                 else{length(v).filter(|n|*n>0)};
-            if let Some(n)=n{b.font_px=n.clamp(8,36)as u8;FONT_SIZE}else{0}}
+            if let Some(n)=n{b.font_px=n.clamp(8,64)as u8;FONT_SIZE}else{0}}
         else if k.eq_ignore_ascii_case(b"line-height"){if let Some((pct,px))=line_height(v){b.line_h_pct=pct;b.line_h_px=px;LINE_HEIGHT}else{0}}
         else if k.eq_ignore_ascii_case(b"text-indent"){let neg=v.starts_with(b"-");let n=dim(v.strip_prefix(b"-").unwrap_or(v)).unwrap_or(0);b.indent_hidden=neg&&n>=100;TEXT_INDENT}
         else if k.eq_ignore_ascii_case(b"white-space"){if matches!(v,b"nowrap"|b"pre"){b.nowrap=true;OFFSET}else if matches!(v,b"normal"|b"pre-wrap"|b"pre-line"|b"break-spaces"){b.nowrap=false;OFFSET}else{0}}
@@ -360,8 +381,8 @@ fn style(b:&mut Block,s:&[u8],important:bool,vars:Option<&[CssVar]>){
         else if k.eq_ignore_ascii_case(b"padding-left")||k.eq_ignore_ascii_case(b"padding-right")||k.eq_ignore_ascii_case(b"padding-inline-start")||k.eq_ignore_ascii_case(b"padding-inline-end"){if let Some(n)=px(v){b.padding=b.padding.max(n);PADDING}else{0}}
         else if k.eq_ignore_ascii_case(b"padding-top")||k.eq_ignore_ascii_case(b"padding-bottom")||k.eq_ignore_ascii_case(b"padding-block-start")||k.eq_ignore_ascii_case(b"padding-block-end"){if let Some(n)=px(v){b.pad_v=b.pad_v.max(n);PADDING}else{0}}
         else if k.eq_ignore_ascii_case(b"padding"){if let Some((pv,ph))=spacing_vh(v){b.pad_v=pv;b.padding=ph;PADDING}else{0}}
-        else if k.eq_ignore_ascii_case(b"margin-left")||k.eq_ignore_ascii_case(b"margin-inline-start"){if v==b"auto"{b.push_right=true;MARGIN}else if let Some(n)=px(v){b.margin=b.margin.max(n);b.push_right=false;MARGIN}else{0}}
-        else if k.eq_ignore_ascii_case(b"margin-right")||k.eq_ignore_ascii_case(b"margin-inline-end"){if v==b"auto"{b.push_left=true;MARGIN}else if let Some(n)=px(v){b.margin=b.margin.max(n);b.push_left=false;MARGIN}else{0}}
+        else if k.eq_ignore_ascii_case(b"margin-left")||k.eq_ignore_ascii_case(b"margin-inline-start"){if v==b"auto"{b.push_right=true;if b.push_left{b.auto_margin=true;}MARGIN}else if let Some(n)=px(v){b.margin=b.margin.max(n);b.push_right=false;MARGIN}else{0}}
+        else if k.eq_ignore_ascii_case(b"margin-right")||k.eq_ignore_ascii_case(b"margin-inline-end"){if v==b"auto"{b.push_left=true;if b.push_right{b.auto_margin=true;}MARGIN}else if let Some(n)=px(v){b.margin=b.margin.max(n);b.push_left=false;MARGIN}else{0}}
         else if k.eq_ignore_ascii_case(b"margin-top")||k.eq_ignore_ascii_case(b"margin-bottom")||k.eq_ignore_ascii_case(b"margin-block-start")||k.eq_ignore_ascii_case(b"margin-block-end"){if v==b"auto"{MARGIN}else if let Some(n)=px(v){b.mar_v=b.mar_v.max(n);MARGIN}else{0}}
         else if k.eq_ignore_ascii_case(b"margin"){
             // Shorthand auto positions: "0 auto" centres, a trailing
@@ -371,14 +392,14 @@ fn style(b:&mut Block,s:&[u8],important:bool,vars:Option<&[CssVar]>){
             if toks.len()==4&&(toks[3]==b"auto"||toks[1]==b"auto"){
                 if let Some((mv,mh))=spacing_vh(v){b.mar_v=mv;b.margin=mh;}
                 b.push_right=toks[3]==b"auto";b.push_left=toks[1]==b"auto";b.auto_margin=false;MARGIN
-            }else if v==b"auto"||v.ends_with(b" auto"){b.margin=0;b.auto_margin=true;MARGIN}
+            }else if v==b"auto"||v.ends_with(b" auto"){b.margin=0;b.auto_margin=true;if let Some((mv,_))=spacing_vh(v){b.mar_v=mv;}MARGIN}
             else if let Some((mv,mh))=spacing_vh(v){b.mar_v=mv;b.margin=mh;b.auto_margin=false;MARGIN}else{0}}
         else if k.eq_ignore_ascii_case(b"margin-inline"){if v==b"auto"||v==b"auto auto"{b.margin=0;b.auto_margin=true;MARGIN}else if let Some(n)=spacing(v){b.margin=n;b.auto_margin=false;MARGIN}else{0}}
         else if k.eq_ignore_ascii_case(b"gap")||k.eq_ignore_ascii_case(b"grid-gap"){if let Some(n)=spacing(v){b.gap=n.min(24);GAP}else{0}}
         else if k.eq_ignore_ascii_case(b"grid-template-columns"){if v==b"none"{b.columns=0;b.tracks=[0;4];GRID}else if let Some((n,t))=grid_tracks(v){b.columns=n;b.tracks=t;GRID}else{0}}
         else if k.eq_ignore_ascii_case(b"flex-direction"){if matches!(v,b"row"|b"column"){b.flex_column=v==b"column";DIRECTION}else{0}}
         else if k.eq_ignore_ascii_case(b"flex-flow"){if let Some(dir)=v.split(|c|c.is_ascii_whitespace()).find(|p|matches!(*p,b"row"|b"column")){b.flex_column=dir==b"column";DIRECTION}else{0}}
-        else if k.eq_ignore_ascii_case(b"float"){if matches!(v,b"left"|b"right"){b.float_pack=true;FLOAT}else if v==b"none"{b.float_pack=false;FLOAT}else{0}}
+        else if k.eq_ignore_ascii_case(b"float"){if matches!(v,b"left"|b"right"){b.float_pack=true;b.float_right=v==b"right";FLOAT}else if v==b"none"{b.float_pack=false;b.float_right=false;FLOAT}else{0}}
         else if k.eq_ignore_ascii_case(b"visibility"){if matches!(v,b"hidden"|b"collapse"){b.vis_hidden=true;VISIBILITY}else if v==b"visible"{b.vis_hidden=false;VISIBILITY}else{0}}
         else if k.eq_ignore_ascii_case(b"opacity"){let v=v.strip_suffix(b"%").unwrap_or(v);if !v.is_empty()&&v.iter().all(|c|c.is_ascii_digit()||*c==b'.'){b.opacity_zero=!v.iter().any(|c|(b'1'..=b'9').contains(c));OPACITY}else{0}}
         else if k.eq_ignore_ascii_case(b"border")||k.eq_ignore_ascii_case(b"border-top")||k.eq_ignore_ascii_case(b"border-bottom")||k.eq_ignore_ascii_case(b"border-left")||k.eq_ignore_ascii_case(b"border-right")||k.eq_ignore_ascii_case(b"outline"){if let Some((w,c))=border_decl(v,b.color){b.border_w=if k.eq_ignore_ascii_case(b"border")||k.eq_ignore_ascii_case(b"outline"){w}else{b.border_w.max(w)};if c.is_some(){b.border_color=c;}BORDER}else{0}}
@@ -422,7 +443,7 @@ fn merge_style(b:&mut Block,s:&Block){
     if f&WIDTH!=0{b.width_px=s.width_px;b.width_pct=s.width_pct;}if f&MAX_WIDTH!=0{b.max_px=s.max_px;b.max_pct=s.max_pct;}if f&HEIGHT!=0{b.min_h=s.min_h;}
     if f&LIST!=0{b.list_none=s.list_none;}if f&PADDING!=0{b.padding=s.padding;b.pad_v=s.pad_v;}if f&MARGIN!=0{b.margin=s.margin;b.mar_v=s.mar_v;b.auto_margin=s.auto_margin;b.push_right=s.push_right;b.push_left=s.push_left;}
     if f&GAP!=0{b.gap=s.gap;}if f&GRID!=0{b.columns=s.columns;b.tracks=s.tracks;}if f&DIRECTION!=0{b.flex_column=s.flex_column;}
-    if f&DECORATION!=0{b.underline=s.underline;}if f&FONT_SIZE!=0{b.font_px=s.font_px;if s.font_face!=0{b.font_face=s.font_face;}}if f&FONT_WEIGHT!=0{b.font_bold=s.font_bold;}if f&LINE_HEIGHT!=0{b.line_h_pct=s.line_h_pct;b.line_h_px=s.line_h_px;}if f&TEXT_INDENT!=0{b.indent_hidden=s.indent_hidden;}if f&DISPLAY!=0{b.display=s.display;b.layout=s.layout;b.inline_display=s.inline_display;}if f&FLOAT!=0{b.float_pack=s.float_pack;}if f&VISIBILITY!=0{b.vis_hidden=s.vis_hidden;}if f&OPACITY!=0{b.opacity_zero=s.opacity_zero;}if f&BORDER!=0{b.border_w=s.border_w;b.border_color=s.border_color;}if f&RADIUS!=0{b.radius=s.radius;}if f&SHADOW!=0{b.shadow=s.shadow;}if f&FLEX_GROW!=0{b.flex_grow=s.flex_grow;}if f&JUSTIFY!=0{b.justify=s.justify;}if f&OFFSET!=0{b.neg_offset=s.neg_offset;b.pos_x=s.pos_x;b.pos_y=s.pos_y;b.pos_flags=s.pos_flags;if s.z!=0{b.z=s.z;}if s.aspect_w>0{b.aspect_w=s.aspect_w;b.aspect_h=s.aspect_h;}}if f&POSITION!=0{b.rel_pos=s.rel_pos;}if f&WIDTH!=0&&s.min_px>0{b.min_px=s.min_px;}if f&ALIGN_ITEMS!=0{b.align_items=s.align_items;}if f&BOX_SIZING!=0{b.box_sizing=s.box_sizing;}if s.nowrap{b.nowrap=true;}b.declared|=f;
+    if f&DECORATION!=0{b.underline=s.underline;}if f&FONT_SIZE!=0{b.font_px=s.font_px;if s.font_face!=0{b.font_face=s.font_face;}}if f&FONT_WEIGHT!=0{b.font_bold=s.font_bold;}if f&LINE_HEIGHT!=0{b.line_h_pct=s.line_h_pct;b.line_h_px=s.line_h_px;}if f&TEXT_INDENT!=0{b.indent_hidden=s.indent_hidden;}if f&DISPLAY!=0{b.display=s.display;b.layout=s.layout;b.inline_display=s.inline_display;}if f&FLOAT!=0{b.float_pack=s.float_pack;b.float_right=s.float_right;}if f&VISIBILITY!=0{b.vis_hidden=s.vis_hidden;}if f&OPACITY!=0{b.opacity_zero=s.opacity_zero;}if f&BORDER!=0{b.border_w=s.border_w;b.border_color=s.border_color;}if f&RADIUS!=0{b.radius=s.radius;}if f&SHADOW!=0{b.shadow=s.shadow;}if f&FLEX_GROW!=0{b.flex_grow=s.flex_grow;}if f&JUSTIFY!=0{b.justify=s.justify;}if f&OFFSET!=0{b.neg_offset=s.neg_offset;b.pos_x=s.pos_x;b.pos_y=s.pos_y;b.pos_flags=s.pos_flags;if s.z!=0{b.z=s.z;}if s.aspect_w>0{b.aspect_w=s.aspect_w;b.aspect_h=s.aspect_h;}}if f&POSITION!=0{b.rel_pos=s.rel_pos;}if f&WIDTH!=0&&s.min_px>0{b.min_px=s.min_px;}if f&ALIGN_ITEMS!=0{b.align_items=s.align_items;}if f&BOX_SIZING!=0{b.box_sizing=s.box_sizing;}if f&OFFSET!=0{b.bg_pos_x=s.bg_pos_x;b.bg_pos_y=s.bg_pos_y;}if s.nowrap{b.nowrap=true;}b.declared|=f;
 }
 #[derive(Clone,Copy)]struct Cell{index:usize,start:usize,end:usize,x:usize,w:usize,last:usize,dy:usize}
 const FLOW_CELLS:usize=20;
@@ -803,8 +824,8 @@ fn worker_bootstrap(base:&[u8])->alloc::vec::Vec<u8>{
     out
 }
 impl Page{
-    pub const fn new()->Self{Self{viewport:1024,links:[(0,0);PAGE_LINK_CAP],link_count:0,link_bytes:[0;PAGE_URL_BYTES],link_used:0,blocks:[EMPTY;MAX],count:0,styled:0,css_rules:0,images:0,scripts:0,stylesheets:[EMPTY_LINK;CSS_LIMIT],stylesheet_count:0,image_urls:[EMPTY_LINK;IMAGE_LIMIT],image_count:0,loaded_images:0,dom_nodes:0,requires_js:false,empty_document:false,truncated:false,form:Form::new(),form_focus:false,title:[0;96],title_len:0,diag_dropped_selector:0,diag_dropped_at:0,diag_dropped_decl:0,diag_hidden_dropped:0,diag_first_heading:usize::MAX,diag_rule_cap_dropped:0,bg_image:0,page_bg:None,media_urls:[EMPTY_LINK;8],media_flags:[0;8],media_count:0,canvas_count:0,csp_blocked:0}}
-    pub fn clear(&mut self){self.diag_dropped_selector=0;self.diag_dropped_at=0;self.diag_dropped_decl=0;self.diag_hidden_dropped=0;self.diag_rule_cap_dropped=0;self.bg_image=0;self.page_bg=None;self.media_count=0;self.media_flags=[0;8];self.canvas_count=0;self.csp_blocked=0;self.diag_first_heading=usize::MAX;self.link_count=0;self.link_used=0;self.count=0;self.styled=0;self.css_rules=0;self.images=0;self.scripts=0;self.title_len=0;self.stylesheet_count=0;self.image_count=0;self.loaded_images=0;self.dom_nodes=0;self.requires_js=false;self.empty_document=false;self.truncated=false;self.form=Form::new();self.form_focus=false;unsafe{for p in (&mut *core::ptr::addr_of_mut!(PHOTOS)).iter_mut(){p.w=0;p.h=0;}*core::ptr::addr_of_mut!(EXTRA_PHOTOS)=empty_extras();}}
+    pub const fn new()->Self{Self{viewport:1024,links:[(0,0);PAGE_LINK_CAP],link_count:0,link_bytes:[0;PAGE_URL_BYTES],link_used:0,blocks:[EMPTY;MAX],count:0,styled:0,css_rules:0,images:0,scripts:0,stylesheets:[EMPTY_LINK;CSS_LIMIT],stylesheet_count:0,image_urls:[EMPTY_LINK;IMAGE_LIMIT],image_count:0,loaded_images:0,dom_nodes:0,requires_js:false,empty_document:false,truncated:false,form:Form::new(),form_focus:false,title:[0;96],title_len:0,diag_dropped_selector:0,diag_dropped_at:0,diag_dropped_decl:0,diag_hidden_dropped:0,diag_first_heading:usize::MAX,diag_rule_cap_dropped:0,bg_image:0,page_bg:None,media_urls:[EMPTY_LINK;8],media_flags:[0;8],media_count:0,canvas_count:0,csp_blocked:0,inset_x:0,inset_top:0}}
+    pub fn clear(&mut self){self.diag_dropped_selector=0;self.diag_dropped_at=0;self.diag_dropped_decl=0;self.diag_hidden_dropped=0;self.diag_rule_cap_dropped=0;self.bg_image=0;self.page_bg=None;self.media_count=0;self.media_flags=[0;8];self.canvas_count=0;self.csp_blocked=0;self.inset_x=0;self.inset_top=0;self.diag_first_heading=usize::MAX;self.link_count=0;self.link_used=0;self.count=0;self.styled=0;self.css_rules=0;self.images=0;self.scripts=0;self.title_len=0;self.stylesheet_count=0;self.image_count=0;self.loaded_images=0;self.dom_nodes=0;self.requires_js=false;self.empty_document=false;self.truncated=false;self.form=Form::new();self.form_focus=false;unsafe{for p in (&mut *core::ptr::addr_of_mut!(PHOTOS)).iter_mut(){p.w=0;p.h=0;}*core::ptr::addr_of_mut!(EXTRA_PHOTOS)=empty_extras();}}
     pub fn cache_save(&self,slot:usize){
         if slot>=4{return;}
         unsafe{
@@ -854,7 +875,7 @@ impl Page{
     }
     fn resolve_link(&self,id:u16)->Option<Link>{let i=usize::from(id).checked_sub(1)?;let &(off,len)=self.links[..self.link_count].get(i)?;let len=len as usize;let mut l=EMPTY_LINK;l.url[..len].copy_from_slice(self.link_bytes.get(off as usize..off as usize+len)?);l.len=len;Some(l)}
     pub fn title(&self)->&str{core::str::from_utf8(&self.title[..self.title_len]).unwrap_or("")}
-    fn push(&mut self,b:&mut Block){if b.len>0&&trim(&b.buf[..b.len]).len()>0&&b.hidden{self.diag_hidden_dropped+=1;}if b.len>0&&(trim(&b.buf[..b.len]).len()>0||matches!(b.kind,3|4))&&!b.hidden&&self.count<MAX{if b.color.is_some()||b.bg.is_some(){self.styled+=1;}if b.kind==1&&self.diag_first_heading==usize::MAX{self.diag_first_heading=self.count;}self.blocks[self.count]=*b;self.count+=1;}*b=EMPTY;}
+    fn push(&mut self,b:&mut Block){if b.len>0&&trim(&b.buf[..b.len]).len()>0&&b.hidden{self.diag_hidden_dropped+=1;}if b.len>0&&(trim(&b.buf[..b.len]).len()>0||matches!(b.kind,3|4)||(b.kind==2&&b.image>0))&&!b.hidden&&self.count<MAX{if b.color.is_some()||b.bg.is_some(){self.styled+=1;}if b.kind==1&&self.diag_first_heading==usize::MAX{self.diag_first_heading=self.count;}self.blocks[self.count]=*b;self.count+=1;}*b=EMPTY;}
     fn text(&mut self,b:&mut Block,t:&[u8]){
         let mut i=0;while i<t.len()&&self.count<MAX{let mut ch=t[i];let mut step=1;if ch==b'&'{if let Some((v,n))=numeric_entity(&t[i..]){ch=v;step=n;}else{for(s,v)in[(b"&amp;".as_slice(),b'&'),(b"&lt;",b'<'),(b"&gt;",b'>'),(b"&quot;",b'"'),(b"&#39;",b'\''),(b"&nbsp;",b' '),(b"&copy;",b'c')]{if t[i..].starts_with(s){ch=v;step=s.len();break;}}}}
             if ch.is_ascii_whitespace(){ch=b' ';if b.len==0{b.space_before=true;i+=step;continue;}if b.buf[b.len-1]==b' '{i+=step;continue;}}
@@ -1079,13 +1100,29 @@ impl Page{
             if depth>=coreweb::DEPTH&&!void{self.push(&mut b);overflow=1;continue;}
             // Keep each source element with explicit parent/child/sibling relationships.
             let node=dom.append(parents[depth-1],start,p-start,false).unwrap_or(parents[depth-1]);
-            let mut next=computed[depth-1];next.len=0;next.id_len=0;next.image=0;next.node=node as u16;next.padding=0;next.margin=0;next.pad_v=0;next.mar_v=0;next.align_items=0;next.display=None;next.align_set=false;next.declared=0;next.flex_column=false;next.inline_display=false;next.layout=0;next.columns=0;next.tracks=[0;4];next.gap=0;next.width_px=0;next.width_pct=0;next.max_px=0;next.max_pct=0;next.auto_margin=false;next.min_h=0;next.abs_pos=false;next.rel_pos=false;next.pos_x=0;next.pos_y=0;next.pos_flags=0;next.z=0;next.min_px=0;next.clip_hidden=false;next.indent_hidden=false;next.opacity_zero=false;next.border_w=0;next.border_color=None;next.radius=0;next.shadow=false;next.justify=0;next.anc_bg=match computed[depth-1].bg{Some(c)if c!=[255,255,255]=>Some(c),_=>computed[depth-1].anc_bg.or(computed[depth-1].bg)};next.neg_offset=false;next.video=false;next.canvas=false;next.media=0;next.space_before=false;next.pack_justify=computed[depth-1].justify;next.button=tag.eq_ignore_ascii_case(b"button");if !void&&!inline_tag(tag){next.flow=node as u16;}let parent=computed[depth-1];if parent.layout==1||parent.layout==2{
+            let mut next=computed[depth-1];next.len=0;next.id_len=0;next.image=0;next.node=node as u16;next.padding=0;next.margin=0;next.pad_v=0;next.mar_v=0;next.align_items=0;next.display=None;next.align_set=false;next.declared=0;next.flex_column=false;next.inline_display=false;next.layout=0;next.columns=0;next.tracks=[0;4];next.gap=0;next.width_px=0;next.width_pct=0;next.max_px=0;next.max_pct=0;next.auto_margin=false;next.min_h=0;next.abs_pos=false;next.rel_pos=false;next.pos_x=0;next.pos_y=0;next.pos_flags=0;next.z=0;next.min_px=0;next.clip_hidden=false;next.indent_hidden=false;next.opacity_zero=false;next.border_w=0;next.border_color=None;next.radius=0;next.shadow=false;next.justify=0;next.anc_bg=match computed[depth-1].bg{Some(c)if c!=[255,255,255]=>Some(c),_=>computed[depth-1].anc_bg.or(computed[depth-1].bg)};
+            // Ancestor band geometry: a coloured ancestor with a declared
+            // width/max-width (HN 85% table) paints only that span; a
+            // full-bleed hero (no width cap) paints the whole row.
+            if computed[depth-1].bg.is_some_and(|c|c!=[255,255,255]){
+                // Only a declared width (HN table width=85%) bounds the
+                // band; propagated max-width caps do not (GOV.UK hero and
+                // header containers are full-bleed blue).
+                let par=&computed[depth-1];
+                next.anc_w=if par.width_px>0{par.width_px}
+                    else if par.width_pct>0&&par.width_pct<100{(self.viewport*par.width_pct as usize/100)as u16}
+                    else if par.anc_w>0{par.anc_w}else{0};
+                next.anc_center=par.auto_margin||par.align==1||par.anc_center;
+            }else{next.anc_w=computed[depth-1].anc_w;next.anc_center=computed[depth-1].anc_center;}next.neg_offset=false;next.video=false;next.canvas=false;next.media=0;next.space_before=false;next.pack_justify=computed[depth-1].justify;next.button=tag.eq_ignore_ascii_case(b"button");if !void&&!inline_tag(tag){next.flow=node as u16;}let parent=computed[depth-1];if parent.layout==1||parent.layout==2{
                 if parent.group!=0&&parent.group!=parent.node{
                     if (next.outer_len as usize)<next.outer.len(){let n=next.outer_len as usize;next.outer[n]=LayoutGroup{id:parent.group,item:parent.item,cols:parent.group_cols,tracks:parent.group_tracks,gap:parent.group_gap,justify:parent.group_justify,max_w:parent.group_max,center:parent.group_center,align:parent.group_align};next.outer_len+=1;}
                 }
                 next.group=parent.node;next.item=node as u16;next.group_cols=if parent.layout==2{if parent.columns==0{2}else{parent.columns.min(4)}}else{FLOW_CELLS as u8};next.group_tracks=if parent.layout==2{parent.tracks}else{[0;4]};next.group_gap=parent.gap.max(4);next.group_justify=parent.justify;next.group_align=parent.align_items;next.group_max=container_cap(&parent,self.viewport);next.group_center=parent.auto_margin;}
             self.push(&mut b);
             if heading||tag.eq_ignore_ascii_case(b"strong"){next.kind=1;}
+            // UA heading sizes (h1 2em .. h4 1em); author CSS wins via merge.
+            if heading{next.font_px=if tag.eq_ignore_ascii_case(b"h1"){32}else if tag.eq_ignore_ascii_case(b"h2"){24}else if tag.eq_ignore_ascii_case(b"h3"){19}else{16};
+                next.mar_v=if tag.eq_ignore_ascii_case(b"h1"){12}else if tag.eq_ignore_ascii_case(b"h2"){10}else{8};}
             // Cycle 3 presentational attributes + table semantics.
             // Applied before the CSS cascade so author CSS wins.
             // Table cells reset inherited text-align (HN <center>
@@ -1099,6 +1136,7 @@ impl Page{
             }
             if let Some(c)=attr(a,b"bgcolor").and_then(rgb){next.bg=Some(c);next.bg2=None;}
             if tag.eq_ignore_ascii_case(b"tr"){next.layout=1;}
+            if tag.eq_ignore_ascii_case(b"th"){next.font_bold=Some(true);next.align=1;}
             if tag.eq_ignore_ascii_case(b"table")&&computed[depth-1].align==1{next.auto_margin=true;}
             if [b"table".as_slice(),b"td",b"th"].iter().any(|t|tag.eq_ignore_ascii_case(t)){
                 if let Some(v)=attr(a,b"width"){
@@ -1148,7 +1186,43 @@ impl Page{
             // declared on this element (unset is 0/auto, not <=1).
             {let cap=container_cap(&computed[depth-1],self.viewport);if cap>0&&(next.max_px==0||next.max_px>cap){next.max_px=cap;if computed[depth-1].auto_margin{next.auto_margin=true;}}}
             if tag.eq_ignore_ascii_case(b"html")||tag.eq_ignore_ascii_case(b"body"){if let Some(c)=next.bg{self.page_bg=Some(c);}}
+            // Body margin/padding is the page inset (UA default 8px when
+            // the author declares no body margin: HN; explicit 0: GOV.UK/
+            // Wikipedia/Bing; padding 25vh/2em: example.com).
+            if tag.eq_ignore_ascii_case(b"body"){
+                let declared_margin=next.declared&MARGIN!=0;
+                self.inset_x=(if declared_margin{next.margin as u16}else{8})+next.padding as u16;
+                self.inset_top=(if declared_margin{next.mar_v as u16}else{8})+next.pad_v as u16;
+                if next.auto_margin{self.inset_x=next.padding as u16;}
+            }
             next.gone=next.gone||computed[depth-1].gone||next.display==Some(false)||attr(a,b"hidden").is_some()||next.clip_hidden||(next.abs_pos&&next.neg_offset)||(next.width_px==1&&next.min_h<=1&&next.declared&HEIGHT!=0)||(tag.eq_ignore_ascii_case(b"img")&&attr(a,b"width").and_then(dim).is_some_and(|n|n<=1)&&attr(a,b"height").and_then(dim).is_some_and(|n|n<=1));next.hidden=next.gone||next.vis_hidden||next.opacity_zero;
+            // Sprite/background-image icon: element with declared small
+            // geometry and a background url (Wikipedia mw-ui icons, Bing
+            // tool icons) becomes an image block; paint crops the sheet
+            // by background-position. Large backgrounds stay page/hero art.
+            if !next.hidden&&!void&&matches!(next.width_px,8..=64)&&matches!(next.min_h,8..=64)
+                &&!tag.eq_ignore_ascii_case(b"img")&&!tag.eq_ignore_ascii_case(b"svg"){
+                let mut bg_url:Option<alloc::vec::Vec<u8>>=None;
+                let scan_decl=|decl:&[u8],out:&mut Option<alloc::vec::Vec<u8>>|{
+                    if let Some(at)=decl.windows(4).position(|w|w.eq_ignore_ascii_case(b"url(")){
+                        let rest=&decl[at+4..];let end=rest.iter().position(|c|*c==b')').unwrap_or(rest.len());
+                        let raw=trim(&rest[..end]);
+                        let raw=raw.strip_prefix(b"\"").and_then(|v|v.strip_suffix(b"\""))
+                            .or_else(||raw.strip_prefix(b"'").and_then(|v|v.strip_suffix(b"'"))).unwrap_or(raw);
+                        if !raw.is_empty()&&raw.len()<=512{*out=Some(raw.to_vec());}
+                    }
+                };
+                for &i in &matched{let rule=&rules[i];if rule.deferred>0{scan_decl(&deferred[rule.deferred as usize-1],&mut bg_url);}}
+                if let Some(v)=attr(a,b"style"){scan_decl(v,&mut bg_url);}
+                if let Some(raw)=bg_url{
+                    if let Some(l)=subresource_url(base,&raw,crate::webpolicy::Dest::Img,None){
+                        let mut pic=next;pic.kind=2;
+                        if let Some(i)=self.image_urls[..self.image_count].iter().position(|v|v.url[..v.len]==l.url[..l.len]){pic.image=(i+1)as u8;}
+                        else if self.image_count<image_cap(){self.image_urls[self.image_count]=l;self.image_count+=1;pic.image=self.image_count as u8;}
+                        if pic.image>0{self.images+=1;pic.buf[0]=b' ';pic.len=1;self.push(&mut pic);}
+                    }
+                }
+            }
             if tag.eq_ignore_ascii_case(b"form")&&!self.form.ready&&!in_form&&!next.hidden{
                 let method=attr(a,b"method").unwrap_or(b"get");let action=match attr(a,b"action"){None|Some(b"")=>url_raw(base,base),Some(v)=>url_raw(base,v)};
                 if method.eq_ignore_ascii_case(b"get")||method.eq_ignore_ascii_case(b"post"){if let Some(l)=action{
@@ -1332,12 +1406,28 @@ impl Page{
                     if self.image_count<image_cap(){
                         let slot=self.image_count;
                         self.image_urls[slot]=EMPTY_LINK;self.image_count+=1;pic.image=(slot+1)as u8;
+                        unsafe{let fills=&mut *core::ptr::addr_of_mut!(SVG_FILLS);let mut fn_=0usize;
+                            for rule in &rules[..nr]{let sel=trim(&rule.selector[..rule.len]);
+                                // Single class or descendant ending in a class
+                                // (.logo .top_l{fill:...}).
+                                let cls=sel.rsplit(|c|matches!(c,b' '|b'>'|b'+'|b'~')).next().unwrap_or(sel);
+                                if cls.len()>1&&cls[0]==b'.'&&cls[1..].iter().all(|c|ident(*c))&&rule.style.color.is_some()&&fn_<32{
+                                    let name=&cls[1..];let n=name.len().min(32);
+                                    fills[fn_].0[..n].copy_from_slice(&name[..n]);fills[fn_].1=n;fills[fn_].2=rule.style.color.unwrap();fn_+=1;
+                                }}
+                            *core::ptr::addr_of_mut!(SVG_FILLS_LEN)=fn_;}
                         if let Some((w,h,px))=svg_rasterize(doc,want_w,want_h,pic.anc_bg.or(pic.bg).unwrap_or([255,255,255]),pic.color.unwrap_or([0,0,0])){
                             rendered=self.store_photo(slot,w,h,&px);
                             if pic.width_px==0&&pic.width_pct==0{pic.width_px=w as u16;}
                         }
                     }
-                    if rendered||title.is_some(){
+                    if rendered&&computed[depth-1].button&&pic.image>0{
+                        // Icon inside a button (GOV.UK search submit):
+                        // attach to the button block; control paint
+                        // centres it instead of stacking a second row.
+                        if b.len>0{b.image=pic.image;}
+                        else if self.count>0{let last=&mut self.blocks[self.count-1];if last.button||last.kind==4{last.image=pic.image;}}
+                    }else if rendered||title.is_some(){
                         self.text(&mut pic,b"[Image] ");
                         if let Some(v)=title{self.text(&mut pic,v);}
                         self.push(&mut pic);
@@ -2841,7 +2931,7 @@ document.createRange=()=>({setStart(){},setEnd(){},selectNodeContents(){},collap
         self.store_photo(i,w,h,&scratch[..w*h*3])
     }
     fn cols(b:&Block,width:usize)->usize{if matches!(b.kind,3|4){return TEXT;}(width.saturating_sub((b.padding as usize+b.margin as usize)*2)/if b.kind==1{14}else{9}).clamp(8,TEXT)}
-    fn font_size(b:&Block)->u32{if b.font_px>0{(b.font_px as u32).clamp(8,36)}else if b.kind==1{24}else{16}}
+    fn font_size(b:&Block)->u32{if b.font_px>0{(b.font_px as u32).clamp(8,64)}else if b.kind==1{24}else{16}}
     fn font_bold(b:&Block)->bool{b.font_bold.unwrap_or(b.kind==1)}
     fn text_width(b:&Block,t:&[u8])->usize{crate::webfont::measure(b.font_face,Self::font_bold(b),Self::font_size(b),t).unwrap_or_else(||crate::web_text::measure(t,Self::font_size(b),Self::font_bold(b)))}
     fn height(b:&Block)->usize{
@@ -2859,6 +2949,7 @@ document.createRange=()=>({setStart(){},setEnd(){},selectNodeContents(){},collap
         // adding pad_v again made search inputs ~60px tall
         // (Wikipedia). Declared font size still grows the control.
         if matches!(b.kind,3|4){
+            if b.min_h>0{return (b.min_h as usize).clamp(24,72)+(2*b.mar_v as usize).min(12);}
             return line.max(Self::font_size(b) as usize+18).clamp(34,52)+(2*b.mar_v as usize).min(12);
         }
         line+(2*(b.pad_v.max(b.padding.min(12)) as usize+b.mar_v as usize)).min(40)
@@ -3047,7 +3138,7 @@ document.createRange=()=>({setStart(){},setEnd(){},selectNodeContents(){},collap
                     let mut total_grow:usize=(0..accepted).map(grow_of).sum();
                     let grow_fallback=total_grow==0;
                     if grow_fallback{total_grow=(0..accepted).map(|j|self.blocks[starts[j]].flex_grow as usize).sum();}
-                    let push_at=(0..accepted).find(|&j|self.blocks[starts[j]].push_right);
+                    let push_at=(0..accepted).find(|&j|{let v=&self.blocks[starts[j]];v.push_right||(v.float_pack&&v.float_right)});
                     if leftover>0&&total_grow==0&&push_at.is_some(){
                         let at=push_at.unwrap();
                         for j in 0..accepted{row.cells[j].x+=xoff+if j>=at{leftover}else{0};}
@@ -3063,6 +3154,15 @@ document.createRange=()=>({setStart(){},setEnd(){},selectNodeContents(){},collap
                         for j in 0..accepted{row.cells[j].x+=xoff+leftover*j/(accepted-1);}
                     }else if leftover>0&&group.justify==4{
                         for j in 0..accepted{row.cells[j].x+=xoff+leftover*(2*j+1)/(2*accepted);}
+                    }else if leftover>0&&group.justify==0&&accepted>1
+                        &&(0..accepted).all(|j|{let v=&self.blocks[starts[j]];v.border_w>0||v.width_pct>0}){
+                        // Table auto layout: bordered/declared cells absorb
+                        // the row leftover proportionally instead of
+                        // leaving a white notch at the right edge.
+                        let total:usize=(0..accepted).map(|j|row.cells[j].w).sum::<usize>().max(1);
+                        let mut shift=0usize;
+                        for j in 0..accepted{let extra=leftover*row.cells[j].w/total;
+                            row.cells[j].x+=xoff+shift;row.cells[j].w+=extra;shift+=extra;}
                     }else{
                         let shift=if group.justify==1{leftover/2}else if group.justify==2{leftover}else{0};
                         for j in 0..accepted{row.cells[j].x+=xoff+shift;}
@@ -3189,8 +3289,14 @@ document.createRange=()=>({setStart(){},setEnd(){},selectNodeContents(){},collap
                 // together ("freeencyclopedia", Wikipedia 710d).
                 // space_before restores one space-width gap.
                 let gap=if count>0&&v.space_before&&!hug{(Self::font_size(v)/4).max(3)as usize}else{0};
-                let xpos=if hug{used.saturating_sub(5)}else{used+gap};
-                row.cells[count]=Cell{index:at,start:0,end:v.len,x:xpos,w:cw,last:0,dy:0};used=xpos+cw;count+=1;at+=1;
+                // Absolutely-positioned icon inside a button (GOV.UK
+                // search submit SVG) overlays the button cell centred
+                // instead of consuming its own column beside it.
+                let overlay=count>0&&v.abs_pos&&v.kind==2&&self.blocks[row.cells[count-1].index].kind==4;
+                let xpos=if overlay{let prev=row.cells[count-1];prev.x+prev.w.saturating_sub(cw)/2}
+                    else if hug{used.saturating_sub(5)}else{used+gap};
+                row.cells[count]=Cell{index:at,start:0,end:v.len,x:xpos,w:cw,last:0,dy:0};
+                if !overlay{used=xpos+cw;}count+=1;at+=1;
             }if count>1&&(!nav_used||count>=3){
                 let eff=if b.max_px>0{width.min(b.max_px as usize)}else{width};
                 let base=if b.auto_margin{width.saturating_sub(eff)/2}else{0};
@@ -3213,7 +3319,9 @@ document.createRange=()=>({setStart(){},setEnd(){},selectNodeContents(){},collap
                     }
                 }else{
                 let push_at=(0..count).find(|&j|self.blocks[row.cells[j].index].push_right);
-                if leftover>0&&push_at.is_some(){let at=push_at.unwrap();for (j,cell) in row.cells[..count].iter_mut().enumerate(){cell.x+=base+if j>=at{leftover}else{0};}}
+                let float_at=(0..count).find(|&j|{let v=&self.blocks[row.cells[j].index];v.float_pack&&v.float_right});
+                if leftover>0&&float_at.is_some()&&float_at.unwrap()>0{let at=float_at.unwrap();for (j,cell) in row.cells[..count].iter_mut().enumerate(){cell.x+=base+if j>=at{leftover}else{0};}}
+                else if leftover>0&&push_at.is_some(){let at=push_at.unwrap();for (j,cell) in row.cells[..count].iter_mut().enumerate(){cell.x+=base+if j>=at{leftover}else{0};}}
                 else if b.pack_justify==3&&count>1{for (j,cell) in row.cells[..count].iter_mut().enumerate(){cell.x+=base+leftover*j/(count-1);}}
                 else if b.pack_justify==4{for (j,cell) in row.cells[..count].iter_mut().enumerate(){cell.x+=base+leftover*(2*j+1)/(2*count);}}
                 else{let shift=base+if b.pack_justify==1||all_center{leftover/2}else if b.pack_justify==2||all_right{leftover}else{0};for cell in &mut row.cells[..count]{cell.x+=shift;}}
@@ -3224,7 +3332,7 @@ document.createRange=()=>({setStart(){},setEnd(){},selectNodeContents(){},collap
                 *index=at;return Some(row);}
             row.cells[0]=Cell{index:*index,start:*offset,end:b.len,x:0,w:width,last:0,dy:0};
         }
-        let bw=Self::box_width(b,width);let bx=if b.auto_margin||(b.align==1&&matches!(b.kind,2|3|4)){width.saturating_sub(bw)/2}else{0};row.cells[0].x=bx;row.cells[0].w=bw;row.h=Self::cell_height(b,bw);
+        let bw=Self::box_width(b,width);let bx=if b.auto_margin||(b.align==1&&matches!(b.kind,2|3|4)){width.saturating_sub(bw)/2}else if b.float_right&&b.float_pack{width.saturating_sub(bw)}else if b.push_right{width.saturating_sub(bw)}else{0};row.cells[0].x=bx;row.cells[0].w=bw;row.h=Self::cell_height(b,bw);
         let end=Self::line_end(b,bw,*offset);if *offset==0&&end==b.len{row.h=row.h.max((b.min_h as usize).min(if b.kind<=1{60}else{180}));}
         row.cells[0].end=end;if end>=b.len{*index+=1;*offset=0;}else{*offset=end;}Some(row)
     }
@@ -3280,6 +3388,7 @@ document.createRange=()=>({setStart(){},setEnd(){},selectNodeContents(){},collap
         }h
     }
     fn ensure_box_tree(&self,width:usize)->usize{
+        let width=width.saturating_sub(2*self.inset_x as usize).max(40);
         let key=(width,self.count,self.box_hash());
         unsafe{
             if *core::ptr::addr_of!(BOX_KEY)==key&&*core::ptr::addr_of!(BOX_LEN)>0{
@@ -3327,6 +3436,9 @@ document.createRange=()=>({setStart(){},setEnd(){},selectNodeContents(){},collap
         }None
     }
     fn cell_hit(&self,width:usize,mut y:usize,floor:usize,scroll:usize,x:usize,click:usize)->Option<&Block>{
+        let width=width.saturating_sub(2*self.inset_x as usize).max(40);
+        let x=x.saturating_sub(self.inset_x as usize);
+        if scroll==0{y=y.saturating_add(self.inset_top as usize);}
         let(mut i,mut off,mut row)=(0,0,0);
         while let Some(r)=self.next_row(width,&mut i,&mut off){
             if row>=scroll{if y>=floor{return None;}if let Some(b)=self.hit_row(&r,y,floor,x,click,0){return Some(b);}y=y.saturating_add(r.h);}
@@ -3348,7 +3460,11 @@ document.createRange=()=>({setStart(){},setEnd(){},selectNodeContents(){},collap
     }
     fn draw_line(&self,c:&Canvas,b:&Block,x:usize,y:usize,width:usize,start:usize,end:usize,floor:usize,ink:Color,sub:Color){
         if y>=floor{return;}let right=x+width;let height=Self::cell_height(b,width);let visible=height.min(floor-y);
-        if let Some(p)=Self::photo(b){let(w,h)=Self::image_size(b,&p,width);let ox=if b.align==1{x+(width-w)/2}else if b.align==2{x+width-w}else{x+3.min(width.saturating_sub(w))};if b.shadow{c.rect(ox+2,y+3,w,h.min(floor-y),[198,204,212]);}for j in 0..h.min(floor-y){for k in 0..w{let col=if w>p.w||h>p.h{Self::sample(&p,k*p.w*256/w,j*p.h*256/h,256)}else{let at=((j*p.h/h)*p.w+k*p.w/w)*3;[p.bytes[at],p.bytes[at+1],p.bytes[at+2]]};c.pixel(ox+k,y+j,col);}}if b.border_w>0{let bc=b.border_color.unwrap_or([120,128,138]);let bw=(b.border_w as usize).min(4);let hh=h.min(floor-y);c.rect(ox,y,w,bw.min(hh),bc);if hh>bw{c.rect(ox,y+hh-bw,w,bw,bc);}c.rect(ox,y,bw.min(w),hh,bc);if w>bw{c.rect(ox+w-bw,y,bw,hh,bc);}}
+        if let Some(p)=Self::photo(b){let(w,h)=Self::image_size(b,&p,width);let ox=if b.align==1{x+(width-w)/2}else if b.align==2{x+width-w}else{x+3.min(width.saturating_sub(w))};if b.shadow{c.rect(ox+2,y+3,w,h.min(floor-y),[198,204,212]);}// Sprite crop: background-position offsets select the source
+            // window (icon sheets); otherwise the whole raster scales.
+            let (sx,sy)=((-b.bg_pos_x).max(0)as usize,(-b.bg_pos_y).max(0)as usize);
+            let sprite=(sx>0||sy>0)&&sx<p.w&&sy<p.h;
+            for j in 0..h.min(floor-y){for k in 0..w{let col=if sprite{let px=(sx+k).min(p.w-1);let py=(sy+j).min(p.h-1);let at=(py*p.w+px)*3;[p.bytes[at],p.bytes[at+1],p.bytes[at+2]]}else if w>p.w||h>p.h{Self::sample(&p,k*p.w*256/w,j*p.h*256/h,256)}else{let at=((j*p.h/h)*p.w+k*p.w/w)*3;[p.bytes[at],p.bytes[at+1],p.bytes[at+2]]};c.pixel(ox+k,y+j,col);}}if b.border_w>0{let bc=b.border_color.unwrap_or([120,128,138]);let bw=(b.border_w as usize).min(4);let hh=h.min(floor-y);c.rect(ox,y,w,bw.min(hh),bc);if hh>bw{c.rect(ox,y+hh-bw,w,bw,bc);}c.rect(ox,y,bw.min(w),hh,bc);if w>bw{c.rect(ox+w-bw,y,bw,hh,bc);}}
             if b.video&&w>=48&&h>=32{let bw2=44.min(w);let bh2=32.min(h);let bx=ox+(w-bw2)/2;let by=y+(h.min(floor-y).saturating_sub(bh2))/2;c.round(bx,by,bw2,bh2,6,[20,20,20]);for j in 0..14{let tw=if j<7{j+1}else{14-j};c.rect(bx+bw2/2-4,by+bh2/2-7+j,tw,1,[255,255,255]);}}
             return;}
         // Chrome-lite (batch 3): shadow offset, border frame, radius-clipped
@@ -3361,7 +3477,17 @@ document.createRange=()=>({setStart(){},setEnd(){},selectNodeContents(){},collap
         if b.video&&Self::photo(b).is_none()&&width>=48&&visible>=32{c.round(x,y,width,visible,6,[24,24,28]);let bw2=44usize;let bh2=32usize;let bx=x+(width-bw2)/2;let by=y+(visible-bh2)/2;c.round(bx,by,bw2,bh2,6,[200,30,30]);for j in 0..14{let tw=if j<7{j+1}else{14-j};c.rect(bx+bw2/2-4,by+bh2/2-7+j,tw,1,[255,255,255]);}}
         if y+height>floor{return;}
         if let Ok(t)=core::str::from_utf8(trim(&b.buf[start..end])){let mut color=b.color.unwrap_or(if b.link!=0{[31,97,185]}else{ink});let bg=b.bg.or(b.anc_bg).unwrap_or(if b.kind==2{sub}else{[255,255,255]});let lum=|c:Color| (299*c[0]as i32+587*c[1]as i32+114*c[2]as i32)/1000;if (lum(color)-lum(bg)).abs()<45{color=if lum(bg)>128{[30,34,40]}else{[240,243,247]};}let inset=b.padding as usize+b.margin as usize;let tw=Self::text_width(b,t.as_bytes());let tx=if b.align==1{x+width.saturating_sub(tw)/2}else if b.align==2{right.saturating_sub(tw+inset).max(x)}else{x+inset};
-            if matches!(b.kind,3|4){let cw=width;let ox=x;if cw<14{return;}let (fill,cink)=Self::control_paint(b,self.form_focus);let edge=if b.kind==3&&self.form_focus{[30,34,40]}else{b.border_color.unwrap_or([120,128,138])};c.round(ox+1,y+1,cw-2,height-2,5,edge);c.round(ox+2,y+2,cw-4,height-4,5,fill);let val=if b.indent_hidden{""}else if b.kind==3&&self.form.len>0{core::str::from_utf8(&self.form.value[..self.form.len]).unwrap_or("")}else{t};c.text_limit(ox+10,y+10,val,cink,false,ox+cw-5);}
+            if matches!(b.kind,3|4){let cw=width;let ox=x;if cw<14{return;}let (fill,cink)=Self::control_paint(b,self.form_focus);let edge=if b.kind==3&&self.form_focus{[30,34,40]}else{b.border_color.unwrap_or([120,128,138])};c.round(ox+1,y+1,cw-2,height-2,5,edge);c.round(ox+2,y+2,cw-4,height-4,5,fill);let val=if b.indent_hidden{""}else if b.kind==3&&self.form.len>0{core::str::from_utf8(&self.form.value[..self.form.len]).unwrap_or("")}else{t};
+                if b.kind==4&&b.image>0{
+                    if let Some(ph)=Self::photo(b){
+                        let ih=(height.saturating_sub(12)).min(cw.saturating_sub(12)).max(8);
+                        let iw=(ih*ph.w/ph.h.max(1)).min(cw.saturating_sub(8)).max(1);
+                        let ix=ox+(cw-iw)/2;let iy=y+(height-ih)/2;
+                        for j in 0..ih{for k in 0..iw{
+                            c.pixel(ix+k,iy+j,Self::sample(&ph,k*ph.w*256/iw,j*ph.h*256/ih,256));
+                        }}
+                    }else{c.text_limit(ox+10,y+10,val,cink,false,ox+cw-5);}
+                }else{c.text_limit(ox+10,y+10,val,cink,false,ox+cw-5);}}
             else{if !crate::webfont::draw(b.font_face,Self::font_bold(b),c,tx,y+inset.min(12),t.as_bytes(),Self::font_size(b),color,right,(y+height).min(floor)){crate::web_text::draw(c,tx,y+inset.min(12),t.as_bytes(),Self::font_size(b),Self::font_bold(b),color,right,(y+height).min(floor));}if b.underline.unwrap_or(b.link!=0)&&tx<right{c.rect(tx,y+height-3,tw.min(right-tx),1,color);}}
         }
     }
@@ -3379,7 +3505,7 @@ document.createRange=()=>({setStart(){},setEnd(){},selectNodeContents(){},collap
         // cells, so a centred container's band has no white notch and
         // controls inside a hero sit on the hero colour. Skipped when
         // a page background image is present (photo shows through).
-        if level==0&&self.bg_image==0{
+        if level<=1&&self.bg_image==0{
             let mut anc=None;let mut anc_w=0usize;
             for cell in &r.cells[..r.len]{
                 if let Some(bg)=self.blocks[cell.index].anc_bg{
@@ -3393,14 +3519,26 @@ document.createRange=()=>({setStart(){},setEnd(){},selectNodeContents(){},collap
                 let cell=r.cells[0];let b=&self.blocks[cell.index];
                 if let Some(bg)=b.bg{if bg!=[255,255,255]&&cell.w>=width*3/5&&cell.w<width{anc=Some(bg);}}
             }
-            if let Some(bg)=anc{c.rect(x,y,width,r.h.min(floor-y),bg);}
+            if let Some(bg)=anc{
+                // Paint only the coloured ancestor's span when it has a
+                // declared width cap (HN table); full-bleed otherwise.
+                let (mut ax,mut aw)=(x,width);
+                // Widest declared ancestor span wins (a logo cell's 18px
+                // must not shrink the HN orange band).
+                let mut best_w=0usize;let mut best_center=false;
+                for cell in &r.cells[..r.len]{let b=&self.blocks[cell.index];
+                    if b.anc_bg==Some(bg)&&(b.anc_w as usize)>best_w{best_w=b.anc_w as usize;best_center=b.anc_center;}}
+                if best_w>0{aw=best_w.min(width);ax=x+if best_center{width.saturating_sub(aw)/2}else{0};}
+                c.rect(ax,y,aw,r.h.min(floor-y),bg);}
         }
-        if level==0&&r.len>=2{
+        if level<=1&&r.len>=2{
             let (mut best,mut best_w,mut total)=(None,0usize,0usize);
-            for cell in &r.cells[..r.len]{if cell.last!=0{continue;}total+=cell.w;
+            for cell in &r.cells[..r.len]{total+=cell.w;
                 if let Some(bg)=self.blocks[cell.index].bg{if bg!=[255,255,255]{
-                    let w=r.cells[..r.len].iter().filter(|o|o.last==0&&self.blocks[o.index].bg==Some(bg)).map(|o|o.w).sum::<usize>();
+                    let w=r.cells[..r.len].iter().filter(|o|self.blocks[o.index].bg==Some(bg)).map(|o|o.w).sum::<usize>();
                     if w>best_w{best=Some(bg);best_w=w;}}}}
+            // Dark band flood paints full row width: packed nav cells
+            // (HN orange header) otherwise fragment into islands.
             if let Some(bg)=best{let lum=(299*bg[0]as usize+587*bg[1]as usize+114*bg[2]as usize)/1000;if total>0&&best_w>=120&&best_w*5>=total*2&&lum<190{c.rect(x,y,width,r.h.min(floor-y),bg);}}
         }
         for cell in &r.cells[..r.len]{
@@ -3435,6 +3573,8 @@ document.createRange=()=>({setStart(){},setEnd(){},selectNodeContents(){},collap
         }
         let top=y;
         let n=self.ensure_box_tree(width);
+        let x=x+self.inset_x as usize;let width=width.saturating_sub(2*self.inset_x as usize).max(40);
+        if scroll==0{y=y.saturating_add(self.inset_top as usize);}
         for row in 0..n{
             if row<scroll{continue;}
             if y>=floor{break;}
@@ -4012,7 +4152,7 @@ fn css_rules(mut css:&[u8],out:&mut[Rule],count:&mut usize,viewport:usize,level:
             continue;
         }
         if *count>=out.len(){diag[3]+=1;continue;}
-        let has_vars=body.windows(4).any(|w|w==b"var(")||css_parts(body,b';').any(|d|trim(d).starts_with(b"--"));
+        let has_vars=body.windows(4).any(|w|w==b"var("||w.eq_ignore_ascii_case(b"url("))||css_parts(body,b';').any(|d|trim(d).starts_with(b"--"));
         let raw=if has_vars&&body.len()<=65536&&deferred.len()<4096&&deferred_bytes.saturating_add(body.len())<=1024*1024{*deferred_bytes+=body.len();deferred.push(body.to_vec());deferred.len()as u32}else{0};
         for important in [false,true]{
             let mut b=EMPTY;style(&mut b,body,important,None);if b.declared==0&&raw==0{if !important{diag[2]+=1;}continue;}
@@ -4297,6 +4437,17 @@ fn svg_style_value(style:&[u8],key:&[u8])->Option<alloc::vec::Vec<u8>>{
     }
     None
 }
+// CSS class fills for inline SVG (Bing logo squares: .top_l{fill:#f25022}
+// in an external sheet). Populated from parsed rules before rasterising;
+// in-document <style> class fills are merged by svg_rasterize_depth.
+static mut SVG_FILLS:[([u8;32],usize,Color);32]=[([0;32],0,[0,0,0]);32];
+static mut SVG_FILLS_LEN:usize=0;
+fn svg_class_fill(class:&[u8])->Option<Color>{
+    unsafe{let n=*core::ptr::addr_of!(SVG_FILLS_LEN);
+    for (name,len,c) in &(*core::ptr::addr_of!(SVG_FILLS))[..n.min(32)]{
+        if *len>0&&&name[..*len]==class{return Some(*c);}
+    }}None
+}
 fn svg_apply_attrs(ctx:&mut SvgCtx,a:&[u8],current:Color){
     let style=attr(a,b"style");
     let get=|key:&[u8]|->Option<alloc::vec::Vec<u8>>{
@@ -4304,6 +4455,11 @@ fn svg_apply_attrs(ctx:&mut SvgCtx,a:&[u8],current:Color){
         attr(a,key).map(|v|v.to_vec())
     };
     if let Some(v)=get(b"fill"){if let Some(c)=svg_color(&v,current){ctx.fill=c;}}
+    else if let Some(cls)=attr(a,b"class"){
+        for t in cls.split(|c|c.is_ascii_whitespace()).filter(|t|!t.is_empty()){
+            if let Some(c)=svg_class_fill(t){ctx.fill=Some(c);break;}
+        }
+    }
     if let Some(v)=get(b"stroke"){if let Some(c)=svg_color(&v,current){ctx.stroke=c;}}
     if let Some(v)=get(b"stroke-width"){if let Some(n)=svg_len(&v){ctx.stroke_w=n.clamp(0.0,64.0);}}
     if let Some(v)=get(b"opacity"){if let Some(n)=svg_num(&v){ctx.alpha*=n.clamp(0.0,1.0);}}
@@ -4313,6 +4469,24 @@ fn svg_apply_attrs(ctx:&mut SvgCtx,a:&[u8],current:Color){
     if let Some(v)=get(b"fill-rule"){let v=trim(&v);if v.eq_ignore_ascii_case(b"evenodd"){ctx.even_odd=true;}else if v.eq_ignore_ascii_case(b"nonzero"){ctx.even_odd=false;}}
 }
 pub fn svg_rasterize(doc:&[u8],want_w:usize,want_h:usize,bg:Color,current:Color)->Option<(usize,usize,alloc::vec::Vec<u8>)>{
+    // 2x supersample + box downscale: crown/logo path detail at display
+    // size (GOV.UK 162x30 from a 324x60 viewBox) aliased into a blob.
+    if want_w>0&&want_w<=240&&want_h<=135{
+        if let Some((w,h,px))=svg_rasterize_depth(doc,want_w*2,want_h*2,bg,current,0){
+            if w>=2&&h>=2&&w%2==0&&h%2==0{
+                let (ow,oh)=(w/2,h/2);let mut out=alloc::vec::Vec::new();
+                if out.try_reserve_exact(ow*oh*3).is_ok(){
+                    for j in 0..oh{for i in 0..ow{for k in 0..3{
+                        let sum=px[((2*j)*w+2*i)*3+k]as usize+px[((2*j)*w+2*i+1)*3+k]as usize
+                            +px[((2*j+1)*w+2*i)*3+k]as usize+px[((2*j+1)*w+2*i+1)*3+k]as usize;
+                        out.push((sum/4)as u8);
+                    }}}
+                    return Some((ow,oh,out));
+                }
+            }
+            return Some((w,h,px));
+        }
+    }
     svg_rasterize_depth(doc,want_w,want_h,bg,current,0)
 }
 fn svg_find_id<'a>(doc:&'a[u8],id:&[u8])->Option<&'a[u8]>{
@@ -4815,7 +4989,7 @@ pub fn self_test()->bool{
     p.clear();if !more_images{return false;}crate::serial::line("H5K: HYBRID_BROWSER_GIF_BMP_OK");
     let s=b"<html><head><title>Hi5 test</title></head><body><h1 style='color:#112233'>Headline</h1><p id='demo'>Before</p><img alt='photo'><script>document.getElementById('demo').textContent = 'After';</script></body></html>";
     p.parse(s);let ok=p.count==3&&p.title()=="Hi5 test"&&p.styled==1&&p.images==1&&p.scripts==1&&p.blocks[0].kind==1&&p.literal_update(s)==1&&&p.blocks[1].buf[..p.blocks[1].len]==b"After"&&p.literal_update(b"<script>document.getElementById('demo').textContent = 'no';alert(1)</script>")==0;
-    p.parse_at(b"<h1 class='headline'>A</h1><p><a href='/news'>News</a></p>",b"https://example.test/",b".headline { color: #123456; }");let css_ok=p.styled==1&&p.blocks[0].color==Some([18,52,86])&&p.blocks[1].link!=0&&p.hit(400,0,200,0,31).is_some_and(|l|&l.url[..l.len]==b"https://example.test/news");p.parse_at(b"<center><div style='color:#123456'><span>Nested</span></div><form action='/search'><input name='q'><input type='submit' value='Go'></form></center>",b"https://example.test/",&[]);let form_ok=p.dom_nodes>=7&&p.blocks[0].align==1&&p.blocks[0].color==Some([18,52,86])&&p.form.ready&&p.blocks[..p.count].iter().any(|v|v.kind==3)&&p.blocks[..p.count].iter().any(|v|v.kind==4);p.parse_at(b"<head><title>Search</title></head><body><style>div{display:none}.result{display:block}.result a.link{color:#123456} @media print {a{display:none}}</style><div class='result'><a class='link' href='/article?a=1&amp;b=2' aria-hidden='true'>Real result</a></div><div>Hidden</div></body>",b"https://example.test/",&[]);let result_ok=p.count==1&&p.blocks[0].color==Some([18,52,86])&&&p.blocks[0].buf[..p.blocks[0].len]==b"Real result"&&p.hit(400,0,200,0,10).is_some_and(|l|&l.url[..l.len]==b"https://example.test/article?a=1&b=2");
+    p.parse_at(b"<h1 class='headline'>A</h1><p><a href='/news'>News</a></p>",b"https://example.test/",b".headline { color: #123456; }");let css_ok=p.styled==1&&p.blocks[0].color==Some([18,52,86])&&p.blocks[1].link!=0&&p.hit(400,0,200,0,72).is_some_and(|l|&l.url[..l.len]==b"https://example.test/news");p.parse_at(b"<center><div style='color:#123456'><span>Nested</span></div><form action='/search'><input name='q'><input type='submit' value='Go'></form></center>",b"https://example.test/",&[]);let form_ok=p.dom_nodes>=7&&p.blocks[0].align==1&&p.blocks[0].color==Some([18,52,86])&&p.form.ready&&p.blocks[..p.count].iter().any(|v|v.kind==3)&&p.blocks[..p.count].iter().any(|v|v.kind==4);p.parse_at(b"<head><title>Search</title></head><body><style>div{display:none}.result{display:block}.result a.link{color:#123456} @media print {a{display:none}}</style><div class='result'><a class='link' href='/article?a=1&amp;b=2' aria-hidden='true'>Real result</a></div><div>Hidden</div></body>",b"https://example.test/",&[]);let result_ok=p.count==1&&p.blocks[0].color==Some([18,52,86])&&&p.blocks[0].buf[..p.blocks[0].len]==b"Real result"&&p.hit(400,0,200,0,10).is_some_and(|l|&l.url[..l.len]==b"https://example.test/article?a=1&b=2");
     p.parse(b"<html><head><title>Google Search</title></head><body><noscript><style>div{display:none}</style><div style='display:block'>Enable JavaScript <a href='/httpservice/retry/enablejs'>here</a></div></noscript><script>void(0)</script></body></html>");let interstitial_ok=p.requires_js&&p.count==2&&p.diag_hidden_dropped>=1;
     p.parse(b"<html><body><div hidden>Not visible</div><script>void(0)</script></body></html>");let empty_ok=p.empty_document&&p.count==2;
     p.parse_at(b"<div style='display:grid;grid-template-columns:1fr 1fr;gap:8px'><a href='/one'>One</a><a href='/two'>Two</a></div>",b"https://example.test/",&[]);let layout_ok=p.count==2&&p.rows(400)==1&&p.hit_xy(400,0,200,0,10,5).is_some_and(|l|&l.url[..l.len]==b"https://example.test/one")&&p.hit_xy(400,0,200,0,300,5).is_some_and(|l|&l.url[..l.len]==b"https://example.test/two");
@@ -4824,7 +4998,7 @@ pub fn self_test()->bool{
     p.parse_at_width(b"<p>Hello</p><style>@media (max-width: 500px){p{color:#123456}}</style>",b"https://example.test/",&[],900);let wide_ok=p.blocks[0].color.is_none();
     p.parse_at(b"<ul style='list-style:none'><li>News</li></ul><p style='width:50%;margin:auto'>Centered</p>",b"https://example.test/",&[]);let box_ok=p.count==2&&&p.blocks[0].buf[..p.blocks[0].len]==b"News"&&{let(mut i,mut off)=(1,0);p.next_row(400,&mut i,&mut off).is_some_and(|r|r.cells[0].x==100&&r.cells[0].w==200)};
     p.parse_at(b"<div class='nav'><a href='/yes'>Direct</a><span><a href='/no'>Nested</a></span></div><style>.nav>a{color:#123456}</style>",b"https://example.test/",&[]);let child_ok=p.count==2&&p.blocks[0].color==Some([18,52,86])&&p.blocks[1].color.is_none();
-    p.parse_at(b"<div style='display:grid;grid-template-columns:repeat(2, 1fr)'><article><h3>First</h3><a href='/one'>One</a></article><article><h3>Second</h3><a href='/two'>Two</a></article></div>",b"https://example.test/",&[]);let grid_ok=p.count==4&&p.rows(600)==1&&p.hit_xy(600,0,200,0,10,31).is_some_and(|l|&l.url[..l.len]==b"https://example.test/one")&&p.hit_xy(600,0,200,0,350,31).is_some_and(|l|&l.url[..l.len]==b"https://example.test/two");
+    p.parse_at(b"<div style='display:grid;grid-template-columns:repeat(2, 1fr)'><article><h3>First</h3><a href='/one'>One</a></article><article><h3>Second</h3><a href='/two'>Two</a></article></div>",b"https://example.test/",&[]);let grid_ok=p.count==4&&p.rows(600)==1&&p.hit_xy(600,0,200,0,10,45).is_some_and(|l|&l.url[..l.len]==b"https://example.test/one")&&p.hit_xy(600,0,200,0,350,45).is_some_and(|l|&l.url[..l.len]==b"https://example.test/two");
     p.parse(b"<p>It&#x27;s &#39;fine&#39; &amp; &#x2014; OK</p>");let entity_ok=p.count==1&&&p.blocks[0].buf[..p.blocks[0].len]==b"It\'s \'fine\' & - OK";
     let rgb_ok=rgb(b"rgb(18, 52, 86)")==Some([18,52,86])&&rgb(b"rgb(100% 0% 0%)")==Some([255,0,0])&&background(b"linear-gradient(120deg, #112233, #445566)")==Some([17,34,51])&&rgb(b"rgba(1,2,3,0.5)").is_none();
     p.parse_at(b"<div style='display:grid;grid-template-columns:120px 1fr 2fr;gap:10px'><a href='/a'>A</a><a href='/b'>B</a><a href='/c'>C</a><a href='/d'>D</a></div>",b"https://example.test/",&[]);
@@ -4896,7 +5070,7 @@ pub fn self_test()->bool{
     let pseudo_ok=p.count==3&&p.blocks[0].color==Some([18,52,86])&&p.blocks[1].color==Some([17,17,17])&&p.blocks[2].color==Some([18,52,86])&&selector_spec(b":where(#one)")==Some(0)&&selector_spec(b":is(p,#one)")==Some(256)&&selector_spec(b"p:hover").is_some();
     crate::serial::line(if pseudo_ok{"H5K: BROWSER_FUNCTIONAL_SELECTORS_OK"}else{"H5K: BROWSER_FUNCTIONAL_SELECTORS_FAILED"});
     p.parse_at_width(b"<div style='display:grid;grid-template-columns:1fr 1fr;gap:10px'><section><h3>Left</h3><nav style='display:flex;gap:4px'><a href='/one'>One</a><a href='/two'>Two</a></nav></section><section><h3>Right</h3><a href='/three'>Three</a></section></div>",b"https://example.test/",&[],600);
-    let nested_ok=p.count==5&&p.rows(600)==1&&p.blocks[1].outer_len==1&&p.hit_xy(600,0,200,0,8,35).is_some_and(|l|&l.url[..l.len]==b"https://example.test/one")&&p.hit_xy(600,0,200,0,310,35).is_some_and(|l|&l.url[..l.len]==b"https://example.test/three")&&{let(mut i,mut off)=(1,0);p.next_row_in(295,&mut i,&mut off,3,1).is_some_and(|r|r.len==2&&p.hit_xy(600,0,200,0,r.cells[1].x+2,35).is_some_and(|l|&l.url[..l.len]==b"https://example.test/two"))};
+    let nested_ok=p.count==5&&p.rows(600)==1&&p.blocks[1].outer_len==1&&p.hit_xy(600,0,200,0,8,45).is_some_and(|l|&l.url[..l.len]==b"https://example.test/one")&&p.hit_xy(600,0,200,0,310,45).is_some_and(|l|&l.url[..l.len]==b"https://example.test/three")&&{let(mut i,mut off)=(1,0);p.next_row_in(295,&mut i,&mut off,3,1).is_some_and(|r|r.len==2&&p.hit_xy(600,0,200,0,r.cells[1].x+2,45).is_some_and(|l|&l.url[..l.len]==b"https://example.test/two"))};
     let mut sized=EMPTY;sized.width_pct=100;let photo=PhotoView{w:320,h:180,bytes:&[]};
     let picture_ok=Page::image_size(&sized,&photo,500)==(462,259)&&Page::image_size(&EMPTY,&photo,500)==(320,180);
     crate::serial::line(if nested_ok&&picture_ok{"H5K: BROWSER_NESTED_LAYOUT_IMAGES_OK"}else{"H5K: BROWSER_NESTED_LAYOUT_IMAGES_FAILED"});
@@ -5399,9 +5573,35 @@ pub fn self_test()->bool{
         p.next_row(900,&mut i,&mut off).is_some_and(|r|
             r.len==2&&r.cells[0].w>600&&r.cells[1].x+r.cells[1].w<=900)
     };
+    // Pixel3: margin longhand centring, body inset, float-right cluster,
+    // heading UA size + 4rem hero, search button/icon overlay geometry,
+    // sprite background-position, SVG class fill, HN anc band span.
+    p.parse_at_width(b"<style>.wrap{max-width:960px;margin-right:auto;margin-left:auto}h1{font-size:4rem}</style><div class='wrap'><h1>Hero</h1><p>Body text</p></div>",b"https://www.gov.uk/",&[],1219);
+    let p3_center={let(mut i,mut off)=(0,0);p.next_row(1219,&mut i,&mut off).is_some_and(|r|r.cells[0].x>=120&&r.cells[0].x<=140&&r.cells[0].w<=960)}
+        &&p.blocks[..p.count].iter().any(|b|trim(&b.buf[..b.len])==b"Hero"&&b.font_px==64);
+    p.parse_at(b"<html><head><style>body{font:16px/1.6 system-ui;max-width:26em;margin:auto;padding:25vh 2em 2em;text-align:center}</style></head><body><p>Centred</p></body></html>",b"https://example.com/",&[]);
+    let p3_body_dbg=(p.inset_x,p.inset_top,p.count);let p3_body=p.inset_x==32&&p.inset_top>=96&&p.blocks[..p.count].iter().any(|b|trim(&b.buf[..b.len])==b"Centred"&&b.font_px==16&&b.line_h_pct==160);
+    p.parse_at(b"<body><center><table width='85%' bgcolor='#f6f6ef'><tr><td bgcolor='#ff6600'><a href='/'>Hacker News</a></td><td align='right'><a href='/login'>login</a></td></tr></table></center></body>",b"https://news.ycombinator.com/",&[]);
+    let p3_hn=p.inset_x==8&&p.blocks[..p.count].iter().any(|b|b.anc_bg==Some([255,102,0])&&b.anc_w>800&&b.anc_center);
+    p.parse_at_width(b"<div><a href='/'>Logo</a> <span style='float:right'><a href='/donate'>Donate</a> <a href='/login'>Log in</a></span></div>",b"https://en.wikipedia.org/",&[],1000);
+    let p3_float={let(mut i,mut off)=(0,0);let mut ok=false;
+        while let Some(r)=p.next_row(1000,&mut i,&mut off){
+            if r.len>=3{let last=r.cells[r.len-1];ok=last.x+last.w>900&&r.cells[0].x<60;}
+        }ok};
+    p.parse_at_width(b"<style>.go{width:50px;height:50px;text-indent:-5000px}.ic{position:absolute;width:100%;height:100%}</style><form action='/search' style='display:flex'><input name='q'><button class='go' type='submit'>Search<svg class='ic' viewBox='0 0 36 36'><circle cx='14' cy='14' r='10' fill='#1d70b8'/></svg></button></form>",b"https://www.gov.uk/",&[],900);
+    let p3_search=p.blocks[..p.count].iter().find(|b|b.kind==4).is_some_and(|b|Page::height(b)==50&&Page::intrinsic_width(b,900)==50)
+        &&p.blocks[..p.count].iter().any(|b|b.kind==4&&b.image>0&&Page::photo(b).is_some());
+    p.parse_at(b"<style>.ic{display:inline-block;width:20px;height:20px;background-image:url('/sprite.png');background-position:-40px -60px}.top_l{fill:#f25022}.top_r{fill:#7fba00}</style><p><span class='ic'></span>Label</p><svg viewBox='0 0 24 24' width='24' height='24'><path class='top_l' d='M0 0h11v11H0z'/><path class='top_r' d='M12 0h12v11H12z'/></svg>",b"https://www.bing.com/",&[]);
+    let p3_sprite=p.image_count>=2&&p.blocks[..p.count].iter().any(|b|b.kind==2&&b.bg_pos_x==-40&&b.bg_pos_y==-60&&b.width_px==20)
+        &&p.blocks[..p.count].iter().filter_map(Page::photo).any(|v|v.w==24&&v.bytes[0..3]==[242,80,34]);
+    p.parse_at(b"<h1>One</h1><h2>Two</h2><h3>Three</h3>",b"https://example.test/",&[]);
+    let p3_head=p.blocks[..p.count].iter().filter(|b|b.kind==1).map(|b|b.font_px).collect::<alloc::vec::Vec<_>>()==alloc::vec![32,24,19];
+    let pixel3_ok=p3_center&&p3_body&&p3_hn&&p3_float&&p3_search&&p3_sprite&&p3_head;
+    crate::serial::line(if pixel3_ok{"H5K: BROWSER_PIXEL3_OK"}else{"H5K: BROWSER_PIXEL3_FAILED"});
+    if !pixel3_ok{crate::serial::metric("H5K: BROWSER_PIXEL3_DETAIL=",(p3_center as u64)|((p3_body as u64)<<1)|((p3_hn as u64)<<2)|((p3_float as u64)<<3)|((p3_search as u64)<<4)|((p3_sprite as u64)<<5)|((p3_head as u64)<<6)|((p3_body_dbg.0 as u64)<<16)|((p3_body_dbg.1 as u64)<<24)|((p3_body_dbg.2 as u64)<<32));}
     let pixel2_ok=pixel_inline_ok&&pixel_search_ok;
     crate::serial::line(if pixel2_ok{"H5K: BROWSER_PIXEL_INLINE_OK"}else{"H5K: BROWSER_PIXEL_INLINE_FAILED"});
     if !pixel2_ok{crate::serial::metric("H5K: BROWSER_PIXEL_INLINE_DETAIL=",(pixel_inline_ok as u64)|((pixel_search_ok as u64)<<1));}
-    crate::serial::metric("H5K: BROWSER_SELFTEST_DETAIL=",(nested_ok as u64)|((picture_ok as u64)<<1)|((pseudo_ok as u64)<<2)|((var_ok as u64)<<3)|((nav_ok as u64)<<4)|((typography_ok as u64)<<5)|((modern_grid_ok as u64)<<6)|((percentage_max_ok as u64)<<7)|((long_ok as u64)<<8)|((margin_ok as u64)<<9)|((expanded as u64)<<10)|((hi5script_ok as u64)<<11)|((images_ok as u64)<<12)|((lexical_ok as u64)<<13)|((modern_ok as u64)<<14)|((cascade_ok as u64)<<15)|((inline_ok as u64)<<16)|((flex_ok as u64)<<17)|((mixed_grid_ok as u64)<<18)|((media_ok as u64)<<19)|((tracks_ok as u64)<<20)|((ok as u64)<<21)|((css_ok as u64)<<22)|((form_ok as u64)<<23)|((result_ok as u64)<<24)|((interstitial_ok as u64)<<25)|((empty_ok as u64)<<26)|((layout_ok as u64)<<27)|((script_ok as u64)<<28)|((responsive_ok as u64)<<29)|((wide_ok as u64)<<30)|((box_ok as u64)<<31)|((child_ok as u64)<<32)|((grid_ok as u64)<<33)|((entity_ok as u64)<<34)|((rgb_ok as u64)<<35)|((coreweb::self_test() as u64)<<36)|((webp_ok as u64)<<37)|((webfont_ok as u64)<<38)|((pixel_targets_ok as u64)<<39)|((pixel_ok as u64)<<40)|((s7_ok as u64)<<41)|((s8_ok as u64)<<42)|((s9_ok as u64)<<43)|((s10_ok as u64)<<44)|((pixel2_ok as u64)<<45));
-    bbc_ok&&nested_ok&&picture_ok&&pseudo_ok&&var_ok&&nav_ok&&typography_ok&&modern_grid_ok&&percentage_max_ok&&long_ok&&margin_ok&&expanded&&hi5script_ok&&images_ok&&lexical_ok&&modern_ok&&cascade_ok&&inline_ok&&flex_ok&&mixed_grid_ok&&media_ok&&tracks_ok&&ok&&css_ok&&form_ok&&result_ok&&interstitial_ok&&empty_ok&&layout_ok&&script_ok&&responsive_ok&&wide_ok&&box_ok&&child_ok&&grid_ok&&entity_ok&&rgb_ok&&coreweb::self_test()&&pixel_ok&&webp_ok&&webfont_ok&&pixel_targets_ok&&s7_ok&&s8_ok&&s9_ok&&s10_ok&&pixel2_ok&&Bitmap::parse(b"BM").is_none()
+    crate::serial::metric("H5K: BROWSER_SELFTEST_DETAIL=",(nested_ok as u64)|((picture_ok as u64)<<1)|((pseudo_ok as u64)<<2)|((var_ok as u64)<<3)|((nav_ok as u64)<<4)|((typography_ok as u64)<<5)|((modern_grid_ok as u64)<<6)|((percentage_max_ok as u64)<<7)|((long_ok as u64)<<8)|((margin_ok as u64)<<9)|((expanded as u64)<<10)|((hi5script_ok as u64)<<11)|((images_ok as u64)<<12)|((lexical_ok as u64)<<13)|((modern_ok as u64)<<14)|((cascade_ok as u64)<<15)|((inline_ok as u64)<<16)|((flex_ok as u64)<<17)|((mixed_grid_ok as u64)<<18)|((media_ok as u64)<<19)|((tracks_ok as u64)<<20)|((ok as u64)<<21)|((css_ok as u64)<<22)|((form_ok as u64)<<23)|((result_ok as u64)<<24)|((interstitial_ok as u64)<<25)|((empty_ok as u64)<<26)|((layout_ok as u64)<<27)|((script_ok as u64)<<28)|((responsive_ok as u64)<<29)|((wide_ok as u64)<<30)|((box_ok as u64)<<31)|((child_ok as u64)<<32)|((grid_ok as u64)<<33)|((entity_ok as u64)<<34)|((rgb_ok as u64)<<35)|((coreweb::self_test() as u64)<<36)|((webp_ok as u64)<<37)|((webfont_ok as u64)<<38)|((pixel_targets_ok as u64)<<39)|((pixel_ok as u64)<<40)|((s7_ok as u64)<<41)|((s8_ok as u64)<<42)|((s9_ok as u64)<<43)|((s10_ok as u64)<<44)|((pixel2_ok as u64)<<45)|((pixel3_ok as u64)<<46));
+    bbc_ok&&nested_ok&&picture_ok&&pseudo_ok&&var_ok&&nav_ok&&typography_ok&&modern_grid_ok&&percentage_max_ok&&long_ok&&margin_ok&&expanded&&hi5script_ok&&images_ok&&lexical_ok&&modern_ok&&cascade_ok&&inline_ok&&flex_ok&&mixed_grid_ok&&media_ok&&tracks_ok&&ok&&css_ok&&form_ok&&result_ok&&interstitial_ok&&empty_ok&&layout_ok&&script_ok&&responsive_ok&&wide_ok&&box_ok&&child_ok&&grid_ok&&entity_ok&&rgb_ok&&coreweb::self_test()&&pixel_ok&&webp_ok&&webfont_ok&&pixel_targets_ok&&s7_ok&&s8_ok&&s9_ok&&s10_ok&&pixel2_ok&&pixel3_ok&&Bitmap::parse(b"BM").is_none()
 }
