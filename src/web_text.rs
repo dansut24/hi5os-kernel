@@ -20,14 +20,45 @@ pub fn glyph_mask(px:u32,bold:bool,b:u8)->Option<(usize,usize,usize,i32,i32,&'st
     let g=glyph(px,bold,b)?;
     Some((g.advance as usize,g.width as usize,g.height as usize,g.left,g.top,&ATLAS[g.offset as usize..g.offset as usize+(g.width*g.height)as usize]))
 }
-pub fn measure(s:&[u8],px:u32,bold:bool)->usize{unsafe{hi5_web_measure(ATLAS.as_ptr(),ATLAS.len(),px,bold as u32,s.as_ptr(),s.len())}}
+// Tofu sentinels from webpage::ascii_codepoint: 1 = wide .notdef
+// (CJK, 1em), 2 = narrow .notdef (Arabic/Hebrew/Indic, 0.6em).
+fn tofu_advance(b:u8,px:u32)->Option<usize>{match b{1=>Some(px as usize),2=>Some((px as usize*3/5).max(4)),_=>None}}
+pub fn measure(s:&[u8],px:u32,bold:bool)->usize{
+    if !s.iter().any(|b|matches!(b,1|2)){return unsafe{hi5_web_measure(ATLAS.as_ptr(),ATLAS.len(),px,bold as u32,s.as_ptr(),s.len())};}
+    let(mut total,mut i)=(0usize,0usize);
+    while i<s.len(){
+        if let Some(a)=tofu_advance(s[i],px){total+=a;i+=1;continue;}
+        let start=i;while i<s.len()&&tofu_advance(s[i],px).is_none(){i+=1;}
+        total+=unsafe{hi5_web_measure(ATLAS.as_ptr(),ATLAS.len(),px,bold as u32,s[start..i].as_ptr(),i-start)};
+    }total
+}
 pub fn fit(s:&[u8],px:u32,bold:bool,avail:usize)->usize{
-    let n=unsafe{hi5_web_fit(ATLAS.as_ptr(),ATLAS.len(),px,bold as u32,s.as_ptr(),s.len(),avail)};
-    n.min(s.len()).max(usize::from(!s.is_empty()))
+    if !s.iter().any(|b|matches!(b,1|2)){
+        let n=unsafe{hi5_web_fit(ATLAS.as_ptr(),ATLAS.len(),px,bold as u32,s.as_ptr(),s.len(),avail)};
+        return n.min(s.len()).max(usize::from(!s.is_empty()));
+    }
+    let(mut total,mut n)=(0usize,0usize);
+    while n<s.len(){
+        let a=tofu_advance(s[n],px).unwrap_or_else(||measure(&s[n..n+1],px,bold));
+        if total+a>avail{break;}
+        total+=a;n+=1;
+    }
+    n.max(usize::from(!s.is_empty()))
 }
 pub fn draw(c:&Canvas,mut x:usize,y:usize,s:&[u8],px:u32,bold:bool,color:Color,right:usize,floor:usize){
     let left=x;
     for &b in s{
+        if let Some(adv)=tofu_advance(b,px){
+            if x.saturating_add(adv)>right{break;}
+            // Hollow .notdef box at cap height.
+            let bh=(px as usize*3/4).max(6);let bw=adv.saturating_sub(2).max(3);
+            let by=y+2;
+            if by+bh<=floor{
+                c.rect(x+1,by,bw,1,color);c.rect(x+1,by+bh-1,bw,1,color);
+                c.rect(x+1,by,1,bh,color);c.rect(x+bw,by,1,bh,color);
+            }
+            x+=adv;continue;
+        }
         let Some(g)=glyph(px,bold,b)else{break;};
         if x.saturating_add(g.advance as usize)>right{break;}
         let mask=&ATLAS[g.offset as usize..g.offset as usize+(g.width*g.height)as usize];
@@ -53,5 +84,5 @@ pub fn self_test()->bool{
     let s=b"Wide text";let small=measure(s,12,false);let big=measure(s,48,true);
     let Some(g)=glyph(24,true,b'A')else{return false;};
     let mask=&ATLAS[g.offset as usize..g.offset as usize+(g.width*g.height)as usize];
-    small>0&&big>small*2&&mask.iter().any(|&a|a>0)&&measure(b"Hello",16,false)==b"Hello".iter().map(|&b|glyph(16,false,b).unwrap().advance as usize).sum::<usize>()&&fit(b"hello world",16,false,measure(b"hello wo",16,false))==6&&fit(b"hello",16,false,0)==1
+    small>0&&big>small*2&&mask.iter().any(|&a|a>0)&&measure(b"Hello",16,false)==b"Hello".iter().map(|&b|glyph(16,false,b).unwrap().advance as usize).sum::<usize>()&&measure(&[1,1,2],16,false)==16+16+9&&fit(&[1,1,1],16,false,32)==2&&fit(b"hello world",16,false,measure(b"hello wo",16,false))==6&&fit(b"hello",16,false,0)==1
 }

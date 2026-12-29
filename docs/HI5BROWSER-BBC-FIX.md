@@ -794,3 +794,53 @@ https://github.com/dansut24/hi5os-kernel/actions/runs/52544589936
   BBC 0x01ffffffffffffff), network length PASS, browse plain
   PASS incl. stage710 canvas/worker/ws/MJPEG/CSP lines.
 - Browse perturbed (0.35s->1.0s) PASS, network.py restored sha256 2603a228...698. Nothing pushed.
+
+## Pixel4 containing-block burn-down (2026-12-29, local, not pushed)
+- Containing-block geometry: every element carries cont_w (containing
+  width), effective width in max_px, and off_x (absolute left offset).
+  A centred container (margin:auto, or a declared-width child of
+  <center>) offsets its subtree once; descendants inherit off_x
+  instead of re-centring narrower boxes. Percentage widths/max-widths
+  resolve against the containing block, not the viewport. Nested
+  tables propagate the cap (HN inner width:100% table inside the 85%
+  outer table). Ancestor/dark band floods cap to the coloured
+  ancestor span and start at the first cell x.
+- Grid: grid-template shorthand (rows/columns and areas-only),
+  rem/em/min-content/max-content/fit-content/fractional-fr tracks,
+  column-gap/row-gap; a lone long/media grid item spans the container
+  instead of squeezing into the first fixed track (Wikipedia content
+  when sidebar items are hidden; short lone links keep track width).
+- Packing: cross-item nav gap 14px, right-aligned final packed cell
+  takes leftover (HN login), right-aligned fragment ends a packed
+  row across table-cell boundaries, band-nav packing for short links
+  in sibling cells of one coloured band.
+- length() cap raised 10->24 chars: GOV.UK width:66.6666666667% was
+  rejected, leaving width:100% in force (search full container).
+  Nested @media fixture covers the homepage search column.
+- Tofu glyphs: unmapped scripts render .notdef boxes (wide CJK,
+  narrow Arabic/Hebrew/etc.) instead of ???; combining marks/joiners
+  collapse to space. No real Arabic/CJK shaping or glyph coverage.
+- Fixture BROWSER_PIXEL4 (detail bit 47): HN nested 85% table card +
+  story-row offset + mobile media query not applying at 1219px,
+  GOV.UK flex logo-left/menu-right + nested-media 66% search column,
+  Wikipedia grid-template header/page, Bing centred 596px search,
+  Arabic/CJK tofu. Older pixel fixture updated to tofu sentinels;
+  mixed-grid lone short link keeps 120px track.
+- Qualification: UEFI build exit 0, BASE.EFI 22329344 bytes,
+  smoke 512 PASS and smoke 256 PASS, BROWSER_PIXEL4_OK,
+  BROWSER_PIXEL3_OK, BBC_LAYOUT_OK detail 0x01ffffffffffffff,
+  SELFTEST_DETAIL 0x0000ffffffffffff (all 48 bits), no FAIL.
+  Host/network browse suites not rerun this cycle.
+- Screenshot gate (shot-build only; sandbox CA rotated at the 21:00
+  environment restart, prepare_tls.py rerun in shot-build + relink):
+  pixel4 captures HN/GOV.UK/Wikipedia/Bing/example, pixel4b HN/GOV.UK
+  after <center>/length fixes. GOV.UK logo left, Menu right, search
+  now in the 66% column. Wikipedia header logo/search/account spread,
+  content full width, Welcome box fragment remains. Bing photo +
+  search still left-of-centre/too wide, nav jammed in dark box, blue
+  square button, no footer. example.com centred paragraph with tofu
+  boxes, other language paragraphs/link missing. HN real page still
+  paints near full width (diag: cont_w 1215, anc_w 0, off_x ~2, as
+  if the max-width:750px mobile width:100% rule applied) although
+  the fixture with the same media query at 1219px passes; cause not
+  yet isolated. Nothing pushed.

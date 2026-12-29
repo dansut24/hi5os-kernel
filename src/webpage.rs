@@ -32,11 +32,11 @@ static mut RULES:[Rule;RULE_CAP]=[EMPTY_RULE;RULE_CAP];
 const TEXT:usize=192;
 // Store up to two enclosing horizontal groups, then the innermost group.
 // The page cache owns this geometry; it does not rely on another tab's DOM.
-#[derive(Clone,Copy)]struct LayoutGroup{id:u16,item:u16,cols:u8,tracks:[u16;4],gap:u8,justify:u8,max_w:u16,center:bool,align:u8}
-const NO_GROUP:LayoutGroup=LayoutGroup{id:0,item:0,cols:0,tracks:[0;4],gap:0,justify:0,max_w:0,center:false,align:0};
+#[derive(Clone,Copy)]struct LayoutGroup{id:u16,item:u16,cols:u8,tracks:[u16;4],gap:u8,justify:u8,max_w:u16,center:bool,align:u8,off:u16}
+const NO_GROUP:LayoutGroup=LayoutGroup{id:0,item:0,cols:0,tracks:[0;4],gap:0,justify:0,max_w:0,center:false,align:0,off:0};
 const GROUP_DEPTH:usize=3;
-#[derive(Clone,Copy)]struct Block{buf:[u8;TEXT],len:usize,kind:u8,color:Option<Color>,bg:Option<Color>,id:[u8;32],id_len:usize,link:u16,image:u8,align:u8,padding:u8,margin:u8,hidden:bool,display:Option<bool>,align_set:bool,layout:u8,columns:u8,tracks:[u16;4],gap:u8,group:u16,item:u16,group_cols:u8,group_tracks:[u16;4],group_gap:u8,outer:[LayoutGroup;GROUP_DEPTH-1],outer_len:u8,flow:u16,node:u16,width_px:u16,width_pct:u8,max_px:u16,max_pct:u8,min_h:u16,auto_margin:bool,list_none:bool,abs_pos:bool,clip_hidden:bool,button:bool,declared:u32,flex_column:bool,inline_display:bool,underline:Option<bool>,font_px:u8,font_bold:Option<bool>,line_h_pct:u16,line_h_px:u16,indent_hidden:bool,float_pack:bool,vis_hidden:bool,opacity_zero:bool,gone:bool,bg2:Option<Color>,border_color:Option<Color>,border_w:u8,radius:u8,shadow:bool,flex_grow:u8,justify:u8,pack_justify:u8,group_justify:u8,group_max:u16,group_center:bool,neg_offset:bool,video:bool,anc_bg:Option<Color>,pad_v:u8,mar_v:u8,push_right:bool,push_left:bool,align_items:u8,group_align:u8,brk:u16,box_sizing:bool,colspan:u8,pos_x:i16,pos_y:i16,pos_flags:u8,z:i16,rel_pos:bool,aspect_w:u16,aspect_h:u16,min_px:u16,js_hidden:bool,nowrap:bool,font_face:u8,canvas:bool,media:u8,space_before:bool,float_right:bool,anc_w:u16,anc_center:bool,bg_pos_x:i16,bg_pos_y:i16}
-const EMPTY:Block=Block{buf:[0;TEXT],len:0,kind:0,color:None,bg:None,id:[0;32],id_len:0,link:0,image:0,align:0,padding:0,margin:0,hidden:false,display:None,align_set:false,layout:0,columns:0,tracks:[0;4],gap:0,group:0,item:0,group_cols:0,group_tracks:[0;4],group_gap:0,outer:[NO_GROUP;GROUP_DEPTH-1],outer_len:0,flow:0,node:0,width_px:0,width_pct:0,max_px:0,max_pct:0,min_h:0,auto_margin:false,list_none:false,abs_pos:false,clip_hidden:false,button:false,declared:0,flex_column:false,inline_display:false,underline:None,font_px:0,font_bold:None,line_h_pct:0,line_h_px:0,indent_hidden:false,float_pack:false,vis_hidden:false,opacity_zero:false,gone:false,bg2:None,border_color:None,border_w:0,radius:0,shadow:false,flex_grow:0,justify:0,pack_justify:0,group_justify:0,group_max:0,group_center:false,neg_offset:false,video:false,anc_bg:None,pad_v:0,mar_v:0,push_right:false,push_left:false,align_items:0,group_align:0,brk:0,box_sizing:false,colspan:0,pos_x:0,pos_y:0,pos_flags:0,z:0,rel_pos:false,aspect_w:0,aspect_h:0,min_px:0,js_hidden:false,nowrap:false,font_face:0,canvas:false,media:0,space_before:false,float_right:false,anc_w:0,anc_center:false,bg_pos_x:0,bg_pos_y:0};
+#[derive(Clone,Copy)]struct Block{buf:[u8;TEXT],len:usize,kind:u8,color:Option<Color>,bg:Option<Color>,id:[u8;32],id_len:usize,link:u16,image:u8,align:u8,padding:u8,margin:u8,hidden:bool,display:Option<bool>,align_set:bool,layout:u8,columns:u8,tracks:[u16;4],gap:u8,group:u16,item:u16,group_cols:u8,group_tracks:[u16;4],group_gap:u8,outer:[LayoutGroup;GROUP_DEPTH-1],outer_len:u8,flow:u16,node:u16,width_px:u16,width_pct:u8,max_px:u16,max_pct:u8,min_h:u16,auto_margin:bool,list_none:bool,abs_pos:bool,clip_hidden:bool,button:bool,declared:u32,flex_column:bool,inline_display:bool,underline:Option<bool>,font_px:u8,font_bold:Option<bool>,line_h_pct:u16,line_h_px:u16,indent_hidden:bool,float_pack:bool,vis_hidden:bool,opacity_zero:bool,gone:bool,bg2:Option<Color>,border_color:Option<Color>,border_w:u8,radius:u8,shadow:bool,flex_grow:u8,justify:u8,pack_justify:u8,group_justify:u8,group_max:u16,group_center:bool,neg_offset:bool,video:bool,anc_bg:Option<Color>,pad_v:u8,mar_v:u8,push_right:bool,push_left:bool,align_items:u8,group_align:u8,brk:u16,box_sizing:bool,colspan:u8,pos_x:i16,pos_y:i16,pos_flags:u8,z:i16,rel_pos:bool,aspect_w:u16,aspect_h:u16,min_px:u16,js_hidden:bool,nowrap:bool,font_face:u8,canvas:bool,media:u8,space_before:bool,float_right:bool,anc_w:u16,anc_center:bool,bg_pos_x:i16,bg_pos_y:i16,off_x:u16,cont_w:u16,group_off:u16}
+const EMPTY:Block=Block{buf:[0;TEXT],len:0,kind:0,color:None,bg:None,id:[0;32],id_len:0,link:0,image:0,align:0,padding:0,margin:0,hidden:false,display:None,align_set:false,layout:0,columns:0,tracks:[0;4],gap:0,group:0,item:0,group_cols:0,group_tracks:[0;4],group_gap:0,outer:[NO_GROUP;GROUP_DEPTH-1],outer_len:0,flow:0,node:0,width_px:0,width_pct:0,max_px:0,max_pct:0,min_h:0,auto_margin:false,list_none:false,abs_pos:false,clip_hidden:false,button:false,declared:0,flex_column:false,inline_display:false,underline:None,font_px:0,font_bold:None,line_h_pct:0,line_h_px:0,indent_hidden:false,float_pack:false,vis_hidden:false,opacity_zero:false,gone:false,bg2:None,border_color:None,border_w:0,radius:0,shadow:false,flex_grow:0,justify:0,pack_justify:0,group_justify:0,group_max:0,group_center:false,neg_offset:false,video:false,anc_bg:None,pad_v:0,mar_v:0,push_right:false,push_left:false,align_items:0,group_align:0,brk:0,box_sizing:false,colspan:0,pos_x:0,pos_y:0,pos_flags:0,z:0,rel_pos:false,aspect_w:0,aspect_h:0,min_px:0,js_hidden:false,nowrap:false,font_face:0,canvas:false,media:0,space_before:false,float_right:false,anc_w:0,anc_center:false,bg_pos_x:0,bg_pos_y:0,off_x:0,cont_w:0,group_off:0};
 #[derive(Clone,Copy)]pub struct Page{viewport:usize,links:[(u32,u16);PAGE_LINK_CAP],link_count:usize,link_bytes:[u8;PAGE_URL_BYTES],link_used:usize,blocks:[Block;MAX],pub count:usize,pub styled:usize,pub css_rules:usize,pub images:usize,pub scripts:usize,pub stylesheets:[Link;CSS_LIMIT],pub stylesheet_count:usize,pub image_urls:[Link;IMAGE_LIMIT],pub image_count:usize,pub loaded_images:usize,pub dom_nodes:usize,pub requires_js:bool,pub empty_document:bool,pub truncated:bool,pub form:Form,pub form_focus:bool,title:[u8;96],title_len:usize,pub diag_dropped_selector:usize,pub diag_dropped_at:usize,pub diag_dropped_decl:usize,pub diag_hidden_dropped:usize,pub diag_first_heading:usize,pub diag_rule_cap_dropped:usize,pub bg_image:u8,pub page_bg:Option<Color>,pub media_urls:[Link;8],pub media_flags:[u8;8],pub media_count:usize,pub canvas_count:usize,pub csp_blocked:usize,pub inset_x:u16,pub inset_top:u16}
 pub static mut PAGE:Page=Page::new();
 // Host-injected document.cookie value for the next JS bootstrap.
@@ -153,7 +153,7 @@ fn length(s:&[u8])->Option<u16>{
         else if let Some(v)=s.strip_suffix(b"ch"){(v,8,1)}
         else if let Some(v)=s.strip_suffix(b"ex"){(v,8,1)}
         else{(s.strip_suffix(b"px").unwrap_or(s),1,1)};
-    if v.is_empty()||v.len()>10{return None;}let(mut whole,mut frac,mut den,mut dot,mut digits)=(0u32,0u32,1u32,false,0);
+    if v.is_empty()||v.len()>24{return None;}let(mut whole,mut frac,mut den,mut dot,mut digits)=(0u32,0u32,1u32,false,0);
     for &b in v{if b==b'.'&&!dot{dot=true;continue;}if !b.is_ascii_digit(){return None;}digits+=1;if dot{if den<10000{frac=frac*10+(b-48)as u32;den*=10;}}else{whole=whole.checked_mul(10)?.checked_add((b-48)as u32)?;if whole>10000{return None;}}}
     if digits==0{return None;}Some(((whole*num+(frac*num+den/2)/den+uden/2)/uden).min(2048)as u16)
 }
@@ -183,11 +183,17 @@ fn track(s:&[u8])->Option<u16>{
         if max==b"auto"{return Some(AUTO_TRACK);}
         let _=min;if !max.ends_with(b"fr"){return None;}max
     }else{s};
-    if s==b"auto"{return Some(AUTO_TRACK);}
-    let (n,fixed)=if let Some(v)=s.strip_suffix(b"px"){(v,true)}else{(s.strip_suffix(b"fr")?,false)};
-    if n.is_empty()||n.len()>4||!n.iter().all(u8::is_ascii_digit){return None;}
-    let mut x=0u16;for b in n{x=x*10+(b-48)as u16;}
-    if x==0||x>2048{return None;}Some(if fixed{x|FIXED_TRACK}else{x})
+    if matches!(s,b"auto"|b"min-content"|b"max-content")||s.starts_with(b"fit-content("){return Some(AUTO_TRACK);}
+    if let Some(v)=s.strip_suffix(b"fr"){
+        if v.is_empty()||v.len()>4||!v.iter().all(|b|b.is_ascii_digit()||*b==b'.'){return None;}
+        // Fractional fr (0.5fr) rounds to 1 in the bounded model.
+        let x=length(v).unwrap_or(1).max(1);return Some(x.min(16));
+    }
+    // Fixed tracks in any CSS length unit (Wikipedia 12.25rem sidebar,
+    // 15.5rem header column); % tracks resolve as auto (no viewport
+    // basis in style()).
+    if s.ends_with(b"%"){return Some(AUTO_TRACK);}
+    let x=length(s)?;if x==0||x>2048{return None;}Some(x|FIXED_TRACK)
 }
 fn grid_tracks(s:&[u8])->Option<(u8,[u16;4])>{
     let s=trim(s);let mut tracks=[0u16;4];let mut n=0;
@@ -317,9 +323,14 @@ fn line_height(v:&[u8])->Option<(u16,u16)>{
 // previously reset width/max, so a centred max-width container's text
 // ran full viewport width.
 fn container_cap(parent:&Block,viewport:usize)->u16{
+    // Percentage widths resolve against the containing block (the
+    // parent's own effective width, carried in max_px), not the
+    // viewport: GOV.UK search column is 66% of the 960px container
+    // (633px), not 66% of a 1219px viewport (806px).
+    let basis=if parent.cont_w>0{(parent.cont_w as usize).min(viewport)}else{viewport};
     let mut cap=0usize;
     for n in [parent.width_px as usize,parent.max_px as usize]{if n>0{cap=if cap==0{n}else{cap.min(n)};}}
-    for pct in [parent.width_pct,parent.max_pct]{if pct>0&&pct<100{let n=viewport*pct as usize/100;if n>0{cap=if cap==0{n}else{cap.min(n)};}}}
+    for pct in [parent.width_pct,parent.max_pct]{if pct>0&&pct<100{let n=basis*pct as usize/100;if n>0{cap=if cap==0{n}else{cap.min(n)};}}}
     let cap=cap.saturating_sub(2*parent.padding as usize);if cap<120{0}else{cap.min(65535) as u16}
 }
 fn style(b:&mut Block,s:&[u8],important:bool,vars:Option<&[CssVar]>){
@@ -395,8 +406,22 @@ fn style(b:&mut Block,s:&[u8],important:bool,vars:Option<&[CssVar]>){
             }else if v==b"auto"||v.ends_with(b" auto"){b.margin=0;b.auto_margin=true;if let Some((mv,_))=spacing_vh(v){b.mar_v=mv;}MARGIN}
             else if let Some((mv,mh))=spacing_vh(v){b.mar_v=mv;b.margin=mh;b.auto_margin=false;MARGIN}else{0}}
         else if k.eq_ignore_ascii_case(b"margin-inline"){if v==b"auto"||v==b"auto auto"{b.margin=0;b.auto_margin=true;MARGIN}else if let Some(n)=spacing(v){b.margin=n;b.auto_margin=false;MARGIN}else{0}}
-        else if k.eq_ignore_ascii_case(b"gap")||k.eq_ignore_ascii_case(b"grid-gap"){if let Some(n)=spacing(v){b.gap=n.min(24);GAP}else{0}}
+        else if k.eq_ignore_ascii_case(b"gap")||k.eq_ignore_ascii_case(b"grid-gap")||k.eq_ignore_ascii_case(b"column-gap")||k.eq_ignore_ascii_case(b"row-gap"){if let Some(n)=spacing(v){b.gap=n.min(24);GAP}else{0}}
         else if k.eq_ignore_ascii_case(b"grid-template-columns"){if v==b"none"{b.columns=0;b.tracks=[0;4];GRID}else if let Some((n,t))=grid_tracks(v){b.columns=n;b.tracks=t;GRID}else{0}}
+        else if k.eq_ignore_ascii_case(b"grid-template"){
+            // Shorthand: <rows> / <columns> (Wikipedia page container
+            // `min-content 1fr min-content / 12.25rem minmax(0,1fr)`,
+            // header `auto / 15.5rem minmax(0,1fr)`, mw-body
+            // `... / minmax(0,59.25rem) min-content`). Areas-only form
+            // derives the column count from the first quoted row.
+            if v==b"none"{b.columns=0;b.tracks=[0;4];GRID}
+            else if let Some(at)=css_delimiter(v,b'/'){
+                if let Some((n,t))=grid_tracks(trim(&v[at+1..])){b.columns=n;b.tracks=t;GRID}else{0}
+            }else if v.first()==Some(&b'\'')||v.first()==Some(&b'"'){
+                let q=v[0];let end=v[1..].iter().position(|c|*c==q).map(|e|e+1).unwrap_or(v.len());
+                let n=v[1..end].split(|c|c.is_ascii_whitespace()).filter(|t|!t.is_empty()).count();
+                if (1..=4).contains(&n){b.columns=n as u8;b.tracks=[1;4];GRID}else{0}
+            }else{0}}
         else if k.eq_ignore_ascii_case(b"flex-direction"){if matches!(v,b"row"|b"column"){b.flex_column=v==b"column";DIRECTION}else{0}}
         else if k.eq_ignore_ascii_case(b"flex-flow"){if let Some(dir)=v.split(|c|c.is_ascii_whitespace()).find(|p|matches!(*p,b"row"|b"column")){b.flex_column=dir==b"column";DIRECTION}else{0}}
         else if k.eq_ignore_ascii_case(b"float"){if matches!(v,b"left"|b"right"){b.float_pack=true;b.float_right=v==b"right";FLOAT}else if v==b"none"{b.float_pack=false;b.float_right=false;FLOAT}else{0}}
@@ -879,12 +904,9 @@ impl Page{
     fn text(&mut self,b:&mut Block,t:&[u8]){
         let mut i=0;while i<t.len()&&self.count<MAX{let mut ch=t[i];let mut step=1;if ch==b'&'{if let Some((v,n))=numeric_entity(&t[i..]){ch=v;step=n;}else{for(s,v)in[(b"&amp;".as_slice(),b'&'),(b"&lt;",b'<'),(b"&gt;",b'>'),(b"&quot;",b'"'),(b"&#39;",b'\''),(b"&nbsp;",b' '),(b"&copy;",b'c')]{if t[i..].starts_with(s){ch=v;step=s.len();break;}}}}
             if ch.is_ascii_whitespace(){ch=b' ';if b.len==0{b.space_before=true;i+=step;continue;}if b.buf[b.len-1]==b' '{i+=step;continue;}}
-            if ch>=128{if let Some((v,n))=utf8_ascii(&t[i..]){ch=v;step=n;}else if ch&0xc0==0x80{i+=step;continue;}else{ch=b'?';}}
-            // Collapse a run of unmapped non-ASCII glyphs (CJK/Arabic
-            // text in the ASCII atlas) to a single '?' per word instead
-            // of '?????' spam (example.com language list).
-            if ch==b'?'&&step>1&&b.len>0&&b.buf[b.len-1]==b'?'{i+=step;continue;}
-            if ch>=32&&ch<127{if b.len==TEXT{
+            if ch>=128{if let Some((v,n))=utf8_ascii(&t[i..]){ch=v;step=n;}else if ch&0xc0==0x80{i+=step;continue;}else{ch=2;}}
+            // Tofu sentinels (1 wide / 2 narrow) pass through per glyph.
+            if (ch>=32&&ch<127)||matches!(ch,1|2){if b.len==TEXT{
                 // Break the 192-byte block at a word boundary, not
                 // mid-word: the tail word moves to the continuation
                 // block (Wikipedia "collabor/ated" across blocks).
@@ -1110,14 +1132,14 @@ impl Page{
                 // header containers are full-bleed blue).
                 let par=&computed[depth-1];
                 next.anc_w=if par.width_px>0{par.width_px}
-                    else if par.width_pct>0&&par.width_pct<100{(self.viewport*par.width_pct as usize/100)as u16}
+                    else if par.width_pct>0&&par.width_pct<100{((if par.cont_w>0{par.cont_w as usize}else{self.viewport})*par.width_pct as usize/100)as u16}
                     else if par.anc_w>0{par.anc_w}else{0};
                 next.anc_center=par.auto_margin||par.align==1||par.anc_center;
             }else{next.anc_w=computed[depth-1].anc_w;next.anc_center=computed[depth-1].anc_center;}next.neg_offset=false;next.video=false;next.canvas=false;next.media=0;next.space_before=false;next.pack_justify=computed[depth-1].justify;next.button=tag.eq_ignore_ascii_case(b"button");if !void&&!inline_tag(tag){next.flow=node as u16;}let parent=computed[depth-1];if parent.layout==1||parent.layout==2{
                 if parent.group!=0&&parent.group!=parent.node{
-                    if (next.outer_len as usize)<next.outer.len(){let n=next.outer_len as usize;next.outer[n]=LayoutGroup{id:parent.group,item:parent.item,cols:parent.group_cols,tracks:parent.group_tracks,gap:parent.group_gap,justify:parent.group_justify,max_w:parent.group_max,center:parent.group_center,align:parent.group_align};next.outer_len+=1;}
+                    if (next.outer_len as usize)<next.outer.len(){let n=next.outer_len as usize;next.outer[n]=LayoutGroup{id:parent.group,item:parent.item,cols:parent.group_cols,tracks:parent.group_tracks,gap:parent.group_gap,justify:parent.group_justify,max_w:parent.group_max,center:parent.group_center,align:parent.group_align,off:parent.group_off};next.outer_len+=1;}
                 }
-                next.group=parent.node;next.item=node as u16;next.group_cols=if parent.layout==2{if parent.columns==0{2}else{parent.columns.min(4)}}else{FLOW_CELLS as u8};next.group_tracks=if parent.layout==2{parent.tracks}else{[0;4]};next.group_gap=parent.gap.max(4);next.group_justify=parent.justify;next.group_align=parent.align_items;next.group_max=container_cap(&parent,self.viewport);next.group_center=parent.auto_margin;}
+                next.group=parent.node;next.item=node as u16;next.group_cols=if parent.layout==2{if parent.columns==0{2}else{parent.columns.min(4)}}else{FLOW_CELLS as u8};next.group_tracks=if parent.layout==2{parent.tracks}else{[0;4]};next.group_gap=parent.gap.max(4);next.group_justify=parent.justify;next.group_align=parent.align_items;next.group_max=container_cap(&parent,self.viewport);next.group_center=parent.auto_margin;next.group_off=parent.off_x.saturating_add(parent.padding as u16);}
             self.push(&mut b);
             if heading||tag.eq_ignore_ascii_case(b"strong"){next.kind=1;}
             // UA heading sizes (h1 2em .. h4 1em); author CSS wins via merge.
@@ -1184,7 +1206,36 @@ impl Page{
             // position:absolute: a clip alone, or a declared 1px width with a
             // declared <=1px height/min-height, is gone. Width/height must be
             // declared on this element (unset is 0/auto, not <=1).
-            {let cap=container_cap(&computed[depth-1],self.viewport);if cap>0&&(next.max_px==0||next.max_px>cap){next.max_px=cap;if computed[depth-1].auto_margin{next.auto_margin=true;}}}
+            {
+                // Containing-block geometry (pixel burn-down): every
+                // element carries its containing width (cont_w), its
+                // effective width (max_px) and its absolute left offset
+                // (off_x). A centred container (margin:auto + declared
+                // width/max-width: GOV.UK 960px, HN 85% table, Bing
+                // 596px search, example 26em body) offsets its whole
+                // subtree once; descendants inherit that offset instead
+                // of each re-centring its own narrower box (which put
+                // the GOV.UK logo in the middle of its flex-grow cell
+                // and the search column at 66% of the viewport).
+                // Nested tables/containers propagate eff width through
+                // max_px, so an inner table at width:100% still caps
+                // at the outer 85%.
+                let parent=&computed[depth-1];
+                let containing=if parent.max_px>0{(parent.max_px as usize).saturating_sub(2*parent.padding as usize).max(40)}else{self.viewport};
+                let mut eff=containing;
+                for n in [next.width_px as usize,next.max_px as usize]{if n>0{eff=eff.min(n);}}
+                for pct in [next.width_pct,next.max_pct]{if pct>0&&pct<100{eff=eff.min(containing*pct as usize/100);}}
+                if next.min_px>0{eff=eff.max((next.min_px as usize).min(containing));}
+                next.cont_w=containing.min(65535) as u16;
+                // <center> centres block children too (HN 85% table):
+                // parent align==1 without align_set is the center
+                // element, not CSS text-align (which would not centre
+                // a block box). Declared width only, so full-width
+                // children keep offset 0.
+                let centre=if eff<containing&&(next.auto_margin||(parent.align==1&&!parent.align_set&&(next.width_px>0||next.width_pct>0&&next.width_pct<100||next.max_px>0||next.max_pct>0&&next.max_pct<100))){(containing-eff)/2}else{0};
+                next.off_x=(parent.off_x as usize+parent.padding as usize+centre).min(65535) as u16;
+                next.max_px=eff.min(65535) as u16;
+            }
             if tag.eq_ignore_ascii_case(b"html")||tag.eq_ignore_ascii_case(b"body"){if let Some(c)=next.bg{self.page_bg=Some(c);}}
             // Body margin/padding is the page inset (UA default 8px when
             // the author declares no body margin: HN; explicit 0: GOV.UK/
@@ -2954,7 +3005,7 @@ document.createRange=()=>({setStart(){},setEnd(){},selectNodeContents(){},collap
         }
         line+(2*(b.pad_v.max(b.padding.min(12)) as usize+b.mar_v as usize)).min(40)
     }
-    fn box_width(b:&Block,w:usize)->usize{let mut n=w;if b.width_px>0{n=n.min(b.width_px as usize);}else if b.width_pct>0{n=n.min(w*b.width_pct as usize/100);}if b.max_px>0{n=n.min(b.max_px as usize);}else if b.max_pct>0{n=n.min(w*b.max_pct as usize/100);}n.max(1)}
+    fn box_width(b:&Block,w:usize)->usize{let mut n=w;if b.width_px>0{n=n.min(b.width_px as usize);}if b.width_pct>0{n=n.min(w*b.width_pct as usize/100);}if b.max_px>0{n=n.min(b.max_px as usize);}if b.max_pct>0{n=n.min(w*b.max_pct as usize/100);}n.max(1)}
     fn photo(b:&Block)->Option<PhotoView<'static>>{let i=(b.image as usize).checked_sub(1)?;if i<BASE_IMAGES{let p=unsafe{&(*core::ptr::addr_of!(PHOTOS))[i]};(p.w>0&&p.h>0).then_some(PhotoView{w:p.w,h:p.h,bytes:&p.bytes})}else{let p=unsafe{(&*core::ptr::addr_of!(EXTRA_PHOTOS)).get(i-BASE_IMAGES)?.as_deref()?};Some(PhotoView{w:p.w,h:p.h,bytes:&p.bytes})}}
     // Batch 4: declared CSS/attribute size is honoured exactly. The old
     // code treated any declared width as "fill the column", so a 16px nav
@@ -3007,7 +3058,7 @@ document.createRange=()=>({setStart(){},setEnd(){},selectNodeContents(){},collap
                 +if b.padding>0||b.margin>0{8}else{2},
         };
         if b.max_px>0{w=w.min(b.max_px as usize);}
-        if b.max_pct>0&&b.max_pct<100{w=w.min((width*b.max_pct as usize/100).max(1));}
+        if b.max_pct>0{w=w.min((width*b.max_pct as usize/100).max(1));}
         if b.min_px>0{w=w.max((b.min_px as usize).min(width));}
         w.max(1)
     }
@@ -3046,7 +3097,7 @@ document.createRange=()=>({setStart(){},setEnd(){},selectNodeContents(){},collap
     }
     fn group_at(b:&Block,level:usize)->LayoutGroup{
         if level<(b.outer_len as usize){return b.outer[level];}
-        if level==b.outer_len as usize{return LayoutGroup{id:b.group,item:b.item,cols:b.group_cols,tracks:b.group_tracks,gap:b.group_gap,justify:b.group_justify,max_w:b.group_max,center:b.group_center,align:b.group_align};}
+        if level==b.outer_len as usize{return LayoutGroup{id:b.group,item:b.item,cols:b.group_cols,tracks:b.group_tracks,gap:b.group_gap,justify:b.group_justify,max_w:b.group_max,center:b.group_center,align:b.group_align,off:b.group_off};}
         NO_GROUP
     }
     fn card_height(&self,cell:&Cell,level:usize)->usize{
@@ -3072,7 +3123,7 @@ document.createRange=()=>({setStart(){},setEnd(){},selectNodeContents(){},collap
                 let probe=Cell{index:starts[0],start:0,end:self.blocks[starts[0]].len,x:0,w:width,last:ends[0],dy:0};
                 if self.card_height(&probe,level+1)>190{
                     let eff=if group.max_w>0{width.min(group.max_w as usize)}else{width};
-                    let xoff=if group.center{width.saturating_sub(eff)/2}else{0};
+                    let xoff=if level==0{(group.off as usize).saturating_sub(self.inset_x as usize)}else if group.center{width.saturating_sub(eff)/2}else{0};
                     if let Some(mut inner)=self.next_row_in(eff,index,offset,end_index,level+1){
                         for cell in &mut inner.cells[..inner.len]{cell.x+=xoff;}
                         return Some(inner);
@@ -3082,7 +3133,7 @@ document.createRange=()=>({setStart(){},setEnd(){},selectNodeContents(){},collap
             let gap=group.gap as usize;let explicit=group.tracks[0]!=0;let flex=group.cols as usize==FLOW_CELLS;let tracks=if flex{count}else if explicit||group.cols<4{group.cols as usize}else{count};
             if flex&&count>1{
                 let eff=if group.max_w>0{width.min(group.max_w as usize)}else{width};
-                let xoff=if group.center{width.saturating_sub(eff)/2}else{0};
+                let xoff=if level==0{(group.off as usize).saturating_sub(self.inset_x as usize)}else if group.center{width.saturating_sub(eff)/2}else{0};
                 // Intrinsic-width text-only flex items can share one navigation row.
                 // Stop before overflowing; remaining siblings stay available for scrolling.
                 let mut x=0usize;let mut accepted=0usize;let mut h=0usize;
@@ -3209,8 +3260,13 @@ document.createRange=()=>({setStart(){},setEnd(){},selectNodeContents(){},collap
                         }
                     }
                 }
-                let eff=if group.max_w>0{width.min(group.max_w as usize)}else{width};let xoff=if group.center{width.saturating_sub(eff)/2}else{0};
-                if let Some(widths)=track_widths(eff,gap,tracks,resolved){
+                let eff=if group.max_w>0{width.min(group.max_w as usize)}else{width};let xoff=if level==0{(group.off as usize).saturating_sub(self.inset_x as usize)}else if group.center{width.saturating_sub(eff)/2}else{0};
+                // A lone visible item in a multi-track grid (Wikipedia
+                // content beside a hidden/unpinned sidebar track) spans
+                // the container instead of being squeezed into the
+                // first fixed track.
+                let widths=if count==1&&tracks>1&&(b.len>40||b.kind>=2){let mut w=[0usize;4];w[0]=eff;Some(w)}else{track_widths(eff,gap,tracks,resolved)};
+                if let Some(widths)=widths{
                 row.len=count;row.h=0;let mut x=xoff;for i in 0..count{let v=&self.blocks[starts[i]];let cw=widths[i];let cell=Cell{index:starts[i],start:0,end:v.len,x,w:cw,last:ends[i],dy:0};
                     row.h=row.h.max(self.card_height(&cell,level+1));row.cells[i]=cell;x+=cw+gap;
                 }if row.h<=200{*index=at;return Some(row);}row=LayoutRow{cells:[Cell{index:*index,start:*offset,end:b.len,x:0,w:width,last:0,dy:0};FLOW_CELLS],len:1,h:Self::cell_height(b,width)};
@@ -3254,12 +3310,22 @@ document.createRange=()=>({setStart(){},setEnd(){},selectNodeContents(){},collap
                 let same_group=if group.id==0{g.id==0}else{g.id==group.id&&g.item==group.item};
                 let punct=v.len<=2&&v.buf[..v.len].iter().all(|c|matches!(c,b','|b'.'|b';'|b':'|b'!'|b'?'|b')'|b']'));
                 let same_flow=(v.flow==b.flow&&v.brk==b.brk)||(v.float_pack&&b.float_pack)||punct;
-                let nav_shape=group.id!=0&&g.id==group.id&&(v.len<=40||Self::small_image(v)||matches!(v.kind,3|4))&&(b.len<=40||Self::small_image(b)||matches!(b.kind,3|4));
+                // Table nav (HN): short links in sibling cells of one
+                // coloured band share containing geometry even though
+                // the level-0 group id is 0 (outer table has no flex
+                // ancestor); pack them, story links sit on a different
+                // band colour and break the run.
+                let band_nav=group.id==0&&v.link!=0&&b.link!=0&&v.len<=40&&b.len<=40
+                    &&v.off_x==b.off_x&&v.cont_w==b.cont_w&&v.anc_bg.is_some()&&v.anc_bg==b.anc_bg;
+                let nav_shape=(group.id!=0&&g.id==group.id||band_nav)&&(v.len<=40||Self::small_image(v)||matches!(v.kind,3|4))&&(b.len<=40||Self::small_image(b)||matches!(b.kind,3|4));
                 if !packable(v)||!(same_group||nav_shape)||!(same_flow||nav_shape){break;}
                 // A section heading must not pack into a preceding
                 // control/image row (GOV.UK "Popular on GOV.UK" joined
                 // the search row).
                 if count>0&&v.kind==1&&v.font_px>=24&&(0..count).any(|j|self.blocks[row.cells[j].index].kind>=2){break;}
+                // A right-aligned fragment ends the packed row (HN login
+                // must not pack the next story's rank beside it).
+                if count>0&&self.blocks[row.cells[count-1].index].align==2&&v.align!=2&&v.flow!=self.blocks[row.cells[count-1].index].flow{break;}
                 if !(same_group&&same_flow){
                     // Cross-item packing is for nav links/controls,
                     // not headings or prose (Wikipedia welcome was
@@ -3288,7 +3354,11 @@ document.createRange=()=>({setStart(){},setEnd(){},selectNodeContents(){},collap
                 // node was dropped at parse, so packed prose ran
                 // together ("freeencyclopedia", Wikipedia 710d).
                 // space_before restores one space-width gap.
-                let gap=if count>0&&v.space_before&&!hug{(Self::font_size(v)/4).max(3)as usize}else{0};
+                // Cross-item nav packing (Bing scopes, Wikipedia tabs):
+                // separate li items get a real gap, not jammed text.
+                let item_key=if v.item!=0{v.item}else{g.item};
+                let nav_gap=count>0&&!hug&&!(same_group&&same_flow)&&item_key!=0&&seen_items[count-1]!=item_key;
+                let gap=if nav_gap{14}else if count>0&&v.space_before&&!hug{(Self::font_size(v)/4).max(3)as usize}else{0};
                 // Absolutely-positioned icon inside a button (GOV.UK
                 // search submit SVG) overlays the button cell centred
                 // instead of consuming its own column beside it.
@@ -3298,8 +3368,13 @@ document.createRange=()=>({setStart(){},setEnd(){},selectNodeContents(){},collap
                 row.cells[count]=Cell{index:at,start:0,end:v.len,x:xpos,w:cw,last:0,dy:0};
                 if !overlay{used=xpos+cw;}count+=1;at+=1;
             }if count>1&&(!nav_used||count>=3){
-                let eff=if b.max_px>0{width.min(b.max_px as usize)}else{width};
-                let base=if b.auto_margin{width.saturating_sub(eff)/2}else{0};
+                // Containing width/offset of the packed run: the widest
+                // containing block among its cells (HN nav links sit in
+                // the 85% table even though the logo cell is 18px; GOV.UK
+                // search sits in the 633px column at the container edge).
+                let eff=(0..count).map(|j|self.blocks[row.cells[j].index].cont_w as usize).max().unwrap_or(0);
+                let eff=if eff>0{eff.min(width)}else{width};
+                let base=if level==0{(0..count).map(|j|self.blocks[row.cells[j].index].off_x as usize).min().unwrap_or(0).saturating_sub(self.inset_x as usize)}else{0};
                 let leftover=eff.saturating_sub(used);
                 let grow_at=(0..count).find(|&j|{let v=&self.blocks[row.cells[j].index];v.kind==3&&v.width_pct>=100})
                     .or_else(||{
@@ -3322,6 +3397,11 @@ document.createRange=()=>({setStart(){},setEnd(){},selectNodeContents(){},collap
                 let float_at=(0..count).find(|&j|{let v=&self.blocks[row.cells[j].index];v.float_pack&&v.float_right});
                 if leftover>0&&float_at.is_some()&&float_at.unwrap()>0{let at=float_at.unwrap();for (j,cell) in row.cells[..count].iter_mut().enumerate(){cell.x+=base+if j>=at{leftover}else{0};}}
                 else if leftover>0&&push_at.is_some(){let at=push_at.unwrap();for (j,cell) in row.cells[..count].iter_mut().enumerate(){cell.x+=base+if j>=at{leftover}else{0};}}
+                else if leftover>0&&count>1&&self.blocks[row.cells[count-1].index].align==2&&self.blocks[row.cells[0].index].align!=2{
+                    // Right-aligned final packed cell (HN login) takes
+                    // the leftover as left margin, like the flex former.
+                    for (j,cell) in row.cells[..count].iter_mut().enumerate(){cell.x+=base+if j==count-1{leftover}else{0};}
+                }
                 else if b.pack_justify==3&&count>1{for (j,cell) in row.cells[..count].iter_mut().enumerate(){cell.x+=base+leftover*j/(count-1);}}
                 else if b.pack_justify==4{for (j,cell) in row.cells[..count].iter_mut().enumerate(){cell.x+=base+leftover*(2*j+1)/(2*count);}}
                 else{let shift=base+if b.pack_justify==1||all_center{leftover/2}else if b.pack_justify==2||all_right{leftover}else{0};for cell in &mut row.cells[..count]{cell.x+=shift;}}
@@ -3332,7 +3412,17 @@ document.createRange=()=>({setStart(){},setEnd(){},selectNodeContents(){},collap
                 *index=at;return Some(row);}
             row.cells[0]=Cell{index:*index,start:*offset,end:b.len,x:0,w:width,last:0,dy:0};
         }
-        let bw=Self::box_width(b,width);let bx=if b.auto_margin||(b.align==1&&matches!(b.kind,2|3|4)){width.saturating_sub(bw)/2}else if b.float_right&&b.float_pack{width.saturating_sub(bw)}else if b.push_right{width.saturating_sub(bw)}else{0};row.cells[0].x=bx;row.cells[0].w=bw;row.h=Self::cell_height(b,bw);
+        let bw=Self::box_width(b,width);
+        let bx=if level==0{
+            let base=(b.off_x as usize).saturating_sub(self.inset_x as usize);
+            let cont=if b.cont_w>0{b.cont_w as usize}else{width};
+            if b.auto_margin&&bw<width{if cont>width{width.saturating_sub(bw)/2}else{base+cont.saturating_sub(bw)/2}}
+            else if b.align==1&&matches!(b.kind,2|3|4){base+cont.saturating_sub(bw)/2}
+            else if (b.float_right&&b.float_pack)||b.push_right{base+cont.saturating_sub(bw)}
+            else{base}
+        }else if b.auto_margin||(b.align==1&&matches!(b.kind,2|3|4)){width.saturating_sub(bw)/2}else if b.float_right&&b.float_pack{width.saturating_sub(bw)}else if b.push_right{width.saturating_sub(bw)}else{0};
+        let bx=bx.min(width.saturating_sub(bw.min(width)));
+        row.cells[0].x=bx;row.cells[0].w=bw;row.h=Self::cell_height(b,bw);
         let end=Self::line_end(b,bw,*offset);if *offset==0&&end==b.len{row.h=row.h.max((b.min_h as usize).min(if b.kind<=1{60}else{180}));}
         row.cells[0].end=end;if end>=b.len{*index+=1;*offset=0;}else{*offset=end;}Some(row)
     }
@@ -3376,6 +3466,7 @@ document.createRange=()=>({setStart(){},setEnd(){},selectNodeContents(){},collap
                 |((b.abs_pos as u64)<<56)|((b.nowrap as u64)<<57)
                 |((b.button as u64)<<58)|((b.video as u64)<<59)
                 |((b.auto_margin as u64)<<60)|((b.push_right as u64)<<61));
+            mix(b.off_x as u64|((b.cont_w as u64)<<16)|((b.group_off as u64)<<32));
             mix(b.aspect_w as u64|((b.aspect_h as u64)<<16)
                 |((b.pos_x as u16 as u64)<<32)|((b.pos_y as u16 as u64)<<48));
             for g in &b.outer[..(b.outer_len as usize).min(GROUP_DEPTH-1)]{
@@ -3528,7 +3619,10 @@ document.createRange=()=>({setStart(){},setEnd(){},selectNodeContents(){},collap
                 let mut best_w=0usize;let mut best_center=false;
                 for cell in &r.cells[..r.len]{let b=&self.blocks[cell.index];
                     if b.anc_bg==Some(bg)&&(b.anc_w as usize)>best_w{best_w=b.anc_w as usize;best_center=b.anc_center;}}
-                if best_w>0{aw=best_w.min(width);ax=x+if best_center{width.saturating_sub(aw)/2}else{0};}
+                if best_w>0{aw=best_w.min(width);
+                    let minx=r.cells[..r.len].iter().filter(|o|self.blocks[o.index].anc_bg==Some(bg)).map(|o|o.x).min().unwrap_or(0);
+                    ax=x+if minx>0{minx}else if best_center{width.saturating_sub(aw)/2}else{0};
+                    aw=aw.min(width.saturating_sub(ax-x));}
                 c.rect(ax,y,aw,r.h.min(floor-y),bg);}
         }
         if level<=1&&r.len>=2{
@@ -3539,7 +3633,15 @@ document.createRange=()=>({setStart(){},setEnd(){},selectNodeContents(){},collap
                     if w>best_w{best=Some(bg);best_w=w;}}}}
             // Dark band flood paints full row width: packed nav cells
             // (HN orange header) otherwise fragment into islands.
-            if let Some(bg)=best{let lum=(299*bg[0]as usize+587*bg[1]as usize+114*bg[2]as usize)/1000;if total>0&&best_w>=120&&best_w*5>=total*2&&lum<190{c.rect(x,y,width,r.h.min(floor-y),bg);}}
+            if let Some(bg)=best{let lum=(299*bg[0]as usize+587*bg[1]as usize+114*bg[2]as usize)/1000;if total>0&&best_w>=120&&best_w*5>=total*2&&lum<190{
+                // Cap the flood to the coloured ancestor's span (HN
+                // orange band is 85% centred, not full-bleed).
+                let (mut ax,mut aw)=(x,width);let mut span=0usize;
+                for cell in &r.cells[..r.len]{let b=&self.blocks[cell.index];
+                    if b.bg==Some(bg)&&(b.anc_w as usize)>span{span=b.anc_w as usize;}}
+                if span>0{let minx=r.cells[..r.len].iter().map(|o|o.x).min().unwrap_or(0);
+                    ax=x+minx;aw=span.min(width.saturating_sub(minx));}
+                c.rect(ax,y,aw,r.h.min(floor-y),bg);}}
         }
         for cell in &r.cells[..r.len]{
             if cell.last==0{self.draw_line(c,&self.blocks[cell.index],x+cell.x,y+cell.dy,cell.w,cell.start,cell.end,floor,ink,sub);}
@@ -3653,7 +3755,16 @@ fn ascii_codepoint(v:u32)->u8{match v{
     0x2013|0x2014|0x2212=>b'-',0x2018|0x2019=>b'\'',0x201c|0x201d=>b'"',
     0x2026=>b'.',0xa0=>b' ',0x20ac=>b'E',0xa3=>b'L',0xa5=>b'Y',
     0x25aa|0x25a0|0x25a1|0x2610=>b'#',0x2611=>b'v',0x2764=>b'*',
-    _=>b'?'}}
+    // Combining marks / joiners / soft hyphen: no glyph of their own.
+    0x300..=0x36f|0x200b..=0x200f|0xfeff|0xad=>b' ',
+    // Unmapped scripts render as .notdef tofu boxes, not '?' runs
+    // (example.com Arabic/Chinese paragraphs): sentinel 1 = wide
+    // (CJK/Hangul/fullwidth, 1em advance), 2 = narrow (Arabic,
+    // Hebrew, Indic, Thai, ...). web_text draws the box; a loaded
+    // webfont draws its own .notdef for these codes.
+    0x1100..=0x115f|0x2e80..=0xa4cf|0xac00..=0xd7a3|0xf900..=0xfaff
+    |0xfe30..=0xfe6f|0xff00..=0xff60|0x20000..=0x2fffd=>1,
+    _=>2}}
 fn numeric_entity(s:&[u8])->Option<(u8,usize)>{
     let tail=s.strip_prefix(b"&#")?;let (radix,skip)=if tail.first().is_some_and(|b|matches!(*b,b'x'|b'X')){(16,1)}else{(10,0)};
     let n=tail[skip..].iter().take(9).position(|v|*v==b';')?;if n==0{return None;}let mut cp=0u32;for b in &tail[skip..skip+n]{cp=cp.checked_mul(radix)?.checked_add((*b as char).to_digit(radix)?)?;}if char::from_u32(cp).is_none(){return None;}Some((ascii_codepoint(cp),2+skip+n+1))
@@ -5306,7 +5417,7 @@ pub fn self_test()->bool{
     };
     p.parse_at(b"<div style='background:#1d70b8;box-sizing:border-box;padding:20px 0'><div style='max-width:960px;margin:0 auto'><h1 style='color:#ffffff'>Hero heading</h1></div></div>",b"https://example.test/",&[]);
     let c3_container_ok=p.blocks[..p.count].iter().any(|b|trim(&b.buf[..b.len])==b"Hero heading"
-        &&b.anc_bg==Some([0x1d,0x70,0xb8])&&b.max_px==960&&b.auto_margin);
+        &&b.anc_bg==Some([0x1d,0x70,0xb8])&&b.max_px==960&&b.off_x==32);
     p.parse_at(b"<html><head><style>body{background-image:url('/wall.jpg');background-size:cover}.icon{background-image:url('/sprite.png')}</style></head><body><p>Hi</p></body></html>",b"https://example.test/",&[]);
     let c3_bg_css=p.bg_image>0&&p.image_urls[..p.image_count].iter().any(|l|&l.url[..l.len]==b"https://example.test/wall.jpg");
     p.parse_at(b"<html><body><div class='icon' style='background-image:url(/sprite.png)'>x</div><script>var iotdUrl=\"/th?id=OHR.Test_1920x1080.webp\";</script></body></html>",b"https://www.bing.com/",&[]);
@@ -5433,7 +5544,7 @@ pub fn self_test()->bool{
     // unmapped-glyph run collapse.
     p.parse_at("<p style='white-space:nowrap'>alpha beta gamma delta</p><p>up \u{25b2} down \u{25bc} \u{4e2d}\u{6587}\u{5b57} end</p>".as_bytes(),b"https://example.test/",&[]);
     let pixel_ok=p.blocks[..p.count].iter().any(|b|b.nowrap&&trim(&b.buf[..b.len])==b"alpha beta gamma delta")
-        &&p.blocks[..p.count].iter().any(|b|trim(&b.buf[..b.len])==b"up ^ down v ? end");
+        &&p.blocks[..p.count].iter().any(|b|trim(&b.buf[..b.len])==b"up ^ down v \x01\x01\x01 end");
     // Stage 5 WebP: lossy, lossless, alpha-composited and large scaled
     // fixtures decode through the same load_image path as PNG/JPEG;
     // <picture> picks the first supported source type (webp over png,
@@ -5576,7 +5687,7 @@ pub fn self_test()->bool{
     // Pixel3: margin longhand centring, body inset, float-right cluster,
     // heading UA size + 4rem hero, search button/icon overlay geometry,
     // sprite background-position, SVG class fill, HN anc band span.
-    p.parse_at_width(b"<style>.wrap{max-width:960px;margin-right:auto;margin-left:auto}h1{font-size:4rem}</style><div class='wrap'><h1>Hero</h1><p>Body text</p></div>",b"https://www.gov.uk/",&[],1219);
+p.parse_at_width(b"<style>.wrap{max-width:960px;margin-right:auto;margin-left:auto}h1{font-size:4rem}</style><div class='wrap'><h1>Hero</h1><p>Body text</p></div>",b"https://www.gov.uk/",&[],1219);
     let p3_center={let(mut i,mut off)=(0,0);p.next_row(1219,&mut i,&mut off).is_some_and(|r|r.cells[0].x>=120&&r.cells[0].x<=140&&r.cells[0].w<=960)}
         &&p.blocks[..p.count].iter().any(|b|trim(&b.buf[..b.len])==b"Hero"&&b.font_px==64);
     p.parse_at(b"<html><head><style>body{font:16px/1.6 system-ui;max-width:26em;margin:auto;padding:25vh 2em 2em;text-align:center}</style></head><body><p>Centred</p></body></html>",b"https://example.com/",&[]);
@@ -5596,12 +5707,72 @@ pub fn self_test()->bool{
         &&p.blocks[..p.count].iter().filter_map(Page::photo).any(|v|v.w==24&&v.bytes[0..3]==[242,80,34]);
     p.parse_at(b"<h1>One</h1><h2>Two</h2><h3>Three</h3>",b"https://example.test/",&[]);
     let p3_head=p.blocks[..p.count].iter().filter(|b|b.kind==1).map(|b|b.font_px).collect::<alloc::vec::Vec<_>>()==alloc::vec![32,24,19];
+    // Pixel4: containing-block offsets (nested-table 85% cap, GOV.UK
+    // flex header logo-left/menu-right + 66% search column, Wikipedia
+    // grid-template container, Bing centred search), tofu glyphs.
+    {
+        // Tall like real HN so the single-item surfacing path (not the
+        // card fallback) forms the nav row at top level.
+        let mut src=alloc::vec::Vec::new();
+        src.extend_from_slice(b"<body><center><table id='hnmain' width='85%' bgcolor='#f6f6ef'><tr><td bgcolor='#ff6600'><table width='100%'><tr><td style='width:18px'>Y</td><td><a href='/'>Hacker News</a> <a href='/new'>new</a></td><td align='right'><a href='/login'>login</a></td></tr></table></td></tr><tr><td><table>");
+        for n in 0..30{src.extend_from_slice(b"<tr><td>1.</td><td><a href='/s'>Story title here</a></td></tr>");}
+        src.extend_from_slice(b"</table></td></tr></table></center></body>");
+        p.parse_at_width(&src,b"https://news.ycombinator.com/",b".rotate180{-ms-filter:\"progid:DXImageTransform.Microsoft.Matrix(M11=-1, sizingMethod='auto expand')\"} @media only screen\nand (min-width : 300px)\nand (max-width : 750px) {#hnmain { width: 100%; min-width: 0; } body { padding: 0; margin: 0; width: 100%; }}",1219);
+    }
+    let mut p4_hn_dbg=0u64;
+    let p4_hn={let(mut i,mut off)=(0,0);let mut ok=false;
+        while let Some(r)=p.next_row(1203,&mut i,&mut off){
+            // First row is the outer-table card: x at the centred 85%
+            // offset, width capped at 85% (nested inner table at
+            // width:100% inherits the cap), not full viewport width.
+            if r.cells[0].index==0{
+                p4_hn_dbg=(r.cells[0].x as u64)|(((r.cells[0].x+r.cells[0].w) as u64)<<16)|((r.len as u64)<<32);
+                ok=r.cells[0].x>=70&&r.cells[0].x<=110&&r.cells[0].w>=1000&&r.cells[0].w<=1070;
+            }
+            // Story rows below the card must also sit at the centred
+            // offset (real HN beige band was full-width: <center>
+            // offset was not propagated to the table subtree).
+            if trim(&p.blocks[r.cells[0].index].buf[..p.blocks[r.cells[0].index].len])==b"1."{
+                ok=ok&&r.cells[0].x>=70&&r.cells[0].x<=110;
+            }
+        }ok};
+    if let Some(b)=p.blocks[..p.count].iter().find(|b|trim(&b.buf[..b.len])==b"login"){p4_hn_dbg|=((b.off_x as u64)<<40)|((b.cont_w as u64)<<52);}
+    p.parse_at_width(b"<style>.wrap{max-width:960px;margin:0 auto}.nav{display:flex;flex-wrap:wrap}.logo{flex-grow:1}@media(min-width:20em){.search{box-sizing:border-box;width:100%;padding:0 15px}@media(min-width:40.0625em){.search{width:66.6666666667%;float:left}}}</style><div class='wrap'><nav class='nav'><div class='logo'><a href='/'>GOV.UK</a></div><div><button>Menu</button></div></nav><div class='search'><form style='display:flex'><input name='q' placeholder='Search'><button type='submit'>Go</button></form></div></div>",b"https://www.gov.uk/",&[],1219);
+    let p4_gov={let(mut i,mut off)=(0,0);let mut logo_ok=false;let mut search_ok=false;
+        while let Some(r)=p.next_row(1219,&mut i,&mut off){
+            for j in 0..r.len{let b=&p.blocks[r.cells[j].index];let t=trim(&b.buf[..b.len]);
+                if t==b"GOV.UK"{logo_ok=r.cells[j].x>=120&&r.cells[j].x<=145;}
+                if t==b"Menu"{logo_ok=logo_ok&&r.cells[j].x+r.cells[j].w>=1040;}
+                if b.kind==3{search_ok=r.cells[j].x>=135&&r.cells[j].x<=160&&r.cells[j].w>=520&&r.cells[j].w<=600;}
+            }
+        }logo_ok&&search_ok};
+    p.parse_at_width(b"<style>.inner{display:grid;column-gap:24px;grid-template:min-content 1fr min-content / 12.25rem minmax(0,1fr)}.hdr{display:grid;column-gap:24px;grid-template:auto / 15.5rem minmax(0,1fr)}</style><header class='hdr'><div><a href='/'>Wikipedia</a></div><div><a href='/login'>Log in</a></div></header><div class='inner'><div>Sidebar links</div><div>Article content column text</div></div>",b"https://en.wikipedia.org/",&[],1219);
+    let p4_wiki={let(mut i,mut off)=(0,0);let mut hdr_ok=false;let mut grid_ok=false;
+        while let Some(r)=p.next_row(1219,&mut i,&mut off){
+            if r.len>=2{
+                let texts:alloc::vec::Vec<&[u8]>=(0..r.len).map(|j|trim(&p.blocks[r.cells[j].index].buf[..p.blocks[r.cells[j].index].len])).collect();
+                if texts.iter().any(|t|*t==b"Wikipedia"){hdr_ok=r.cells[1].x>=240&&r.cells[1].x<=290;}
+                if texts.iter().any(|t|t.starts_with(b"Sidebar")){grid_ok=r.cells[0].w>=180&&r.cells[0].w<=215&&r.cells[1].x>=210&&r.cells[1].x<=235&&r.cells[1].w>800;}
+            }
+        }hdr_ok&&grid_ok};
+    p.parse_at_width(b"<style>.sbox{width:62.4%;min-width:580px;max-width:596px;position:fixed;top:20%}.centralized{left:0;right:0;margin:0 auto}form{display:inline-flex;width:100%}</style><div class='sbox centralized'><form action='/search'><input name='q' placeholder='Search the web'><button type='submit'>Go</button></form></div>",b"https://www.bing.com/",&[],1219);
+    let p4_bing={let(mut i,mut off)=(0,0);let mut ok=false;
+        while let Some(r)=p.next_row(1219,&mut i,&mut off){
+            for j in 0..r.len{if p.blocks[r.cells[j].index].kind==3{
+                ok=r.cells[j].x>=290&&r.cells[j].x<=340&&r.cells[j].x+r.cells[j].w<=920;
+            }}
+        }ok};
+    p.parse_at("<p>\u{5b66}\u{4e60} \u{627}\u{644}\u{639}\u{631}\u{628}\u{64a}\u{629}</p>".as_bytes(),b"https://example.com/",&[]);
+    let p4_tofu=p.blocks[..p.count].iter().any(|b|b.buf[..b.len].contains(&1)&&b.buf[..b.len].contains(&2)&&!b.buf[..b.len].contains(&b'?'));
+    let pixel4_ok=p4_hn&&p4_gov&&p4_wiki&&p4_bing&&p4_tofu;
+    crate::serial::line(if pixel4_ok{"H5K: BROWSER_PIXEL4_OK"}else{"H5K: BROWSER_PIXEL4_FAILED"});
+    if !pixel4_ok{crate::serial::metric("H5K: BROWSER_PIXEL4_DETAIL=",(p4_hn as u64)|((p4_gov as u64)<<1)|((p4_wiki as u64)<<2)|((p4_bing as u64)<<3)|((p4_tofu as u64)<<4));crate::serial::metric("H5K: BROWSER_PIXEL4_HN_GEOM=",p4_hn_dbg);}
     let pixel3_ok=p3_center&&p3_body&&p3_hn&&p3_float&&p3_search&&p3_sprite&&p3_head;
     crate::serial::line(if pixel3_ok{"H5K: BROWSER_PIXEL3_OK"}else{"H5K: BROWSER_PIXEL3_FAILED"});
     if !pixel3_ok{crate::serial::metric("H5K: BROWSER_PIXEL3_DETAIL=",(p3_center as u64)|((p3_body as u64)<<1)|((p3_hn as u64)<<2)|((p3_float as u64)<<3)|((p3_search as u64)<<4)|((p3_sprite as u64)<<5)|((p3_head as u64)<<6)|((p3_body_dbg.0 as u64)<<16)|((p3_body_dbg.1 as u64)<<24)|((p3_body_dbg.2 as u64)<<32));}
     let pixel2_ok=pixel_inline_ok&&pixel_search_ok;
     crate::serial::line(if pixel2_ok{"H5K: BROWSER_PIXEL_INLINE_OK"}else{"H5K: BROWSER_PIXEL_INLINE_FAILED"});
     if !pixel2_ok{crate::serial::metric("H5K: BROWSER_PIXEL_INLINE_DETAIL=",(pixel_inline_ok as u64)|((pixel_search_ok as u64)<<1));}
-    crate::serial::metric("H5K: BROWSER_SELFTEST_DETAIL=",(nested_ok as u64)|((picture_ok as u64)<<1)|((pseudo_ok as u64)<<2)|((var_ok as u64)<<3)|((nav_ok as u64)<<4)|((typography_ok as u64)<<5)|((modern_grid_ok as u64)<<6)|((percentage_max_ok as u64)<<7)|((long_ok as u64)<<8)|((margin_ok as u64)<<9)|((expanded as u64)<<10)|((hi5script_ok as u64)<<11)|((images_ok as u64)<<12)|((lexical_ok as u64)<<13)|((modern_ok as u64)<<14)|((cascade_ok as u64)<<15)|((inline_ok as u64)<<16)|((flex_ok as u64)<<17)|((mixed_grid_ok as u64)<<18)|((media_ok as u64)<<19)|((tracks_ok as u64)<<20)|((ok as u64)<<21)|((css_ok as u64)<<22)|((form_ok as u64)<<23)|((result_ok as u64)<<24)|((interstitial_ok as u64)<<25)|((empty_ok as u64)<<26)|((layout_ok as u64)<<27)|((script_ok as u64)<<28)|((responsive_ok as u64)<<29)|((wide_ok as u64)<<30)|((box_ok as u64)<<31)|((child_ok as u64)<<32)|((grid_ok as u64)<<33)|((entity_ok as u64)<<34)|((rgb_ok as u64)<<35)|((coreweb::self_test() as u64)<<36)|((webp_ok as u64)<<37)|((webfont_ok as u64)<<38)|((pixel_targets_ok as u64)<<39)|((pixel_ok as u64)<<40)|((s7_ok as u64)<<41)|((s8_ok as u64)<<42)|((s9_ok as u64)<<43)|((s10_ok as u64)<<44)|((pixel2_ok as u64)<<45)|((pixel3_ok as u64)<<46));
-    bbc_ok&&nested_ok&&picture_ok&&pseudo_ok&&var_ok&&nav_ok&&typography_ok&&modern_grid_ok&&percentage_max_ok&&long_ok&&margin_ok&&expanded&&hi5script_ok&&images_ok&&lexical_ok&&modern_ok&&cascade_ok&&inline_ok&&flex_ok&&mixed_grid_ok&&media_ok&&tracks_ok&&ok&&css_ok&&form_ok&&result_ok&&interstitial_ok&&empty_ok&&layout_ok&&script_ok&&responsive_ok&&wide_ok&&box_ok&&child_ok&&grid_ok&&entity_ok&&rgb_ok&&coreweb::self_test()&&pixel_ok&&webp_ok&&webfont_ok&&pixel_targets_ok&&s7_ok&&s8_ok&&s9_ok&&s10_ok&&pixel2_ok&&pixel3_ok&&Bitmap::parse(b"BM").is_none()
+    crate::serial::metric("H5K: BROWSER_SELFTEST_DETAIL=",(nested_ok as u64)|((picture_ok as u64)<<1)|((pseudo_ok as u64)<<2)|((var_ok as u64)<<3)|((nav_ok as u64)<<4)|((typography_ok as u64)<<5)|((modern_grid_ok as u64)<<6)|((percentage_max_ok as u64)<<7)|((long_ok as u64)<<8)|((margin_ok as u64)<<9)|((expanded as u64)<<10)|((hi5script_ok as u64)<<11)|((images_ok as u64)<<12)|((lexical_ok as u64)<<13)|((modern_ok as u64)<<14)|((cascade_ok as u64)<<15)|((inline_ok as u64)<<16)|((flex_ok as u64)<<17)|((mixed_grid_ok as u64)<<18)|((media_ok as u64)<<19)|((tracks_ok as u64)<<20)|((ok as u64)<<21)|((css_ok as u64)<<22)|((form_ok as u64)<<23)|((result_ok as u64)<<24)|((interstitial_ok as u64)<<25)|((empty_ok as u64)<<26)|((layout_ok as u64)<<27)|((script_ok as u64)<<28)|((responsive_ok as u64)<<29)|((wide_ok as u64)<<30)|((box_ok as u64)<<31)|((child_ok as u64)<<32)|((grid_ok as u64)<<33)|((entity_ok as u64)<<34)|((rgb_ok as u64)<<35)|((coreweb::self_test() as u64)<<36)|((webp_ok as u64)<<37)|((webfont_ok as u64)<<38)|((pixel_targets_ok as u64)<<39)|((pixel_ok as u64)<<40)|((s7_ok as u64)<<41)|((s8_ok as u64)<<42)|((s9_ok as u64)<<43)|((s10_ok as u64)<<44)|((pixel2_ok as u64)<<45)|((pixel3_ok as u64)<<46)|((pixel4_ok as u64)<<47));
+    bbc_ok&&nested_ok&&picture_ok&&pseudo_ok&&var_ok&&nav_ok&&typography_ok&&modern_grid_ok&&percentage_max_ok&&long_ok&&margin_ok&&expanded&&hi5script_ok&&images_ok&&lexical_ok&&modern_ok&&cascade_ok&&inline_ok&&flex_ok&&mixed_grid_ok&&media_ok&&tracks_ok&&ok&&css_ok&&form_ok&&result_ok&&interstitial_ok&&empty_ok&&layout_ok&&script_ok&&responsive_ok&&wide_ok&&box_ok&&child_ok&&grid_ok&&entity_ok&&rgb_ok&&coreweb::self_test()&&pixel_ok&&webp_ok&&webfont_ok&&pixel_targets_ok&&s7_ok&&s8_ok&&s9_ok&&s10_ok&&pixel2_ok&&pixel3_ok&&pixel4_ok&&Bitmap::parse(b"BM").is_none()
 }
