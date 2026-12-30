@@ -1017,3 +1017,12 @@ Al Jazeera 5,148 CSS rules accepted, CBC 4,570, rule-cap dropped 0
   wrappers (inner cols<=4) to the card grid, not just one wrapper.
 - Fixture BROWSER_PIXEL10 mirrors all three patterns plus cap
   prioritisation. Corpus: aljazeera + cbc in public_corpus.py.
+- CI #377 (f98c340) failed at Build UEFI image (exit 101): the
+  PIXEL10 push omitted the new web_components module it calls
+  (src/main.rs mod line, src/web_components.rs, Cargo.toml/lock
+  taffy dependency, licence notices). Local tree compiled because
+  the files existed locally. Fix push adds exactly that omitted
+  set; no rendering code change. Qualified locally: cargo UEFI
+  build, smoke 512 + 256 PASS (WEB_COMPONENTS_OK, PIXEL10_OK,
+  BBC_LAYOUT_DETAIL 0x07ffffffffffffff); Al Jazeera/CBC/GOV.UK
+  after-pixel10 captures already cover this rendering code.
