@@ -1509,7 +1509,10 @@ impl Page{
             }
             if !void{
                 tags[depth]=(tag.as_ptr() as usize-src.as_ptr() as usize,tag.len());parents[depth]=node;computed[depth]=next;variable_scopes[depth]=vars;depth+=1;b=next;active=b.link;
-                if tag.eq_ignore_ascii_case(b"li")&&!next.list_none{self.text(&mut b,b"- ");}
+                // Grid/flex items are blockified: no list marker
+                // (a marker block also sorted ahead of ordered card
+                // media, CI #374 PIXEL8).
+                if tag.eq_ignore_ascii_case(b"li")&&!next.list_none&&next.item==0{self.text(&mut b,b"- ");}
             }else{if tag.eq_ignore_ascii_case(b"br"){computed[depth-1].brk=computed[depth-1].brk.wrapping_add(1);}b=computed[depth-1];active=b.link;}
 
         }

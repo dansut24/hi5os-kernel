@@ -965,3 +965,12 @@ column, headline above image, tiny type, slice banner, no sign-in.
 - Fixture BROWSER_PIXEL8: 12-col grid, span hero + cards,
   headline-first DOM, media first, one row at 1024.
 - Sign-in still open (no BBC DOM access in sandbox; Daniel UTM).
+
+## CI #374 PIXEL8 fix (2026-12-30)
+Run #374 (4d31198) failed Qualify 512 MiB VM in 10s:
+BROWSER_PIXEL8_FAILED detail 0x000402000001000a (count 10,
+rows 1, first block kind 0). The `<li>` "- " marker block
+(ord 0) sorted ahead of the ordered card media (order:1).
+Grid/flex items are blockified in CSS, so no list marker is
+emitted for them now (next.item!=0). Reproduced locally
+before the fix; re-qualified after (see GOAL.md).
