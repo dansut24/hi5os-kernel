@@ -337,10 +337,12 @@ fn container_cap(parent:&Block,viewport:usize)->u16{
     let cap=cap.saturating_sub(2*parent.padding as usize);if cap<120{0}else{cap.min(65535) as u16}
 }
 fn style(b:&mut Block,s:&[u8],important:bool,vars:Option<&[CssVar]>){
-    for decl in css_parts(s,b';'){
-        let Some(i)=css_delimiter(decl,b':')else{continue;};let k=trim(&decl[..i]);let mut v=trim(&decl[i+1..]);
-        let imp=css_delimiter(v,b'!').filter(|&n|trim(&v[n+1..]).eq_ignore_ascii_case(b"important"));
-        if imp.is_some()!=important{continue;}if let Some(n)=imp{v=trim(&v[..n]);}
+    // Stage B: vendored cssparser (MPL-2.0) tokenises the declaration
+    // list per CSS Syntax; legacy splitter only for non-UTF-8 bodies.
+    let decls:alloc::vec::Vec<(alloc::vec::Vec<u8>,alloc::vec::Vec<u8>,bool)>=match crate::web_components::css_declarations(s){Some(d)=>d,None=>css_parts(s,b';').filter_map(|decl|{let i=css_delimiter(decl,b':')?;let k=trim(&decl[..i]);let mut v=trim(&decl[i+1..]);let imp=css_delimiter(v,b'!').filter(|&n|trim(&v[n+1..]).eq_ignore_ascii_case(b"important"));if let Some(n)=imp{v=trim(&v[..n]);}Some((k.to_vec(),v.to_vec(),imp.is_some()))}).collect()};
+    for (kb,vb,imp) in &decls{
+        let k=trim(kb);let mut v=trim(vb);
+        if *imp!=important{continue;}
         let resolved;if v.windows(4).any(|w|w==b"var("){let Some(vars)=vars else{continue;};let Some(r)=substitute_vars(v,vars,&mut CssVec::new(),0)else{continue;};resolved=r;v=trim(&resolved);}
         let bit=if k.eq_ignore_ascii_case(b"color"){if let Some(c)=rgb(v){b.color=Some(c);COLOR}else{0}}
         else if k.eq_ignore_ascii_case(b"background-color"){if v==b"transparent"||v==b"none"{b.bg=None;b.bg2=None;BG}else if let Some(c)=rgb(v){b.bg=Some(c);b.bg2=None;BG}else{0}}

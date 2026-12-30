@@ -48,8 +48,19 @@ CI. Licence notices: THIRD_PARTY_NOTICES.md (repo root).
   mostly std::->core::/alloc::. MPL source duty is satisfied by
   vendoring in this public repo with notices kept.
 
-## Stage B — next, gated on audit
+## Stage B — cssparser landed; selectors next, gated on audit
 
+- **cssparser 0.38.0** (MPL-2.0): Daniel approved vendoring
+  2026-12-30. Vendored in `vendor/cssparser/` as a no_std + alloc
+  fork (std paths -> core/alloc, optional features dropped, float
+  helpers for round/fract/pow10; see
+  `vendor/cssparser/MODIFICATIONS.md`, licence in
+  `vendor/cssparser/LICENSE`). Real path:
+  `web_components::css_declarations` (RuleBodyParser, bounded
+  512 declarations / 128-byte names / 8192-byte values) feeds
+  `webpage::style`; legacy splitter retained only for non-UTF-8
+  bodies. Self-test covers strings, url(data:...) semicolons,
+  repeat(), !important and error recovery.
 - **selectors 0.44** (MPL-2.0): selector parsing/matching to replace
   hand-rolled matching. Gate: alloc/std audit for the no_std kernel
   (deps include hashbrown, servo_arc, derive_more) and a DOM-trait
@@ -69,9 +80,9 @@ CI. Licence notices: THIRD_PARTY_NOTICES.md (repo root).
 ## Rules
 
 - Pin exact versions; upgrade deliberately with re-qualification.
-- Keep licence notices current in THIRD_PARTY_NOTICES.md; MPL files
-  stay unmodified upstream (wrap, don't fork) unless modifications
-  are published under MPL-2.0.
+- Keep licence notices current in THIRD_PARTY_NOTICES.md; MPL
+  modifications are published in-tree under MPL-2.0 with a
+  MODIFICATIONS.md in the vendored directory.
 - No whole-engine embedding (Servo/Ladybird/Chromium) without a new
   decision; they remain geometry/reference oracles.
 - Size budget: watch UTM artifact growth and 256 MiB qualification

@@ -7,10 +7,10 @@
 // - Taffy 0.17 (MIT, no_std + alloc) computes CSS grid track sizing for
 //   the bounded 1..=4 track model in webpage::track_widths, replacing
 //   the hand-rolled fr/fixed distribution with the same semantics.
-// cssparser/selectors/html5ever are std-only upstream today and fail
-// to link into the no_std kernel (duplicate panic_impl); they are
-// gated on the alloc/std audit / vendoring decision recorded in
-// docs/HI5BROWSER-COMPONENTS.md.
+// Stage B: vendored cssparser 0.38.0 (MPL-2.0, vendor/cssparser,
+// no_std+alloc fork; Daniel approved vendoring 2026-12-30) parses
+// declaration lists for webpage::style. selectors/html5ever remain
+// gated on their audits (docs/HI5BROWSER-COMPONENTS.md).
 
 use alloc::vec;
 use alloc::string::String;
@@ -135,6 +135,125 @@ pub fn flex_row_fits(width: usize, gap: usize, items: &[usize]) -> bool {
     })
 }
 
+/// Declaration list parsing via vendored cssparser (Stage B).
+/// Returns (name, value) byte pairs in source order, value excluding
+/// the trailing `!important` (reported separately), or None when the
+/// body is not valid UTF-8 (caller falls back to the legacy splitter).
+/// Spec tokenisation means semicolons/colons inside strings, url()
+/// and nested functions no longer split declarations incorrectly,
+/// and malformed declarations are dropped per CSS Syntax error
+/// recovery instead of poisoning neighbours. Bounded: at most 512
+/// declarations, names <= 128 bytes, values <= 8192 bytes.
+pub fn css_declarations(body: &[u8]) -> Option<Vec<(Vec<u8>, Vec<u8>, bool)>> {
+    let text = core::str::from_utf8(body).ok()?;
+    struct DeclParser;
+    impl<'i> cssparser::DeclarationParser<'i> for DeclParser {
+        type Declaration = (Vec<u8>, Vec<u8>, bool);
+        type Error = ();
+        fn parse_value(
+            &mut self,
+            name: cssparser::CowRcStr<'i>,
+            input: &mut cssparser::Parser<'i>,
+            _start: &cssparser::ParserState,
+        ) -> Result<Self::Declaration, cssparser::ParseError<Self::Error>> {
+            let value_start = input.position();
+            let mut value_end = value_start;
+            let mut important = false;
+            // Consume the whole value (descending into nested
+            // function/block tokens), tracking top-level token start
+            // states so a trailing `! important` can be excluded.
+            fn consume(
+                input: &mut cssparser::Parser,
+                tail: &mut [Option<cssparser::ParserState>; 2],
+                ntokens: &mut usize,
+                value_end: &mut cssparser::SourcePosition,
+                depth: usize,
+            ) {
+                loop {
+                    let before = input.state();
+                    match input.next_including_whitespace() {
+                        Ok(token) => {
+                            let nested = matches!(
+                                token,
+                                cssparser::Token::Function(_)
+                                    | cssparser::Token::ParenthesisBlock
+                                    | cssparser::Token::SquareBracketBlock
+                                    | cssparser::Token::CurlyBracketBlock
+                            );
+                            if !matches!(token, cssparser::Token::WhiteSpace(_)) {
+                                if depth == 0 {
+                                    tail[*ntokens % 2] = Some(before);
+                                    *ntokens += 1;
+                                }
+                                *value_end = input.position();
+                            }
+                            if nested && depth < 16 {
+                                let _ = input.parse_nested_block(|inner| {
+                                    consume(inner, tail, ntokens, value_end, depth + 1);
+                                    Ok::<(), cssparser::ParseError<()>>(())
+                                });
+                                *value_end = input.position();
+                            }
+                        }
+                        Err(_) => break,
+                    }
+                }
+            }
+            let mut tail: [Option<cssparser::ParserState>; 2] = [None, None];
+            let mut ntokens = 0usize;
+            consume(input, &mut tail, &mut ntokens, &mut value_end, 0);
+            if ntokens >= 2 {
+                if let Some(bang) = &tail[(ntokens - 2) % 2] {
+                    let slice = input.slice_from(bang.position());
+                    let mut it = slice.splitn(2, '!');
+                    if it.next().is_some_and(|h| h.trim().is_empty())
+                        && it.next().is_some_and(|t| t.trim().eq_ignore_ascii_case("important"))
+                    {
+                        important = true;
+                        value_end = bang.position();
+                    }
+                }
+            }
+            let value = input.slice(value_start..value_end).trim();
+            if name.len() > 128 || value.len() > 8192 {
+                return Err(cssparser::ParseError::unexpected_token());
+            }
+            Ok((name.as_bytes().to_vec(), value.as_bytes().to_vec(), important))
+        }
+    }
+    impl<'i> cssparser::AtRuleParser<'i> for DeclParser {
+        type Prelude = ();
+        type AtRule = (Vec<u8>, Vec<u8>, bool);
+        type Error = ();
+    }
+    impl<'i> cssparser::QualifiedRuleParser<'i> for DeclParser {
+        type Prelude = ();
+        type QualifiedRule = (Vec<u8>, Vec<u8>, bool);
+        type Error = ();
+    }
+    impl<'i> cssparser::RuleBodyItemParser<'i, (Vec<u8>, Vec<u8>, bool), ()> for DeclParser {
+        fn parse_declarations(&self) -> bool {
+            true
+        }
+        fn parse_qualified(&self) -> bool {
+            false
+        }
+    }
+    let mut parser = cssparser::Parser::new(text);
+    parser.set_nested_block_limit(32);
+    let mut decl_parser = DeclParser;
+    let mut out = Vec::new();
+    for item in cssparser::RuleBodyParser::new(&mut parser, &mut decl_parser) {
+        if let Ok(decl) = item {
+            if out.len() >= 512 {
+                break;
+            }
+            out.push(decl);
+        }
+    }
+    Some(out)
+}
+
 pub fn self_test() -> bool {
     // BBC-like card grid: 4 equal tracks, hero spans two (2x width).
     let equal = grid_track_widths(1219, 16, 4, [1, 1, 1, 1]);
@@ -149,7 +268,21 @@ pub fn self_test() -> bool {
     // Taffy flexbox, the Stage C replacement path for row packing.
     let flex_ok = flex_row_fits(800, 8, &[120, 90, 90, 110, 100])
         && !flex_row_fits(400, 8, &[120, 90, 90, 110, 100]);
-    let ok = tracks_ok && flex_ok;
+    // Stage B cssparser: strings/url()/nested functions must not
+    // split declarations; !important and error recovery per spec.
+    let decls = css_declarations(
+        b"display:grid;content:'a;b:c';background:url(data:image/png;base64,AAA;BBB);          grid-template-columns:repeat(12,1fr);color:red!important;broken;order:2",
+    );
+    let css_ok = decls.as_ref().is_some_and(|d| {
+        d.len() == 6
+            && d[0].0 == b"display" && d[0].1 == b"grid" && !d[0].2
+            && d[1].1 == b"'a;b:c'"
+            && d[2].1.starts_with(b"url(data:image/png;base64,AAA;BBB)")
+            && d[3].1 == b"repeat(12,1fr)"
+            && d[4].0 == b"color" && d[4].1 == b"red" && d[4].2
+            && d[5].0 == b"order" && d[5].1 == b"2"
+    }) && css_declarations(b"color:\xff").is_none();
+    let ok = tracks_ok && flex_ok && css_ok;
     crate::serial::line(if ok {
         "H5K: WEB_COMPONENTS_OK"
     } else {

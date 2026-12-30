@@ -1026,3 +1026,14 @@ Al Jazeera 5,148 CSS rules accepted, CBC 4,570, rule-cap dropped 0
   build, smoke 512 + 256 PASS (WEB_COMPONENTS_OK, PIXEL10_OK,
   BBC_LAYOUT_DETAIL 0x07ffffffffffffff); Al Jazeera/CBC/GOV.UK
   after-pixel10 captures already cover this rendering code.
+
+## Stage B cssparser (2026-12-30)
+Vendored cssparser 0.38.0 (MPL-2.0, vendor/cssparser, no_std+alloc
+fork, MODIFICATIONS.md) parses declaration lists for webpage::style
+via web_components::css_declarations (bounded 512/128/8192, legacy
+splitter only for non-UTF-8). Strings, url(data:...) semicolons,
+nested repeat()/calc(), !important and spec error recovery now
+tokenise correctly. Qualified: host 46/46, cargo UEFI build,
+smoke 512+256 PASS (WEB_COMPONENTS_OK, PIXEL10_OK,
+BBC_LAYOUT_DETAIL 0x07ffffffffffffff), Al Jazeera/CBC/GOV.UK
+after-stageb screenshots (no regression; card grid defects remain).

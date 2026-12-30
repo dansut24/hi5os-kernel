@@ -26,10 +26,23 @@ IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND.
 Transitive dependencies: smallvec (MIT OR Apache-2.0), slotmap
 (Zlib), rustc-hash (MIT OR Apache-2.0).
 
+## cssparser 0.38.0 — MPL-2.0 (vendored fork)
+
+CSS Syntax Level 3 parser (https://github.com/servo/rust-cssparser),
+vendored in `vendor/cssparser/` with a no_std + alloc port; see
+`vendor/cssparser/LICENSE` (full MPL-2.0 text) and
+`vendor/cssparser/MODIFICATIONS.md` for the exact changes. The
+modified source is published in this repository, satisfying the
+MPL-2.0 source-availability duty; each vendored file retains its
+upstream MPL notice. Used via `src/web_components.rs`
+(`css_declarations`) for declaration-list parsing in
+`webpage::style`. Transitive dependencies: dtoa-short (MIT OR
+Apache-2.0), dtoa (MIT OR Apache-2.0), itoa (MIT OR Apache-2.0),
+smallvec (MIT OR Apache-2.0, already present via Taffy).
+
 ## Not yet adopted
 
-cssparser (MPL-2.0), selectors (MPL-2.0) and html5ever
-(MIT OR Apache-2.0) are not yet adopted: std-only upstream, gated on
-the alloc/std audit and a possible vendored MPL-2.0 copy; see
+selectors (MPL-2.0) and html5ever (MIT OR Apache-2.0) are not yet
+adopted: std-only upstream, gated on the alloc/std audit; see
 docs/HI5BROWSER-COMPONENTS.md. Servo, Ladybird and Chromium remain
 reference oracles only.
