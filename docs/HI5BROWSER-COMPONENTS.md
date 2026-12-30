@@ -1,0 +1,78 @@
+# Hi5Browser third-party component adoption
+
+Decision (Daniel, 2026-12-30): reusing components is OK provided the
+licence is referenced. This supersedes the same-day "every line
+original, oracles only" position. Servo/Ladybird/Chromium as whole
+engines remain reference oracles only; adoption is component-level,
+staged, each stage behind local qualification + corpus screenshots +
+CI. Licence notices: THIRD_PARTY_NOTICES.md (repo root).
+
+## Stage A — landed in this change
+
+- **Taffy 0.17.0** (MIT, no_std + alloc; features alloc, taffy_tree,
+  flexbox, grid, block_layout, calc, content_size). Verified building
+  for x86_64-unknown-uefi under Rust 1.85.1 before integration.
+  Real path: `webpage::track_widths` delegates grid track sizing to
+  `web_components::grid_track_widths` (same semantics: fixed px, fr
+  weights, auto = 1fr, <24px or fixed-overflow rejects).
+- Self-test: `web_components::self_test` runs first in
+  `webpage::self_test`, emits `H5K: WEB_COMPONENTS_OK/FAILED`
+  (BBC-like 4-track grid, mixed fixed/fr, overflow/narrow rejection,
+  Taffy flex-row fit for nav packing).
+- Transitive deps: smallvec, slotmap, rustc-hash. All pinned in
+  Cargo.lock.
+
+## Alloc/std audit result (2026-12-30, Rust 1.85.1, x86_64-unknown-uefi)
+
+- **Taffy 0.17**: no_std + alloc, links into the kernel. Adopted.
+- **cssparser 0.38** (MPL-2.0): compiles for the UEFI target (which
+  ships std) but is std-only upstream (no no_std cfg); linking into
+  the #![no_std] kernel fails with duplicate `panic_impl` lang item
+  from std. NOT adopted as a crates.io dependency. Options: vendor a
+  modified MPL-2.0 copy in-repo with #![no_std]/alloc port (std usage
+  is small: fmt/ops/borrow/rc/error paths, ~6.5k lines) with source
+  published in this repo, or wait for upstream no_std support.
+  Vendoring is the recommended Stage B route, Daniel to confirm
+  carrying vendored MPL source in-tree.
+- **selectors 0.44** (MPL-2.0): std gate plus 6 let-chain sites, so
+  it does not compile on Rust 1.85.1 at all. Fork probe (selectors +
+  servo_arc + precomputed-hash, ~310 diff lines) links at +51 KiB
+  anchor; real cost is SelectorImpl/Element DOM glue (32 methods).
+- **html5ever 0.40.1 / markup5ever 0.40.0** (MIT OR Apache-2.0,
+  elect MIT): std gate; fork stack (5 crates, ~720 diff lines)
+  compiles no_std but final-crate UEFI codegen SIGILLs in the local
+  sandbox (also unmodified std build) — must be reproduced/explained
+  in CI before adoption. Host delta ~+795 KiB; TreeSink DOM glue and
+  string_cache global locking need kernel-grade review. Adopt last.
+- Fork probes prove all three are mechanically portable; diffs are
+  mostly std::->core::/alloc::. MPL source duty is satisfied by
+  vendoring in this public repo with notices kept.
+
+## Stage B — next, gated on audit
+
+- **selectors 0.44** (MPL-2.0): selector parsing/matching to replace
+  hand-rolled matching. Gate: alloc/std audit for the no_std kernel
+  (deps include hashbrown, servo_arc, derive_more) and a DOM-trait
+  adapter design that does not disturb the bounded block model.
+- **html5ever 0.40** (MIT OR Apache-2.0): spec HTML parsing into the
+  existing DOM. Gate: same audit (markup5ever, memchr, typed-arena)
+  plus tree-sink mapping and caps parity (block/node limits must be
+  enforced in the sink, not after).
+
+## Stage C — layout depth
+
+- Taffy flexbox for flex rows/nav packing and full grid placement
+  (span, auto-flow) once the box tree exposes item intrinsic sizes;
+  replaces row-former approximations incrementally, corpus-gated
+  (Al Jazeera/CBC proxies locally, BBC via Daniel's UTM retest).
+
+## Rules
+
+- Pin exact versions; upgrade deliberately with re-qualification.
+- Keep licence notices current in THIRD_PARTY_NOTICES.md; MPL files
+  stay unmodified upstream (wrap, don't fork) unless modifications
+  are published under MPL-2.0.
+- No whole-engine embedding (Servo/Ladybird/Chromium) without a new
+  decision; they remain geometry/reference oracles.
+- Size budget: watch UTM artifact growth and 256 MiB qualification
+  at each stage.

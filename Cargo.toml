@@ -6,6 +6,10 @@ publish = false
 
 [dependencies]
 wasmi = { path = "target/hi5-wasmi/wasmi-0.31.2", version = "=0.31.2", default-features = false }
+# Third-party browser components, adopted with licence attribution
+# (see THIRD_PARTY_NOTICES.md and docs/HI5BROWSER-COMPONENTS.md).
+# Taffy: MIT, no_std + alloc flex/grid/block layout.
+taffy = { version = "=0.17.0", default-features = false, features = ["alloc", "taffy_tree", "flexbox", "grid", "block_layout", "calc", "content_size"] }
 
 [profile.dev]
 panic = "abort"

@@ -75,6 +75,7 @@ mod rmm_agent;
 mod http;
 mod webpolicy;
 mod webmedia;
+mod web_components;
 mod webpage;
 mod webfont;
 mod web_text;
