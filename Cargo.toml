@@ -11,6 +11,8 @@ wasmi = { path = "target/hi5-wasmi/wasmi-0.31.2", version = "=0.31.2", default-f
 # Taffy: MIT, no_std + alloc flex/grid/block layout.
 # cssparser: MPL-2.0 vendored no_std fork in vendor/cssparser (Stage B).
 cssparser = { path = "vendor/cssparser", version = "=0.38.0", default-features = false }
+selectors = { path = "vendor/selectors", version = "=0.44.0", default-features = false }
+precomputed-hash = { path = "vendor/precomputed-hash", version = "=0.1.1" }
 taffy = { version = "=0.17.0", default-features = false, features = ["alloc", "taffy_tree", "flexbox", "grid", "block_layout", "calc", "content_size"] }
 
 [profile.dev]

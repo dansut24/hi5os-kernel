@@ -1,0 +1,39 @@
+# Vendored fork of selectors 0.44.0 (MPL-2.0) — see LICENSE and
+# MODIFICATIONS.md. Upstream: https://github.com/servo/stylo
+# (crates.io selectors 0.44.0)
+[package]
+name = "selectors"
+version = "0.44.0"
+authors = ["The Servo Project Developers"]
+description = "CSS Selectors matching for Rust (Hi5OS no_std vendored fork)"
+repository = "https://github.com/servo/stylo"
+license = "MPL-2.0"
+edition = "2024"
+rust-version = "1.85"
+publish = false
+
+[lib]
+name = "selectors"
+path = "lib.rs"
+
+[features]
+default = []
+# Upstream optional features are not supported in this fork (no
+# to_shmem/to_shmem_derive dependencies are vendored); the cfg gates
+# are retained so the source diff stays mechanical. Do not enable.
+bench = []
+to_shmem = []
+
+[dependencies]
+bitflags = { version = "2", default-features = false }
+# Must be the vendored cssparser fork (type identity + no_std);
+# never the crates.io cssparser.
+cssparser = { path = "../cssparser", version = "=0.38.0", default-features = false }
+derive_more = { version = "2", default-features = false, features = ["add", "add_assign"] }
+hashbrown = { version = "0.17", default-features = false, features = ["alloc"] }
+log = { version = "0.4", default-features = false }
+new_debug_unreachable = "1"
+precomputed-hash = { path = "../precomputed-hash", version = "=0.1.1" }
+rustc-hash = { version = "2.1.1", default-features = false }
+servo_arc = { path = "../servo_arc", version = "=0.7.0", default-features = false, features = ["track_alloc_size"] }
+smallvec = { version = "1.0", default-features = false }

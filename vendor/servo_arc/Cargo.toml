@@ -1,0 +1,30 @@
+# Vendored fork of servo_arc 0.7.0 (MIT OR Apache-2.0) — see
+# LICENSE-MIT, LICENSE-APACHE and MODIFICATIONS.md.
+# Upstream: https://github.com/servo/stylo (crates.io servo_arc 0.7.0)
+[package]
+name = "servo_arc"
+version = "0.7.0"
+authors = ["The Servo Project Developers"]
+description = "A fork of std::sync::Arc with some extra functionality and without weak references (Hi5OS no_std vendored fork)"
+repository = "https://github.com/servo/stylo"
+license = "MIT OR Apache-2.0"
+edition = "2024"
+rust-version = "1.85"
+publish = false
+
+[lib]
+name = "servo_arc"
+path = "lib.rs"
+
+[features]
+default = ["track_alloc_size"]
+# Required for correct HeaderSlice/ThinArc deallocation layout.
+track_alloc_size = []
+# Upstream optional features are not supported in this fork (no serde
+# dependency is vendored); cfg gates are retained so the source diff
+# stays mechanical. Do not enable.
+gecko_refcount_logging = []
+servo = []
+
+[dependencies]
+stable_deref_trait = { version = "1.0.0", default-features = false }

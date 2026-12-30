@@ -40,9 +40,25 @@ upstream MPL notice. Used via `src/web_components.rs`
 Apache-2.0), dtoa (MIT OR Apache-2.0), itoa (MIT OR Apache-2.0),
 smallvec (MIT OR Apache-2.0, already present via Taffy).
 
+## selectors 0.44.0 + servo_arc 0.7.0 + precomputed-hash 0.1.1 — vendored forks
+
+Selector parsing/matching (https://github.com/servo/servo,
+components/selectors), vendored in `vendor/selectors/` with a
+no_std + alloc port (292 changed lines incl. Cargo.toml; see
+`vendor/selectors/LICENSE` MPL-2.0 text and
+`vendor/selectors/MODIFICATIONS.md`). Dependencies vendored
+likewise: `vendor/servo_arc/` (MIT OR Apache-2.0, licences in
+directory) and `vendor/precomputed-hash/` (MPL-2.0, licence in
+directory), each with MODIFICATIONS.md. Modified source is
+published in this repository. Stage 1 anchor only
+(`web_components::selectors_anchor` self-test, unwired); real DOM
+glue is a later stage. Transitive: bitflags, derive_more,
+hashbrown, log, new_debug_unreachable, rustc-hash, smallvec,
+stable_deref_trait (MIT OR Apache-2.0 family).
+
 ## Not yet adopted
 
-selectors (MPL-2.0) and html5ever (MIT OR Apache-2.0) are not yet
-adopted: std-only upstream, gated on the alloc/std audit; see
+html5ever (MIT OR Apache-2.0) is not yet adopted: std-only
+upstream, gated on the alloc/std audit; see
 docs/HI5BROWSER-COMPONENTS.md. Servo, Ladybird and Chromium remain
 reference oracles only.

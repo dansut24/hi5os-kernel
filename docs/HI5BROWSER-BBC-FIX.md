@@ -1061,3 +1061,28 @@ flex-wrap cards, AJ line-range grid and the scaleY dropdown.
 Selectors Stage C assessed GO conditional (see
 HI5BROWSER-COMPONENTS.md): future-gate :last-child/:has against the
 partial DOM, parsed-selector side table, shadow mode before flip.
+
+## PIXEL12 card formation / group depth (2026-12-30)
+Real AJ/CBC cards still stacked after PIXEL11. Root causes:
+(1) duplicate outer-group pushes wasted GROUP_DEPTH (raised to 5,
+dedupe by id+item, evict outermost 1-column wrapper when full);
+(2) row-former descent into an inner container was gated
+cols<=4, but flex groups carry cols=FLOW_CELLS(20), so a flex
+card container nested in a 1-column wrapper never formed (AJ
+topic bar is the visible case: flex>flex>flex>ul flex-nowrap;
+the real News dropdown was already correctly hidden);
+(3) flex-direction:column groups recorded as horizontal;
+(4) height:100% read as 100px; (5) AJ hero grey flood:
+.responsive-image #e0e0e0 anc_bg painted full row (now only the
+coloured span unless it dominates) and abs-positioned width:100%
+hero images pinned to intrinsic srcset size (icon cap now only
+<=96px). Centred flex nav (align center) keeps centring.
+Fixture BROWSER_PIXEL12 mirrors deep nesting page flex > section
+grid(1fr) > div flex > ul flex-wrap cards > li > a flex-column.
+CI #381 bbc-2048 failure triaged: diagnostic passed, evidence
+upload ECONNRESET (actions/upload-artifact finalize), no code
+fix; overall red is known google/images gate + that flake.
+Selectors vendoring stage 1: selectors 0.44 + servo_arc 0.7 +
+precomputed-hash 0.1.1 vendored MPL/MIT no_std forks in vendor/
+(292 changed lines, hashbrown/derive_more need no forks), anchor
+self-test in web_components, unwired pending DOM glue/shadow mode.

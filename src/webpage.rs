@@ -34,7 +34,7 @@ const TEXT:usize=192;
 // The page cache owns this geometry; it does not rely on another tab's DOM.
 #[derive(Clone,Copy)]struct LayoutGroup{id:u16,item:u16,cols:u8,tracks:[u16;4],gap:u8,justify:u8,max_w:u16,center:bool,align:u8,off:u16,wrap:bool}
 const NO_GROUP:LayoutGroup=LayoutGroup{id:0,item:0,cols:0,tracks:[0;4],gap:0,justify:0,max_w:0,center:false,align:0,off:0,wrap:false};
-const GROUP_DEPTH:usize=3;
+const GROUP_DEPTH:usize=5;
 #[derive(Clone,Copy)]struct Block{buf:[u8;TEXT],len:usize,kind:u8,color:Option<Color>,bg:Option<Color>,id:[u8;32],id_len:usize,link:u16,image:u8,align:u8,padding:u8,margin:u8,hidden:bool,display:Option<bool>,align_set:bool,layout:u8,columns:u8,tracks:[u16;4],gap:u8,group:u16,item:u16,group_cols:u8,group_tracks:[u16;4],group_gap:u8,outer:[LayoutGroup;GROUP_DEPTH-1],outer_len:u8,flow:u16,node:u16,width_px:u16,width_pct:u8,max_px:u16,max_pct:u8,min_h:u16,auto_margin:bool,list_none:bool,abs_pos:bool,fixed_pos:bool,clip_hidden:bool,button:bool,declared:u32,flex_column:bool,inline_display:bool,underline:Option<bool>,font_px:u8,font_bold:Option<bool>,line_h_pct:u16,line_h_px:u16,indent_hidden:bool,float_pack:bool,vis_hidden:bool,opacity_zero:bool,gone:bool,bg2:Option<Color>,border_color:Option<Color>,border_w:u8,radius:u8,shadow:bool,flex_grow:u8,justify:u8,pack_justify:u8,group_justify:u8,group_max:u16,group_center:bool,neg_offset:bool,video:bool,anc_bg:Option<Color>,pad_v:u8,mar_v:u8,push_right:bool,push_left:bool,align_items:u8,group_align:u8,brk:u16,box_sizing:bool,colspan:u8,pos_x:i16,pos_y:i16,pos_flags:u8,z:i16,rel_pos:bool,aspect_w:u16,aspect_h:u16,min_px:u16,js_hidden:bool,nowrap:bool,font_face:u8,canvas:bool,media:u8,space_before:bool,float_right:bool,anc_w:u16,anc_center:bool,bg_pos_x:i16,bg_pos_y:i16,off_x:u16,cont_w:u16,group_off:u16,ord:i8,basis_px:u16,basis_pct:u8,basis_group:u16,flex_wrap:bool,group_wrap:bool}
 const EMPTY:Block=Block{buf:[0;TEXT],len:0,kind:0,color:None,bg:None,id:[0;32],id_len:0,link:0,image:0,align:0,padding:0,margin:0,hidden:false,display:None,align_set:false,layout:0,columns:0,tracks:[0;4],gap:0,group:0,item:0,group_cols:0,group_tracks:[0;4],group_gap:0,outer:[NO_GROUP;GROUP_DEPTH-1],outer_len:0,flow:0,node:0,width_px:0,width_pct:0,max_px:0,max_pct:0,min_h:0,auto_margin:false,list_none:false,abs_pos:false,fixed_pos:false,clip_hidden:false,button:false,declared:0,flex_column:false,inline_display:false,underline:None,font_px:0,font_bold:None,line_h_pct:0,line_h_px:0,indent_hidden:false,float_pack:false,vis_hidden:false,opacity_zero:false,gone:false,bg2:None,border_color:None,border_w:0,radius:0,shadow:false,flex_grow:0,justify:0,pack_justify:0,group_justify:0,group_max:0,group_center:false,neg_offset:false,video:false,anc_bg:None,pad_v:0,mar_v:0,push_right:false,push_left:false,align_items:0,group_align:0,brk:0,box_sizing:false,colspan:0,pos_x:0,pos_y:0,pos_flags:0,z:0,rel_pos:false,aspect_w:0,aspect_h:0,min_px:0,js_hidden:false,nowrap:false,font_face:0,canvas:false,media:0,space_before:false,float_right:false,anc_w:0,anc_center:false,bg_pos_x:0,bg_pos_y:0,off_x:0,cont_w:0,group_off:0,ord:0,basis_px:0,basis_pct:0,basis_group:0,flex_wrap:false,group_wrap:false};
 #[derive(Clone,Copy)]pub struct Page{viewport:usize,links:[(u32,u16);PAGE_LINK_CAP],link_count:usize,link_bytes:[u8;PAGE_URL_BYTES],link_used:usize,blocks:[Block;MAX],pub count:usize,pub styled:usize,pub css_rules:usize,pub images:usize,pub scripts:usize,pub stylesheets:[Link;CSS_LIMIT],pub stylesheet_count:usize,pub image_urls:[Link;IMAGE_LIMIT],pub image_count:usize,pub loaded_images:usize,pub dom_nodes:usize,pub requires_js:bool,pub empty_document:bool,pub truncated:bool,pub form:Form,pub form_focus:bool,title:[u8;96],title_len:usize,pub diag_dropped_selector:usize,pub diag_dropped_at:usize,pub diag_dropped_decl:usize,pub diag_hidden_dropped:usize,pub diag_first_heading:usize,pub diag_rule_cap_dropped:usize,pub bg_image:u8,pub page_bg:Option<Color>,pub media_urls:[Link;8],pub media_flags:[u8;8],pub media_count:usize,pub canvas_count:usize,pub csp_blocked:usize,pub inset_x:u16,pub inset_top:u16}
@@ -420,7 +420,7 @@ fn style(b:&mut Block,s:&[u8],important:bool,vars:Option<&[CssVar]>){
             if rect_tiny||v.starts_with(b"inset(50%"){b.clip_hidden=true;CLIP}else if matches!(v,b"auto"|b"none"){b.clip_hidden=false;CLIP}else{0}}
         else if k.eq_ignore_ascii_case(b"width"){if v==b"auto"{b.width_px=0;b.width_pct=0;WIDTH}else if let Some((px,pct))=basis_value(v).filter(|(px,pct)|*px>0||*pct>0){b.width_px=px;b.width_pct=pct;WIDTH}else{0}}
         else if k.eq_ignore_ascii_case(b"max-width"){if v==b"none"{b.max_px=0;b.max_pct=0;MAX_WIDTH}else if let Some((px,pct))=basis_value(v){b.max_px=px;b.max_pct=pct;MAX_WIDTH}else{0}}
-        else if k.eq_ignore_ascii_case(b"height")||k.eq_ignore_ascii_case(b"min-height"){if v==b"auto"{b.min_h=0;HEIGHT}else if let Some(n)=dim(v){b.min_h=n.min(600);HEIGHT}else{0}}
+        else if k.eq_ignore_ascii_case(b"height")||k.eq_ignore_ascii_case(b"min-height"){if v==b"auto"||v.ends_with(b"%"){b.min_h=0;HEIGHT}else if let Some(n)=dim(v){b.min_h=n.min(600);HEIGHT}else{0}}
         else if k.eq_ignore_ascii_case(b"list-style")||k.eq_ignore_ascii_case(b"list-style-type"){if matches!(v,b"none"|b"disc"|b"circle"|b"square"|b"decimal"){b.list_none=v==b"none";LIST}else{0}}
         else if k.eq_ignore_ascii_case(b"padding-inline"){if let Some(n)=spacing(v){b.padding=n;PADDING}else{0}}
         else if k.eq_ignore_ascii_case(b"padding-block"){if let Some(n)=spacing(v){b.pad_v=n;PADDING}else{0}}
@@ -1234,9 +1234,23 @@ impl Page{
                 next.anc_center=par.auto_margin||par.align==1||par.anc_center;
             }else{next.anc_w=computed[depth-1].anc_w;next.anc_center=computed[depth-1].anc_center;}next.neg_offset=false;next.video=false;next.canvas=false;next.media=0;next.space_before=false;next.pack_justify=computed[depth-1].justify;next.button=tag.eq_ignore_ascii_case(b"button");if !void&&!inline_tag(tag){next.flow=node as u16;}let parent=computed[depth-1];if parent.layout==1||parent.layout==2{
                 if parent.group!=0&&parent.group!=parent.node{
-                    if (next.outer_len as usize)<next.outer.len(){let n=next.outer_len as usize;next.outer[n]=LayoutGroup{id:parent.group,item:parent.item,cols:parent.group_cols,tracks:parent.group_tracks,gap:parent.group_gap,justify:parent.group_justify,max_w:parent.group_max,center:parent.group_center,align:parent.group_align,off:parent.group_off,wrap:parent.group_wrap};next.outer_len+=1;}
+                    // PIXEL12: parent.group is the container the
+                    // parent itself sits in; every layout ancestor
+                    // re-pushes it, so duplicates wasted the group
+                    // depth and real card grids (nested 4+ layout
+                    // levels on AJ/CBC/BBC) lost their container.
+                    // Dedupe by id+item; when full, evict the
+                    // outermost 1-column wrapper, else the outermost.
+                    let g=LayoutGroup{id:parent.group,item:parent.item,cols:parent.group_cols,tracks:parent.group_tracks,gap:parent.group_gap,justify:parent.group_justify,max_w:parent.group_max,center:parent.group_center,align:parent.group_align,off:parent.group_off,wrap:parent.group_wrap};
+                    let len=next.outer_len as usize;
+                    if !next.outer[..len].iter().any(|v|v.id==g.id&&v.item==g.item){
+                        if len<next.outer.len(){next.outer[len]=g;next.outer_len+=1;}
+                        else{let evict=next.outer[..len].iter().position(|v|v.cols<2).unwrap_or(0);
+                            for i in evict..len-1{next.outer[i]=next.outer[i+1];}
+                            next.outer[len-1]=g;}
+                    }
                 }
-                next.group=parent.node;next.item=node as u16;next.group_cols=if parent.layout==2{if parent.columns==0{2}else{parent.columns.min(4)}}else{FLOW_CELLS as u8};next.group_tracks=if parent.layout==2{parent.tracks}else{[0;4]};next.group_gap=parent.gap;next.group_justify=parent.justify;next.group_align=parent.align_items;next.group_max=container_cap(&parent,self.viewport);next.group_center=parent.auto_margin;next.group_off=parent.off_x.saturating_add(parent.padding as u16);next.group_wrap=parent.flex_wrap;next.basis_group=parent.node;}
+                next.group=parent.node;next.item=node as u16;next.group_cols=if parent.layout==2{if parent.columns==0{2}else{parent.columns.min(4)}}else if parent.flex_column{1}else{FLOW_CELLS as u8};next.group_tracks=if parent.layout==2{parent.tracks}else{[0;4]};next.group_gap=parent.gap;next.group_justify=parent.justify;next.group_align=parent.align_items;next.group_max=container_cap(&parent,self.viewport);next.group_center=parent.auto_margin;next.group_off=parent.off_x.saturating_add(parent.padding as u16);next.group_wrap=parent.flex_wrap;next.basis_group=parent.node;}
             self.push(&mut b);
             if heading||tag.eq_ignore_ascii_case(b"strong"){next.kind=1;}
             // UA heading sizes (h1 2em .. h4 1em); author CSS wins via merge.
@@ -3204,7 +3218,7 @@ document.createRange=()=>({setStart(){},setEnd(){},selectNodeContents(){},collap
         // (GOV.UK search submit): no containing-block geometry in the
         // flat model, so display at intrinsic raster size, never
         // column-wide.
-        let mut desired=if b.abs_pos&&b.width_pct>=100{p.w.min(max)}
+        let mut desired=if b.abs_pos&&b.width_pct>=100&&p.w<=96{p.w.min(max)}
             else if b.width_px>0{(b.width_px as usize).min(max)}
             else if b.width_pct>0{(max*b.width_pct as usize/100).max(1)}
             else{p.w.min(max)};
@@ -3296,12 +3310,15 @@ document.createRange=()=>({setStart(){},setEnd(){},selectNodeContents(){},collap
     fn next_row(&self,width:usize,index:&mut usize,offset:&mut usize)->Option<LayoutRow>{self.next_row_in(width,index,offset,self.count,0)}
     fn next_row_in(&self,width:usize,index:&mut usize,offset:&mut usize,end_index:usize,level:usize)->Option<LayoutRow>{
         while *index<end_index&&self.blocks[*index].len==0{*index+=1;*offset=0;}if *index>=end_index{return None;}let b=&self.blocks[*index];let group=Self::group_at(b,level);
+        // PIXEL12: inner flex groups carry cols=FLOW_CELLS(20), so a
+        // cols<=4 descent gate blocked every flex card container
+        // nested in a 1-column wrapper (AJ topic bar, CBC cards).
         // BBC375: an outer 1-column page grid/flex wrapper must not
         // block descent to the inner card grid. Fixture pixel8 had a
         // single grid level; real markup nests section/card grids
         // inside wrappers, so level 0 saw cols=1 and every card fell
         // back to its own row.
-        if *offset==0&&level<GROUP_DEPTH&&(b.outer_len as usize)>level&&group.cols<2&&Self::group_at(b,level+1).id!=0&&Self::group_at(b,level+1).cols<=4{
+        if *offset==0&&level<GROUP_DEPTH&&(b.outer_len as usize)>level&&group.cols<2&&Self::group_at(b,level+1).id!=0{
             if let Some(inner)=self.next_row_in(width,index,offset,end_index,level+1){return Some(inner);}
         }let mut row=LayoutRow{cells:[Cell{index:*index,start:*offset,end:b.len,x:0,w:width,last:0,dy:0};FLOW_CELLS],len:1,h:Self::cell_height(b,width)};
         if *offset==0&&level<GROUP_DEPTH&&group.id!=0&&group.cols>=2&&width>=160{
@@ -3436,7 +3453,7 @@ document.createRange=()=>({setStart(){},setEnd(){},selectNodeContents(){},collap
                         for j in 0..accepted{let extra=leftover*row.cells[j].w/total;
                             row.cells[j].x+=xoff+shift;row.cells[j].w+=extra;shift+=extra;}
                     }else{
-                        let shift=if group.justify==1{leftover/2}else if group.justify==2{leftover}else{0};
+                        let shift=if group.justify==1||(group.justify==0&&(0..accepted).all(|j|self.blocks[starts[j]].align==1)){leftover/2}else if group.justify==2{leftover}else{0};
                         for j in 0..accepted{row.cells[j].x+=xoff+shift;}
                     }
                     row.len=accepted;row.h=h;
@@ -3881,7 +3898,14 @@ document.createRange=()=>({setStart(){},setEnd(){},selectNodeContents(){},collap
                 let mut best_w=0usize;let mut best_center=false;
                 for cell in &r.cells[..r.len]{let b=&self.blocks[cell.index];
                     if b.anc_bg==Some(bg)&&(b.anc_w as usize)>best_w{best_w=b.anc_w as usize;best_center=b.anc_center;}}
-                if best_w>0{aw=best_w.min(width);
+                if best_w==0&&anc_w<width*3/5{
+                    // PIXEL12: placeholder bg (AJ .responsive-image
+                    // #e0e0e0) must not flood full row; paint only
+                    // the coloured cells' span.
+                    let minx=r.cells[..r.len].iter().filter(|o|self.blocks[o.index].anc_bg==Some(bg)).map(|o|o.x).min().unwrap_or(0);
+                    let maxx=r.cells[..r.len].iter().filter(|o|self.blocks[o.index].anc_bg==Some(bg)).map(|o|o.x+o.w).max().unwrap_or(width);
+                    ax=x+minx;aw=maxx.saturating_sub(minx);
+                }else if best_w>0{aw=best_w.min(width);
                     let minx=r.cells[..r.len].iter().filter(|o|self.blocks[o.index].anc_bg==Some(bg)).map(|o|o.x).min().unwrap_or(0);
                     ax=x+if minx>0{minx}else if best_center{width.saturating_sub(aw)/2}else{0};
                     aw=aw.min(width.saturating_sub(ax-x));}
@@ -6166,6 +6190,14 @@ p.parse_at_width(b"<style>.wrap{max-width:960px;margin-right:auto;margin-left:au
     let pixel11_ok=pixel11_cbc&&pixel11_aj;
     crate::serial::line(if pixel11_ok{"H5K: BROWSER_PIXEL11_OK"}else{"H5K: BROWSER_PIXEL11_FAILED"});
     if !pixel11_ok{crate::serial::metric("H5K: BROWSER_PIXEL11_DETAIL=",(pixel11_cbc as u64)|((pixel11_aj as u64)<<1)|((p.count as u64)<<8)|((p.rows(1219) as u64)<<24));}
+    // PIXEL12: deep real-markup nesting. Page flex > section
+    // grid(1fr) > div flex > ul flex-wrap cards > li > a flex-col.
+    // Duplicate outer-group pushes used to exhaust GROUP_DEPTH
+    // before the card container was recorded.
+    p.parse_at_width(b"<style>.page{display:flex}.sec{display:grid;grid-template-columns:1fr}.wrap{display:flex}.cards{display:flex;flex-flow:wrap;gap:16px;list-style:none}.card{flex:270px}.card a{display:flex;flex-direction:column}</style><div class='page'><section class='sec'><div class='wrap'><ul class='cards'><li class='card'><a href='/1'><img alt='One' width='320' height='180'><h3>Deep card one headline</h3></a></li><li class='card'><a href='/2'><img alt='Two' width='320' height='180'><h3>Deep card two headline</h3></a></li><li class='card'><a href='/3'><img alt='Three' width='320' height='180'><h3>Deep card three headline</h3></a></li><li class='card'><a href='/4'><img alt='Four' width='320' height='180'><h3>Deep card four headline</h3></a></li></ul></div></section></div>",b"https://www.cbc.ca/news",b"",1219);
+    let pixel12_ok={let(mut i,mut off)=(0,0);let mut found=false;while let Some(r)=p.next_row(1219,&mut i,&mut off){if r.len>=3&&r.cells[1].x>r.cells[0].x+200{found=true;break;}}found};
+    crate::serial::line(if pixel12_ok{"H5K: BROWSER_PIXEL12_OK"}else{"H5K: BROWSER_PIXEL12_FAILED"});
+    if !pixel12_ok{let b=p.blocks[0];crate::serial::metric("H5K: BROWSER_PIXEL12_DETAIL=",(p.count as u64)|((p.rows(1219) as u64)<<8)|((b.outer_len as u64)<<16)|((b.outer[0].cols as u64)<<20)|((b.outer[1].cols as u64)<<25)|((b.outer[2].cols as u64)<<30)|((b.outer[3].cols as u64)<<35)|((b.group_cols as u64)<<40)|((b.basis_px as u64)<<45));}
     crate::serial::line(if pixel8_ok{"H5K: BROWSER_PIXEL8_OK"}else{"H5K: BROWSER_PIXEL8_FAILED"});
     if !pixel8_ok{crate::serial::metric("H5K: BROWSER_PIXEL8_DETAIL=",(p.count as u64)|((p.rows(1024) as u64)<<16)|((p.blocks[0].kind as u64)<<32)|((p.blocks[0].colspan as u64)<<40)|((p.blocks[0].group_cols as u64)<<48));}
     crate::serial::line(if pixel6_ok{"H5K: BROWSER_PIXEL6_OK"}else{"H5K: BROWSER_PIXEL6_FAILED"});
@@ -6177,5 +6209,5 @@ p.parse_at_width(b"<style>.wrap{max-width:960px;margin-right:auto;margin-left:au
     crate::serial::line(if pixel2_ok{"H5K: BROWSER_PIXEL_INLINE_OK"}else{"H5K: BROWSER_PIXEL_INLINE_FAILED"});
     if !pixel2_ok{crate::serial::metric("H5K: BROWSER_PIXEL_INLINE_DETAIL=",(pixel_inline_ok as u64)|((pixel_search_ok as u64)<<1));}
     crate::serial::metric("H5K: BROWSER_SELFTEST_DETAIL=",(nested_ok as u64)|((picture_ok as u64)<<1)|((pseudo_ok as u64)<<2)|((var_ok as u64)<<3)|((nav_ok as u64)<<4)|((typography_ok as u64)<<5)|((modern_grid_ok as u64)<<6)|((percentage_max_ok as u64)<<7)|((long_ok as u64)<<8)|((margin_ok as u64)<<9)|((expanded as u64)<<10)|((hi5script_ok as u64)<<11)|((images_ok as u64)<<12)|((lexical_ok as u64)<<13)|((modern_ok as u64)<<14)|((cascade_ok as u64)<<15)|((inline_ok as u64)<<16)|((flex_ok as u64)<<17)|((mixed_grid_ok as u64)<<18)|((media_ok as u64)<<19)|((tracks_ok as u64)<<20)|((ok as u64)<<21)|((css_ok as u64)<<22)|((form_ok as u64)<<23)|((result_ok as u64)<<24)|((interstitial_ok as u64)<<25)|((empty_ok as u64)<<26)|((layout_ok as u64)<<27)|((script_ok as u64)<<28)|((responsive_ok as u64)<<29)|((wide_ok as u64)<<30)|((box_ok as u64)<<31)|((child_ok as u64)<<32)|((grid_ok as u64)<<33)|((entity_ok as u64)<<34)|((rgb_ok as u64)<<35)|((coreweb::self_test() as u64)<<36)|((webp_ok as u64)<<37)|((webfont_ok as u64)<<38)|((pixel_targets_ok as u64)<<39)|((pixel_ok as u64)<<40)|((s7_ok as u64)<<41)|((s8_ok as u64)<<42)|((s9_ok as u64)<<43)|((s10_ok as u64)<<44)|((pixel2_ok as u64)<<45)|((pixel3_ok as u64)<<46)|((pixel4_ok as u64)<<47)|((pixel5_ok as u64)<<48)|((pixel6_ok as u64)<<49));
-    bbc_ok&&nested_ok&&picture_ok&&pseudo_ok&&var_ok&&nav_ok&&typography_ok&&modern_grid_ok&&percentage_max_ok&&long_ok&&margin_ok&&expanded&&hi5script_ok&&images_ok&&lexical_ok&&modern_ok&&cascade_ok&&inline_ok&&flex_ok&&mixed_grid_ok&&media_ok&&tracks_ok&&ok&&css_ok&&form_ok&&result_ok&&interstitial_ok&&empty_ok&&layout_ok&&script_ok&&responsive_ok&&wide_ok&&box_ok&&child_ok&&grid_ok&&entity_ok&&rgb_ok&&coreweb::self_test()&&pixel_ok&&webp_ok&&webfont_ok&&pixel_targets_ok&&s7_ok&&s8_ok&&s9_ok&&s10_ok&&pixel2_ok&&pixel3_ok&&pixel4_ok&&pixel5_ok&&pixel6_ok&&pixel7_ok&&pixel8_ok&&pixel9_ok&&pixel10_ok&&pixel11_ok&&Bitmap::parse(b"BM").is_none()
+    bbc_ok&&nested_ok&&picture_ok&&pseudo_ok&&var_ok&&nav_ok&&typography_ok&&modern_grid_ok&&percentage_max_ok&&long_ok&&margin_ok&&expanded&&hi5script_ok&&images_ok&&lexical_ok&&modern_ok&&cascade_ok&&inline_ok&&flex_ok&&mixed_grid_ok&&media_ok&&tracks_ok&&ok&&css_ok&&form_ok&&result_ok&&interstitial_ok&&empty_ok&&layout_ok&&script_ok&&responsive_ok&&wide_ok&&box_ok&&child_ok&&grid_ok&&entity_ok&&rgb_ok&&coreweb::self_test()&&pixel_ok&&webp_ok&&webfont_ok&&pixel_targets_ok&&s7_ok&&s8_ok&&s9_ok&&s10_ok&&pixel2_ok&&pixel3_ok&&pixel4_ok&&pixel5_ok&&pixel6_ok&&pixel7_ok&&pixel8_ok&&pixel9_ok&&pixel10_ok&&pixel11_ok&&pixel12_ok&&Bitmap::parse(b"BM").is_none()
 }

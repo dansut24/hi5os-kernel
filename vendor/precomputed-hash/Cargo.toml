@@ -1,0 +1,15 @@
+# Vendored copy of precomputed-hash 0.1.1 (MIT) — see LICENSE and
+# MODIFICATIONS.md. Upstream: https://github.com/emilio/precomputed-hash
+# (crates.io precomputed-hash 0.1.1)
+[package]
+name = "precomputed-hash"
+version = "0.1.1"
+authors = ["Emilio Cobos Álvarez <emilio@crisal.io>"]
+description = "A library intending to be a base dependency to expose a precomputed hash (Hi5OS no_std vendored fork)"
+repository = "https://github.com/emilio/precomputed-hash"
+license = "MIT"
+edition = "2021"
+rust-version = "1.85"
+publish = false
+
+[dependencies]
