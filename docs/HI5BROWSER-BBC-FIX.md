@@ -916,3 +916,22 @@ https://github.com/dansut24/hi5os-kernel/actions/runs/52544589936
   fails (TLS_ERROR 62) even after prepare_tls rerun in shot-build, so
   pixel6 corpus captures are TLS error pages, not rendering evidence;
   pixel5 set remains latest valid corpus. BBC via Daniel UTM.
+
+## BBC Build369 retest fixes (2026-12-30)
+Daniel UTM screenshots: (1) first paint "No visible content...
+Scripts are disabled", (2) nav row + small icons + Search BBC
+render, logo partially overlapped by hero images, headlines/images
+render, JS slice banner, overlap/truncation, (3) /news TLS
+response incomplete/invalid -> workspace fallback.
+- Streaming first paint: empty-document notice only for a completed
+  document (</body>/</html> present); a head-only streaming prefix
+  paints nothing instead of the misleading scripts-disabled notice.
+  Wording no longer claims scripts are disabled.
+- Overlap/z-order: position:absolute blocks stay in flow (approx
+  containing block) and no longer also paint in the viewport-top
+  overlay (duplicate hero images over the logo/nav). Only
+  position:fixed paints in the overlay (new fixed_pos flag).
+- TLS: a read error after a complete framed body is salvaged as
+  FIN; an idempotent document GET failing TLS-incomplete retries
+  once on a fresh connection (pool dropped).
+- Fixtures detail bits 57-58 (streaming empty, fixed vs absolute).

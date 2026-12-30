@@ -412,6 +412,7 @@ impl Nic{
         let idempotent=method==b"GET"||method==b"HEAD";
         match self.request_inner(url,response,method,body,headers,kind,creds,script,true,stream.as_deref_mut().map(|h|h as StreamHook)){
             Err("Hi5 stale pooled connection")if idempotent=>{serial::line("H5K: HTTP_CONN_STALE_RETRY");self.request_inner(url,response,method,body,headers,kind,creds,script,false,stream)},
+            Err("TLS response incomplete or invalid")if idempotent&&kind==0=>{serial::line("H5K: HTTP_TLS_RETRY");self.cached=None;self.request_inner(url,response,method,body,headers,kind,creds,script,false,stream)},
             r=>r,
         }
     }
@@ -699,7 +700,13 @@ impl Nic{
             (||->Result<Outcome,&'static str>{loop{
                 if crate::desktop::browser_poll(){return Err("Navigation cancelled");}
                 let fin=if first&&*used>0{false}else{
-                    let (n,fin)=stream.read(&mut buf,overall)?;
+                    let (n,fin)=match stream.read(&mut buf,overall){Ok(v)=>v,Err(e)=>{
+                        // TLS close/truncation after a complete framed body
+                        // (Content-Length/chunked already buffered) is not
+                        // a failed navigation: treat as FIN and let the
+                        // completeness check below decide.
+                        if *used>0&&crate::http::complete_reuse(response,*used,true).ok().flatten().is_some(){serial::line("H5K: HTTP_TLS_SALVAGE_COMPLETE");(0,true)}else{return Err(e);}
+                    }};
                     if *used+n>response.len(){return Err("Response exceeds preview limit");}
                     if n>0&&first_byte.is_none(){*first_byte=Some(p::ticks());}
                     response[*used..*used+n].copy_from_slice(&buf[..n]);*used+=n;fin
