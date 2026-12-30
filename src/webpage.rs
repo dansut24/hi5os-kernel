@@ -378,7 +378,11 @@ fn style(b:&mut Block,s:&[u8],important:bool,vars:Option<&[CssVar]>){
                 else if v==b"large"{Some(18)}else if v==b"x-large"{Some(24)}
                 else if v==b"xx-large"{Some(32)}else if v==b"smaller"{Some(13)}
                 else if v==b"larger"{Some(19)}
-                else{length(v).filter(|n|*n>0)};
+                else if let Some(inner)=v.strip_prefix(b"clamp(").and_then(|x|x.strip_suffix(b")")){
+                    // clamp(min,preferred,max): desktop takes the max
+                    // bound when it is a plain length (BBC headings).
+                    css_parts(inner,b',').filter_map(|t|length(trim(t))).max().filter(|n|*n>0)
+                }else{length(v).filter(|n|*n>0)};
             if let Some(n)=n{b.font_px=n.clamp(8,64)as u8;FONT_SIZE}else{0}}
         else if k.eq_ignore_ascii_case(b"line-height"){if let Some((pct,px))=line_height(v){b.line_h_pct=pct;b.line_h_px=px;LINE_HEIGHT}else{0}}
         else if k.eq_ignore_ascii_case(b"text-indent"){let neg=v.starts_with(b"-");let n=dim(v.strip_prefix(b"-").unwrap_or(v)).unwrap_or(0);b.indent_hidden=neg&&n>=100;TEXT_INDENT}
@@ -477,7 +481,7 @@ fn merge_style(b:&mut Block,s:&Block){
     if f&ALIGN!=0{b.align=s.align;b.align_set=true;}if f&POSITION!=0{b.abs_pos=s.abs_pos;b.fixed_pos=s.fixed_pos;}if f&CLIP!=0{b.clip_hidden=s.clip_hidden;}
     if f&WIDTH!=0{b.width_px=s.width_px;b.width_pct=s.width_pct;}if f&MAX_WIDTH!=0{b.max_px=s.max_px;b.max_pct=s.max_pct;}if f&HEIGHT!=0{b.min_h=s.min_h;}
     if f&LIST!=0{b.list_none=s.list_none;}if f&PADDING!=0{b.padding=s.padding;b.pad_v=s.pad_v;}if f&MARGIN!=0{b.margin=s.margin;b.mar_v=s.mar_v;b.auto_margin=s.auto_margin;b.push_right=s.push_right;b.push_left=s.push_left;}
-    if f&GAP!=0{b.gap=s.gap;}if f&GRID!=0{b.columns=s.columns;b.tracks=s.tracks;if s.colspan>0{b.colspan=s.colspan;}if s.ord!=0{b.ord=s.ord;}}if f&DIRECTION!=0{b.flex_column=s.flex_column;}
+    if f&GAP!=0{b.gap=s.gap;}if f&GRID!=0{if s.columns>0{b.columns=s.columns;b.tracks=s.tracks;}if s.colspan>0{b.colspan=s.colspan;}if s.ord!=0{b.ord=s.ord;}}if f&DIRECTION!=0{b.flex_column=s.flex_column;}
     if f&DECORATION!=0{b.underline=s.underline;}if f&FONT_SIZE!=0{b.font_px=s.font_px;if s.font_face!=0{b.font_face=s.font_face;}}if f&FONT_WEIGHT!=0{b.font_bold=s.font_bold;}if f&LINE_HEIGHT!=0{b.line_h_pct=s.line_h_pct;b.line_h_px=s.line_h_px;}if f&TEXT_INDENT!=0{b.indent_hidden=s.indent_hidden;}if f&DISPLAY!=0{b.display=s.display;b.layout=s.layout;b.inline_display=s.inline_display;}if f&FLOAT!=0{b.float_pack=s.float_pack;b.float_right=s.float_right;}if f&VISIBILITY!=0{b.vis_hidden=s.vis_hidden;}if f&OPACITY!=0{b.opacity_zero=s.opacity_zero;}if f&BORDER!=0{b.border_w=s.border_w;b.border_color=s.border_color;}if f&RADIUS!=0{b.radius=s.radius;}if f&SHADOW!=0{b.shadow=s.shadow;}if f&FLEX_GROW!=0{b.flex_grow=s.flex_grow;}if f&JUSTIFY!=0{b.justify=s.justify;}if f&OFFSET!=0{b.neg_offset=s.neg_offset;b.pos_x=s.pos_x;b.pos_y=s.pos_y;b.pos_flags=s.pos_flags;if s.z!=0{b.z=s.z;}if s.aspect_w>0{b.aspect_w=s.aspect_w;b.aspect_h=s.aspect_h;}}if f&POSITION!=0{b.rel_pos=s.rel_pos;}if f&ALIGN_ITEMS!=0{b.align_items=s.align_items;}if f&BOX_SIZING!=0{b.box_sizing=s.box_sizing;}if f&OFFSET!=0{b.bg_pos_x=s.bg_pos_x;b.bg_pos_y=s.bg_pos_y;}if s.nowrap{b.nowrap=true;}b.declared|=f;
 }
 #[derive(Clone,Copy)]struct Cell{index:usize,start:usize,end:usize,x:usize,w:usize,last:usize,dy:usize}
@@ -3215,7 +3219,15 @@ document.createRange=()=>({setStart(){},setEnd(){},selectNodeContents(){},collap
     // Horizontal layout is deliberately limited to simple consecutive one-block siblings.
     fn next_row(&self,width:usize,index:&mut usize,offset:&mut usize)->Option<LayoutRow>{self.next_row_in(width,index,offset,self.count,0)}
     fn next_row_in(&self,width:usize,index:&mut usize,offset:&mut usize,end_index:usize,level:usize)->Option<LayoutRow>{
-        while *index<end_index&&self.blocks[*index].len==0{*index+=1;*offset=0;}if *index>=end_index{return None;}let b=&self.blocks[*index];let group=Self::group_at(b,level);let mut row=LayoutRow{cells:[Cell{index:*index,start:*offset,end:b.len,x:0,w:width,last:0,dy:0};FLOW_CELLS],len:1,h:Self::cell_height(b,width)};
+        while *index<end_index&&self.blocks[*index].len==0{*index+=1;*offset=0;}if *index>=end_index{return None;}let b=&self.blocks[*index];let group=Self::group_at(b,level);
+        // BBC375: an outer 1-column page grid/flex wrapper must not
+        // block descent to the inner card grid. Fixture pixel8 had a
+        // single grid level; real markup nests section/card grids
+        // inside wrappers, so level 0 saw cols=1 and every card fell
+        // back to its own row.
+        if *offset==0&&level<GROUP_DEPTH&&(b.outer_len as usize)>level&&group.cols<2&&(2..=4).contains(&Self::group_at(b,level+1).cols){
+            if let Some(inner)=self.next_row_in(width,index,offset,end_index,level+1){return Some(inner);}
+        }let mut row=LayoutRow{cells:[Cell{index:*index,start:*offset,end:b.len,x:0,w:width,last:0,dy:0};FLOW_CELLS],len:1,h:Self::cell_height(b,width)};
         if *offset==0&&level<GROUP_DEPTH&&group.id!=0&&group.cols>=2&&width>=160{
             let limit=(group.cols as usize).min(FLOW_CELLS);let mut starts=[0usize;FLOW_CELLS];let mut ends=[0usize;FLOW_CELLS];let mut count=0;let mut at=*index;
             while count<limit&&at<end_index{while at<end_index&&self.blocks[at].len==0{at+=1;}if at>=end_index{break;}let v=Self::group_at(&self.blocks[at],level);if v.id!=group.id||v.item==0{break;}let item=v.item;let begin=at;while at<end_index{let v=Self::group_at(&self.blocks[at],level);if v.id!=group.id||v.item!=item{break;}at+=1;}starts[count]=begin;ends[count]=at;count+=1;}
@@ -6013,6 +6025,14 @@ p.parse_at_width(b"<style>.wrap{max-width:960px;margin-right:auto;margin-left:au
     // tall cards side-by-side (200px row cap rejected them).
     p.parse_at_width(b"<style>.g{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:16px}.hero{grid-column:span 6}.card{grid-column:span 3}.m{order:1;aspect-ratio:16/9}.t{order:2}h2{font-size:20px}</style><ul class='g'><li class='hero'><a href='/a'><div class='t'><h2>Hero headline here</h2><p>Summary text</p></div><div class='m'><img alt='Hero image' width='640' height='360'></div></a></li><li class='card'><a href='/b'><div class='t'><h2>Second headline</h2></div><div class='m'><img alt='Second image' width='320' height='180'></div></a></li><li class='card'><a href='/c'><div class='t'><h2>Third headline</h2></div><div class='m'><img alt='Third image' width='320' height='180'></div></a></li></ul>",b"https://www.bbc.co.uk/",&[],1024);
     let pixel8_ok=p.count>=6&&p.blocks[0].kind==2&&p.rows(1024)==1;
+    // BBC375: real-markup mirror — page wrapper grid, hashed classes,
+    // display/template/order/span in SEPARATE rules (Emotion splits
+    // them), @media rem breakpoints, card link flex-column with
+    // media order before text, clamp() heading size.
+    p.parse_at_width(b"<style>.css-a1{display:grid;grid-template-columns:1fr}.css-b2{display:grid;list-style:none}@media (min-width:37.5rem){.css-b2{grid-template-columns:repeat(12,minmax(0,1fr));gap:1rem}}.css-c3{grid-column:span 12}@media (min-width:63rem){.css-c3{grid-column:span 6}.css-d4{grid-column:span 3}}.css-e5{display:flex;flex-direction:column}.css-f6{order:2}.css-g7{order:1}h2{font-size:clamp(1.25rem,2vw,1.75rem)}</style><div class='css-a1'><section><h2>News headlines</h2><ul class='css-b2'><li class='css-c3'><div><a class='css-e5' href='/a'><div class='css-f6'><h2>Hero headline here</h2><p>Summary</p></div><div class='css-g7'><img alt='Hero' width='640' height='360'></div></a></div></li><li class='css-d4'><div><a class='css-e5' href='/b'><div class='css-f6'><h2>Second headline</h2></div><div class='css-g7'><img alt='Second' width='320' height='180'></div></a></div></li><li class='css-d4'><div><a class='css-e5' href='/c'><div class='css-f6'><h2>Third headline</h2></div><div class='css-g7'><img alt='Third' width='320' height='180'></div></a></div></li></ul></section></div>",b"https://www.bbc.co.uk/",&[],1219);
+    let pixel9_ok=p.blocks[..p.count].iter().position(|b|b.kind==2).is_some_and(|i|i>0&&p.blocks[i-1].kind!=1||i==1)&&p.rows(1219)<=4&&p.blocks[..p.count].iter().any(|b|b.kind==1&&b.font_px>=20);
+    crate::serial::line(if pixel9_ok{"H5K: BROWSER_PIXEL9_OK"}else{"H5K: BROWSER_PIXEL9_FAILED"});
+    if !pixel9_ok{crate::serial::metric("H5K: BROWSER_PIXEL9_DETAIL=",(p.count as u64)|((p.rows(1219) as u64)<<16)|((p.blocks[..p.count].iter().find(|b|b.kind==2).map_or(0,|b|b.group_cols) as u64)<<32)|((p.blocks[..p.count].iter().filter(|b|b.kind==1).map(|b|b.font_px).max().unwrap_or(0) as u64)<<40));}
     crate::serial::line(if pixel8_ok{"H5K: BROWSER_PIXEL8_OK"}else{"H5K: BROWSER_PIXEL8_FAILED"});
     if !pixel8_ok{crate::serial::metric("H5K: BROWSER_PIXEL8_DETAIL=",(p.count as u64)|((p.rows(1024) as u64)<<16)|((p.blocks[0].kind as u64)<<32)|((p.blocks[0].colspan as u64)<<40)|((p.blocks[0].group_cols as u64)<<48));}
     crate::serial::line(if pixel6_ok{"H5K: BROWSER_PIXEL6_OK"}else{"H5K: BROWSER_PIXEL6_FAILED"});
@@ -6024,5 +6044,5 @@ p.parse_at_width(b"<style>.wrap{max-width:960px;margin-right:auto;margin-left:au
     crate::serial::line(if pixel2_ok{"H5K: BROWSER_PIXEL_INLINE_OK"}else{"H5K: BROWSER_PIXEL_INLINE_FAILED"});
     if !pixel2_ok{crate::serial::metric("H5K: BROWSER_PIXEL_INLINE_DETAIL=",(pixel_inline_ok as u64)|((pixel_search_ok as u64)<<1));}
     crate::serial::metric("H5K: BROWSER_SELFTEST_DETAIL=",(nested_ok as u64)|((picture_ok as u64)<<1)|((pseudo_ok as u64)<<2)|((var_ok as u64)<<3)|((nav_ok as u64)<<4)|((typography_ok as u64)<<5)|((modern_grid_ok as u64)<<6)|((percentage_max_ok as u64)<<7)|((long_ok as u64)<<8)|((margin_ok as u64)<<9)|((expanded as u64)<<10)|((hi5script_ok as u64)<<11)|((images_ok as u64)<<12)|((lexical_ok as u64)<<13)|((modern_ok as u64)<<14)|((cascade_ok as u64)<<15)|((inline_ok as u64)<<16)|((flex_ok as u64)<<17)|((mixed_grid_ok as u64)<<18)|((media_ok as u64)<<19)|((tracks_ok as u64)<<20)|((ok as u64)<<21)|((css_ok as u64)<<22)|((form_ok as u64)<<23)|((result_ok as u64)<<24)|((interstitial_ok as u64)<<25)|((empty_ok as u64)<<26)|((layout_ok as u64)<<27)|((script_ok as u64)<<28)|((responsive_ok as u64)<<29)|((wide_ok as u64)<<30)|((box_ok as u64)<<31)|((child_ok as u64)<<32)|((grid_ok as u64)<<33)|((entity_ok as u64)<<34)|((rgb_ok as u64)<<35)|((coreweb::self_test() as u64)<<36)|((webp_ok as u64)<<37)|((webfont_ok as u64)<<38)|((pixel_targets_ok as u64)<<39)|((pixel_ok as u64)<<40)|((s7_ok as u64)<<41)|((s8_ok as u64)<<42)|((s9_ok as u64)<<43)|((s10_ok as u64)<<44)|((pixel2_ok as u64)<<45)|((pixel3_ok as u64)<<46)|((pixel4_ok as u64)<<47)|((pixel5_ok as u64)<<48)|((pixel6_ok as u64)<<49));
-    bbc_ok&&nested_ok&&picture_ok&&pseudo_ok&&var_ok&&nav_ok&&typography_ok&&modern_grid_ok&&percentage_max_ok&&long_ok&&margin_ok&&expanded&&hi5script_ok&&images_ok&&lexical_ok&&modern_ok&&cascade_ok&&inline_ok&&flex_ok&&mixed_grid_ok&&media_ok&&tracks_ok&&ok&&css_ok&&form_ok&&result_ok&&interstitial_ok&&empty_ok&&layout_ok&&script_ok&&responsive_ok&&wide_ok&&box_ok&&child_ok&&grid_ok&&entity_ok&&rgb_ok&&coreweb::self_test()&&pixel_ok&&webp_ok&&webfont_ok&&pixel_targets_ok&&s7_ok&&s8_ok&&s9_ok&&s10_ok&&pixel2_ok&&pixel3_ok&&pixel4_ok&&pixel5_ok&&pixel6_ok&&pixel7_ok&&pixel8_ok&&Bitmap::parse(b"BM").is_none()
+    bbc_ok&&nested_ok&&picture_ok&&pseudo_ok&&var_ok&&nav_ok&&typography_ok&&modern_grid_ok&&percentage_max_ok&&long_ok&&margin_ok&&expanded&&hi5script_ok&&images_ok&&lexical_ok&&modern_ok&&cascade_ok&&inline_ok&&flex_ok&&mixed_grid_ok&&media_ok&&tracks_ok&&ok&&css_ok&&form_ok&&result_ok&&interstitial_ok&&empty_ok&&layout_ok&&script_ok&&responsive_ok&&wide_ok&&box_ok&&child_ok&&grid_ok&&entity_ok&&rgb_ok&&coreweb::self_test()&&pixel_ok&&webp_ok&&webfont_ok&&pixel_targets_ok&&s7_ok&&s8_ok&&s9_ok&&s10_ok&&pixel2_ok&&pixel3_ok&&pixel4_ok&&pixel5_ok&&pixel6_ok&&pixel7_ok&&pixel8_ok&&pixel9_ok&&Bitmap::parse(b"BM").is_none()
 }

@@ -974,3 +974,25 @@ rows 1, first block kind 0). The `<li>` "- " marker block
 Grid/flex items are blockified in CSS, so no list marker is
 emitted for them now (next.item!=0). Reproduced locally
 before the fix; re-qualified after (see GOAL.md).
+
+## BBC Build375 retest: fixture passed, real BBC didn't (2026-12-30)
+Daniel UTM still single column, headline above image, tiny type,
+no sign-in. CI #375 bbc diagnostics: viewport 1219, 345 blocks,
+306 rows, 951 CSS rules, 138 at-rules dropped — grid never formed
+on real markup. Owning it: PIXEL8 was a single-level grid fixture
+and did not mirror real nesting/rule splitting.
+- Real-markup mirror fixture BROWSER_PIXEL9: page wrapper grid
+  (1fr), hashed classes, display/template/order/span in separate
+  Emotion-style rules, @media rem breakpoints, card link
+  flex-column with media order before text, clamp() heading.
+  Reproduced: 8 blocks, 8 rows.
+- Root causes (general): (1) row former started at the outermost
+  group; a 1-column page wrapper blocked descent to the inner
+  card grid — now descends when outer cols<2 and inner is a
+  2..4-col grid (flex nav packing unchanged, b3_nav). (2)
+  merge_style GRID bit: an order/span-only rule merged
+  columns=0/tracks=[0;4], wiping grid-template-columns from an
+  earlier rule — now only copies when columns>0. (3) font-size
+  clamp() unparsed, headings fell back tiny — now takes the max
+  length bound.
+- Sign-in still open; no real-BBC claim until Daniel retest.
