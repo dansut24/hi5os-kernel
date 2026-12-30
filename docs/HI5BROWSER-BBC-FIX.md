@@ -1037,3 +1037,27 @@ tokenise correctly. Qualified: host 46/46, cargo UEFI build,
 smoke 512+256 PASS (WEB_COMPONENTS_OK, PIXEL10_OK,
 BBC_LAYOUT_DETAIL 0x07ffffffffffffff), Al Jazeera/CBC/GOV.UK
 after-stageb screenshots (no regression; card grid defects remain).
+
+## PIXEL11 card formation (2026-12-30)
+Real-markup diagnosis from Al Jazeera/CBC HTML+CSS (BBC proxies):
+CBC cards are flex-wrap (flex:270px / flex:25%), not grid — the flex
+shorthand misparsed a lone length as flex-grow and basis/max-width
+were lost, so cards stacked. Al Jazeera hero/rail use grid-column
+line ranges (1/7, 7/span 3) the parser ignored, and grid-row was
+wrongly treated as order. Dropdown submenu hides via
+transform:scaleY(0) (unparsed). Nav labels clipped because
+horizontal padding was used as the vertical text offset. CBC
+all-italic was webfont face selection preferring an italic face.
+Pending-image grey placeholders flooded full cell width.
+Fixes (general engine): flex/flex-basis/flex-wrap parsing with
+basis carried per container (basis_group), Taffy flexbox wrap forms
+flex-basis card rows (web_components::flex_first_row), grid-column
+line ranges map onto the bounded 4-column model, order only from
+the order property, calc() widths approximate to the % term,
+scaleY(0)/scaleX(0) hides, vertical text offset from pad_v/mar_v,
+webfont upright-face preference, placeholder width capped at
+declared width or 480px. Fixture BROWSER_PIXEL11 mirrors CBC
+flex-wrap cards, AJ line-range grid and the scaleY dropdown.
+Selectors Stage C assessed GO conditional (see
+HI5BROWSER-COMPONENTS.md): future-gate :last-child/:has against the
+partial DOM, parsed-selector side table, shadow mode before flip.

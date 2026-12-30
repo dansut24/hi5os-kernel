@@ -70,12 +70,39 @@ CI. Licence notices: THIRD_PARTY_NOTICES.md (repo root).
   plus tree-sink mapping and caps parity (block/node limits must be
   enforced in the sink, not after).
 
-## Stage C — layout depth
+## Stage C — layout depth (in progress, PIXEL11)
 
-- Taffy flexbox for flex rows/nav packing and full grid placement
-  (span, auto-flow) once the box tree exposes item intrinsic sizes;
-  replaces row-former approximations incrementally, corpus-gated
-  (Al Jazeera/CBC proxies locally, BBC via Daniel's UTM retest).
+- Taffy flexbox wrap now forms flex-basis card rows
+  (`web_components::flex_first_row`): CBC contentListCards
+  (flex:270px / flex:25% cards) and similar lists. flex shorthand
+  and flex-basis parse properly (a lone length is the basis, not
+  flex-grow), calc() widths approximate to their % term, grid-column
+  line ranges (1/7, 7/span 3, 1/-1) map onto the bounded 4-column
+  model for Al Jazeera/BBC grids, transform:scaleY(0) hides
+  dropdown submenus. Corpus-gated (Al Jazeera/CBC proxies locally,
+  BBC via Daniel's UTM retest).
+
+## Selectors assessment (2026-12-30, GO conditional)
+
+- Mechanical port probe-proven (~310 diff lines across selectors +
+  servo_arc + precomputed-hash, +51 KiB anchor floor, budget
+  <= +200 KiB UTM). Fork must depend on vendored cssparser by path
+  (crates.io cssparser would clash panic_impl and type identity).
+- Hazard: matching runs during the single HTML parse pass against a
+  partial DOM, so :last-child/:only-child/:nth-last-*/:has must be
+  future-gated at selector-store parse time (never match, rule
+  survives) until two-pass style resolution; :empty stubbed false.
+- Integration: parsed-selector side table (Rule stays Copy, gains
+  sel index, spec u16 -> u32 correct 10-bit packing), per-part
+  parsing preserved (one invalid selector must not kill the list),
+  cap eviction replaces store slots in place, SVG fill extraction
+  via rightmost-class store API.
+- Staged: vendor+anchor self-test, glue+table tests unwired, one
+  shadow-mode CI cycle comparing dropped/match disagreements, then
+  flip and delete the legacy matcher. No-go: semantic patches in
+  selectors, hashbrown/derive_more needing forks, alloc unbounded,
+  or shadow mode showing gated rules load-bearing (then two-pass
+  styling moves ahead of the flip).
 
 ## Rules
 

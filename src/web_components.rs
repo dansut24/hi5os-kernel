@@ -105,6 +105,47 @@ pub fn grid_track_widths(
 
 /// Whether fixed-width flex items plus gaps fit a row, via Taffy
 /// flexbox. Stage C will route nav/card row packing through this.
+/// First-row flex layout via Taffy flexbox with wrapping (Stage C):
+/// items are (basis_px, flex_grow); returns (x, width) for the items
+/// Taffy places on the first row, in order. Card lists (CBC
+/// contentListCards flex-wrap with flex:270px / flex:25% cards, BBC
+/// card rows) form through this instead of intrinsic-text widths,
+/// which measured a card by its longest headline and stacked them.
+pub fn flex_first_row(width: usize, gap: usize, items: &[(usize, u8)]) -> Option<Vec<(usize, usize)>> {
+    use taffy::prelude::*;
+    if width == 0 || items.is_empty() {
+        return None;
+    }
+    let mut tree: TaffyTree<()> = TaffyTree::new();
+    let mut children = Vec::new();
+    for &(basis, grow) in items {
+        children.push(tree.new_leaf(Style {
+            size: Size { width: length(basis.max(1) as f32), height: length(20.0) },
+            flex_grow: f32::from(grow),
+            flex_shrink: 1.0,
+            flex_basis: length(basis.max(1) as f32),
+            ..Default::default()
+        }).ok()?);
+    }
+    let root = tree.new_with_children(Style {
+        display: Display::Flex,
+        flex_wrap: FlexWrap::Wrap,
+        gap: Size { width: length(gap as f32), height: length(0.0) },
+        size: Size { width: length(width as f32), height: auto() },
+        ..Default::default()
+    }, &children).ok()?;
+    tree.compute_layout(root, Size::MAX_CONTENT).ok()?;
+    let mut out = Vec::new();
+    for child in &children {
+        let l = tree.layout(*child).ok()?;
+        if l.location.y > 0.5 {
+            break;
+        }
+        out.push((l.location.x as usize, l.size.width as usize));
+    }
+    if out.is_empty() { None } else { Some(out) }
+}
+
 pub fn flex_row_fits(width: usize, gap: usize, items: &[usize]) -> bool {
     use taffy::prelude::*;
     let mut tree: TaffyTree<()> = TaffyTree::new();
@@ -268,6 +309,14 @@ pub fn self_test() -> bool {
     // Taffy flexbox, the Stage C replacement path for row packing.
     let flex_ok = flex_row_fits(800, 8, &[120, 90, 90, 110, 100])
         && !flex_row_fits(400, 8, &[120, 90, 90, 110, 100]);
+    // CBC card list: 270px-basis cards wrap 4-across at 1219, and
+    // 25%-basis cards (304px) also form a multi-card first row.
+    let wrap_ok = flex_first_row(1219, 16, &[(270, 1); 8])
+        .is_some_and(|r| r.len() == 4 && r[1].0 > r[0].0 + 200)
+        && flex_first_row(1219, 16, &[(304, 1); 6])
+            .is_some_and(|r| r.len() >= 3)
+        && flex_first_row(1219, 16, &[(1219, 1), (270, 1)])
+            .is_some_and(|r| r.len() == 1);
     // Stage B cssparser: strings/url()/nested functions must not
     // split declarations; !important and error recovery per spec.
     let decls = css_declarations(
@@ -282,7 +331,7 @@ pub fn self_test() -> bool {
             && d[4].0 == b"color" && d[4].1 == b"red" && d[4].2
             && d[5].0 == b"order" && d[5].1 == b"2"
     }) && css_declarations(b"color:\xff").is_none();
-    let ok = tracks_ok && flex_ok && css_ok;
+    let ok = tracks_ok && flex_ok && wrap_ok && css_ok;
     crate::serial::line(if ok {
         "H5K: WEB_COMPONENTS_OK"
     } else {

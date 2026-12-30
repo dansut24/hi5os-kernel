@@ -32,11 +32,11 @@ static mut RULES:[Rule;RULE_CAP]=[EMPTY_RULE;RULE_CAP];
 const TEXT:usize=192;
 // Store up to two enclosing horizontal groups, then the innermost group.
 // The page cache owns this geometry; it does not rely on another tab's DOM.
-#[derive(Clone,Copy)]struct LayoutGroup{id:u16,item:u16,cols:u8,tracks:[u16;4],gap:u8,justify:u8,max_w:u16,center:bool,align:u8,off:u16}
-const NO_GROUP:LayoutGroup=LayoutGroup{id:0,item:0,cols:0,tracks:[0;4],gap:0,justify:0,max_w:0,center:false,align:0,off:0};
+#[derive(Clone,Copy)]struct LayoutGroup{id:u16,item:u16,cols:u8,tracks:[u16;4],gap:u8,justify:u8,max_w:u16,center:bool,align:u8,off:u16,wrap:bool}
+const NO_GROUP:LayoutGroup=LayoutGroup{id:0,item:0,cols:0,tracks:[0;4],gap:0,justify:0,max_w:0,center:false,align:0,off:0,wrap:false};
 const GROUP_DEPTH:usize=3;
-#[derive(Clone,Copy)]struct Block{buf:[u8;TEXT],len:usize,kind:u8,color:Option<Color>,bg:Option<Color>,id:[u8;32],id_len:usize,link:u16,image:u8,align:u8,padding:u8,margin:u8,hidden:bool,display:Option<bool>,align_set:bool,layout:u8,columns:u8,tracks:[u16;4],gap:u8,group:u16,item:u16,group_cols:u8,group_tracks:[u16;4],group_gap:u8,outer:[LayoutGroup;GROUP_DEPTH-1],outer_len:u8,flow:u16,node:u16,width_px:u16,width_pct:u8,max_px:u16,max_pct:u8,min_h:u16,auto_margin:bool,list_none:bool,abs_pos:bool,fixed_pos:bool,clip_hidden:bool,button:bool,declared:u32,flex_column:bool,inline_display:bool,underline:Option<bool>,font_px:u8,font_bold:Option<bool>,line_h_pct:u16,line_h_px:u16,indent_hidden:bool,float_pack:bool,vis_hidden:bool,opacity_zero:bool,gone:bool,bg2:Option<Color>,border_color:Option<Color>,border_w:u8,radius:u8,shadow:bool,flex_grow:u8,justify:u8,pack_justify:u8,group_justify:u8,group_max:u16,group_center:bool,neg_offset:bool,video:bool,anc_bg:Option<Color>,pad_v:u8,mar_v:u8,push_right:bool,push_left:bool,align_items:u8,group_align:u8,brk:u16,box_sizing:bool,colspan:u8,pos_x:i16,pos_y:i16,pos_flags:u8,z:i16,rel_pos:bool,aspect_w:u16,aspect_h:u16,min_px:u16,js_hidden:bool,nowrap:bool,font_face:u8,canvas:bool,media:u8,space_before:bool,float_right:bool,anc_w:u16,anc_center:bool,bg_pos_x:i16,bg_pos_y:i16,off_x:u16,cont_w:u16,group_off:u16,ord:i8}
-const EMPTY:Block=Block{buf:[0;TEXT],len:0,kind:0,color:None,bg:None,id:[0;32],id_len:0,link:0,image:0,align:0,padding:0,margin:0,hidden:false,display:None,align_set:false,layout:0,columns:0,tracks:[0;4],gap:0,group:0,item:0,group_cols:0,group_tracks:[0;4],group_gap:0,outer:[NO_GROUP;GROUP_DEPTH-1],outer_len:0,flow:0,node:0,width_px:0,width_pct:0,max_px:0,max_pct:0,min_h:0,auto_margin:false,list_none:false,abs_pos:false,fixed_pos:false,clip_hidden:false,button:false,declared:0,flex_column:false,inline_display:false,underline:None,font_px:0,font_bold:None,line_h_pct:0,line_h_px:0,indent_hidden:false,float_pack:false,vis_hidden:false,opacity_zero:false,gone:false,bg2:None,border_color:None,border_w:0,radius:0,shadow:false,flex_grow:0,justify:0,pack_justify:0,group_justify:0,group_max:0,group_center:false,neg_offset:false,video:false,anc_bg:None,pad_v:0,mar_v:0,push_right:false,push_left:false,align_items:0,group_align:0,brk:0,box_sizing:false,colspan:0,pos_x:0,pos_y:0,pos_flags:0,z:0,rel_pos:false,aspect_w:0,aspect_h:0,min_px:0,js_hidden:false,nowrap:false,font_face:0,canvas:false,media:0,space_before:false,float_right:false,anc_w:0,anc_center:false,bg_pos_x:0,bg_pos_y:0,off_x:0,cont_w:0,group_off:0,ord:0};
+#[derive(Clone,Copy)]struct Block{buf:[u8;TEXT],len:usize,kind:u8,color:Option<Color>,bg:Option<Color>,id:[u8;32],id_len:usize,link:u16,image:u8,align:u8,padding:u8,margin:u8,hidden:bool,display:Option<bool>,align_set:bool,layout:u8,columns:u8,tracks:[u16;4],gap:u8,group:u16,item:u16,group_cols:u8,group_tracks:[u16;4],group_gap:u8,outer:[LayoutGroup;GROUP_DEPTH-1],outer_len:u8,flow:u16,node:u16,width_px:u16,width_pct:u8,max_px:u16,max_pct:u8,min_h:u16,auto_margin:bool,list_none:bool,abs_pos:bool,fixed_pos:bool,clip_hidden:bool,button:bool,declared:u32,flex_column:bool,inline_display:bool,underline:Option<bool>,font_px:u8,font_bold:Option<bool>,line_h_pct:u16,line_h_px:u16,indent_hidden:bool,float_pack:bool,vis_hidden:bool,opacity_zero:bool,gone:bool,bg2:Option<Color>,border_color:Option<Color>,border_w:u8,radius:u8,shadow:bool,flex_grow:u8,justify:u8,pack_justify:u8,group_justify:u8,group_max:u16,group_center:bool,neg_offset:bool,video:bool,anc_bg:Option<Color>,pad_v:u8,mar_v:u8,push_right:bool,push_left:bool,align_items:u8,group_align:u8,brk:u16,box_sizing:bool,colspan:u8,pos_x:i16,pos_y:i16,pos_flags:u8,z:i16,rel_pos:bool,aspect_w:u16,aspect_h:u16,min_px:u16,js_hidden:bool,nowrap:bool,font_face:u8,canvas:bool,media:u8,space_before:bool,float_right:bool,anc_w:u16,anc_center:bool,bg_pos_x:i16,bg_pos_y:i16,off_x:u16,cont_w:u16,group_off:u16,ord:i8,basis_px:u16,basis_pct:u8,basis_group:u16,flex_wrap:bool,group_wrap:bool}
+const EMPTY:Block=Block{buf:[0;TEXT],len:0,kind:0,color:None,bg:None,id:[0;32],id_len:0,link:0,image:0,align:0,padding:0,margin:0,hidden:false,display:None,align_set:false,layout:0,columns:0,tracks:[0;4],gap:0,group:0,item:0,group_cols:0,group_tracks:[0;4],group_gap:0,outer:[NO_GROUP;GROUP_DEPTH-1],outer_len:0,flow:0,node:0,width_px:0,width_pct:0,max_px:0,max_pct:0,min_h:0,auto_margin:false,list_none:false,abs_pos:false,fixed_pos:false,clip_hidden:false,button:false,declared:0,flex_column:false,inline_display:false,underline:None,font_px:0,font_bold:None,line_h_pct:0,line_h_px:0,indent_hidden:false,float_pack:false,vis_hidden:false,opacity_zero:false,gone:false,bg2:None,border_color:None,border_w:0,radius:0,shadow:false,flex_grow:0,justify:0,pack_justify:0,group_justify:0,group_max:0,group_center:false,neg_offset:false,video:false,anc_bg:None,pad_v:0,mar_v:0,push_right:false,push_left:false,align_items:0,group_align:0,brk:0,box_sizing:false,colspan:0,pos_x:0,pos_y:0,pos_flags:0,z:0,rel_pos:false,aspect_w:0,aspect_h:0,min_px:0,js_hidden:false,nowrap:false,font_face:0,canvas:false,media:0,space_before:false,float_right:false,anc_w:0,anc_center:false,bg_pos_x:0,bg_pos_y:0,off_x:0,cont_w:0,group_off:0,ord:0,basis_px:0,basis_pct:0,basis_group:0,flex_wrap:false,group_wrap:false};
 #[derive(Clone,Copy)]pub struct Page{viewport:usize,links:[(u32,u16);PAGE_LINK_CAP],link_count:usize,link_bytes:[u8;PAGE_URL_BYTES],link_used:usize,blocks:[Block;MAX],pub count:usize,pub styled:usize,pub css_rules:usize,pub images:usize,pub scripts:usize,pub stylesheets:[Link;CSS_LIMIT],pub stylesheet_count:usize,pub image_urls:[Link;IMAGE_LIMIT],pub image_count:usize,pub loaded_images:usize,pub dom_nodes:usize,pub requires_js:bool,pub empty_document:bool,pub truncated:bool,pub form:Form,pub form_focus:bool,title:[u8;96],title_len:usize,pub diag_dropped_selector:usize,pub diag_dropped_at:usize,pub diag_dropped_decl:usize,pub diag_hidden_dropped:usize,pub diag_first_heading:usize,pub diag_rule_cap_dropped:usize,pub bg_image:u8,pub page_bg:Option<Color>,pub media_urls:[Link;8],pub media_flags:[u8;8],pub media_count:usize,pub canvas_count:usize,pub csp_blocked:usize,pub inset_x:u16,pub inset_top:u16}
 pub static mut PAGE:Page=Page::new();
 // Host-injected document.cookie value for the next JS bootstrap.
@@ -160,6 +160,28 @@ fn length(s:&[u8])->Option<u16>{
 fn px(s:&[u8])->Option<u8>{Some(length(s)?.min(96)as u8)}
 fn spacing(s:&[u8])->Option<u8>{let mut n=0;let mut max=0;for t in s.split(|b|b.is_ascii_whitespace()).filter(|v|!v.is_empty()){if n==4{return None;}max=max.max(px(t)?);n+=1;}if n==0{None}else{Some(max)}}
 fn dim(s:&[u8])->Option<u16>{length(s)}
+// calc() bounded approximation: a % term wins (calc(60% - 15px) -> 60%,
+// calc(100% - 130px) -> 100%), otherwise sum px/rem terms with signs
+// (calc(230px + 2rem) -> 262). Returns (px, pct); exactly one non-zero.
+fn calc_value(v:&[u8])->Option<(u16,u8)>{
+    let inner=trim(v).strip_prefix(b"calc(").and_then(|x|x.strip_suffix(b")"))?;
+    let (mut px,mut pct,mut sign)=(0i32,0i32,1i32);
+    for t in inner.split(|c|c.is_ascii_whitespace()).filter(|t|!t.is_empty()){
+        if t==b"-"{sign=-1;continue;} if t==b"+"{sign=1;continue;}
+        if let Some(n)=t.strip_suffix(b"%").and_then(dim){pct+=sign*n as i32;}
+        else if let Some(n)=length(t){px+=sign*n as i32;}
+        else{return None;}
+        sign=1;
+    }
+    if pct>0{Some((0,pct.min(100)as u8))}else if px>0{Some((px.min(65535)as u16,0))}else{None}
+}
+fn basis_value(v:&[u8])->Option<(u16,u8)>{
+    let v=trim(v);
+    if matches!(v,b"auto"|b"content"|b"max-content"|b"min-content"|b"fit-content"){return Some((0,0));}
+    if v.starts_with(b"calc("){return calc_value(v);}
+    if let Some(n)=v.strip_suffix(b"%").and_then(dim){return Some((0,n.min(100)as u8));}
+    dim(v).map(|n|(n,0))
+}
 // Shorthand spacing split into vertical/horizontal (1-4 values, CSS order).
 fn spacing_vh(s:&[u8])->Option<(u8,u8)>{
     let mut vals=[0u8;4];let mut n=0;
@@ -396,8 +418,8 @@ fn style(b:&mut Block,s:&[u8],important:bool,vars:Option<&[CssVar]>){
             // rect(1px,1px,1px,1px) (Al Jazeera bypass-block links).
             let rect_tiny=v.strip_prefix(b"rect(").and_then(|r|r.strip_suffix(b")")).is_some_and(|r|{let nums:alloc::vec::Vec<u16>=r.split(|c:&u8|*c==b','||c.is_ascii_whitespace()).filter(|t|!t.is_empty()).filter_map(|t|dim(t.strip_suffix(b"px").unwrap_or(t))).collect();nums.len()>=4&&nums.iter().all(|n|*n<=1)});
             if rect_tiny||v.starts_with(b"inset(50%"){b.clip_hidden=true;CLIP}else if matches!(v,b"auto"|b"none"){b.clip_hidden=false;CLIP}else{0}}
-        else if k.eq_ignore_ascii_case(b"width"){if v==b"auto"{b.width_px=0;b.width_pct=0;WIDTH}else if let Some(n)=v.strip_suffix(b"%").and_then(dim).filter(|n|*n>0){b.width_pct=n.min(100)as u8;b.width_px=0;WIDTH}else if let Some(n)=dim(v).filter(|n|*n>0){b.width_px=n;b.width_pct=0;WIDTH}else{0}}
-        else if k.eq_ignore_ascii_case(b"max-width"){if v==b"none"{b.max_px=0;b.max_pct=0;MAX_WIDTH}else if let Some(n)=v.strip_suffix(b"%").and_then(dim).filter(|n|*n>0){b.max_pct=n.min(100)as u8;b.max_px=0;MAX_WIDTH}else if let Some(n)=dim(v){b.max_px=n;b.max_pct=0;MAX_WIDTH}else{0}}
+        else if k.eq_ignore_ascii_case(b"width"){if v==b"auto"{b.width_px=0;b.width_pct=0;WIDTH}else if let Some((px,pct))=basis_value(v).filter(|(px,pct)|*px>0||*pct>0){b.width_px=px;b.width_pct=pct;WIDTH}else{0}}
+        else if k.eq_ignore_ascii_case(b"max-width"){if v==b"none"{b.max_px=0;b.max_pct=0;MAX_WIDTH}else if let Some((px,pct))=basis_value(v){b.max_px=px;b.max_pct=pct;MAX_WIDTH}else{0}}
         else if k.eq_ignore_ascii_case(b"height")||k.eq_ignore_ascii_case(b"min-height"){if v==b"auto"{b.min_h=0;HEIGHT}else if let Some(n)=dim(v){b.min_h=n.min(600);HEIGHT}else{0}}
         else if k.eq_ignore_ascii_case(b"list-style")||k.eq_ignore_ascii_case(b"list-style-type"){if matches!(v,b"none"|b"disc"|b"circle"|b"square"|b"decimal"){b.list_none=v==b"none";LIST}else{0}}
         else if k.eq_ignore_ascii_case(b"padding-inline"){if let Some(n)=spacing(v){b.padding=n;PADDING}else{0}}
@@ -420,11 +442,28 @@ fn style(b:&mut Block,s:&[u8],important:bool,vars:Option<&[CssVar]>){
             else if let Some((mv,mh))=spacing_vh(v){b.mar_v=mv;b.margin=mh;b.auto_margin=false;MARGIN}else{0}}
         else if k.eq_ignore_ascii_case(b"margin-inline"){if v==b"auto"||v==b"auto auto"{b.margin=0;b.auto_margin=true;MARGIN}else if let Some(n)=spacing(v){b.margin=n;b.auto_margin=false;MARGIN}else{0}}
         else if k.eq_ignore_ascii_case(b"gap")||k.eq_ignore_ascii_case(b"grid-gap")||k.eq_ignore_ascii_case(b"column-gap")||k.eq_ignore_ascii_case(b"row-gap"){if let Some(n)=spacing(v){b.gap=n.min(24);GAP}else{0}}
-        else if k.eq_ignore_ascii_case(b"grid-column")||k.eq_ignore_ascii_case(b"grid-column-end"){
-            // span N on a 12-col grid -> bounded colspan (hero span 6 = 2 of 4)
-            let mut span=0usize;let mut num=0usize;
-            for w in v.split(|c:&u8|c.is_ascii_whitespace()||*c==b'/'){if w==b"span"{span=1;}else if !w.is_empty()&&w.iter().all(|c|c.is_ascii_digit()){num=w.iter().fold(0usize,|a,c|a*10+(c-48)as usize);}}
-            if span==1&&num>0{b.colspan=if num>=9{4}else if num>=5{2}else{1};GRID}else{0}}
+        else if k.eq_ignore_ascii_case(b"grid-column")||k.eq_ignore_ascii_case(b"grid-column-start")||k.eq_ignore_ascii_case(b"grid-column-end"){
+            // Bounded 12->4 column mapping: span N, line ranges
+            // (Al Jazeera hero grid-column:1/7 = span 6 -> 2 of 4,
+            // rail 7/span 3 -> 1, full 1/-1 -> 4), BBC span 6/3.
+            let map=|n:usize|if n>=9{4}else if n>=5{2}else{1};
+            let side=|t:&[u8]|->(bool,i32){let t=trim(t);let mut span=false;let mut num=0i32;
+                for w in t.split(|c:&u8|c.is_ascii_whitespace()){
+                    if w==b"span"{span=true;}
+                    else if w==b"-1"{num=-1;}
+                    else if !w.is_empty()&&w.iter().all(|c|c.is_ascii_digit()){num=w.iter().fold(0i32,|a,c|a*10+(c-48)as i32);}}
+                (span,num)};
+            let mut parts=v.split(|c|*c==b'/');
+            let (s1,n1)=side(parts.next().unwrap_or(b""));
+            let second=parts.next().map(side);
+            let span=match second{
+                Some((true,n)) if n>0=>Some(map(n as usize)),
+                Some((_,-1))=>Some(4),
+                Some((_,n2)) if n1>0&&n2>n1=>Some(map((n2-n1)as usize)),
+                _ if s1&&n1>0=>Some(map(n1 as usize)),
+                _=>None,
+            };
+            if let Some(n)=span{b.colspan=n;GRID}else{0}}
         else if k.eq_ignore_ascii_case(b"grid-template-columns"){if v==b"none"{b.columns=0;b.tracks=[0;4];GRID}else if let Some((n,t))=grid_tracks(v){b.columns=n;b.tracks=t;GRID}else{0}}
         else if k.eq_ignore_ascii_case(b"grid-template"){
             // Shorthand: <rows> / <columns> (Wikipedia page container
@@ -452,7 +491,37 @@ fn style(b:&mut Block,s:&[u8],important:bool,vars:Option<&[CssVar]>){
         else if k.eq_ignore_ascii_case(b"border-radius"){let t=v.split(|x|x.is_ascii_whitespace()||*x==b'/').find(|t|!t.is_empty());match t{Some(t)if t.ends_with(b"%")=>{let n=dim(&t[..t.len()-1]).unwrap_or(0);b.radius=if n>=50{24}else{(n/2).min(24)as u8};RADIUS}Some(t)=>match length(t){Some(n)=>{b.radius=n.min(24)as u8;RADIUS}None=>0}None=>0}}
         else if k.eq_ignore_ascii_case(b"box-shadow"){if v==b"none"{b.shadow=false;SHADOW}else{b.shadow=true;SHADOW}}
         else if k.eq_ignore_ascii_case(b"flex-grow"){if let Some(n)=dim(v){b.flex_grow=n.min(16)as u8;FLEX_GROW}else{0}}
-        else if k.eq_ignore_ascii_case(b"flex"){if v==b"none"{b.flex_grow=0;FLEX_GROW}else if let Some(t)=v.split(|c|c.is_ascii_whitespace()).find(|t|!t.is_empty()){if let Some(n)=dim(t){b.flex_grow=n.min(16)as u8;FLEX_GROW}else{0}}else{0}}
+        else if k.eq_ignore_ascii_case(b"flex-basis"){if let Some((px,pct))=basis_value(v){b.basis_px=px;b.basis_pct=pct;FLEX_GROW}else{0}}
+        else if k.eq_ignore_ascii_case(b"flex"){
+            // flex shorthand: <grow> [<shrink>] [<basis>] in any
+            // combination (CBC cards flex:270px / flex:25% /
+            // flex:2 460px / flex:1 0 calc(25% - 1rem)). A lone
+            // length/% is the basis with grow 1, not grow=270.
+            if v==b"none"{b.flex_grow=0;b.basis_px=0;b.basis_pct=0;FLEX_GROW}
+            else if v==b"auto"{b.flex_grow=1;b.basis_px=0;b.basis_pct=0;FLEX_GROW}
+            else if v==b"initial"{b.flex_grow=0;b.basis_px=0;b.basis_pct=0;FLEX_GROW}
+            else{
+                let (mut grow,mut nums,mut basis)=(None,0usize,None);
+                // calc() contains spaces: split it out first.
+                let (calc_part,rest)=match v.windows(5).position(|w|w.eq_ignore_ascii_case(b"calc(")){
+                    Some(at)=>{let mut depth=0usize;let mut end=v.len();
+                        for i in at..v.len(){match v[i]{b'('=>depth+=1,b')'=>{depth-=1;if depth==0{end=i+1;break;}}_=>{}}}
+                        (Some(&v[at..end]),&v[..at])}
+                    None=>(None,v),
+                };
+                if let Some(c)=calc_part{basis=basis_value(c);}
+                for t in rest.split(|c|c.is_ascii_whitespace()).filter(|t|!t.is_empty()){
+                    if t.iter().all(|c|c.is_ascii_digit()||*c==b'.'){
+                        if nums==0{grow=dim(t);}nums+=1;
+                    }else if basis.is_none(){basis=basis_value(t);}
+                }
+                match (grow,basis){
+                    (Some(g),Some((px,pct)))=>{b.flex_grow=g.min(16)as u8;b.basis_px=px;b.basis_pct=pct;FLEX_GROW}
+                    (Some(g),None)=>{b.flex_grow=g.min(16)as u8;b.basis_px=0;b.basis_pct=0;FLEX_GROW}
+                    (None,Some((px,pct)))=>{b.flex_grow=1;b.basis_px=px;b.basis_pct=pct;FLEX_GROW}
+                    _=>0,
+                }
+            }}
         else if k.eq_ignore_ascii_case(b"align-items")||k.eq_ignore_ascii_case(b"align-self"){
             let a=if matches!(v,b"center"){1}else if matches!(v,b"flex-end"|b"end"|b"self-end"){2}
                 else if matches!(v,b"flex-start"|b"start"|b"self-start"|b"stretch"|b"normal"|b"baseline"){0}else{255};
@@ -472,10 +541,12 @@ fn style(b:&mut Block,s:&[u8],important:bool,vars:Option<&[CssVar]>){
         else if k.eq_ignore_ascii_case(b"aspect-ratio"){
             let mut it=v.split(|c|*c==b'/');let a=it.next().and_then(dim);let bb=it.next().and_then(dim);
             if let (Some(a),Some(bb))=(a,bb){if a>0&&bb>0{b.aspect_w=a;b.aspect_h=bb;OFFSET}else{0}}else{0}}
-        else if k.eq_ignore_ascii_case(b"min-width"){if v==b"auto"||v==b"none"{b.min_px=0;MIN_WIDTH}else if let Some(n)=dim(v){b.min_px=n;MIN_WIDTH}else{0}}
+        else if k.eq_ignore_ascii_case(b"min-width"){if v==b"auto"||v==b"none"{b.min_px=0;MIN_WIDTH}else if let Some((px,_))=basis_value(v){b.min_px=px;MIN_WIDTH}else{0}}
         else if k.eq_ignore_ascii_case(b"max-height"){if let Some(n)=dim(v){if b.min_h>0{b.min_h=b.min_h.min(n.min(600));HEIGHT}else{0}}else{0}}
-        else if k.eq_ignore_ascii_case(b"order")||k.eq_ignore_ascii_case(b"grid-row")||k.eq_ignore_ascii_case(b"grid-row-start")||k.eq_ignore_ascii_case(b"grid-area"){let t=trim(v);let neg=t.starts_with(b"-");let n=t.strip_prefix(b"-").unwrap_or(t).split(|c:&u8|!c.is_ascii_digit()).next().and_then(dim).unwrap_or(0)as i32;b.ord=(if neg{-n}else{n}).clamp(-9,99)as i8;GRID}
-        else if k.eq_ignore_ascii_case(b"flex-wrap")||k.eq_ignore_ascii_case(b"align-content")||k.eq_ignore_ascii_case(b"object-fit")||k.eq_ignore_ascii_case(b"overflow")||k.eq_ignore_ascii_case(b"overflow-x")||k.eq_ignore_ascii_case(b"overflow-y"){OFFSET}
+        else if k.eq_ignore_ascii_case(b"order"){let t=trim(v);let neg=t.starts_with(b"-");let n=t.strip_prefix(b"-").unwrap_or(t).split(|c:&u8|!c.is_ascii_digit()).next().and_then(dim).unwrap_or(0)as i32;b.ord=(if neg{-n}else{n}).clamp(-9,99)as i8;GRID}
+        else if k.eq_ignore_ascii_case(b"flex-wrap"){if matches!(v,b"wrap"|b"wrap-reverse"){b.flex_wrap=true;DIRECTION}else if v==b"nowrap"{b.flex_wrap=false;DIRECTION}else{0}}
+        else if k.eq_ignore_ascii_case(b"transform"){let flat=v.windows(9).any(|w|w.eq_ignore_ascii_case(b"scaleY(0)")||w.eq_ignore_ascii_case(b"scaleX(0)"))||v.windows(8).any(|w|w.eq_ignore_ascii_case(b"scale(0)"));if flat{b.clip_hidden=true;CLIP}else if v==b"none"||v.windows(9).any(|w|w.eq_ignore_ascii_case(b"scaleY(1)")){b.clip_hidden=false;CLIP}else{0}}
+        else if k.eq_ignore_ascii_case(b"align-content")||k.eq_ignore_ascii_case(b"object-fit")||k.eq_ignore_ascii_case(b"overflow")||k.eq_ignore_ascii_case(b"overflow-x")||k.eq_ignore_ascii_case(b"overflow-y"){OFFSET}
         else if k.eq_ignore_ascii_case(b"display"){if v==b"none"{b.display=Some(false);b.layout=0;b.inline_display=false;DISPLAY}else if [b"block".as_slice(),b"inline",b"inline-block",b"flex",b"inline-flex",b"grid",b"inline-grid",b"table",b"table-row",b"table-cell",b"list-item",b"contents"].contains(&v){b.display=Some(true);b.inline_display=matches!(v,b"inline"|b"inline-block"|b"inline-flex"|b"inline-grid"|b"table-cell");b.layout=if matches!(v,b"flex"|b"inline-flex"|b"table"|b"table-row"){1}else if matches!(v,b"grid"|b"inline-grid"){2}else if v==b"contents"{4}else{0};DISPLAY}else{0}}
         else{0};b.declared|=bit;
     }
@@ -486,8 +557,8 @@ fn merge_style(b:&mut Block,s:&Block){
     if f&ALIGN!=0{b.align=s.align;b.align_set=true;}if f&POSITION!=0{b.abs_pos=s.abs_pos;b.fixed_pos=s.fixed_pos;}if f&CLIP!=0{b.clip_hidden=s.clip_hidden;}
     if f&WIDTH!=0{b.width_px=s.width_px;b.width_pct=s.width_pct;}if f&MAX_WIDTH!=0{b.max_px=s.max_px;b.max_pct=s.max_pct;}if f&HEIGHT!=0{b.min_h=s.min_h;}
     if f&LIST!=0{b.list_none=s.list_none;}if f&PADDING!=0{b.padding=s.padding;b.pad_v=s.pad_v;}if f&MARGIN!=0{b.margin=s.margin;b.mar_v=s.mar_v;b.auto_margin=s.auto_margin;b.push_right=s.push_right;b.push_left=s.push_left;}
-    if f&GAP!=0{b.gap=s.gap;}if f&GRID!=0{if s.columns>0{b.columns=s.columns;b.tracks=s.tracks;}if s.colspan>0{b.colspan=s.colspan;}if s.ord!=0{b.ord=s.ord;}}if f&DIRECTION!=0{b.flex_column=s.flex_column;}
-    if f&DECORATION!=0{b.underline=s.underline;}if f&FONT_SIZE!=0{b.font_px=s.font_px;if s.font_face!=0{b.font_face=s.font_face;}}if f&FONT_WEIGHT!=0{b.font_bold=s.font_bold;}if f&LINE_HEIGHT!=0{b.line_h_pct=s.line_h_pct;b.line_h_px=s.line_h_px;}if f&TEXT_INDENT!=0{b.indent_hidden=s.indent_hidden;}if f&DISPLAY!=0{b.display=s.display;b.layout=s.layout;b.inline_display=s.inline_display;}if f&FLOAT!=0{b.float_pack=s.float_pack;b.float_right=s.float_right;}if f&VISIBILITY!=0{b.vis_hidden=s.vis_hidden;}if f&OPACITY!=0{b.opacity_zero=s.opacity_zero;}if f&BORDER!=0{b.border_w=s.border_w;b.border_color=s.border_color;}if f&RADIUS!=0{b.radius=s.radius;}if f&SHADOW!=0{b.shadow=s.shadow;}if f&FLEX_GROW!=0{b.flex_grow=s.flex_grow;}if f&JUSTIFY!=0{b.justify=s.justify;}if f&OFFSET!=0{if s.pos_flags&5!=0{b.pos_x=s.pos_x;b.pos_flags=(b.pos_flags&!5)|(s.pos_flags&5);}if s.pos_flags&10!=0{b.pos_y=s.pos_y;b.pos_flags=(b.pos_flags&!10)|(s.pos_flags&10);}b.neg_offset=(b.pos_flags&1!=0&&b.pos_x<=-100)||(b.pos_flags&2!=0&&b.pos_y<=-100)||s.neg_offset&&(s.pos_flags==0);if s.z!=0{b.z=s.z;}if s.aspect_w>0{b.aspect_w=s.aspect_w;b.aspect_h=s.aspect_h;}}if f&POSITION!=0{b.rel_pos=s.rel_pos;}if f&ALIGN_ITEMS!=0{b.align_items=s.align_items;}if f&BOX_SIZING!=0{b.box_sizing=s.box_sizing;}if f&OFFSET!=0{b.bg_pos_x=s.bg_pos_x;b.bg_pos_y=s.bg_pos_y;}if s.nowrap{b.nowrap=true;}b.declared|=f;
+    if f&GAP!=0{b.gap=s.gap;}if f&GRID!=0{if s.columns>0{b.columns=s.columns;b.tracks=s.tracks;}if s.colspan>0{b.colspan=s.colspan;}if s.ord!=0{b.ord=s.ord;}}if f&DIRECTION!=0{b.flex_column=s.flex_column;b.flex_wrap=s.flex_wrap;}
+    if f&DECORATION!=0{b.underline=s.underline;}if f&FONT_SIZE!=0{b.font_px=s.font_px;if s.font_face!=0{b.font_face=s.font_face;}}if f&FONT_WEIGHT!=0{b.font_bold=s.font_bold;}if f&LINE_HEIGHT!=0{b.line_h_pct=s.line_h_pct;b.line_h_px=s.line_h_px;}if f&TEXT_INDENT!=0{b.indent_hidden=s.indent_hidden;}if f&DISPLAY!=0{b.display=s.display;b.layout=s.layout;b.inline_display=s.inline_display;}if f&FLOAT!=0{b.float_pack=s.float_pack;b.float_right=s.float_right;}if f&VISIBILITY!=0{b.vis_hidden=s.vis_hidden;}if f&OPACITY!=0{b.opacity_zero=s.opacity_zero;}if f&BORDER!=0{b.border_w=s.border_w;b.border_color=s.border_color;}if f&RADIUS!=0{b.radius=s.radius;}if f&SHADOW!=0{b.shadow=s.shadow;}if f&FLEX_GROW!=0{b.flex_grow=s.flex_grow;b.basis_px=s.basis_px;b.basis_pct=s.basis_pct;}if f&JUSTIFY!=0{b.justify=s.justify;}if f&OFFSET!=0{if s.pos_flags&5!=0{b.pos_x=s.pos_x;b.pos_flags=(b.pos_flags&!5)|(s.pos_flags&5);}if s.pos_flags&10!=0{b.pos_y=s.pos_y;b.pos_flags=(b.pos_flags&!10)|(s.pos_flags&10);}b.neg_offset=(b.pos_flags&1!=0&&b.pos_x<=-100)||(b.pos_flags&2!=0&&b.pos_y<=-100)||s.neg_offset&&(s.pos_flags==0);if s.z!=0{b.z=s.z;}if s.aspect_w>0{b.aspect_w=s.aspect_w;b.aspect_h=s.aspect_h;}}if f&POSITION!=0{b.rel_pos=s.rel_pos;}if f&ALIGN_ITEMS!=0{b.align_items=s.align_items;}if f&BOX_SIZING!=0{b.box_sizing=s.box_sizing;}if f&OFFSET!=0{b.bg_pos_x=s.bg_pos_x;b.bg_pos_y=s.bg_pos_y;}if s.nowrap{b.nowrap=true;}b.declared|=f;
 }
 #[derive(Clone,Copy)]struct Cell{index:usize,start:usize,end:usize,x:usize,w:usize,last:usize,dy:usize}
 const FLOW_CELLS:usize=20;
@@ -1141,7 +1212,7 @@ impl Page{
             if depth>=coreweb::DEPTH&&!void{self.push(&mut b);overflow=1;continue;}
             // Keep each source element with explicit parent/child/sibling relationships.
             let node=dom.append(parents[depth-1],start,p-start,false).unwrap_or(parents[depth-1]);
-            let mut next=computed[depth-1];next.len=0;next.id_len=0;next.image=0;next.node=node as u16;next.padding=0;next.margin=if inline_tag(tag){computed[depth-1].margin}else{0};next.pad_v=0;next.mar_v=0;next.align_items=0;next.display=None;next.align_set=false;next.declared=0;next.flex_column=false;next.inline_display=false;next.layout=0;next.columns=0;next.tracks=[0;4];next.gap=0;next.width_px=0;next.width_pct=0;next.max_px=0;next.max_pct=0;next.auto_margin=false;next.min_h=0;next.abs_pos=false;next.fixed_pos=false;next.rel_pos=false;next.pos_x=0;next.pos_y=0;next.pos_flags=0;next.z=0;next.min_px=0;next.clip_hidden=false;next.indent_hidden=false;next.opacity_zero=false;next.border_w=0;next.border_color=None;next.radius=0;next.shadow=false;next.justify=0;next.anc_bg={let par=&computed[depth-1];let lum=|c:Color|(299*c[0]as i32+587*c[1]as i32+114*c[2]as i32)/1000;
+            let mut next=computed[depth-1];next.len=0;next.id_len=0;next.image=0;next.node=node as u16;next.padding=0;next.margin=if inline_tag(tag){computed[depth-1].margin}else{0};next.pad_v=0;next.mar_v=0;next.align_items=0;next.display=None;next.align_set=false;next.declared=0;next.flex_column=false;next.flex_wrap=false;next.inline_display=false;next.layout=0;next.columns=0;next.tracks=[0;4];next.gap=0;next.width_px=0;next.width_pct=0;next.max_px=0;next.max_pct=0;next.auto_margin=false;next.min_h=0;next.abs_pos=false;next.fixed_pos=false;next.rel_pos=false;next.pos_x=0;next.pos_y=0;next.pos_flags=0;next.z=0;next.min_px=0;next.clip_hidden=false;next.indent_hidden=false;next.opacity_zero=false;next.border_w=0;next.border_color=None;next.radius=0;next.shadow=false;next.justify=0;next.anc_bg={let par=&computed[depth-1];let lum=|c:Color|(299*c[0]as i32+587*c[1]as i32+114*c[2]as i32)/1000;
                 // A gradient fading to a much lighter stop (Wikipedia
                 // body, Bing top cover) must not flood rows with its
                 // dark first stop; the band colour is the light end.
@@ -1163,9 +1234,9 @@ impl Page{
                 next.anc_center=par.auto_margin||par.align==1||par.anc_center;
             }else{next.anc_w=computed[depth-1].anc_w;next.anc_center=computed[depth-1].anc_center;}next.neg_offset=false;next.video=false;next.canvas=false;next.media=0;next.space_before=false;next.pack_justify=computed[depth-1].justify;next.button=tag.eq_ignore_ascii_case(b"button");if !void&&!inline_tag(tag){next.flow=node as u16;}let parent=computed[depth-1];if parent.layout==1||parent.layout==2{
                 if parent.group!=0&&parent.group!=parent.node{
-                    if (next.outer_len as usize)<next.outer.len(){let n=next.outer_len as usize;next.outer[n]=LayoutGroup{id:parent.group,item:parent.item,cols:parent.group_cols,tracks:parent.group_tracks,gap:parent.group_gap,justify:parent.group_justify,max_w:parent.group_max,center:parent.group_center,align:parent.group_align,off:parent.group_off};next.outer_len+=1;}
+                    if (next.outer_len as usize)<next.outer.len(){let n=next.outer_len as usize;next.outer[n]=LayoutGroup{id:parent.group,item:parent.item,cols:parent.group_cols,tracks:parent.group_tracks,gap:parent.group_gap,justify:parent.group_justify,max_w:parent.group_max,center:parent.group_center,align:parent.group_align,off:parent.group_off,wrap:parent.group_wrap};next.outer_len+=1;}
                 }
-                next.group=parent.node;next.item=node as u16;next.group_cols=if parent.layout==2{if parent.columns==0{2}else{parent.columns.min(4)}}else{FLOW_CELLS as u8};next.group_tracks=if parent.layout==2{parent.tracks}else{[0;4]};next.group_gap=parent.gap;next.group_justify=parent.justify;next.group_align=parent.align_items;next.group_max=container_cap(&parent,self.viewport);next.group_center=parent.auto_margin;next.group_off=parent.off_x.saturating_add(parent.padding as u16);}
+                next.group=parent.node;next.item=node as u16;next.group_cols=if parent.layout==2{if parent.columns==0{2}else{parent.columns.min(4)}}else{FLOW_CELLS as u8};next.group_tracks=if parent.layout==2{parent.tracks}else{[0;4]};next.group_gap=parent.gap;next.group_justify=parent.justify;next.group_align=parent.align_items;next.group_max=container_cap(&parent,self.viewport);next.group_center=parent.auto_margin;next.group_off=parent.off_x.saturating_add(parent.padding as u16);next.group_wrap=parent.flex_wrap;next.basis_group=parent.node;}
             self.push(&mut b);
             if heading||tag.eq_ignore_ascii_case(b"strong"){next.kind=1;}
             // UA heading sizes (h1 2em .. h4 1em); author CSS wins via merge.
@@ -3189,7 +3260,7 @@ document.createRange=()=>({setStart(){},setEnd(){},selectNodeContents(){},collap
     fn cell_height(b:&Block,width:usize)->usize{
         if let Some(p)=Self::photo(b){return Self::image_size(b,&p,width).1+8;}
         if b.aspect_w>0&&b.aspect_h>0&&(b.kind==2||b.video){
-            let w=if b.width_px>0{(b.width_px as usize).min(width)}else{width};
+            let w=if b.width_px>0{(b.width_px as usize).min(width)}else{width.min(480)};
             return (w*b.aspect_h as usize/b.aspect_w as usize).clamp(24,360)+8;
         }
         Self::height(b)
@@ -3212,7 +3283,7 @@ document.createRange=()=>({setStart(){},setEnd(){},selectNodeContents(){},collap
     }
     fn group_at(b:&Block,level:usize)->LayoutGroup{
         if level<(b.outer_len as usize){return b.outer[level];}
-        if level==b.outer_len as usize{return LayoutGroup{id:b.group,item:b.item,cols:b.group_cols,tracks:b.group_tracks,gap:b.group_gap,justify:b.group_justify,max_w:b.group_max,center:b.group_center,align:b.group_align,off:b.group_off};}
+        if level==b.outer_len as usize{return LayoutGroup{id:b.group,item:b.item,cols:b.group_cols,tracks:b.group_tracks,gap:b.group_gap,justify:b.group_justify,max_w:b.group_max,center:b.group_center,align:b.group_align,off:b.group_off,wrap:b.group_wrap};}
         NO_GROUP
     }
     fn card_height(&self,cell:&Cell,level:usize)->usize{
@@ -3265,7 +3336,26 @@ document.createRange=()=>({setStart(){},setEnd(){},selectNodeContents(){},collap
                 // Intrinsic-width text-only flex items can share one navigation row.
                 // Stop before overflowing; remaining siblings stay available for scrolling.
                 let mut x=0usize;let mut accepted=0usize;let mut h=0usize;
+                // Stage C: flex-basis card lists form through Taffy
+                // flexbox wrap (CBC contentListCards). Basis is
+                // carried on descendant blocks with basis_group =
+                // this container, so nested rows ignore it.
+                let basis_of=|j:usize|->Option<usize>{
+                    (starts[j]..ends[j]).find_map(|i|{let v=&self.blocks[i];
+                        if v.basis_group!=group.id{None}
+                        else if v.basis_px>0{Some((v.basis_px as usize).min(eff))}
+                        else if v.basis_pct>0{Some((eff*v.basis_pct as usize/100).max(1))}
+                        else{None}})
+                };
+                let taffy_row:alloc::vec::Vec<(usize,usize)>={
+                    let items:alloc::vec::Vec<(usize,u8)>=(0..count)
+                        .map(|j|(basis_of(j).unwrap_or(eff),self.blocks[starts[j]].flex_grow)).collect();
+                    if items.iter().filter(|(w,_)|*w<eff).count()>=2{
+                        crate::web_components::flex_first_row(eff,gap,&items).unwrap_or_default()
+                    }else{alloc::vec::Vec::new()}
+                };
                 for j in 0..count{
+                    if !taffy_row.is_empty()&&j>=taffy_row.len(){break;}
                     // Intrinsic item width is its widest text block; multi-block
                     // items (li>a+span) stack inside the cell via card draw.
                     let mut cw=0usize;let mut ok=true;
@@ -3288,17 +3378,20 @@ document.createRange=()=>({setStart(){},setEnd(){},selectNodeContents(){},collap
                     // Inline fragments in one cell (HN nav links)
                     // sum; stacked block children take the widest.
                     if has_intrinsic||same_flow{cw=sum;}
+                    if let Some(basis)=basis_of(j){cw=basis;ok=true;}
+                    if j<taffy_row.len(){cw=taffy_row[j].1;ok=true;}
                     let span=self.blocks[starts[j]].colspan.max(1)as usize;
                     if span>1{cw=(cw*span).min(eff);}
                     if !ok||cw==0||x+cw>eff{break;}
-                    let cell=Cell{index:starts[j],start:0,end:self.blocks[starts[j]].len,x,w:cw,last:if ends[j]==starts[j]+1{0}else{ends[j]},dy:0};
+                    let cell_x=if j<taffy_row.len(){taffy_row[j].0}else{x};
+                    let cell=Cell{index:starts[j],start:0,end:self.blocks[starts[j]].len,x:cell_x,w:cw,last:if ends[j]==starts[j]+1{0}else{ends[j]},dy:0};
                     let ih=if cell.last==0{Self::cell_height(&self.blocks[starts[j]],cw)}else{self.card_height(&cell,level+1)};
-                    if ih>720{break;}row.cells[j]=cell;h=h.max(ih);x+=cw+gap;accepted+=1;
+                    if ih>720{break;}row.cells[j]=cell;h=h.max(ih);x=cell_x+cw+gap;accepted+=1;
                 }
                 if accepted>=2{
                     // Cycle 2: flex-grow absorbs leftover; otherwise
                     // justify-content positions/distributes the row.
-                    let used=x.saturating_sub(gap);let leftover=eff.saturating_sub(used);
+                    let used=x.saturating_sub(gap);let leftover=if taffy_row.is_empty(){eff.saturating_sub(used)}else{0};
                     // Buttons/images keep intrinsic width in a growing
                     // flex row (Wikipedia search button absorbed half
                     // the leftover beside the growing input); they only
@@ -3620,6 +3713,7 @@ document.createRange=()=>({setStart(){},setEnd(){},selectNodeContents(){},collap
                 |((b.button as u64)<<58)|((b.video as u64)<<59)
                 |((b.auto_margin as u64)<<60)|((b.push_right as u64)<<61));
             mix(b.off_x as u64|((b.cont_w as u64)<<16)|((b.group_off as u64)<<32));
+            mix(b.basis_px as u64|((b.basis_pct as u64)<<16)|((b.basis_group as u64)<<24)|((b.flex_wrap as u64)<<40)|((b.group_wrap as u64)<<41)|(((b.ord as i64)as u64)<<48));
             mix(b.aspect_w as u64|((b.aspect_h as u64)<<16)
                 |((b.pos_x as u16 as u64)<<32)|((b.pos_y as u16 as u64)<<48));
             for g in &b.outer[..(b.outer_len as usize).min(GROUP_DEPTH-1)]{
@@ -3717,7 +3811,7 @@ document.createRange=()=>({setStart(){},setEnd(){},selectNodeContents(){},collap
         let bw=(b.border_w as usize).min(4);
         if bw>0&&width>2*bw&&visible>bw{c.round(x,y,width,visible,b.radius as usize,b.border_color.unwrap_or([120,128,138]));}
         let (ix,iy,iw,ih)=if bw>0&&width>2*bw&&(b.bg.is_some()||b.kind==2){(x+bw,y+bw,width-2*bw,visible.saturating_sub(2*bw))}else{(x,y,width,visible)};
-        if let Some(bg)=b.bg{match b.bg2{Some(bg2)=>{for j in 0..ih{let t=if height>1{j*255/(height-1)}else{0};let col=[((bg[0]as usize*(255-t)+bg2[0]as usize*t)/255)as u8,((bg[1]as usize*(255-t)+bg2[1]as usize*t)/255)as u8,((bg[2]as usize*(255-t)+bg2[2]as usize*t)/255)as u8];let r=(b.radius as usize).saturating_sub(bw);let isqrt=|n:usize|{let mut v=0;while (v+1)*(v+1)<=n{v+=1;}v};let inset=if r>0&&j<r{r-isqrt(r*r-(r-j)*(r-j))}else if r>0&&j+1>ih.saturating_sub(r){let d=j+1-(ih-r);r-isqrt(r*r-d*d)}else{0};if iw>2*inset{c.rect(ix+inset,iy+j,iw-2*inset,1,col);}}}None=>c.round(ix,iy,iw,ih,b.radius as usize,bg),}}else if b.kind==2{c.round(ix,iy,iw,ih,b.radius as usize,sub);}else if b.button{c.rect(x,y,width,visible,[227,231,237]);}
+        if let Some(bg)=b.bg{match b.bg2{Some(bg2)=>{for j in 0..ih{let t=if height>1{j*255/(height-1)}else{0};let col=[((bg[0]as usize*(255-t)+bg2[0]as usize*t)/255)as u8,((bg[1]as usize*(255-t)+bg2[1]as usize*t)/255)as u8,((bg[2]as usize*(255-t)+bg2[2]as usize*t)/255)as u8];let r=(b.radius as usize).saturating_sub(bw);let isqrt=|n:usize|{let mut v=0;while (v+1)*(v+1)<=n{v+=1;}v};let inset=if r>0&&j<r{r-isqrt(r*r-(r-j)*(r-j))}else if r>0&&j+1>ih.saturating_sub(r){let d=j+1-(ih-r);r-isqrt(r*r-d*d)}else{0};if iw>2*inset{c.rect(ix+inset,iy+j,iw-2*inset,1,col);}}}None=>c.round(ix,iy,iw,ih,b.radius as usize,bg),}}else if b.kind==2{let pw=if b.width_px>0{iw.min(b.width_px as usize)}else{iw.min(480)};c.round(ix,iy,pw,ih,b.radius as usize,sub);}else if b.button{c.rect(x,y,width,visible,[227,231,237]);}
         if b.video&&Self::photo(b).is_none()&&width>=48&&visible>=32{c.round(x,y,width,visible,6,[24,24,28]);let bw2=44usize;let bh2=32usize;let bx=x+(width-bw2)/2;let by=y+(visible-bh2)/2;c.round(bx,by,bw2,bh2,6,[200,30,30]);for j in 0..14{let tw=if j<7{j+1}else{14-j};c.rect(bx+bw2/2-4,by+bh2/2-7+j,tw,1,[255,255,255]);}}
         if y+height>floor{return;}
         if b.kind==2&&b.image>0&&!b.video{return;} // pending/failed image: grey aspect box, no alt dump (BBC371)
@@ -3747,7 +3841,7 @@ document.createRange=()=>({setStart(){},setEnd(){},selectNodeContents(){},collap
                         c.pixel(hx as usize,hy as usize,cink);c.pixel((hx+1)as usize,hy as usize,cink);
                         c.pixel(hx as usize,(hy+1)as usize,cink);}
                 }else{c.text_limit(ox+10,y+10,val,cink,false,ox+cw-5);}}
-            else{if !crate::webfont::draw(b.font_face,Self::font_bold(b),c,tx,y+inset.min(12),t.as_bytes(),Self::font_size(b),color,right,(y+height).min(floor)){crate::web_text::draw(c,tx,y+inset.min(12),t.as_bytes(),Self::font_size(b),Self::font_bold(b),color,right,(y+height).min(floor));}if b.underline.unwrap_or(b.link!=0)&&tx<right{c.rect(tx,y+height-3,tw.min(right-tx),1,color);}}
+            else{let vy=y+(b.pad_v as usize+b.mar_v as usize).min(12);if !crate::webfont::draw(b.font_face,Self::font_bold(b),c,tx,vy,t.as_bytes(),Self::font_size(b),color,right,(y+height).min(floor)){crate::web_text::draw(c,tx,vy,t.as_bytes(),Self::font_size(b),Self::font_bold(b),color,right,(y+height).min(floor));}if b.underline.unwrap_or(b.link!=0)&&tx<right{c.rect(tx,y+height-3,tw.min(right-tx),1,color);}}
         }
     }
     fn draw_row(&self,c:&Canvas,r:&LayoutRow,x:usize,y:usize,width:usize,floor:usize,ink:Color,sub:Color,level:usize){
@@ -6060,6 +6154,18 @@ p.parse_at_width(b"<style>.wrap{max-width:960px;margin-right:auto;margin-left:au
     let pixel10_ok=pixel10_skip&&pixel10_grid&&pixel10_cap;
     crate::serial::line(if pixel10_ok{"H5K: BROWSER_PIXEL10_OK"}else{"H5K: BROWSER_PIXEL10_FAILED"});
     if !pixel10_ok{crate::serial::metric("H5K: BROWSER_PIXEL10_DETAIL=",(pixel10_skip as u64)|((pixel10_grid as u64)<<1)|((pixel10_cap as u64)<<2)|((p.count as u64)<<8)|((p.rows(1219) as u64)<<24));}
+    // PIXEL11: real AJ/CBC/BBC card formation. CBC contentListCards
+    // is flex-wrap with flex:270px cards (basis, not grow=270);
+    // AJ three-col grid items use grid-column line ranges 1/7 and
+    // 7/span 3; AJ dropdown hides via transform:scaleY(0).
+    p.parse_at_width(b"<style>.cards{display:flex;flex-flow:wrap;gap:16px}.card{flex:270px}.card h3{font-size:18px}.sub{visibility:hidden;opacity:0;height:0;transform:scaleY(0)}</style><div class='cards'><article class='card'><img alt='One' width='320' height='180'><h3>First card headline text here</h3><p>Summary one</p></article><article class='card'><img alt='Two' width='320' height='180'><h3>Second card headline text</h3><p>Summary two</p></article><article class='card'><img alt='Three' width='320' height='180'><h3>Third card headline text</h3><p>Summary three</p></article><article class='card'><img alt='Four' width='320' height='180'><h3>Fourth card headline</h3><p>Summary four</p></article></div><ul class='sub'><li><a href='/x'>Middle East</a></li></ul>",b"https://www.cbc.ca/news",b"",1219);
+    let pixel11_cbc={let(mut i,mut off)=(0,0);p.next_row(1219,&mut i,&mut off).is_some_and(|r|r.len>=3&&r.cells[1].x>r.cells[0].x+200)}
+        &&p.blocks[..p.count].iter().all(|b|trim(&b.buf[..b.len])!=b"Middle East");
+    p.parse_at_width(b"<style>.stories{display:grid;grid-template-columns:repeat(12,minmax(0,5fr));grid-column-gap:30px}.hero{grid-column:1/7;grid-row:1/-1}.rail{grid-column:7/span 3;grid-row:1/-1}.side{grid-column:10/span 3}</style><div class='stories'><article class='hero'><img alt='Hero' width='640' height='360'><h2>Hero headline</h2></article><section class='rail'><h3>Rail headline</h3><p>Rail summary</p></section><section class='side'><h3>Side headline</h3></section></div>",b"https://www.aljazeera.com/",b"",1219);
+    let pixel11_aj={let(mut i,mut off)=(0,0);p.next_row(1219,&mut i,&mut off).is_some_and(|r|r.len>=2&&r.cells[0].w>r.cells[1].w+100)};
+    let pixel11_ok=pixel11_cbc&&pixel11_aj;
+    crate::serial::line(if pixel11_ok{"H5K: BROWSER_PIXEL11_OK"}else{"H5K: BROWSER_PIXEL11_FAILED"});
+    if !pixel11_ok{crate::serial::metric("H5K: BROWSER_PIXEL11_DETAIL=",(pixel11_cbc as u64)|((pixel11_aj as u64)<<1)|((p.count as u64)<<8)|((p.rows(1219) as u64)<<24));}
     crate::serial::line(if pixel8_ok{"H5K: BROWSER_PIXEL8_OK"}else{"H5K: BROWSER_PIXEL8_FAILED"});
     if !pixel8_ok{crate::serial::metric("H5K: BROWSER_PIXEL8_DETAIL=",(p.count as u64)|((p.rows(1024) as u64)<<16)|((p.blocks[0].kind as u64)<<32)|((p.blocks[0].colspan as u64)<<40)|((p.blocks[0].group_cols as u64)<<48));}
     crate::serial::line(if pixel6_ok{"H5K: BROWSER_PIXEL6_OK"}else{"H5K: BROWSER_PIXEL6_FAILED"});
@@ -6071,5 +6177,5 @@ p.parse_at_width(b"<style>.wrap{max-width:960px;margin-right:auto;margin-left:au
     crate::serial::line(if pixel2_ok{"H5K: BROWSER_PIXEL_INLINE_OK"}else{"H5K: BROWSER_PIXEL_INLINE_FAILED"});
     if !pixel2_ok{crate::serial::metric("H5K: BROWSER_PIXEL_INLINE_DETAIL=",(pixel_inline_ok as u64)|((pixel_search_ok as u64)<<1));}
     crate::serial::metric("H5K: BROWSER_SELFTEST_DETAIL=",(nested_ok as u64)|((picture_ok as u64)<<1)|((pseudo_ok as u64)<<2)|((var_ok as u64)<<3)|((nav_ok as u64)<<4)|((typography_ok as u64)<<5)|((modern_grid_ok as u64)<<6)|((percentage_max_ok as u64)<<7)|((long_ok as u64)<<8)|((margin_ok as u64)<<9)|((expanded as u64)<<10)|((hi5script_ok as u64)<<11)|((images_ok as u64)<<12)|((lexical_ok as u64)<<13)|((modern_ok as u64)<<14)|((cascade_ok as u64)<<15)|((inline_ok as u64)<<16)|((flex_ok as u64)<<17)|((mixed_grid_ok as u64)<<18)|((media_ok as u64)<<19)|((tracks_ok as u64)<<20)|((ok as u64)<<21)|((css_ok as u64)<<22)|((form_ok as u64)<<23)|((result_ok as u64)<<24)|((interstitial_ok as u64)<<25)|((empty_ok as u64)<<26)|((layout_ok as u64)<<27)|((script_ok as u64)<<28)|((responsive_ok as u64)<<29)|((wide_ok as u64)<<30)|((box_ok as u64)<<31)|((child_ok as u64)<<32)|((grid_ok as u64)<<33)|((entity_ok as u64)<<34)|((rgb_ok as u64)<<35)|((coreweb::self_test() as u64)<<36)|((webp_ok as u64)<<37)|((webfont_ok as u64)<<38)|((pixel_targets_ok as u64)<<39)|((pixel_ok as u64)<<40)|((s7_ok as u64)<<41)|((s8_ok as u64)<<42)|((s9_ok as u64)<<43)|((s10_ok as u64)<<44)|((pixel2_ok as u64)<<45)|((pixel3_ok as u64)<<46)|((pixel4_ok as u64)<<47)|((pixel5_ok as u64)<<48)|((pixel6_ok as u64)<<49));
-    bbc_ok&&nested_ok&&picture_ok&&pseudo_ok&&var_ok&&nav_ok&&typography_ok&&modern_grid_ok&&percentage_max_ok&&long_ok&&margin_ok&&expanded&&hi5script_ok&&images_ok&&lexical_ok&&modern_ok&&cascade_ok&&inline_ok&&flex_ok&&mixed_grid_ok&&media_ok&&tracks_ok&&ok&&css_ok&&form_ok&&result_ok&&interstitial_ok&&empty_ok&&layout_ok&&script_ok&&responsive_ok&&wide_ok&&box_ok&&child_ok&&grid_ok&&entity_ok&&rgb_ok&&coreweb::self_test()&&pixel_ok&&webp_ok&&webfont_ok&&pixel_targets_ok&&s7_ok&&s8_ok&&s9_ok&&s10_ok&&pixel2_ok&&pixel3_ok&&pixel4_ok&&pixel5_ok&&pixel6_ok&&pixel7_ok&&pixel8_ok&&pixel9_ok&&pixel10_ok&&Bitmap::parse(b"BM").is_none()
+    bbc_ok&&nested_ok&&picture_ok&&pseudo_ok&&var_ok&&nav_ok&&typography_ok&&modern_grid_ok&&percentage_max_ok&&long_ok&&margin_ok&&expanded&&hi5script_ok&&images_ok&&lexical_ok&&modern_ok&&cascade_ok&&inline_ok&&flex_ok&&mixed_grid_ok&&media_ok&&tracks_ok&&ok&&css_ok&&form_ok&&result_ok&&interstitial_ok&&empty_ok&&layout_ok&&script_ok&&responsive_ok&&wide_ok&&box_ok&&child_ok&&grid_ok&&entity_ok&&rgb_ok&&coreweb::self_test()&&pixel_ok&&webp_ok&&webfont_ok&&pixel_targets_ok&&s7_ok&&s8_ok&&s9_ok&&s10_ok&&pixel2_ok&&pixel3_ok&&pixel4_ok&&pixel5_ok&&pixel6_ok&&pixel7_ok&&pixel8_ok&&pixel9_ok&&pixel10_ok&&pixel11_ok&&Bitmap::parse(b"BM").is_none()
 }

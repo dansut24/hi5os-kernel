@@ -427,9 +427,19 @@ pub fn resolve_family(value: &[u8]) -> u8 {
             continue;
         }
         unsafe {
-            for (i, f) in (&*core::ptr::addr_of!(FACES)).iter().enumerate() {
-                if f.font.is_some() && f.family[..f.family_len].eq_ignore_ascii_case(name) {
-                    return (i + 1) as u8;
+            // Prefer the upright face: resolving to whichever variant
+            // registered first made whole sites render italic when an
+            // italic @font-face was declared before the regular one
+            // (CBC Radio Canada). Italic text falls back to upright
+            // until font-style is carried per block.
+            let faces = &*core::ptr::addr_of!(FACES);
+            for italic in [false, true] {
+                for (i, f) in faces.iter().enumerate() {
+                    if f.font.is_some() && f.italic == italic
+                        && f.family[..f.family_len].eq_ignore_ascii_case(name)
+                    {
+                        return (i + 1) as u8;
+                    }
                 }
             }
         }
@@ -448,9 +458,10 @@ fn face_for(slot: u8, bold: bool) -> Option<(usize, Rc<Font>)> {
         if base.bold == bold {
             return Some((slot as usize - 1, font));
         }
-        // Prefer the matching weight of the same family when loaded.
+        // Prefer the matching weight of the same family when loaded,
+        // upright before italic (see resolve_family).
         for (i, f) in faces.iter().enumerate() {
-            if f.bold == bold && f.family[..f.family_len].eq_ignore_ascii_case(&base.family[..base.family_len]) {
+            if f.bold == bold && !f.italic && f.family[..f.family_len].eq_ignore_ascii_case(&base.family[..base.family_len]) {
                 if let Some(font) = &f.font {
                     return Some((i, font.clone()));
                 }
