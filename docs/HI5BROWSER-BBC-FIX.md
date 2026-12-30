@@ -935,3 +935,16 @@ response incomplete/invalid -> workspace fallback.
   FIN; an idempotent document GET failing TLS-incomplete retries
   once on a fresh connection (pool dropped).
 - Fixtures detail bits 57-58 (streaming empty, fixed vs absolute).
+
+## CI #372 browse-harness fix (2026-12-30)
+Run #372 (ae31650, BBC371 early image batch of 12) failed
+build-and-boot in the browse harness at the queued.html image
+queue scroll stage: the fixture had only 10 images, so all of
+them loaded in the early batch, no cooperative queue formed,
+and BROWSER_IMAGE_QUEUE_PENDING=7 was never emitted. The
+fixture now serves 19 queued images (12 early + 7 queued),
+preserving the scroll-during-queue check and the pending=7
+assertion; the loaded-images expectation is 19 (0x13). Guest
+code unchanged. Local qualification: host tests 46/46,
+smoke 512 PASS, network browse PASS (12 checks incl. queued
+scroll).

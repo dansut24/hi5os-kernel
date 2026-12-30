@@ -214,7 +214,9 @@ ws.onmessage=function(e){document.getElementById('out').textContent+=' WS '+e.da
                 ctype="text/html"
             self.send_response(200);self.send_header("Content-Type",ctype);self.send_header("Content-Length",str(len(body)));self.send_header("Connection","close");self.end_headers();self.wfile.write(body);self.close_connection=True;return
         if MODE=="browse" and self.path=="/queued.html":
-            body=(b"<html><body><h1>Queued images</h1>"+b"<p>Scrollable content before images</p>"*30+b"".join(f"<img src='/queued-photo{i}.png' alt='Photo'>".encode() for i in range(10))+b"<script>void 0;</script>"*8+b"</body></html>")
+            # 19 images: 12 load in the early batch (script-heavy pages),
+            # leaving exactly 7 in the cooperative queue for the scroll check.
+            body=(b"<html><body><h1>Queued images</h1>"+b"<p>Scrollable content before images</p>"*30+b"".join(f"<img src='/queued-photo{i}.png' alt='Photo'>".encode() for i in range(19))+b"<script>void 0;</script>"*8+b"</body></html>")
             self.send_response(200);self.send_header("Content-Type","text/html");self.send_header("Content-Length",str(len(body)));self.send_header("Connection","close");self.end_headers();self.wfile.write(body);self.close_connection=True;return
         if MODE=="browse" and self.path=="/heavy.html":
             body=(b"<html><body><h1>Progressive heavy document</h1><img src='/photo.png'><img src='/photo.png'><img src='/photo.jpg'><p id='heavy'>Before</p>"+b"<script>void 0;</script>"*8+b"<script>let h5jobs=0;function h5next(){if(++h5jobs<10000)Promise.resolve().then(h5next);else document.getElementById('heavy').textContent='Ready';}Promise.resolve().then(h5next);</script></body></html>")
@@ -222,7 +224,7 @@ ws.onmessage=function(e){document.getElementById('out').textContent+=' WS '+e.da
         if MODE=="browse" and self.path=="/index.html":
             body=b"<html><head><title>Hi5 test</title><link rel='stylesheet' href='/style.css?"+b"x"*1800+b"'></head><body><h1 style='color:#112233'>Hi5Browser qualification</h1><p id='demo' class='copy'>Before</p><img src='/photo.png' alt='PNG'><img src='/photo.jpg' alt='JPEG'><script>document.getElementById('demo').textContent = 'After';</script><a href='/get.exe'>Download EXE</a></body></html>"
             self.send_response(200);self.send_header("Content-Type","text/html");self.send_header("Content-Length",str(len(body)));self.send_header("Connection","close");self.end_headers();self.wfile.write(body);self.close_connection=True;return
-        if MODE=="browse" and (self.path in ("/style.css","/photo.png","/photo.jpg") or self.path=="/style.css?"+"x"*1800 or self.path in tuple(f"/queued-photo{i}.png" for i in range(10))):
+        if MODE=="browse" and (self.path in ("/style.css","/photo.png","/photo.jpg") or self.path=="/style.css?"+"x"*1800 or self.path in tuple(f"/queued-photo{i}.png" for i in range(19))):
             if self.path.startswith("/style.css"):body=b".copy { color: #245678; }";ctype="text/css"
             else:
                 if self.path.startswith("/queued-photo"):
@@ -385,7 +387,7 @@ def main():
                         key("pgdn");time.sleep(.5)
                     assert b"BROWSER_IMAGE_QUEUE_SCROLL_OK" in log.read_bytes()[scroll_prior:],"Image queue scroll input not processed"
                     wait(b"BROWSER_IMAGE_QUEUE_COMPLETE",45)
-                    wait(b"BROWSER_IMAGES_LOADED=0x000000000000000a",45)
+                    wait(b"BROWSER_IMAGES_LOADED=0x0000000000000013",45)
                     print("PASS: cooperative image queue processed actual scrolling input between requests and completed")
                     stage("defer.html deferred script order")
                     # Defer scripts run after the image stage, essential first.
