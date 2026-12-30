@@ -948,3 +948,20 @@ assertion; the loaded-images expectation is 19 (0x13). Guest
 code unchanged. Local qualification: host tests 46/46,
 smoke 512 PASS, network browse PASS (12 checks incl. queued
 scroll).
+
+## BBC Build373 retest fixes (2026-12-30)
+Daniel UTM: images load (hero), nav row + logo render, but single
+column, headline above image, tiny type, slice banner, no sign-in.
+- Grid/flex card row height cap 200 -> 720: tall image cards were
+  rejected by the row former and collapsed to one column.
+- CSS order/grid-row/grid-area parsed into inherited ord; blocks
+  stable-sorted within each grid/flex item (card DOM is
+  headline-first, media leads visually). Fallback card pattern:
+  grid item with one image after a heading moves media first.
+- merge_style now copies colspan/ord (span was lost in cascade);
+  grid placement is span-aware across tracks.
+- Heading font floor 20px when declared size resolves tiny
+  (rem/root mismatch); slice banner demoted to JavaScript partial.
+- Fixture BROWSER_PIXEL8: 12-col grid, span hero + cards,
+  headline-first DOM, media first, one row at 1024.
+- Sign-in still open (no BBC DOM access in sandbox; Daniel UTM).

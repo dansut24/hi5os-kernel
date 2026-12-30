@@ -35,8 +35,8 @@ const TEXT:usize=192;
 #[derive(Clone,Copy)]struct LayoutGroup{id:u16,item:u16,cols:u8,tracks:[u16;4],gap:u8,justify:u8,max_w:u16,center:bool,align:u8,off:u16}
 const NO_GROUP:LayoutGroup=LayoutGroup{id:0,item:0,cols:0,tracks:[0;4],gap:0,justify:0,max_w:0,center:false,align:0,off:0};
 const GROUP_DEPTH:usize=3;
-#[derive(Clone,Copy)]struct Block{buf:[u8;TEXT],len:usize,kind:u8,color:Option<Color>,bg:Option<Color>,id:[u8;32],id_len:usize,link:u16,image:u8,align:u8,padding:u8,margin:u8,hidden:bool,display:Option<bool>,align_set:bool,layout:u8,columns:u8,tracks:[u16;4],gap:u8,group:u16,item:u16,group_cols:u8,group_tracks:[u16;4],group_gap:u8,outer:[LayoutGroup;GROUP_DEPTH-1],outer_len:u8,flow:u16,node:u16,width_px:u16,width_pct:u8,max_px:u16,max_pct:u8,min_h:u16,auto_margin:bool,list_none:bool,abs_pos:bool,fixed_pos:bool,clip_hidden:bool,button:bool,declared:u32,flex_column:bool,inline_display:bool,underline:Option<bool>,font_px:u8,font_bold:Option<bool>,line_h_pct:u16,line_h_px:u16,indent_hidden:bool,float_pack:bool,vis_hidden:bool,opacity_zero:bool,gone:bool,bg2:Option<Color>,border_color:Option<Color>,border_w:u8,radius:u8,shadow:bool,flex_grow:u8,justify:u8,pack_justify:u8,group_justify:u8,group_max:u16,group_center:bool,neg_offset:bool,video:bool,anc_bg:Option<Color>,pad_v:u8,mar_v:u8,push_right:bool,push_left:bool,align_items:u8,group_align:u8,brk:u16,box_sizing:bool,colspan:u8,pos_x:i16,pos_y:i16,pos_flags:u8,z:i16,rel_pos:bool,aspect_w:u16,aspect_h:u16,min_px:u16,js_hidden:bool,nowrap:bool,font_face:u8,canvas:bool,media:u8,space_before:bool,float_right:bool,anc_w:u16,anc_center:bool,bg_pos_x:i16,bg_pos_y:i16,off_x:u16,cont_w:u16,group_off:u16}
-const EMPTY:Block=Block{buf:[0;TEXT],len:0,kind:0,color:None,bg:None,id:[0;32],id_len:0,link:0,image:0,align:0,padding:0,margin:0,hidden:false,display:None,align_set:false,layout:0,columns:0,tracks:[0;4],gap:0,group:0,item:0,group_cols:0,group_tracks:[0;4],group_gap:0,outer:[NO_GROUP;GROUP_DEPTH-1],outer_len:0,flow:0,node:0,width_px:0,width_pct:0,max_px:0,max_pct:0,min_h:0,auto_margin:false,list_none:false,abs_pos:false,fixed_pos:false,clip_hidden:false,button:false,declared:0,flex_column:false,inline_display:false,underline:None,font_px:0,font_bold:None,line_h_pct:0,line_h_px:0,indent_hidden:false,float_pack:false,vis_hidden:false,opacity_zero:false,gone:false,bg2:None,border_color:None,border_w:0,radius:0,shadow:false,flex_grow:0,justify:0,pack_justify:0,group_justify:0,group_max:0,group_center:false,neg_offset:false,video:false,anc_bg:None,pad_v:0,mar_v:0,push_right:false,push_left:false,align_items:0,group_align:0,brk:0,box_sizing:false,colspan:0,pos_x:0,pos_y:0,pos_flags:0,z:0,rel_pos:false,aspect_w:0,aspect_h:0,min_px:0,js_hidden:false,nowrap:false,font_face:0,canvas:false,media:0,space_before:false,float_right:false,anc_w:0,anc_center:false,bg_pos_x:0,bg_pos_y:0,off_x:0,cont_w:0,group_off:0};
+#[derive(Clone,Copy)]struct Block{buf:[u8;TEXT],len:usize,kind:u8,color:Option<Color>,bg:Option<Color>,id:[u8;32],id_len:usize,link:u16,image:u8,align:u8,padding:u8,margin:u8,hidden:bool,display:Option<bool>,align_set:bool,layout:u8,columns:u8,tracks:[u16;4],gap:u8,group:u16,item:u16,group_cols:u8,group_tracks:[u16;4],group_gap:u8,outer:[LayoutGroup;GROUP_DEPTH-1],outer_len:u8,flow:u16,node:u16,width_px:u16,width_pct:u8,max_px:u16,max_pct:u8,min_h:u16,auto_margin:bool,list_none:bool,abs_pos:bool,fixed_pos:bool,clip_hidden:bool,button:bool,declared:u32,flex_column:bool,inline_display:bool,underline:Option<bool>,font_px:u8,font_bold:Option<bool>,line_h_pct:u16,line_h_px:u16,indent_hidden:bool,float_pack:bool,vis_hidden:bool,opacity_zero:bool,gone:bool,bg2:Option<Color>,border_color:Option<Color>,border_w:u8,radius:u8,shadow:bool,flex_grow:u8,justify:u8,pack_justify:u8,group_justify:u8,group_max:u16,group_center:bool,neg_offset:bool,video:bool,anc_bg:Option<Color>,pad_v:u8,mar_v:u8,push_right:bool,push_left:bool,align_items:u8,group_align:u8,brk:u16,box_sizing:bool,colspan:u8,pos_x:i16,pos_y:i16,pos_flags:u8,z:i16,rel_pos:bool,aspect_w:u16,aspect_h:u16,min_px:u16,js_hidden:bool,nowrap:bool,font_face:u8,canvas:bool,media:u8,space_before:bool,float_right:bool,anc_w:u16,anc_center:bool,bg_pos_x:i16,bg_pos_y:i16,off_x:u16,cont_w:u16,group_off:u16,ord:i8}
+const EMPTY:Block=Block{buf:[0;TEXT],len:0,kind:0,color:None,bg:None,id:[0;32],id_len:0,link:0,image:0,align:0,padding:0,margin:0,hidden:false,display:None,align_set:false,layout:0,columns:0,tracks:[0;4],gap:0,group:0,item:0,group_cols:0,group_tracks:[0;4],group_gap:0,outer:[NO_GROUP;GROUP_DEPTH-1],outer_len:0,flow:0,node:0,width_px:0,width_pct:0,max_px:0,max_pct:0,min_h:0,auto_margin:false,list_none:false,abs_pos:false,fixed_pos:false,clip_hidden:false,button:false,declared:0,flex_column:false,inline_display:false,underline:None,font_px:0,font_bold:None,line_h_pct:0,line_h_px:0,indent_hidden:false,float_pack:false,vis_hidden:false,opacity_zero:false,gone:false,bg2:None,border_color:None,border_w:0,radius:0,shadow:false,flex_grow:0,justify:0,pack_justify:0,group_justify:0,group_max:0,group_center:false,neg_offset:false,video:false,anc_bg:None,pad_v:0,mar_v:0,push_right:false,push_left:false,align_items:0,group_align:0,brk:0,box_sizing:false,colspan:0,pos_x:0,pos_y:0,pos_flags:0,z:0,rel_pos:false,aspect_w:0,aspect_h:0,min_px:0,js_hidden:false,nowrap:false,font_face:0,canvas:false,media:0,space_before:false,float_right:false,anc_w:0,anc_center:false,bg_pos_x:0,bg_pos_y:0,off_x:0,cont_w:0,group_off:0,ord:0};
 #[derive(Clone,Copy)]pub struct Page{viewport:usize,links:[(u32,u16);PAGE_LINK_CAP],link_count:usize,link_bytes:[u8;PAGE_URL_BYTES],link_used:usize,blocks:[Block;MAX],pub count:usize,pub styled:usize,pub css_rules:usize,pub images:usize,pub scripts:usize,pub stylesheets:[Link;CSS_LIMIT],pub stylesheet_count:usize,pub image_urls:[Link;IMAGE_LIMIT],pub image_count:usize,pub loaded_images:usize,pub dom_nodes:usize,pub requires_js:bool,pub empty_document:bool,pub truncated:bool,pub form:Form,pub form_focus:bool,title:[u8;96],title_len:usize,pub diag_dropped_selector:usize,pub diag_dropped_at:usize,pub diag_dropped_decl:usize,pub diag_hidden_dropped:usize,pub diag_first_heading:usize,pub diag_rule_cap_dropped:usize,pub bg_image:u8,pub page_bg:Option<Color>,pub media_urls:[Link;8],pub media_flags:[u8;8],pub media_count:usize,pub canvas_count:usize,pub csp_blocked:usize,pub inset_x:u16,pub inset_top:u16}
 pub static mut PAGE:Page=Page::new();
 // Host-injected document.cookie value for the next JS bootstrap.
@@ -465,7 +465,8 @@ fn style(b:&mut Block,s:&[u8],important:bool,vars:Option<&[CssVar]>){
             if let (Some(a),Some(bb))=(a,bb){if a>0&&bb>0{b.aspect_w=a;b.aspect_h=bb;OFFSET}else{0}}else{0}}
         else if k.eq_ignore_ascii_case(b"min-width"){if v==b"auto"||v==b"none"{b.min_px=0;MIN_WIDTH}else if let Some(n)=dim(v){b.min_px=n;MIN_WIDTH}else{0}}
         else if k.eq_ignore_ascii_case(b"max-height"){if let Some(n)=dim(v){if b.min_h>0{b.min_h=b.min_h.min(n.min(600));HEIGHT}else{0}}else{0}}
-        else if k.eq_ignore_ascii_case(b"flex-wrap")||k.eq_ignore_ascii_case(b"order")||k.eq_ignore_ascii_case(b"align-content")||k.eq_ignore_ascii_case(b"object-fit")||k.eq_ignore_ascii_case(b"overflow")||k.eq_ignore_ascii_case(b"overflow-x")||k.eq_ignore_ascii_case(b"overflow-y"){OFFSET}
+        else if k.eq_ignore_ascii_case(b"order")||k.eq_ignore_ascii_case(b"grid-row")||k.eq_ignore_ascii_case(b"grid-row-start")||k.eq_ignore_ascii_case(b"grid-area"){let t=trim(v);let neg=t.starts_with(b"-");let n=t.strip_prefix(b"-").unwrap_or(t).split(|c:&u8|!c.is_ascii_digit()).next().and_then(dim).unwrap_or(0)as i32;b.ord=(if neg{-n}else{n}).clamp(-9,99)as i8;GRID}
+        else if k.eq_ignore_ascii_case(b"flex-wrap")||k.eq_ignore_ascii_case(b"align-content")||k.eq_ignore_ascii_case(b"object-fit")||k.eq_ignore_ascii_case(b"overflow")||k.eq_ignore_ascii_case(b"overflow-x")||k.eq_ignore_ascii_case(b"overflow-y"){OFFSET}
         else if k.eq_ignore_ascii_case(b"display"){if v==b"none"{b.display=Some(false);b.layout=0;b.inline_display=false;DISPLAY}else if [b"block".as_slice(),b"inline",b"inline-block",b"flex",b"inline-flex",b"grid",b"inline-grid",b"table",b"table-row",b"table-cell",b"list-item",b"contents"].contains(&v){b.display=Some(true);b.inline_display=matches!(v,b"inline"|b"inline-block"|b"inline-flex"|b"inline-grid"|b"table-cell");b.layout=if matches!(v,b"flex"|b"inline-flex"|b"table"|b"table-row"){1}else if matches!(v,b"grid"|b"inline-grid"){2}else if v==b"contents"{4}else{0};DISPLAY}else{0}}
         else{0};b.declared|=bit;
     }
@@ -476,7 +477,7 @@ fn merge_style(b:&mut Block,s:&Block){
     if f&ALIGN!=0{b.align=s.align;b.align_set=true;}if f&POSITION!=0{b.abs_pos=s.abs_pos;b.fixed_pos=s.fixed_pos;}if f&CLIP!=0{b.clip_hidden=s.clip_hidden;}
     if f&WIDTH!=0{b.width_px=s.width_px;b.width_pct=s.width_pct;}if f&MAX_WIDTH!=0{b.max_px=s.max_px;b.max_pct=s.max_pct;}if f&HEIGHT!=0{b.min_h=s.min_h;}
     if f&LIST!=0{b.list_none=s.list_none;}if f&PADDING!=0{b.padding=s.padding;b.pad_v=s.pad_v;}if f&MARGIN!=0{b.margin=s.margin;b.mar_v=s.mar_v;b.auto_margin=s.auto_margin;b.push_right=s.push_right;b.push_left=s.push_left;}
-    if f&GAP!=0{b.gap=s.gap;}if f&GRID!=0{b.columns=s.columns;b.tracks=s.tracks;}if f&DIRECTION!=0{b.flex_column=s.flex_column;}
+    if f&GAP!=0{b.gap=s.gap;}if f&GRID!=0{b.columns=s.columns;b.tracks=s.tracks;if s.colspan>0{b.colspan=s.colspan;}if s.ord!=0{b.ord=s.ord;}}if f&DIRECTION!=0{b.flex_column=s.flex_column;}
     if f&DECORATION!=0{b.underline=s.underline;}if f&FONT_SIZE!=0{b.font_px=s.font_px;if s.font_face!=0{b.font_face=s.font_face;}}if f&FONT_WEIGHT!=0{b.font_bold=s.font_bold;}if f&LINE_HEIGHT!=0{b.line_h_pct=s.line_h_pct;b.line_h_px=s.line_h_px;}if f&TEXT_INDENT!=0{b.indent_hidden=s.indent_hidden;}if f&DISPLAY!=0{b.display=s.display;b.layout=s.layout;b.inline_display=s.inline_display;}if f&FLOAT!=0{b.float_pack=s.float_pack;b.float_right=s.float_right;}if f&VISIBILITY!=0{b.vis_hidden=s.vis_hidden;}if f&OPACITY!=0{b.opacity_zero=s.opacity_zero;}if f&BORDER!=0{b.border_w=s.border_w;b.border_color=s.border_color;}if f&RADIUS!=0{b.radius=s.radius;}if f&SHADOW!=0{b.shadow=s.shadow;}if f&FLEX_GROW!=0{b.flex_grow=s.flex_grow;}if f&JUSTIFY!=0{b.justify=s.justify;}if f&OFFSET!=0{b.neg_offset=s.neg_offset;b.pos_x=s.pos_x;b.pos_y=s.pos_y;b.pos_flags=s.pos_flags;if s.z!=0{b.z=s.z;}if s.aspect_w>0{b.aspect_w=s.aspect_w;b.aspect_h=s.aspect_h;}}if f&POSITION!=0{b.rel_pos=s.rel_pos;}if f&ALIGN_ITEMS!=0{b.align_items=s.align_items;}if f&BOX_SIZING!=0{b.box_sizing=s.box_sizing;}if f&OFFSET!=0{b.bg_pos_x=s.bg_pos_x;b.bg_pos_y=s.bg_pos_y;}if s.nowrap{b.nowrap=true;}b.declared|=f;
 }
 #[derive(Clone,Copy)]struct Cell{index:usize,start:usize,end:usize,x:usize,w:usize,last:usize,dy:usize}
@@ -510,7 +511,7 @@ pub const JS_EXEC_BUDGET_TICKS:u64=6000;
 // status, not a partial-page warning.
 pub fn js_banner(r:&JsReport,requires_js:bool)->&'static str{
     if r.slice_exceeded>0&&r.essentials_done{"JavaScript partial - deferred scripts stopped, static page retained"}
-    else if r.slice_exceeded>0{"JavaScript time slice exceeded - static page retained"}
+    else if r.slice_exceeded>0{"JavaScript partial - script time slice exceeded, static page retained"}
     else if requires_js{"JavaScript pass - website browser APIs still incomplete"}
     else if r.skipped_budget>0{"JavaScript partial - over-budget scripts skipped"}
     else if r.executed==0{"No supported JavaScript executed"}
@@ -1513,6 +1514,22 @@ impl Page{
 
         }
         self.push(&mut b);self.dom_nodes=dom.len.saturating_sub(1);self.truncated=dom.truncated||p<src.len();
+        // BBC373: card DOM order is headline-first for accessibility,
+        // visual order comes from CSS order/grid-row on the media and
+        // text containers. Stable-sort each grid/flex item's blocks by
+        // the inherited ord so image precedes headline in the card.
+        {let mut i=0;while i<self.count{let item=self.blocks[i].item;if item==0{i+=1;continue;}let mut j=i+1;while j<self.count&&self.blocks[j].item==item{j+=1;}
+            if self.blocks[i..j].iter().any(|v|v.ord!=0){self.blocks[i..j].sort_by_key(|v|v.ord);}
+            else if (2..=4).contains(&self.blocks[i].group_cols){
+                // Card pattern (grid item, one image after a heading):
+                // media leads the card visually even when DOM/areas
+                // put the headline first and no order is parsed.
+                let imgs:alloc::vec::Vec<usize>=(i..j).filter(|&k|self.blocks[k].kind==2&&self.blocks[k].len>0).collect();
+                if imgs.len()==1&&imgs[0]>i&&(i..imgs[0]).any(|k|self.blocks[k].kind==1){
+                    let img=self.blocks[imgs[0]];self.blocks.copy_within(i..imgs[0],i+1);self.blocks[i]=img;
+                }
+            }
+            i=j;}}
         self.scan_page_bg(css,src,base);
         self.youtube_extract(src,base);
         self.empty_document=self.count==0;
@@ -3068,7 +3085,7 @@ document.createRange=()=>({setStart(){},setEnd(){},selectNodeContents(){},collap
         self.store_photo(i,w,h,&scratch[..w*h*3])
     }
     fn cols(b:&Block,width:usize)->usize{if matches!(b.kind,3|4){return TEXT;}(width.saturating_sub((b.padding as usize+b.margin as usize)*2)/if b.kind==1{14}else{9}).clamp(8,TEXT)}
-    fn font_size(b:&Block)->u32{if b.font_px>0{(b.font_px as u32).clamp(8,64)}else if b.kind==1{24}else{16}}
+    fn font_size(b:&Block)->u32{if b.font_px>0{let n=(b.font_px as u32).clamp(8,64);if b.kind==1&&n<18{20}else{n}}else if b.kind==1{24}else{16}}
     fn font_bold(b:&Block)->bool{b.font_bold.unwrap_or(b.kind==1)}
     fn text_width(b:&Block,t:&[u8])->usize{crate::webfont::measure(b.font_face,Self::font_bold(b),Self::font_size(b),t).unwrap_or_else(||crate::web_text::measure(t,Self::font_size(b),Self::font_bold(b)))}
     fn height(b:&Block)->usize{
@@ -3188,7 +3205,7 @@ document.createRange=()=>({setStart(){},setEnd(){},selectNodeContents(){},collap
     }
     fn card_height(&self,cell:&Cell,level:usize)->usize{
         let(mut i,mut off,mut h)=(cell.index,0,0usize);
-        while let Some(row)=self.next_row_in(cell.w,&mut i,&mut off,cell.last,level){h=h.saturating_add(row.h);if h>200{break;}}
+        while let Some(row)=self.next_row_in(cell.w,&mut i,&mut off,cell.last,level){h=h.saturating_add(row.h);if h>720{break;}}
         h
     }
     // A single row iterator is used by rendering, scrolling and hit-testing.
@@ -3256,7 +3273,7 @@ document.createRange=()=>({setStart(){},setEnd(){},selectNodeContents(){},collap
                     if !ok||cw==0||x+cw>eff{break;}
                     let cell=Cell{index:starts[j],start:0,end:self.blocks[starts[j]].len,x,w:cw,last:if ends[j]==starts[j]+1{0}else{ends[j]},dy:0};
                     let ih=if cell.last==0{Self::cell_height(&self.blocks[starts[j]],cw)}else{self.card_height(&cell,level+1)};
-                    if ih>200{break;}row.cells[j]=cell;h=h.max(ih);x+=cw+gap;accepted+=1;
+                    if ih>720{break;}row.cells[j]=cell;h=h.max(ih);x+=cw+gap;accepted+=1;
                 }
                 if accepted>=2{
                     // Cycle 2: flex-grow absorbs leftover; otherwise
@@ -3358,9 +3375,9 @@ document.createRange=()=>({setStart(){},setEnd(){},selectNodeContents(){},collap
                 // first fixed track.
                 let widths=if count==1&&tracks>1&&(b.len>40||b.kind>=2){let mut w=[0usize;4];w[0]=eff;Some(w)}else{track_widths(eff,gap,tracks,resolved)};
                 if let Some(widths)=widths{
-                row.len=count;row.h=0;let mut x=xoff;for i in 0..count{let v=&self.blocks[starts[i]];let cw=widths[i];let cell=Cell{index:starts[i],start:0,end:v.len,x,w:cw,last:ends[i],dy:0};
+                row.len=count;row.h=0;let mut x=xoff;let mut track=0usize;for i in 0..count{let v=&self.blocks[starts[i]];let span=(v.colspan.max(1)as usize).min(tracks.saturating_sub(track).max(1));let cw=(track..(track+span).min(tracks)).map(|t|widths[t]).sum::<usize>()+gap*(span-1);track+=span;let cell=Cell{index:starts[i],start:0,end:v.len,x,w:cw,last:ends[i],dy:0};
                     row.h=row.h.max(self.card_height(&cell,level+1));row.cells[i]=cell;x+=cw+gap;
-                }if row.h<=200{*index=at;return Some(row);}row=LayoutRow{cells:[Cell{index:*index,start:*offset,end:b.len,x:0,w:width,last:0,dy:0};FLOW_CELLS],len:1,h:Self::cell_height(b,width)};
+                }if row.h<=720{*index=at;return Some(row);}row=LayoutRow{cells:[Cell{index:*index,start:*offset,end:b.len,x:0,w:width,last:0,dy:0};FLOW_CELLS],len:1,h:Self::cell_height(b,width)};
             }}
         }
         // Pack short text blocks into one row: inline siblings sharing a flow,
@@ -5455,7 +5472,7 @@ pub fn self_test()->bool{
         r.errors=1;let errors_neutral=!js_banner(&r,false).contains("partial");
         r.skipped_budget=1;let budget_partial=js_banner(&r,false).contains("partial");
         r.skipped_budget=0;r.slice_exceeded=1;let slice_partial=js_banner(&r,false).contains("partial");
-        r.essentials_done=false;let slice_dead=js_banner(&r,false)=="JavaScript time slice exceeded - static page retained";
+        r.essentials_done=false;let slice_dead=js_banner(&r,false)=="JavaScript partial - script time slice exceeded, static page retained";
         r.slice_exceeded=0;r.executed=0;r.errors=1;let none_executed=js_banner(&r,false)=="No supported JavaScript executed";
         skipped_only&&errors_neutral&&budget_partial&&slice_partial&&slice_dead&&none_executed};
     p.parse_at_width(b"<form action='/search' style='display:flex;gap:8px'><input name='q' placeholder='Search BBC'><button type='submit'>Search</button></form><p>After</p>",b"https://example.test/",&[],911);
@@ -5989,6 +6006,12 @@ p.parse_at_width(b"<style>.wrap{max-width:960px;margin-right:auto;margin-left:au
     let p6_hn=p.blocks[..p.count].iter().find(|b|trim(&b.buf[..b.len])==b"Hacker News").is_some_and(|b|b.margin>=5)
         &&p.blocks[..p.count].iter().any(|b|trim(&b.buf[..b.len])==b"new");
     let pixel7_ok=grid_tracks(b"repeat(12,minmax(0,1fr))").is_some_and(|(n,_)|n==4)&&grid_tracks(b"repeat(6,1fr)").is_some_and(|(n,_)|n==4);let pixel6_ok=p6_gov&&p6_hn;
+    // BBC373: 12-col card grid, headline-first DOM, media order,
+    // tall cards side-by-side (200px row cap rejected them).
+    p.parse_at_width(b"<style>.g{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:16px}.hero{grid-column:span 6}.card{grid-column:span 3}.m{order:1;aspect-ratio:16/9}.t{order:2}h2{font-size:20px}</style><ul class='g'><li class='hero'><a href='/a'><div class='t'><h2>Hero headline here</h2><p>Summary text</p></div><div class='m'><img alt='Hero image' width='640' height='360'></div></a></li><li class='card'><a href='/b'><div class='t'><h2>Second headline</h2></div><div class='m'><img alt='Second image' width='320' height='180'></div></a></li><li class='card'><a href='/c'><div class='t'><h2>Third headline</h2></div><div class='m'><img alt='Third image' width='320' height='180'></div></a></li></ul>",b"https://www.bbc.co.uk/",&[],1024);
+    let pixel8_ok=p.count>=6&&p.blocks[0].kind==2&&p.rows(1024)==1;
+    crate::serial::line(if pixel8_ok{"H5K: BROWSER_PIXEL8_OK"}else{"H5K: BROWSER_PIXEL8_FAILED"});
+    if !pixel8_ok{crate::serial::metric("H5K: BROWSER_PIXEL8_DETAIL=",(p.count as u64)|((p.rows(1024) as u64)<<16)|((p.blocks[0].kind as u64)<<32)|((p.blocks[0].colspan as u64)<<40)|((p.blocks[0].group_cols as u64)<<48));}
     crate::serial::line(if pixel6_ok{"H5K: BROWSER_PIXEL6_OK"}else{"H5K: BROWSER_PIXEL6_FAILED"});
     if !pixel6_ok{crate::serial::metric("H5K: BROWSER_PIXEL6_DETAIL=",(p6_gov as u64)|((p6_hn as u64)<<1)|((p.count as u64)<<8)|((p.blocks[..p.count].iter().find(|b|trim(&b.buf[..b.len])==b"Hacker News").map_or(0,|b|b.margin) as u64)<<16)|((p.blocks[..p.count].iter().find(|b|trim(&b.buf[..b.len])==b"new").map_or(0,|b|b.space_before as u8) as u64)<<24));}
     let pixel3_ok=p3_center&&p3_body&&p3_hn&&p3_float&&p3_search&&p3_sprite&&p3_head;
@@ -5998,5 +6021,5 @@ p.parse_at_width(b"<style>.wrap{max-width:960px;margin-right:auto;margin-left:au
     crate::serial::line(if pixel2_ok{"H5K: BROWSER_PIXEL_INLINE_OK"}else{"H5K: BROWSER_PIXEL_INLINE_FAILED"});
     if !pixel2_ok{crate::serial::metric("H5K: BROWSER_PIXEL_INLINE_DETAIL=",(pixel_inline_ok as u64)|((pixel_search_ok as u64)<<1));}
     crate::serial::metric("H5K: BROWSER_SELFTEST_DETAIL=",(nested_ok as u64)|((picture_ok as u64)<<1)|((pseudo_ok as u64)<<2)|((var_ok as u64)<<3)|((nav_ok as u64)<<4)|((typography_ok as u64)<<5)|((modern_grid_ok as u64)<<6)|((percentage_max_ok as u64)<<7)|((long_ok as u64)<<8)|((margin_ok as u64)<<9)|((expanded as u64)<<10)|((hi5script_ok as u64)<<11)|((images_ok as u64)<<12)|((lexical_ok as u64)<<13)|((modern_ok as u64)<<14)|((cascade_ok as u64)<<15)|((inline_ok as u64)<<16)|((flex_ok as u64)<<17)|((mixed_grid_ok as u64)<<18)|((media_ok as u64)<<19)|((tracks_ok as u64)<<20)|((ok as u64)<<21)|((css_ok as u64)<<22)|((form_ok as u64)<<23)|((result_ok as u64)<<24)|((interstitial_ok as u64)<<25)|((empty_ok as u64)<<26)|((layout_ok as u64)<<27)|((script_ok as u64)<<28)|((responsive_ok as u64)<<29)|((wide_ok as u64)<<30)|((box_ok as u64)<<31)|((child_ok as u64)<<32)|((grid_ok as u64)<<33)|((entity_ok as u64)<<34)|((rgb_ok as u64)<<35)|((coreweb::self_test() as u64)<<36)|((webp_ok as u64)<<37)|((webfont_ok as u64)<<38)|((pixel_targets_ok as u64)<<39)|((pixel_ok as u64)<<40)|((s7_ok as u64)<<41)|((s8_ok as u64)<<42)|((s9_ok as u64)<<43)|((s10_ok as u64)<<44)|((pixel2_ok as u64)<<45)|((pixel3_ok as u64)<<46)|((pixel4_ok as u64)<<47)|((pixel5_ok as u64)<<48)|((pixel6_ok as u64)<<49));
-    bbc_ok&&nested_ok&&picture_ok&&pseudo_ok&&var_ok&&nav_ok&&typography_ok&&modern_grid_ok&&percentage_max_ok&&long_ok&&margin_ok&&expanded&&hi5script_ok&&images_ok&&lexical_ok&&modern_ok&&cascade_ok&&inline_ok&&flex_ok&&mixed_grid_ok&&media_ok&&tracks_ok&&ok&&css_ok&&form_ok&&result_ok&&interstitial_ok&&empty_ok&&layout_ok&&script_ok&&responsive_ok&&wide_ok&&box_ok&&child_ok&&grid_ok&&entity_ok&&rgb_ok&&coreweb::self_test()&&pixel_ok&&webp_ok&&webfont_ok&&pixel_targets_ok&&s7_ok&&s8_ok&&s9_ok&&s10_ok&&pixel2_ok&&pixel3_ok&&pixel4_ok&&pixel5_ok&&pixel6_ok&&pixel7_ok&&Bitmap::parse(b"BM").is_none()
+    bbc_ok&&nested_ok&&picture_ok&&pseudo_ok&&var_ok&&nav_ok&&typography_ok&&modern_grid_ok&&percentage_max_ok&&long_ok&&margin_ok&&expanded&&hi5script_ok&&images_ok&&lexical_ok&&modern_ok&&cascade_ok&&inline_ok&&flex_ok&&mixed_grid_ok&&media_ok&&tracks_ok&&ok&&css_ok&&form_ok&&result_ok&&interstitial_ok&&empty_ok&&layout_ok&&script_ok&&responsive_ok&&wide_ok&&box_ok&&child_ok&&grid_ok&&entity_ok&&rgb_ok&&coreweb::self_test()&&pixel_ok&&webp_ok&&webfont_ok&&pixel_targets_ok&&s7_ok&&s8_ok&&s9_ok&&s10_ok&&pixel2_ok&&pixel3_ok&&pixel4_ok&&pixel5_ok&&pixel6_ok&&pixel7_ok&&pixel8_ok&&Bitmap::parse(b"BM").is_none()
 }
