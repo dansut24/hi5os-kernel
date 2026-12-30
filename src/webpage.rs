@@ -221,12 +221,11 @@ fn grid_tracks(s:&[u8])->Option<(u8,[u16;4])>{
     (n>0).then_some((n as u8,tracks))
 }
 fn track_widths(width:usize,gap:usize,count:usize,tracks:[u16;4])->Option<[usize;4]>{
-    if !(1..=4).contains(&count){return None;}
-    let usable=width.checked_sub(gap.checked_mul(count-1)?)?;let mut fixed=0usize;let mut weight=0usize;
-    for &t in &tracks[..count]{if t&FIXED_TRACK!=0{fixed+=usize::from(t&!FIXED_TRACK);}else{weight+=if t==AUTO_TRACK{1}else{usize::from(t.max(1))};}}
-    if fixed>usable{return None;}let remaining=usable-fixed;let mut result=[0;4];let mut cumulative=0usize;let mut assigned=0usize;
-    for i in 0..count{let t=tracks[i];let v=if t&FIXED_TRACK!=0{usize::from(t&!FIXED_TRACK)}else{cumulative+=if t==AUTO_TRACK{1}else{usize::from(t.max(1))};let next=remaining*cumulative/weight.max(1);let v=next-assigned;assigned=next;v};if v<24{return None;}result[i]=v;}
-    Some(result)
+    // Stage A component adoption: Taffy (MIT) computes grid track
+    // sizing; semantics preserved (fixed px, fr weights, auto=1fr,
+    // <24px track or fixed overflow rejects). See
+    // docs/HI5BROWSER-COMPONENTS.md and THIRD_PARTY_NOTICES.md.
+    crate::web_components::grid_track_widths(width,gap,count,tracks)
 }
 // Declaration presence is distinct from a zero/false value. Cascade normal and
 // important declarations separately; unsupported declarations never erase valid ones.
@@ -390,7 +389,11 @@ fn style(b:&mut Block,s:&[u8],important:bool,vars:Option<&[CssVar]>){
         else if k.eq_ignore_ascii_case(b"text-align"){if matches!(v,b"left"|b"start"|b"center"|b"right"|b"end"|b"justify"){b.align_set=true;b.align=if v==b"center"{1}else if matches!(v,b"right"|b"end"){2}else{0};ALIGN}else{0}}
         else if k.eq_ignore_ascii_case(b"text-decoration")||k.eq_ignore_ascii_case(b"text-decoration-line"){if matches!(v,b"none"|b"underline"){b.underline=Some(v==b"underline");DECORATION}else{0}}
         else if k.eq_ignore_ascii_case(b"position"){if matches!(v,b"static"|b"relative"|b"absolute"|b"fixed"|b"sticky"){b.abs_pos=matches!(v,b"absolute"|b"fixed");b.fixed_pos=v==b"fixed";b.rel_pos=matches!(v,b"relative"|b"sticky");POSITION}else{0}}
-        else if k.eq_ignore_ascii_case(b"clip")||k.eq_ignore_ascii_case(b"clip-path"){if v.starts_with(b"rect(0")||v.starts_with(b"inset(50%"){b.clip_hidden=true;CLIP}else if matches!(v,b"auto"|b"none"){b.clip_hidden=false;CLIP}else{0}}
+        else if k.eq_ignore_ascii_case(b"clip")||k.eq_ignore_ascii_case(b"clip-path"){
+            // Visually-hidden clip: rect(0 0 0 0) and the equally common
+            // rect(1px,1px,1px,1px) (Al Jazeera bypass-block links).
+            let rect_tiny=v.strip_prefix(b"rect(").and_then(|r|r.strip_suffix(b")")).is_some_and(|r|{let nums:alloc::vec::Vec<u16>=r.split(|c:&u8|*c==b','||c.is_ascii_whitespace()).filter(|t|!t.is_empty()).filter_map(|t|dim(t.strip_suffix(b"px").unwrap_or(t))).collect();nums.len()>=4&&nums.iter().all(|n|*n<=1)});
+            if rect_tiny||v.starts_with(b"inset(50%"){b.clip_hidden=true;CLIP}else if matches!(v,b"auto"|b"none"){b.clip_hidden=false;CLIP}else{0}}
         else if k.eq_ignore_ascii_case(b"width"){if v==b"auto"{b.width_px=0;b.width_pct=0;WIDTH}else if let Some(n)=v.strip_suffix(b"%").and_then(dim).filter(|n|*n>0){b.width_pct=n.min(100)as u8;b.width_px=0;WIDTH}else if let Some(n)=dim(v).filter(|n|*n>0){b.width_px=n;b.width_pct=0;WIDTH}else{0}}
         else if k.eq_ignore_ascii_case(b"max-width"){if v==b"none"{b.max_px=0;b.max_pct=0;MAX_WIDTH}else if let Some(n)=v.strip_suffix(b"%").and_then(dim).filter(|n|*n>0){b.max_pct=n.min(100)as u8;b.max_px=0;MAX_WIDTH}else if let Some(n)=dim(v){b.max_px=n;b.max_pct=0;MAX_WIDTH}else{0}}
         else if k.eq_ignore_ascii_case(b"height")||k.eq_ignore_ascii_case(b"min-height"){if v==b"auto"{b.min_h=0;HEIGHT}else if let Some(n)=dim(v){b.min_h=n.min(600);HEIGHT}else{0}}
@@ -461,7 +464,7 @@ fn style(b:&mut Block,s:&[u8],important:bool,vars:Option<&[CssVar]>){
             else if k.eq_ignore_ascii_case(b"right"){b.pos_x=signed.clamp(-2048,2048)as i16;b.pos_flags|=4;}
             else if k.eq_ignore_ascii_case(b"top")||k.eq_ignore_ascii_case(b"inset-block-start"){b.pos_y=signed.clamp(-2048,2048)as i16;b.pos_flags|=2;}
             else{b.pos_y=signed.clamp(-2048,2048)as i16;b.pos_flags|=8;}
-            if neg&&n>=100{b.neg_offset=true;}else if !neg{b.neg_offset=false;}
+            b.neg_offset=(b.pos_flags&1!=0&&b.pos_x<=-100)||(b.pos_flags&2!=0&&b.pos_y<=-100);
             OFFSET}
         else if k.eq_ignore_ascii_case(b"z-index"){let t=trim(v);let neg=t.starts_with(b"-");let n=dim(t.strip_prefix(b"-").unwrap_or(t)).unwrap_or(0)as i32;b.z=(if neg{-n}else{n}).clamp(-999,999)as i16;OFFSET}
         else if k.eq_ignore_ascii_case(b"aspect-ratio"){
@@ -482,7 +485,7 @@ fn merge_style(b:&mut Block,s:&Block){
     if f&WIDTH!=0{b.width_px=s.width_px;b.width_pct=s.width_pct;}if f&MAX_WIDTH!=0{b.max_px=s.max_px;b.max_pct=s.max_pct;}if f&HEIGHT!=0{b.min_h=s.min_h;}
     if f&LIST!=0{b.list_none=s.list_none;}if f&PADDING!=0{b.padding=s.padding;b.pad_v=s.pad_v;}if f&MARGIN!=0{b.margin=s.margin;b.mar_v=s.mar_v;b.auto_margin=s.auto_margin;b.push_right=s.push_right;b.push_left=s.push_left;}
     if f&GAP!=0{b.gap=s.gap;}if f&GRID!=0{if s.columns>0{b.columns=s.columns;b.tracks=s.tracks;}if s.colspan>0{b.colspan=s.colspan;}if s.ord!=0{b.ord=s.ord;}}if f&DIRECTION!=0{b.flex_column=s.flex_column;}
-    if f&DECORATION!=0{b.underline=s.underline;}if f&FONT_SIZE!=0{b.font_px=s.font_px;if s.font_face!=0{b.font_face=s.font_face;}}if f&FONT_WEIGHT!=0{b.font_bold=s.font_bold;}if f&LINE_HEIGHT!=0{b.line_h_pct=s.line_h_pct;b.line_h_px=s.line_h_px;}if f&TEXT_INDENT!=0{b.indent_hidden=s.indent_hidden;}if f&DISPLAY!=0{b.display=s.display;b.layout=s.layout;b.inline_display=s.inline_display;}if f&FLOAT!=0{b.float_pack=s.float_pack;b.float_right=s.float_right;}if f&VISIBILITY!=0{b.vis_hidden=s.vis_hidden;}if f&OPACITY!=0{b.opacity_zero=s.opacity_zero;}if f&BORDER!=0{b.border_w=s.border_w;b.border_color=s.border_color;}if f&RADIUS!=0{b.radius=s.radius;}if f&SHADOW!=0{b.shadow=s.shadow;}if f&FLEX_GROW!=0{b.flex_grow=s.flex_grow;}if f&JUSTIFY!=0{b.justify=s.justify;}if f&OFFSET!=0{b.neg_offset=s.neg_offset;b.pos_x=s.pos_x;b.pos_y=s.pos_y;b.pos_flags=s.pos_flags;if s.z!=0{b.z=s.z;}if s.aspect_w>0{b.aspect_w=s.aspect_w;b.aspect_h=s.aspect_h;}}if f&POSITION!=0{b.rel_pos=s.rel_pos;}if f&ALIGN_ITEMS!=0{b.align_items=s.align_items;}if f&BOX_SIZING!=0{b.box_sizing=s.box_sizing;}if f&OFFSET!=0{b.bg_pos_x=s.bg_pos_x;b.bg_pos_y=s.bg_pos_y;}if s.nowrap{b.nowrap=true;}b.declared|=f;
+    if f&DECORATION!=0{b.underline=s.underline;}if f&FONT_SIZE!=0{b.font_px=s.font_px;if s.font_face!=0{b.font_face=s.font_face;}}if f&FONT_WEIGHT!=0{b.font_bold=s.font_bold;}if f&LINE_HEIGHT!=0{b.line_h_pct=s.line_h_pct;b.line_h_px=s.line_h_px;}if f&TEXT_INDENT!=0{b.indent_hidden=s.indent_hidden;}if f&DISPLAY!=0{b.display=s.display;b.layout=s.layout;b.inline_display=s.inline_display;}if f&FLOAT!=0{b.float_pack=s.float_pack;b.float_right=s.float_right;}if f&VISIBILITY!=0{b.vis_hidden=s.vis_hidden;}if f&OPACITY!=0{b.opacity_zero=s.opacity_zero;}if f&BORDER!=0{b.border_w=s.border_w;b.border_color=s.border_color;}if f&RADIUS!=0{b.radius=s.radius;}if f&SHADOW!=0{b.shadow=s.shadow;}if f&FLEX_GROW!=0{b.flex_grow=s.flex_grow;}if f&JUSTIFY!=0{b.justify=s.justify;}if f&OFFSET!=0{if s.pos_flags&5!=0{b.pos_x=s.pos_x;b.pos_flags=(b.pos_flags&!5)|(s.pos_flags&5);}if s.pos_flags&10!=0{b.pos_y=s.pos_y;b.pos_flags=(b.pos_flags&!10)|(s.pos_flags&10);}b.neg_offset=(b.pos_flags&1!=0&&b.pos_x<=-100)||(b.pos_flags&2!=0&&b.pos_y<=-100)||s.neg_offset&&(s.pos_flags==0);if s.z!=0{b.z=s.z;}if s.aspect_w>0{b.aspect_w=s.aspect_w;b.aspect_h=s.aspect_h;}}if f&POSITION!=0{b.rel_pos=s.rel_pos;}if f&ALIGN_ITEMS!=0{b.align_items=s.align_items;}if f&BOX_SIZING!=0{b.box_sizing=s.box_sizing;}if f&OFFSET!=0{b.bg_pos_x=s.bg_pos_x;b.bg_pos_y=s.bg_pos_y;}if s.nowrap{b.nowrap=true;}b.declared|=f;
 }
 #[derive(Clone,Copy)]struct Cell{index:usize,start:usize,end:usize,x:usize,w:usize,last:usize,dy:usize}
 const FLOW_CELLS:usize=20;
@@ -3225,7 +3228,7 @@ document.createRange=()=>({setStart(){},setEnd(){},selectNodeContents(){},collap
         // single grid level; real markup nests section/card grids
         // inside wrappers, so level 0 saw cols=1 and every card fell
         // back to its own row.
-        if *offset==0&&level<GROUP_DEPTH&&(b.outer_len as usize)>level&&group.cols<2&&(2..=4).contains(&Self::group_at(b,level+1).cols){
+        if *offset==0&&level<GROUP_DEPTH&&(b.outer_len as usize)>level&&group.cols<2&&Self::group_at(b,level+1).id!=0&&Self::group_at(b,level+1).cols<=4{
             if let Some(inner)=self.next_row_in(width,index,offset,end_index,level+1){return Some(inner);}
         }let mut row=LayoutRow{cells:[Cell{index:*index,start:*offset,end:b.len,x:0,w:width,last:0,dy:0};FLOW_CELLS],len:1,h:Self::cell_height(b,width)};
         if *offset==0&&level<GROUP_DEPTH&&group.id!=0&&group.cols>=2&&width>=160{
@@ -4445,12 +4448,21 @@ fn css_rules(mut css:&[u8],out:&mut[Rule],count:&mut usize,viewport:usize,level:
             if apply&&level<4{css_rules(body,out,count,viewport,level+1,deferred,deferred_bytes,diag);}else{diag[1]+=1;}
             continue;
         }
-        if *count>=out.len(){diag[3]+=1;continue;}
         let has_vars=body.windows(4).any(|w|w==b"var("||w.eq_ignore_ascii_case(b"url("))||css_parts(body,b';').any(|d|trim(d).starts_with(b"--"));
         let raw=if has_vars&&body.len()<=65536&&deferred.len()<4096&&deferred_bytes.saturating_add(body.len())<=1024*1024{*deferred_bytes+=body.len();deferred.push(body.to_vec());deferred.len()as u32}else{0};
         for important in [false,true]{
             let mut b=EMPTY;style(&mut b,body,important,None);if b.declared==0&&raw==0{if !important{diag[2]+=1;}continue;}
-            for s in css_parts(sel,b','){let s=trim(s);if s.len()>256{if !important{diag[0]+=1;}continue;}if *count>=out.len(){diag[3]+=1;continue;}let Some(spec)=selector_spec(s)else{if !important{diag[0]+=1;}continue;};let mut r=EMPTY_RULE;r.selector[..s.len()].copy_from_slice(s);r.len=s.len();r.spec=spec;r.important=important;r.style=b;r.order=*count as u32;r.deferred=raw;out[*count]=r;*count+=1;}
+            for s in css_parts(sel,b','){let s=trim(s);if s.len()>256{if !important{diag[0]+=1;}continue;}let Some(spec)=selector_spec(s)else{if !important{diag[0]+=1;}continue;};let mut r=EMPTY_RULE;r.selector[..s.len()].copy_from_slice(s);r.len=s.len();r.spec=spec;r.important=important;r.style=b;r.deferred=raw;
+                if *count<out.len(){r.order=*count as u32;out[*count]=r;*count+=1;}
+                else{
+                    // Cap full (small heap): a layout-bearing rule evicts
+                    // the earliest cosmetic-only rule instead of being
+                    // truncated away (news homepages ship >3072 rules;
+                    // grid/skip-link rules often sit late in the sheet).
+                    const LAYOUT:u32=DISPLAY|GRID|POSITION|CLIP|VISIBILITY|WIDTH|OFFSET|DIRECTION;
+                    let slot=if b.declared&LAYOUT!=0{out[..*count].iter().position(|x|x.style.declared&LAYOUT==0)}else{None};
+                    match slot{Some(i)=>{r.order=out[i].order;out[i]=r;diag[3]+=1;}None=>{diag[3]+=1;}}
+                }}
         }
     }
 }
@@ -5275,6 +5287,7 @@ fn hi5script_page_fixture(p:&mut Page)->bool{
     test(p).unwrap_or(false)
 }
 pub fn self_test()->bool{
+    if !crate::web_components::self_test(){return false;}
     if !crate::web_text::self_test(){return false;}
     crate::serial::line("H5K: HYBRID_BROWSER_CPP_TEXT_OK");
     let p=unsafe{&mut *core::ptr::addr_of_mut!(PAGE)};
@@ -6033,6 +6046,18 @@ p.parse_at_width(b"<style>.wrap{max-width:960px;margin-right:auto;margin-left:au
     let pixel9_ok=p.blocks[..p.count].iter().position(|b|b.kind==2).is_some_and(|i|i>0&&p.blocks[i-1].kind!=1||i==1)&&p.rows(1219)<=4&&p.blocks[..p.count].iter().any(|b|b.kind==1&&b.font_px>=20);
     crate::serial::line(if pixel9_ok{"H5K: BROWSER_PIXEL9_OK"}else{"H5K: BROWSER_PIXEL9_FAILED"});
     if !pixel9_ok{crate::serial::metric("H5K: BROWSER_PIXEL9_DETAIL=",(p.count as u64)|((p.rows(1219) as u64)<<16)|((p.blocks[..p.count].iter().find(|b|b.kind==2).map_or(0,|b|b.group_cols) as u64)<<32)|((p.blocks[..p.count].iter().filter(|b|b.kind==1).map(|b|b.font_px).max().unwrap_or(0) as u64)<<40));}
+    // PIXEL10: Al Jazeera clip:rect(1px,1px,1px,1px) bypass links,
+    // CBC left:-10000px with top in a SEPARATE rule, stacked 1-col
+    // wrappers around a card grid, rule-cap layout prioritisation.
+    p.parse_at_width(b"<style>.bypass{position:absolute;clip:rect(1px,1px,1px,1px)}.feed .links>a{position:absolute;left:-10000px}.feed .links.global>a{top:45px}.w1{display:grid;grid-template-columns:1fr}.w2{display:grid;grid-template-columns:1fr}.g{display:grid;grid-template-columns:1fr 1fr;gap:12px}</style><body class='feed'><nav class='bypass'><a href='#f'>Skip to Featured Content</a></nav><div class='links global'><a href='#c'>Skip to Main Content</a></div><div class='w1'><div class='w2'><ul class='g'><li><h2>Card one headline</h2></li><li><h2>Card two headline</h2></li></ul></div></div></body>",b"https://www.aljazeera.com/",&[],1219);
+    let pixel10_skip=p.blocks[..p.count].iter().all(|b|!trim(&b.buf[..b.len]).starts_with(b"Skip to"));
+    let pixel10_grid=p.rows(1219)<=2&&p.blocks[..p.count].iter().filter(|b|b.kind==1).count()>=2;
+    let pixel10_cap={let mut out=[EMPTY_RULE;4];let mut n=0usize;let mut def:CssVec<CssVec<u8>>=CssVec::new();let mut def_bytes=0usize;let mut diag=[0usize;4];
+        css_rules(b".a{color:#111111}.b{color:#222222}.c{font-weight:bold}.d{color:#333333}.g{display:grid;grid-template-columns:1fr 1fr}.s{position:absolute;left:-10000px}",&mut out,&mut n,1219,0,&mut def,&mut def_bytes,&mut diag);
+        n==4&&out[..n].iter().any(|r|&r.selector[..r.len]==b".g")&&out[..n].iter().any(|r|&r.selector[..r.len]==b".s")};
+    let pixel10_ok=pixel10_skip&&pixel10_grid&&pixel10_cap;
+    crate::serial::line(if pixel10_ok{"H5K: BROWSER_PIXEL10_OK"}else{"H5K: BROWSER_PIXEL10_FAILED"});
+    if !pixel10_ok{crate::serial::metric("H5K: BROWSER_PIXEL10_DETAIL=",(pixel10_skip as u64)|((pixel10_grid as u64)<<1)|((pixel10_cap as u64)<<2)|((p.count as u64)<<8)|((p.rows(1219) as u64)<<24));}
     crate::serial::line(if pixel8_ok{"H5K: BROWSER_PIXEL8_OK"}else{"H5K: BROWSER_PIXEL8_FAILED"});
     if !pixel8_ok{crate::serial::metric("H5K: BROWSER_PIXEL8_DETAIL=",(p.count as u64)|((p.rows(1024) as u64)<<16)|((p.blocks[0].kind as u64)<<32)|((p.blocks[0].colspan as u64)<<40)|((p.blocks[0].group_cols as u64)<<48));}
     crate::serial::line(if pixel6_ok{"H5K: BROWSER_PIXEL6_OK"}else{"H5K: BROWSER_PIXEL6_FAILED"});
@@ -6044,5 +6069,5 @@ p.parse_at_width(b"<style>.wrap{max-width:960px;margin-right:auto;margin-left:au
     crate::serial::line(if pixel2_ok{"H5K: BROWSER_PIXEL_INLINE_OK"}else{"H5K: BROWSER_PIXEL_INLINE_FAILED"});
     if !pixel2_ok{crate::serial::metric("H5K: BROWSER_PIXEL_INLINE_DETAIL=",(pixel_inline_ok as u64)|((pixel_search_ok as u64)<<1));}
     crate::serial::metric("H5K: BROWSER_SELFTEST_DETAIL=",(nested_ok as u64)|((picture_ok as u64)<<1)|((pseudo_ok as u64)<<2)|((var_ok as u64)<<3)|((nav_ok as u64)<<4)|((typography_ok as u64)<<5)|((modern_grid_ok as u64)<<6)|((percentage_max_ok as u64)<<7)|((long_ok as u64)<<8)|((margin_ok as u64)<<9)|((expanded as u64)<<10)|((hi5script_ok as u64)<<11)|((images_ok as u64)<<12)|((lexical_ok as u64)<<13)|((modern_ok as u64)<<14)|((cascade_ok as u64)<<15)|((inline_ok as u64)<<16)|((flex_ok as u64)<<17)|((mixed_grid_ok as u64)<<18)|((media_ok as u64)<<19)|((tracks_ok as u64)<<20)|((ok as u64)<<21)|((css_ok as u64)<<22)|((form_ok as u64)<<23)|((result_ok as u64)<<24)|((interstitial_ok as u64)<<25)|((empty_ok as u64)<<26)|((layout_ok as u64)<<27)|((script_ok as u64)<<28)|((responsive_ok as u64)<<29)|((wide_ok as u64)<<30)|((box_ok as u64)<<31)|((child_ok as u64)<<32)|((grid_ok as u64)<<33)|((entity_ok as u64)<<34)|((rgb_ok as u64)<<35)|((coreweb::self_test() as u64)<<36)|((webp_ok as u64)<<37)|((webfont_ok as u64)<<38)|((pixel_targets_ok as u64)<<39)|((pixel_ok as u64)<<40)|((s7_ok as u64)<<41)|((s8_ok as u64)<<42)|((s9_ok as u64)<<43)|((s10_ok as u64)<<44)|((pixel2_ok as u64)<<45)|((pixel3_ok as u64)<<46)|((pixel4_ok as u64)<<47)|((pixel5_ok as u64)<<48)|((pixel6_ok as u64)<<49));
-    bbc_ok&&nested_ok&&picture_ok&&pseudo_ok&&var_ok&&nav_ok&&typography_ok&&modern_grid_ok&&percentage_max_ok&&long_ok&&margin_ok&&expanded&&hi5script_ok&&images_ok&&lexical_ok&&modern_ok&&cascade_ok&&inline_ok&&flex_ok&&mixed_grid_ok&&media_ok&&tracks_ok&&ok&&css_ok&&form_ok&&result_ok&&interstitial_ok&&empty_ok&&layout_ok&&script_ok&&responsive_ok&&wide_ok&&box_ok&&child_ok&&grid_ok&&entity_ok&&rgb_ok&&coreweb::self_test()&&pixel_ok&&webp_ok&&webfont_ok&&pixel_targets_ok&&s7_ok&&s8_ok&&s9_ok&&s10_ok&&pixel2_ok&&pixel3_ok&&pixel4_ok&&pixel5_ok&&pixel6_ok&&pixel7_ok&&pixel8_ok&&pixel9_ok&&Bitmap::parse(b"BM").is_none()
+    bbc_ok&&nested_ok&&picture_ok&&pseudo_ok&&var_ok&&nav_ok&&typography_ok&&modern_grid_ok&&percentage_max_ok&&long_ok&&margin_ok&&expanded&&hi5script_ok&&images_ok&&lexical_ok&&modern_ok&&cascade_ok&&inline_ok&&flex_ok&&mixed_grid_ok&&media_ok&&tracks_ok&&ok&&css_ok&&form_ok&&result_ok&&interstitial_ok&&empty_ok&&layout_ok&&script_ok&&responsive_ok&&wide_ok&&box_ok&&child_ok&&grid_ok&&entity_ok&&rgb_ok&&coreweb::self_test()&&pixel_ok&&webp_ok&&webfont_ok&&pixel_targets_ok&&s7_ok&&s8_ok&&s9_ok&&s10_ok&&pixel2_ok&&pixel3_ok&&pixel4_ok&&pixel5_ok&&pixel6_ok&&pixel7_ok&&pixel8_ok&&pixel9_ok&&pixel10_ok&&Bitmap::parse(b"BM").is_none()
 }

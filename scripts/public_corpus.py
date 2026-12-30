@@ -36,6 +36,10 @@ CORPUS = [
     {"name": "mdn", "url": "https://developer.mozilla.org/"},
     {"name": "stack-overflow", "url": "https://stackoverflow.com/"},
     {"name": "example", "url": "https://example.com/"},
+    # BBC-equivalent news homepages reachable from the sandbox
+    # (BBC/Guardian/Sky egress-blocked locally; Daniel UTM for BBC).
+    {"name": "aljazeera", "url": "https://www.aljazeera.com/"},
+    {"name": "cbc", "url": "https://www.cbc.ca/news"},
 ]
 
 # Serial markers that delimit load phases, in expected order. Host-side

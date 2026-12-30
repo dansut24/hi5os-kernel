@@ -996,3 +996,24 @@ and did not mirror real nesting/rule splitting.
   clamp() unparsed, headings fell back tiny — now takes the max
   length bound.
 - Sign-in still open; no real-BBC claim until Daniel retest.
+
+## BBC/Al Jazeera/CBC rule-cap + skip-link + grid (2026-12-30)
+Al Jazeera and CBC News added to the corpus as locally testable
+BBC-equivalent news homepages (BBC/Guardian/Sky egress-blocked in
+the sandbox; BBC remains Daniel's UTM gate). Before captures:
+Al Jazeera 5,148 CSS rules accepted, CBC 4,570, rule-cap dropped 0
+(heap-scaled cap), but skip links painted and cards single-column.
+- CSS rule cap: heap-scaled (8,192 @128MiB, 16,384 @512MiB,
+  32,768 @768MiB+; 3,072 static floor for small heaps). When the
+  cap is full, a layout-bearing rule (display/grid/position/clip/
+  visibility/width/offset/direction) evicts the earliest
+  cosmetic-only rule instead of being truncated away.
+- Skip links: clip:rect(1px,1px,1px,1px) is visually-hidden
+  (Al Jazeera bypass-block links; only rect(0...) was recognised).
+  merge_style OFFSET is per-axis: CBC's separate top:45px rule no
+  longer wipes left:-10000px/neg_offset (same class as the GRID
+  merge bug). Within a rule, top no longer clears a negative left.
+- Grid container: row former descends through stacked 1-column
+  wrappers (inner cols<=4) to the card grid, not just one wrapper.
+- Fixture BROWSER_PIXEL10 mirrors all three patterns plus cap
+  prioritisation. Corpus: aljazeera + cbc in public_corpus.py.
