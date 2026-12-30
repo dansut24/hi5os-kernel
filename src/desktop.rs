@@ -2850,7 +2850,7 @@ v.addEventListener('error',function(){{
         // For a script-heavy document show a bounded initial image batch
         // before JS downloads/execution. Preserve the legacy script-first path
         // for small pages, and never repeat an already attempted resource.
-        let early=if run_script&&(self.page.scripts>=8||self.page.has_video_blocks()){self.page.image_count.min(if self.page.has_video_blocks(){12}else{3})}else{0};
+        let early=if run_script&&(self.page.scripts>=8||self.page.has_video_blocks()){self.page.image_count.min(12)}else{0};
         let mut image_ticks=0u64;
         if early>0{
             self.web_msg="Loading initial images - Esc to stop";self.draw();

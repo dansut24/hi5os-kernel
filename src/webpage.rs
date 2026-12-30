@@ -204,13 +204,17 @@ fn grid_tracks(s:&[u8])->Option<(u8,[u16;4])>{
             // row former wraps remaining items to following rows.
             let t=track(trim(&inner[comma+1..]))?;tracks=[t,t,t,0];return Some((3,tracks));
         }
-        if count.len()!=1||!(b'1'..=b'4').contains(&count[0]){return None;}
-        n=(count[0]-48)as usize;let t=track(trim(&inner[comma+1..]))?;tracks[..n].fill(t);
+        // BBC371: 12-col card grids (repeat(12,minmax(0,1fr))) were
+        // rejected by the 4-track cap, collapsing cards to one column.
+        // Map 5..=12 equal repeats onto the bounded 4-column model.
+        let cnt=count.iter().fold(0usize,|a,c|if c.is_ascii_digit(){a*10+(c-48)as usize}else{usize::MAX});
+        if !(1..=12).contains(&cnt){return None;}
+        n=cnt.min(4);let t=track(trim(&inner[comma+1..]))?;tracks[..n].fill(t);
      }else{
         let mut start=0;let mut depth=0usize;
         for i in 0..=s.len(){
             if i==s.len()||(depth==0&&s[i].is_ascii_whitespace()){
-                if i>start{if n==4{return None;}tracks[n]=track(&s[start..i])?;n+=1;}start=i+1;
+                if i>start{let t=track(&s[start..i])?;if n<4{tracks[n]=t;n+=1;}}start=i+1;
             }else if s[i]==b'(' {depth+=1;}else if s[i]==b')'{depth=depth.checked_sub(1)?;}
         }if depth!=0{return None;}
     }
@@ -407,6 +411,11 @@ fn style(b:&mut Block,s:&[u8],important:bool,vars:Option<&[CssVar]>){
             else if let Some((mv,mh))=spacing_vh(v){b.mar_v=mv;b.margin=mh;b.auto_margin=false;MARGIN}else{0}}
         else if k.eq_ignore_ascii_case(b"margin-inline"){if v==b"auto"||v==b"auto auto"{b.margin=0;b.auto_margin=true;MARGIN}else if let Some(n)=spacing(v){b.margin=n;b.auto_margin=false;MARGIN}else{0}}
         else if k.eq_ignore_ascii_case(b"gap")||k.eq_ignore_ascii_case(b"grid-gap")||k.eq_ignore_ascii_case(b"column-gap")||k.eq_ignore_ascii_case(b"row-gap"){if let Some(n)=spacing(v){b.gap=n.min(24);GAP}else{0}}
+        else if k.eq_ignore_ascii_case(b"grid-column")||k.eq_ignore_ascii_case(b"grid-column-end"){
+            // span N on a 12-col grid -> bounded colspan (hero span 6 = 2 of 4)
+            let mut span=0usize;let mut num=0usize;
+            for w in v.split(|c:&u8|c.is_ascii_whitespace()||*c==b'/'){if w==b"span"{span=1;}else if !w.is_empty()&&w.iter().all(|c|c.is_ascii_digit()){num=w.iter().fold(0usize,|a,c|a*10+(c-48)as usize);}}
+            if span==1&&num>0{b.colspan=if num>=9{4}else if num>=5{2}else{1};GRID}else{0}}
         else if k.eq_ignore_ascii_case(b"grid-template-columns"){if v==b"none"{b.columns=0;b.tracks=[0;4];GRID}else if let Some((n,t))=grid_tracks(v){b.columns=n;b.tracks=t;GRID}else{0}}
         else if k.eq_ignore_ascii_case(b"grid-template"){
             // Shorthand: <rows> / <columns> (Wikipedia page container
@@ -1355,7 +1364,8 @@ impl Page{
                     // still owns its layout/alt/link; only network and decoded pixels are shared.
                     if let Some(i)=self.image_urls[..self.image_count].iter().position(|v|v.url[..v.len]==l.url[..l.len]){pic.image=(i+1)as u8;}
                     else if self.image_count<image_cap(){self.image_urls[self.image_count]=l;self.image_count+=1;pic.image=self.image_count as u8;}
-                }self.text(&mut pic,b"[Image] ");if let Some(v)=attr(a,b"alt"){self.text(&mut pic,v);}self.push(&mut pic);}
+                }if pic.aspect_w==0{let w=attr(a,b"width").and_then(dim).unwrap_or(0);let h=attr(a,b"height").and_then(dim).unwrap_or(0);if w>0&&h>0{pic.aspect_w=w.min(2048)as u16;pic.aspect_h=h.min(2048)as u16;}else if pic.image>0{pic.aspect_w=16;pic.aspect_h=9;}}
+                self.text(&mut pic,b"[Image] ");if let Some(v)=attr(a,b"alt"){self.text(&mut pic,v);}self.push(&mut pic);}
             }
             if tag.eq_ignore_ascii_case(b"video")||tag.eq_ignore_ascii_case(b"audio"){
                 // Stage 9 media element: poster/placeholder + play
@@ -3673,6 +3683,7 @@ document.createRange=()=>({setStart(){},setEnd(){},selectNodeContents(){},collap
         if let Some(bg)=b.bg{match b.bg2{Some(bg2)=>{for j in 0..ih{let t=if height>1{j*255/(height-1)}else{0};let col=[((bg[0]as usize*(255-t)+bg2[0]as usize*t)/255)as u8,((bg[1]as usize*(255-t)+bg2[1]as usize*t)/255)as u8,((bg[2]as usize*(255-t)+bg2[2]as usize*t)/255)as u8];let r=(b.radius as usize).saturating_sub(bw);let isqrt=|n:usize|{let mut v=0;while (v+1)*(v+1)<=n{v+=1;}v};let inset=if r>0&&j<r{r-isqrt(r*r-(r-j)*(r-j))}else if r>0&&j+1>ih.saturating_sub(r){let d=j+1-(ih-r);r-isqrt(r*r-d*d)}else{0};if iw>2*inset{c.rect(ix+inset,iy+j,iw-2*inset,1,col);}}}None=>c.round(ix,iy,iw,ih,b.radius as usize,bg),}}else if b.kind==2{c.round(ix,iy,iw,ih,b.radius as usize,sub);}else if b.button{c.rect(x,y,width,visible,[227,231,237]);}
         if b.video&&Self::photo(b).is_none()&&width>=48&&visible>=32{c.round(x,y,width,visible,6,[24,24,28]);let bw2=44usize;let bh2=32usize;let bx=x+(width-bw2)/2;let by=y+(visible-bh2)/2;c.round(bx,by,bw2,bh2,6,[200,30,30]);for j in 0..14{let tw=if j<7{j+1}else{14-j};c.rect(bx+bw2/2-4,by+bh2/2-7+j,tw,1,[255,255,255]);}}
         if y+height>floor{return;}
+        if b.kind==2&&b.image>0&&!b.video{return;} // pending/failed image: grey aspect box, no alt dump (BBC371)
         if let Ok(t)=core::str::from_utf8(trim(&b.buf[start..end])){let mut color=b.color.unwrap_or(if b.link!=0{[31,97,185]}else{ink});let bg=b.bg.or(b.anc_bg).unwrap_or(if b.kind==2{sub}else{[255,255,255]});let lum=|c:Color| (299*c[0]as i32+587*c[1]as i32+114*c[2]as i32)/1000;if (lum(color)-lum(bg)).abs()<45{color=if lum(bg)>128{[30,34,40]}else{[240,243,247]};}let inset=b.padding as usize+b.margin as usize;let tw=Self::text_width(b,t.as_bytes());let tx=if b.align==1{x+width.saturating_sub(tw)/2}else if b.align==2{right.saturating_sub(tw+inset).max(x)}else{x+inset};
             if matches!(b.kind,3|4){let cw=width;let ox=x;if cw<14{return;}let (fill,cink)=Self::control_paint(b,self.form_focus);let edge=if b.kind==3&&self.form_focus{[30,34,40]}else{b.border_color.unwrap_or([120,128,138])};c.round(ox+1,y+1,cw-2,height-2,5,edge);c.round(ox+2,y+2,cw-4,height-4,5,fill);let val=if b.indent_hidden{""}else if b.kind==3&&self.form.len>0{core::str::from_utf8(&self.form.value[..self.form.len]).unwrap_or("")}else{t};
                 if b.kind==4&&b.image>0{
@@ -5977,7 +5988,7 @@ p.parse_at_width(b"<style>.wrap{max-width:960px;margin-right:auto;margin-left:au
     p.parse_at_width(b"<style>.hnname{margin-right:5px}</style><div><span><b class='hnname'><a href='/'>Hacker News</a></b> <a href='/new'>new</a> | <a href='/past'>past</a></span></div>",b"https://news.ycombinator.com/",&[],900);
     let p6_hn=p.blocks[..p.count].iter().find(|b|trim(&b.buf[..b.len])==b"Hacker News").is_some_and(|b|b.margin>=5)
         &&p.blocks[..p.count].iter().any(|b|trim(&b.buf[..b.len])==b"new");
-    let pixel6_ok=p6_gov&&p6_hn;
+    let pixel7_ok=grid_tracks(b"repeat(12,minmax(0,1fr))").is_some_and(|(n,_)|n==4)&&grid_tracks(b"repeat(6,1fr)").is_some_and(|(n,_)|n==4);let pixel6_ok=p6_gov&&p6_hn;
     crate::serial::line(if pixel6_ok{"H5K: BROWSER_PIXEL6_OK"}else{"H5K: BROWSER_PIXEL6_FAILED"});
     if !pixel6_ok{crate::serial::metric("H5K: BROWSER_PIXEL6_DETAIL=",(p6_gov as u64)|((p6_hn as u64)<<1)|((p.count as u64)<<8)|((p.blocks[..p.count].iter().find(|b|trim(&b.buf[..b.len])==b"Hacker News").map_or(0,|b|b.margin) as u64)<<16)|((p.blocks[..p.count].iter().find(|b|trim(&b.buf[..b.len])==b"new").map_or(0,|b|b.space_before as u8) as u64)<<24));}
     let pixel3_ok=p3_center&&p3_body&&p3_hn&&p3_float&&p3_search&&p3_sprite&&p3_head;
@@ -5987,5 +5998,5 @@ p.parse_at_width(b"<style>.wrap{max-width:960px;margin-right:auto;margin-left:au
     crate::serial::line(if pixel2_ok{"H5K: BROWSER_PIXEL_INLINE_OK"}else{"H5K: BROWSER_PIXEL_INLINE_FAILED"});
     if !pixel2_ok{crate::serial::metric("H5K: BROWSER_PIXEL_INLINE_DETAIL=",(pixel_inline_ok as u64)|((pixel_search_ok as u64)<<1));}
     crate::serial::metric("H5K: BROWSER_SELFTEST_DETAIL=",(nested_ok as u64)|((picture_ok as u64)<<1)|((pseudo_ok as u64)<<2)|((var_ok as u64)<<3)|((nav_ok as u64)<<4)|((typography_ok as u64)<<5)|((modern_grid_ok as u64)<<6)|((percentage_max_ok as u64)<<7)|((long_ok as u64)<<8)|((margin_ok as u64)<<9)|((expanded as u64)<<10)|((hi5script_ok as u64)<<11)|((images_ok as u64)<<12)|((lexical_ok as u64)<<13)|((modern_ok as u64)<<14)|((cascade_ok as u64)<<15)|((inline_ok as u64)<<16)|((flex_ok as u64)<<17)|((mixed_grid_ok as u64)<<18)|((media_ok as u64)<<19)|((tracks_ok as u64)<<20)|((ok as u64)<<21)|((css_ok as u64)<<22)|((form_ok as u64)<<23)|((result_ok as u64)<<24)|((interstitial_ok as u64)<<25)|((empty_ok as u64)<<26)|((layout_ok as u64)<<27)|((script_ok as u64)<<28)|((responsive_ok as u64)<<29)|((wide_ok as u64)<<30)|((box_ok as u64)<<31)|((child_ok as u64)<<32)|((grid_ok as u64)<<33)|((entity_ok as u64)<<34)|((rgb_ok as u64)<<35)|((coreweb::self_test() as u64)<<36)|((webp_ok as u64)<<37)|((webfont_ok as u64)<<38)|((pixel_targets_ok as u64)<<39)|((pixel_ok as u64)<<40)|((s7_ok as u64)<<41)|((s8_ok as u64)<<42)|((s9_ok as u64)<<43)|((s10_ok as u64)<<44)|((pixel2_ok as u64)<<45)|((pixel3_ok as u64)<<46)|((pixel4_ok as u64)<<47)|((pixel5_ok as u64)<<48)|((pixel6_ok as u64)<<49));
-    bbc_ok&&nested_ok&&picture_ok&&pseudo_ok&&var_ok&&nav_ok&&typography_ok&&modern_grid_ok&&percentage_max_ok&&long_ok&&margin_ok&&expanded&&hi5script_ok&&images_ok&&lexical_ok&&modern_ok&&cascade_ok&&inline_ok&&flex_ok&&mixed_grid_ok&&media_ok&&tracks_ok&&ok&&css_ok&&form_ok&&result_ok&&interstitial_ok&&empty_ok&&layout_ok&&script_ok&&responsive_ok&&wide_ok&&box_ok&&child_ok&&grid_ok&&entity_ok&&rgb_ok&&coreweb::self_test()&&pixel_ok&&webp_ok&&webfont_ok&&pixel_targets_ok&&s7_ok&&s8_ok&&s9_ok&&s10_ok&&pixel2_ok&&pixel3_ok&&pixel4_ok&&pixel5_ok&&pixel6_ok&&Bitmap::parse(b"BM").is_none()
+    bbc_ok&&nested_ok&&picture_ok&&pseudo_ok&&var_ok&&nav_ok&&typography_ok&&modern_grid_ok&&percentage_max_ok&&long_ok&&margin_ok&&expanded&&hi5script_ok&&images_ok&&lexical_ok&&modern_ok&&cascade_ok&&inline_ok&&flex_ok&&mixed_grid_ok&&media_ok&&tracks_ok&&ok&&css_ok&&form_ok&&result_ok&&interstitial_ok&&empty_ok&&layout_ok&&script_ok&&responsive_ok&&wide_ok&&box_ok&&child_ok&&grid_ok&&entity_ok&&rgb_ok&&coreweb::self_test()&&pixel_ok&&webp_ok&&webfont_ok&&pixel_targets_ok&&s7_ok&&s8_ok&&s9_ok&&s10_ok&&pixel2_ok&&pixel3_ok&&pixel4_ok&&pixel5_ok&&pixel6_ok&&pixel7_ok&&Bitmap::parse(b"BM").is_none()
 }
