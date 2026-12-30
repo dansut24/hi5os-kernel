@@ -226,7 +226,7 @@ fn track_widths(width:usize,gap:usize,count:usize,tracks:[u16;4])->Option<[usize
 }
 // Declaration presence is distinct from a zero/false value. Cascade normal and
 // important declarations separately; unsupported declarations never erase valid ones.
-const COLOR:u32=1<<0;const BG:u32=1<<1;const FONT:u32=1<<2;const ALIGN:u32=1<<3;
+const COLOR:u32=1<<0;const BG:u32=1<<1;const MIN_WIDTH:u32=1<<2;const ALIGN:u32=1<<3;
 const POSITION:u32=1<<4;const CLIP:u32=1<<5;const WIDTH:u32=1<<6;const MAX_WIDTH:u32=1<<7;
 const HEIGHT:u32=1<<8;const LIST:u32=1<<9;const PADDING:u32=1<<10;const MARGIN:u32=1<<11;
 const GAP:u32=1<<12;const GRID:u32=1<<13;const DIRECTION:u32=1<<14;const DISPLAY:u32=1<<15;const DECORATION:u32=1<<16;const FONT_SIZE:u32=1<<17;const FONT_WEIGHT:u32=1<<18;const FLOAT:u32=1<<19;const VISIBILITY:u32=1<<20;const OPACITY:u32=1<<21;
@@ -454,8 +454,8 @@ fn style(b:&mut Block,s:&[u8],important:bool,vars:Option<&[CssVar]>){
         else if k.eq_ignore_ascii_case(b"aspect-ratio"){
             let mut it=v.split(|c|*c==b'/');let a=it.next().and_then(dim);let bb=it.next().and_then(dim);
             if let (Some(a),Some(bb))=(a,bb){if a>0&&bb>0{b.aspect_w=a;b.aspect_h=bb;OFFSET}else{0}}else{0}}
-        else if k.eq_ignore_ascii_case(b"min-width"){if let Some(n)=dim(v){b.min_px=n;WIDTH}else{0}}
-        else if k.eq_ignore_ascii_case(b"max-height"){if let Some(n)=dim(v){b.min_h=b.min_h.min(n.min(600));HEIGHT}else{0}}
+        else if k.eq_ignore_ascii_case(b"min-width"){if v==b"auto"||v==b"none"{b.min_px=0;MIN_WIDTH}else if let Some(n)=dim(v){b.min_px=n;MIN_WIDTH}else{0}}
+        else if k.eq_ignore_ascii_case(b"max-height"){if let Some(n)=dim(v){if b.min_h>0{b.min_h=b.min_h.min(n.min(600));HEIGHT}else{0}}else{0}}
         else if k.eq_ignore_ascii_case(b"flex-wrap")||k.eq_ignore_ascii_case(b"order")||k.eq_ignore_ascii_case(b"align-content")||k.eq_ignore_ascii_case(b"object-fit")||k.eq_ignore_ascii_case(b"overflow")||k.eq_ignore_ascii_case(b"overflow-x")||k.eq_ignore_ascii_case(b"overflow-y"){OFFSET}
         else if k.eq_ignore_ascii_case(b"display"){if v==b"none"{b.display=Some(false);b.layout=0;b.inline_display=false;DISPLAY}else if [b"block".as_slice(),b"inline",b"inline-block",b"flex",b"inline-flex",b"grid",b"inline-grid",b"table",b"table-row",b"table-cell",b"list-item",b"contents"].contains(&v){b.display=Some(true);b.inline_display=matches!(v,b"inline"|b"inline-block"|b"inline-flex"|b"inline-grid"|b"table-cell");b.layout=if matches!(v,b"flex"|b"inline-flex"|b"table"|b"table-row"){1}else if matches!(v,b"grid"|b"inline-grid"){2}else if v==b"contents"{4}else{0};DISPLAY}else{0}}
         else{0};b.declared|=bit;
@@ -463,12 +463,12 @@ fn style(b:&mut Block,s:&[u8],important:bool,vars:Option<&[CssVar]>){
 }
 fn merge_style(b:&mut Block,s:&Block){
     let f=s.declared;
-    if f&COLOR!=0{b.color=s.color;}if f&BG!=0{b.bg=s.bg;b.bg2=s.bg2;}if f&FONT!=0{b.kind=s.kind;}
+    if f&COLOR!=0{b.color=s.color;}if f&BG!=0{b.bg=s.bg;b.bg2=s.bg2;}if f&MIN_WIDTH!=0{b.min_px=s.min_px;}
     if f&ALIGN!=0{b.align=s.align;b.align_set=true;}if f&POSITION!=0{b.abs_pos=s.abs_pos;}if f&CLIP!=0{b.clip_hidden=s.clip_hidden;}
     if f&WIDTH!=0{b.width_px=s.width_px;b.width_pct=s.width_pct;}if f&MAX_WIDTH!=0{b.max_px=s.max_px;b.max_pct=s.max_pct;}if f&HEIGHT!=0{b.min_h=s.min_h;}
     if f&LIST!=0{b.list_none=s.list_none;}if f&PADDING!=0{b.padding=s.padding;b.pad_v=s.pad_v;}if f&MARGIN!=0{b.margin=s.margin;b.mar_v=s.mar_v;b.auto_margin=s.auto_margin;b.push_right=s.push_right;b.push_left=s.push_left;}
     if f&GAP!=0{b.gap=s.gap;}if f&GRID!=0{b.columns=s.columns;b.tracks=s.tracks;}if f&DIRECTION!=0{b.flex_column=s.flex_column;}
-    if f&DECORATION!=0{b.underline=s.underline;}if f&FONT_SIZE!=0{b.font_px=s.font_px;if s.font_face!=0{b.font_face=s.font_face;}}if f&FONT_WEIGHT!=0{b.font_bold=s.font_bold;}if f&LINE_HEIGHT!=0{b.line_h_pct=s.line_h_pct;b.line_h_px=s.line_h_px;}if f&TEXT_INDENT!=0{b.indent_hidden=s.indent_hidden;}if f&DISPLAY!=0{b.display=s.display;b.layout=s.layout;b.inline_display=s.inline_display;}if f&FLOAT!=0{b.float_pack=s.float_pack;b.float_right=s.float_right;}if f&VISIBILITY!=0{b.vis_hidden=s.vis_hidden;}if f&OPACITY!=0{b.opacity_zero=s.opacity_zero;}if f&BORDER!=0{b.border_w=s.border_w;b.border_color=s.border_color;}if f&RADIUS!=0{b.radius=s.radius;}if f&SHADOW!=0{b.shadow=s.shadow;}if f&FLEX_GROW!=0{b.flex_grow=s.flex_grow;}if f&JUSTIFY!=0{b.justify=s.justify;}if f&OFFSET!=0{b.neg_offset=s.neg_offset;b.pos_x=s.pos_x;b.pos_y=s.pos_y;b.pos_flags=s.pos_flags;if s.z!=0{b.z=s.z;}if s.aspect_w>0{b.aspect_w=s.aspect_w;b.aspect_h=s.aspect_h;}}if f&POSITION!=0{b.rel_pos=s.rel_pos;}if f&WIDTH!=0&&s.min_px>0{b.min_px=s.min_px;}if f&ALIGN_ITEMS!=0{b.align_items=s.align_items;}if f&BOX_SIZING!=0{b.box_sizing=s.box_sizing;}if f&OFFSET!=0{b.bg_pos_x=s.bg_pos_x;b.bg_pos_y=s.bg_pos_y;}if s.nowrap{b.nowrap=true;}b.declared|=f;
+    if f&DECORATION!=0{b.underline=s.underline;}if f&FONT_SIZE!=0{b.font_px=s.font_px;if s.font_face!=0{b.font_face=s.font_face;}}if f&FONT_WEIGHT!=0{b.font_bold=s.font_bold;}if f&LINE_HEIGHT!=0{b.line_h_pct=s.line_h_pct;b.line_h_px=s.line_h_px;}if f&TEXT_INDENT!=0{b.indent_hidden=s.indent_hidden;}if f&DISPLAY!=0{b.display=s.display;b.layout=s.layout;b.inline_display=s.inline_display;}if f&FLOAT!=0{b.float_pack=s.float_pack;b.float_right=s.float_right;}if f&VISIBILITY!=0{b.vis_hidden=s.vis_hidden;}if f&OPACITY!=0{b.opacity_zero=s.opacity_zero;}if f&BORDER!=0{b.border_w=s.border_w;b.border_color=s.border_color;}if f&RADIUS!=0{b.radius=s.radius;}if f&SHADOW!=0{b.shadow=s.shadow;}if f&FLEX_GROW!=0{b.flex_grow=s.flex_grow;}if f&JUSTIFY!=0{b.justify=s.justify;}if f&OFFSET!=0{b.neg_offset=s.neg_offset;b.pos_x=s.pos_x;b.pos_y=s.pos_y;b.pos_flags=s.pos_flags;if s.z!=0{b.z=s.z;}if s.aspect_w>0{b.aspect_w=s.aspect_w;b.aspect_h=s.aspect_h;}}if f&POSITION!=0{b.rel_pos=s.rel_pos;}if f&ALIGN_ITEMS!=0{b.align_items=s.align_items;}if f&BOX_SIZING!=0{b.box_sizing=s.box_sizing;}if f&OFFSET!=0{b.bg_pos_x=s.bg_pos_x;b.bg_pos_y=s.bg_pos_y;}if s.nowrap{b.nowrap=true;}b.declared|=f;
 }
 #[derive(Clone,Copy)]struct Cell{index:usize,start:usize,end:usize,x:usize,w:usize,last:usize,dy:usize}
 const FLOW_CELLS:usize=20;
@@ -1122,14 +1122,21 @@ impl Page{
             if depth>=coreweb::DEPTH&&!void{self.push(&mut b);overflow=1;continue;}
             // Keep each source element with explicit parent/child/sibling relationships.
             let node=dom.append(parents[depth-1],start,p-start,false).unwrap_or(parents[depth-1]);
-            let mut next=computed[depth-1];next.len=0;next.id_len=0;next.image=0;next.node=node as u16;next.padding=0;next.margin=0;next.pad_v=0;next.mar_v=0;next.align_items=0;next.display=None;next.align_set=false;next.declared=0;next.flex_column=false;next.inline_display=false;next.layout=0;next.columns=0;next.tracks=[0;4];next.gap=0;next.width_px=0;next.width_pct=0;next.max_px=0;next.max_pct=0;next.auto_margin=false;next.min_h=0;next.abs_pos=false;next.rel_pos=false;next.pos_x=0;next.pos_y=0;next.pos_flags=0;next.z=0;next.min_px=0;next.clip_hidden=false;next.indent_hidden=false;next.opacity_zero=false;next.border_w=0;next.border_color=None;next.radius=0;next.shadow=false;next.justify=0;next.anc_bg=match computed[depth-1].bg{Some(c)if c!=[255,255,255]=>Some(c),_=>computed[depth-1].anc_bg.or(computed[depth-1].bg)};
+            let mut next=computed[depth-1];next.len=0;next.id_len=0;next.image=0;next.node=node as u16;next.padding=0;next.margin=0;next.pad_v=0;next.mar_v=0;next.align_items=0;next.display=None;next.align_set=false;next.declared=0;next.flex_column=false;next.inline_display=false;next.layout=0;next.columns=0;next.tracks=[0;4];next.gap=0;next.width_px=0;next.width_pct=0;next.max_px=0;next.max_pct=0;next.auto_margin=false;next.min_h=0;next.abs_pos=false;next.rel_pos=false;next.pos_x=0;next.pos_y=0;next.pos_flags=0;next.z=0;next.min_px=0;next.clip_hidden=false;next.indent_hidden=false;next.opacity_zero=false;next.border_w=0;next.border_color=None;next.radius=0;next.shadow=false;next.justify=0;next.anc_bg={let par=&computed[depth-1];let lum=|c:Color|(299*c[0]as i32+587*c[1]as i32+114*c[2]as i32)/1000;
+                // A gradient fading to a much lighter stop (Wikipedia
+                // body, Bing top cover) must not flood rows with its
+                // dark first stop; the band colour is the light end.
+                match par.bg{Some(c)if c!=[255,255,255]=>match par.bg2{Some(c2)if lum(c2)>lum(c)+24=>if c2==[255,255,255]{par.anc_bg}else{Some(c2)},_=>Some(c)},_=>par.anc_bg.or(par.bg)}};
             // Ancestor band geometry: a coloured ancestor with a declared
             // width/max-width (HN 85% table) paints only that span; a
             // full-bleed hero (no width cap) paints the whole row.
-            if computed[depth-1].bg.is_some_and(|c|c!=[255,255,255]){
-                // Only a declared width (HN table width=85%) bounds the
-                // band; propagated max-width caps do not (GOV.UK hero and
-                // header containers are full-bleed blue).
+            if computed[depth-1].bg.is_some_and(|c|c!=[255,255,255])&&computed[depth-1].declared&BG!=0{
+                // Only a declared width on the element that declares
+                // the background bounds the band (HN table width=85%).
+                // An intermediate column that merely inherits the
+                // hero colour (GOV.UK 66% search column inside the
+                // full-bleed blue masthead) must not shrink the band
+                // to its own width: that was the hero white notch.
                 let par=&computed[depth-1];
                 next.anc_w=if par.width_px>0{par.width_px}
                     else if par.width_pct>0&&par.width_pct<100{((if par.cont_w>0{par.cont_w as usize}else{self.viewport})*par.width_pct as usize/100)as u16}
@@ -1139,7 +1146,7 @@ impl Page{
                 if parent.group!=0&&parent.group!=parent.node{
                     if (next.outer_len as usize)<next.outer.len(){let n=next.outer_len as usize;next.outer[n]=LayoutGroup{id:parent.group,item:parent.item,cols:parent.group_cols,tracks:parent.group_tracks,gap:parent.group_gap,justify:parent.group_justify,max_w:parent.group_max,center:parent.group_center,align:parent.group_align,off:parent.group_off};next.outer_len+=1;}
                 }
-                next.group=parent.node;next.item=node as u16;next.group_cols=if parent.layout==2{if parent.columns==0{2}else{parent.columns.min(4)}}else{FLOW_CELLS as u8};next.group_tracks=if parent.layout==2{parent.tracks}else{[0;4]};next.group_gap=parent.gap.max(4);next.group_justify=parent.justify;next.group_align=parent.align_items;next.group_max=container_cap(&parent,self.viewport);next.group_center=parent.auto_margin;next.group_off=parent.off_x.saturating_add(parent.padding as u16);}
+                next.group=parent.node;next.item=node as u16;next.group_cols=if parent.layout==2{if parent.columns==0{2}else{parent.columns.min(4)}}else{FLOW_CELLS as u8};next.group_tracks=if parent.layout==2{parent.tracks}else{[0;4]};next.group_gap=parent.gap;next.group_justify=parent.justify;next.group_align=parent.align_items;next.group_max=container_cap(&parent,self.viewport);next.group_center=parent.auto_margin;next.group_off=parent.off_x.saturating_add(parent.padding as u16);}
             self.push(&mut b);
             if heading||tag.eq_ignore_ascii_case(b"strong"){next.kind=1;}
             // UA heading sizes (h1 2em .. h4 1em); author CSS wins via merge.
@@ -1156,7 +1163,7 @@ impl Page{
                 else if v.eq_ignore_ascii_case(b"right"){next.align=2;}
                 else if v.eq_ignore_ascii_case(b"left"){next.align=0;}
             }
-            if let Some(c)=attr(a,b"bgcolor").and_then(rgb){next.bg=Some(c);next.bg2=None;}
+            if let Some(c)=attr(a,b"bgcolor").and_then(rgb){next.bg=Some(c);next.bg2=None;next.declared|=BG;}
             if tag.eq_ignore_ascii_case(b"tr"){next.layout=1;}
             if tag.eq_ignore_ascii_case(b"th"){next.font_bold=Some(true);next.align=1;}
             if tag.eq_ignore_ascii_case(b"table")&&computed[depth-1].align==1{next.auto_margin=true;}
@@ -1783,6 +1790,23 @@ const __h5compile=s=>{
  for(let i=tests.length-2;i>=0;i--){n=n.parentElement;if(direct[i+1]){if(!n||!tests[i](n))return false;}else{let guard=0;while(n&&!tests[i](n)&&guard++<64)n=n.parentElement;if(!n||guard>64)return false;}}return true;};
 };
 const __h5strip=h=>String(h).replace(/<script[\s\S]*?<\/script>/gi,' ').replace(/<style[\s\S]*?<\/style>/gi,' ').replace(/<[^>]*>/g,' ').replace(/&amp;/g,'&').replace(/&lt;/g,'<').replace(/&gt;/g,'>').replace(/&quot;/g,'"').replace(/&#39;|&apos;/g,"'").replace(/&nbsp;/g,' ').replace(/\s+/g,' ').trim();
+// Bounded HTML fragment parse for insertAdjacentHTML: each top-level
+// element becomes its own added node (example.com inserts six
+// translation paragraphs plus a heading; merging them into the target
+// text truncated at the block cap and lost the heading entirely).
+const __h5fragment=html=>{
+ const out=[];const re=/<([a-zA-Z][a-zA-Z0-9-]*)((?:\s[^>]*)?)>([\s\S]*?)<\/\1\s*>/g;let m;
+ while((m=re.exec(String(html)))!==null&&out.length<8){
+  const tag=m[1].toUpperCase();if(tag==='SCRIPT'||tag==='STYLE')continue;
+  const text=__h5strip(m[3]);if(!text)continue;
+  const attr=(name)=>{const a=new RegExp(name+"\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)'|([^\\s>]+))",'i').exec(m[2]||'');return a?(a[1]??a[2]??a[3]??''):'';};
+  const n=__h5decorate(__h5make(attr('id'),text,tag,attr('class')));
+  const lang=attr('lang');if(lang){n.setAttribute('lang',lang);n.lang=lang;}
+  const href=attr('href');if(href)n.setAttribute('href',href);
+  n.__h5frag=1;out.push(n);
+ }
+ return out;
+};
 const __h5style=()=>{const s={};const key=k=>String(k).replace(/-([a-z])/g,(_,c)=>c.toUpperCase());s.setProperty=(k,v)=>{s[key(k)]=String(v)};s.getPropertyValue=k=>s[key(k)]||'';s.removeProperty=k=>{const old=s[key(k)]||'';delete s[key(k)];return old};Object.defineProperty(s,'cssText',{get(){return Object.keys(s).filter(k=>typeof s[k]==='string').map(k=>k+':'+s[k]).join(';')},set(v){for(const d of String(v).split(';')){const i=d.indexOf(':');if(i>0)s.setProperty(d.slice(0,i).trim(),d.slice(i+1).trim())}}});return s};
 const __h5decorate=n=>{
  if(Object.prototype.hasOwnProperty.call(n,'children'))return n;
@@ -1798,7 +1822,16 @@ const __h5decorate=n=>{
  const __h5lite=(typeof __h5tree!=='undefined'&&__h5tree.length>700);if(!__h5lite){n.style=__h5style();n.dataset={};}n.shadowRoot=null;
  Object.defineProperties(n,{hidden:{get(){return this.hasAttribute('hidden')},set(v){if(v)this.setAttribute('hidden','');else this.removeAttribute('hidden')}},innerHTML:{get(){return this.textContent},set(v){this.textContent=__h5strip(v)}},outerHTML:{get(){return this.textContent}},offsetWidth:{get(){return globalThis.innerWidth||0}},offsetHeight:{get(){return 100}},clientWidth:{get(){return globalThis.innerWidth||0}},clientHeight:{get(){return 100}},scrollWidth:{get(){return globalThis.innerWidth||0}},scrollHeight:{get(){return 100}}});
  n.getBoundingClientRect=()=>{const w=globalThis.innerWidth||0;return{x:0,y:0,top:0,left:0,right:w,bottom:100,width:w,height:100,toJSON(){return{}}}};
- n.insertAdjacentHTML=function(pos,html){const t=__h5strip(html);if(!t)return;const p=String(pos).toLowerCase();this.textContent=(p==='beforebegin'||p==='afterbegin'?(t+' '+this.textContent):(this.textContent+' '+t)).trim().slice(0,512);};
+ n.insertAdjacentHTML=function(pos,html){const p=String(pos).toLowerCase();const pre=(p==='beforebegin'||p==='afterbegin');
+  const nodes=__h5fragment(html);
+  const inlineOnly=nodes.length&&nodes.every(n=>['SPAN','A','EM','STRONG','B','I','SMALL','CODE','U','TIME','LABEL','ABBR'].includes(n.tagName));
+  if(nodes.length&&!inlineOnly&&__h5added.length+nodes.length<=8){
+   const parent=(p==='beforebegin'||p==='afterend')?(this.parentElement||this):this;
+   for(const node of nodes){node.__h5pos=pre?'pre':'post';node.parentElement=parent;node.parentNode=parent;__h5added.push(node);}
+   if(pre)parent.children.unshift(...nodes);else parent.children.push(...nodes);
+   return;
+  }
+  const t=__h5strip(html);if(!t)return;this.textContent=(pre?(t+' '+this.textContent):(this.textContent+' '+t)).trim().slice(0,512);};
  n.insertAdjacentText=function(pos,text){this.insertAdjacentHTML(pos,String(text))};
  n.append=function(...nodes){for(const node of nodes){if(typeof node==='string')this.textContent=(this.textContent+' '+node).trim();else if(node&&node.nodeType===3)this.textContent=(this.textContent+' '+node.textContent).trim();else if(node){__h5decorate(node);if(__h5added.length<8&&!__h5added.includes(node)&&!__h5bound.includes(node))__h5added.push(node);node.parentElement=this;node.parentNode=this;this.children.push(node)}}};
  n.prepend=function(...nodes){for(const node of nodes){if(typeof node==='string')this.textContent=(node+' '+this.textContent).trim();else if(node&&node.nodeType===3)this.textContent=(node.textContent+' '+this.textContent).trim();else if(node){__h5decorate(node);if(__h5added.length<8&&!__h5added.includes(node)&&!__h5bound.includes(node))__h5added.push(node);node.parentElement=this;node.parentNode=this;this.children.unshift(node)}}};
@@ -1814,7 +1847,7 @@ const __h5decorate=n=>{
  n.cloneNode=function(deep){const c=__h5decorate(__h5make(this.id,deep?this.textContent:'',this.tagName,this.className));return c;};
  n.removeChild=function(child){const i=this.children.indexOf(child);if(i>=0)this.children.splice(i,1);if(child){child.parentElement=null;child.parentNode=null;}return child;};
  n.replaceChild=function(next,old){const i=this.children.indexOf(old);if(i>=0)this.children[i]=next;else this.children.push(next);if(next){next.parentElement=this;next.parentNode=this;}return old;};
- n.insertAdjacentElement=function(pos,el){this.append(el);return el;};
+ n.insertAdjacentElement=function(pos,el){if(el&&el.nodeType===1){el.__h5frag=1;const p=String(pos).toLowerCase();el.__h5pos=(p==='beforebegin'||p==='afterbegin')?'pre':'post';}this.append(el);return el;};
  n.getAttributeNode=function(k){const v=this.getAttribute(k);return v===null?null:{name:String(k),value:v};};
  n.hasChildNodes=function(){return this.children.length>0||this.textContent.length>0;};
  n.normalize=()=>{};
@@ -1825,7 +1858,7 @@ const __h5attach=(index,parent,n)=>{n=__h5decorate(n);const p=__h5tree[parent]||
  if(n.tagName==='HTML')document.documentElement=n;else if(n.tagName==='BODY')document.body=n;else if(n.tagName==='HEAD')document.head=n;return n;};
 const __h5selectors=new Map();
 const __h5all=s=>{if(typeof s!=='string'||s.length>4096)return [];let matches=__h5selectors.get(s);if(!matches){matches=s.split(',').map(__h5compile);if(__h5selectors.size>=64)__h5selectors.delete(__h5selectors.keys().next().value);__h5selectors.set(s,matches)}const result=[];const seen=new Set();for(const list of [__h5tree,__h5bound,__h5added])for(const n of list){if(!n||n.nodeType!==1||seen.has(n))continue;seen.add(n);for(const f of matches){if(f(n)){result.push(n);break;}}}return result;};
-const __h5snapNode=n=>{if(!n)return'';const st=n.style||{};let f='';if(n.__removed||(n.hasAttribute&&n.hasAttribute('hidden'))||st.display==='none'||st.visibility==='hidden')f+='H';const hex=v=>/^#[0-9a-fA-F]{6}$/.test(String(v||'').trim())?String(v).trim().toLowerCase():'';const fs=parseInt(st.fontSize)||0;if(fs>0)f+=';F'+Math.min(48,fs);if(st.fontWeight==='bold'||parseInt(st.fontWeight)>=600)f+=';B';if(st.textAlign)f+=';A'+st.textAlign[0];return String(n.textContent??'').slice(0,192)+'\u001e'+f+hex(st.color)+hex(st.backgroundColor||st.background)};
+const __h5snapNode=n=>{if(!n)return'';const st=n.style||{};let f='';if(n.__removed||(n.hasAttribute&&n.hasAttribute('hidden'))||st.display==='none'||st.visibility==='hidden')f+='H';const hex=v=>/^#[0-9a-fA-F]{6}$/.test(String(v||'').trim())?String(v).trim().toLowerCase():'';const fs=parseInt(st.fontSize)||0;if(fs>0)f+=';F'+Math.min(48,fs);if(st.fontWeight==='bold'||parseInt(st.fontWeight)>=600)f+=';B';if(st.textAlign)f+=';A'+st.textAlign[0];if(n.__h5frag)f+=';T'+n.tagName+';P'+(n.__h5pos||'post');return String(n.textContent??'').slice(0,192)+'\u001e'+f+hex(st.color)+hex(st.backgroundColor||st.background)};
 const __h5snapshot=()=>{const a=[];for(const n of __h5bound)a.push(__h5snapNode(n));for(let i=0;i<8;i++)a.push(__h5snapNode(__h5added[i]));return a.map(v=>v.replace(/\u001f/g,' ')).join('\u001f');};
 const __h5byId=id=>{id=String(id);if(!id)return null;const old=__h5nodes[id];if(old&&old.id===id)return old;return __h5tree.concat(__h5bound,__h5added).find(n=>n&&n.id===id)||null;};
 const __h5on=(target,t,f)=>{if((t==='DOMContentLoaded'||t==='load')&&typeof f==='function'&&__h5events.length<32&&!__h5events.some(e=>e.target===target&&e.t===t&&e.f===f))__h5events.push({target,t,f})};
@@ -2855,7 +2888,49 @@ document.createRange=()=>({setStart(){},setEnd(){},selectNodeContents(){},collap
             let split=value.iter().position(|v|*v==30).unwrap_or(value.len());
             let mut buf=[0u8;TEXT];let len=js_text(&value[..split],&mut buf);
             if let Some(index)=live.added[i]{if apply(&mut self.blocks[index],value){changed+=1;}}
-            else if len>0&&self.count<MAX{let index=self.count;let mut block=EMPTY;block.buf=buf;block.len=len;self.push(&mut block);if self.count>index{live.added[i]=Some(index);let _=apply(&mut self.blocks[index],value);changed+=1;}}
+            else if len>0&&self.count<MAX{
+                // Fragment-inserted element (insertAdjacentHTML):
+                // keep its tag semantics (H1 is a heading, not body
+                // text), inherit the page column geometry/align of
+                // the first visible block (example.com centred
+                // column), and honour afterbegin/beforebegin order
+                // by inserting at the front instead of appending.
+                let flags=&value[split..];
+                let mut tag:&[u8]=b"";let mut pre=false;
+                for part in flags.split(|v|*v==b';'){
+                    if part.len()>1&&part[0]==b'T'{tag=&part[1..];}
+                    if part==b"Ppre"{pre=true;}
+                }
+                let mut block=EMPTY;block.buf=buf;block.len=len;
+                if !tag.is_empty(){
+                    if let Some(first)=self.blocks[..self.count].iter().find(|b|!b.hidden&&b.len>0){
+                        block.align=first.align;block.off_x=first.off_x;block.cont_w=first.cont_w;
+                        block.anc_bg=first.anc_bg;block.anc_w=first.anc_w;block.anc_center=first.anc_center;
+                        block.bg=first.bg;block.color=first.color;block.font_px=first.font_px;
+                        block.font_face=first.font_face;block.line_h_pct=first.line_h_pct;
+                    }
+                    match tag{
+                        b"H1"=>{block.kind=1;block.font_px=32;block.mar_v=12;}
+                        b"H2"=>{block.kind=1;block.font_px=24;block.mar_v=10;}
+                        b"H3"|b"H4"=>{block.kind=1;block.font_px=19;block.mar_v=8;}
+                        _=>{}
+                    }
+                }
+                if pre{
+                    // Shift existing blocks right; bound targets and
+                    // previously added indices follow their blocks.
+                    let mut j=self.count;
+                    while j>0{self.blocks[j]=self.blocks[j-1];j-=1;}
+                    self.blocks[0]=block;self.count+=1;
+                    for t in live.targets.iter_mut(){*t+=1;}
+                    for a in live.added.iter_mut(){if let Some(x)=a{*x+=1;}}for a in live.added_canvas.iter_mut(){if let Some(x)=a{*x+=1;}}
+                    live.added[i]=Some(0);
+                    let _=apply(&mut self.blocks[0],value);changed+=1;
+                }else{
+                    let index=self.count;self.push(&mut block);
+                    if self.count>index{live.added[i]=Some(index);let _=apply(&mut self.blocks[index],value);changed+=1;}
+                }
+            }
         }
         let changed=changed+self.sync_canvas(live);
         Ok(changed)
@@ -3130,7 +3205,12 @@ document.createRange=()=>({setStart(){},setEnd(){},selectNodeContents(){},collap
                     }
                 }
             }
-            let gap=group.gap as usize;let explicit=group.tracks[0]!=0;let flex=group.cols as usize==FLOW_CELLS;let tracks=if flex{count}else if explicit||group.cols<4{group.cols as usize}else{count};
+            // Short-link flex items (nav scopes/tabs) get a readable
+            // gap when CSS gap is unset: item padding lives on the
+            // li, which the flat block model drops, so intrinsic
+            // widths alone jammed Bing scopes together.
+            let gap=if group.gap==0{if count>=2&&(0..count).all(|j|{let v=&self.blocks[starts[j]];v.link!=0&&v.len<=40}){12}else{4}}else{group.gap as usize};
+            let explicit=group.tracks[0]!=0;let flex=group.cols as usize==FLOW_CELLS;let tracks=if flex{count}else if explicit||group.cols<4{group.cols as usize}else{count};
             if flex&&count>1{
                 let eff=if group.max_w>0{width.min(group.max_w as usize)}else{width};
                 let xoff=if level==0{(group.off as usize).saturating_sub(self.inset_x as usize)}else if group.center{width.saturating_sub(eff)/2}else{0};
@@ -3319,6 +3399,13 @@ document.createRange=()=>({setStart(){},setEnd(){},selectNodeContents(){},collap
                     &&v.off_x==b.off_x&&v.cont_w==b.cont_w&&v.anc_bg.is_some()&&v.anc_bg==b.anc_bg;
                 let nav_shape=(group.id!=0&&g.id==group.id||band_nav)&&(v.len<=40||Self::small_image(v)||matches!(v.kind,3|4))&&(b.len<=40||Self::small_image(b)||matches!(b.kind,3|4));
                 if !packable(v)||!(same_group||nav_shape)||!(same_flow||nav_shape){break;}
+                // A search/control row must share one containing
+                // block: an unrelated short link from a full-width
+                // container (Bing '+' shortcut tile) packing beside
+                // the 596px search box inflated the row's effective
+                // width to the viewport and stretched the input.
+                if count>0&&(matches!(v.kind,3|4)||(0..count).any(|j|matches!(self.blocks[row.cells[j].index].kind,3|4)))
+                    &&v.cont_w>0&&b.cont_w>0&&(v.cont_w as i32-b.cont_w as i32).abs()>64{break;}
                 // A section heading must not pack into a preceding
                 // control/image row (GOV.UK "Popular on GOV.UK" joined
                 // the search row).
@@ -3357,7 +3444,11 @@ document.createRange=()=>({setStart(){},setEnd(){},selectNodeContents(){},collap
                 // Cross-item nav packing (Bing scopes, Wikipedia tabs):
                 // separate li items get a real gap, not jammed text.
                 let item_key=if v.item!=0{v.item}else{g.item};
-                let nav_gap=count>0&&!hug&&!(same_group&&same_flow)&&item_key!=0&&seen_items[count-1]!=item_key;
+                // Link items in a nav list get a real gap even when
+                // they share a flow (Bing scopes jammed together:
+                // li margins live on the li, not the link block).
+                let nav_gap=count>0&&!hug&&item_key!=0&&seen_items[count-1]!=item_key
+                    &&(!(same_group&&same_flow)||(v.link!=0&&self.blocks[row.cells[count-1].index].link!=0));
                 let gap=if nav_gap{14}else if count>0&&v.space_before&&!hug{(Self::font_size(v)/4).max(3)as usize}else{0};
                 // Absolutely-positioned icon inside a button (GOV.UK
                 // search submit SVG) overlays the button cell centred
@@ -3578,6 +3669,20 @@ document.createRange=()=>({setStart(){},setEnd(){},selectNodeContents(){},collap
                             c.pixel(ix+k,iy+j,Self::sample(&ph,k*ph.w*256/iw,j*ph.h*256/ih,256));
                         }}
                     }else{c.text_limit(ox+10,y+10,val,cink,false,ox+cw-5);}
+                }else if b.kind==4&&b.indent_hidden{
+                    // Icon-only submit whose SVG/sprite did not
+                    // rasterise (Bing/GOV.UK search): draw a plain
+                    // magnifier centred in the button instead of a
+                    // blank coloured square.
+                    let r=((cw.min(height)/4).clamp(6,12))as i32;
+                    let cx=(ox+cw/2)as i32-2;let cy=(y+height/2)as i32-2;
+                    for dy in -r-2..=r+2{for dx in -r-2..=r+2{
+                        let d=dx*dx+dy*dy;
+                        if d<=r*r&&d>=(r-2)*(r-2){c.pixel((cx+dx)as usize,(cy+dy)as usize,cink);}
+                    }}
+                    for k in 0..r{let hx=cx+r-2+k*2/3;let hy=cy+r-2+k*2/3;
+                        c.pixel(hx as usize,hy as usize,cink);c.pixel((hx+1)as usize,hy as usize,cink);
+                        c.pixel(hx as usize,(hy+1)as usize,cink);}
                 }else{c.text_limit(ox+10,y+10,val,cink,false,ox+cw-5);}}
             else{if !crate::webfont::draw(b.font_face,Self::font_bold(b),c,tx,y+inset.min(12),t.as_bytes(),Self::font_size(b),color,right,(y+height).min(floor)){crate::web_text::draw(c,tx,y+inset.min(12),t.as_bytes(),Self::font_size(b),Self::font_bold(b),color,right,(y+height).min(floor));}if b.underline.unwrap_or(b.link!=0)&&tx<right{c.rect(tx,y+height-3,tw.min(right-tx),1,color);}}
         }
@@ -3633,7 +3738,7 @@ document.createRange=()=>({setStart(){},setEnd(){},selectNodeContents(){},collap
                     if w>best_w{best=Some(bg);best_w=w;}}}}
             // Dark band flood paints full row width: packed nav cells
             // (HN orange header) otherwise fragment into islands.
-            if let Some(bg)=best{let lum=(299*bg[0]as usize+587*bg[1]as usize+114*bg[2]as usize)/1000;if total>0&&best_w>=120&&best_w*5>=total*2&&lum<190{
+            if let Some(bg)=best{let lum=(299*bg[0]as usize+587*bg[1]as usize+114*bg[2]as usize)/1000;if total>0&&best_w>=120&&best_w*20>=total*11&&lum<190{
                 // Cap the flood to the coloured ancestor's span (HN
                 // orange band is 85% centred, not full-bleed).
                 let (mut ax,mut aw)=(x,width);let mut span=0usize;
@@ -3993,8 +4098,28 @@ fn compound_spec_depth(s:&[u8],element:Option<SelCtx>,depth:usize)->Option<u16>{
                 if let Some(el)=element{if v==b"root"{if !el.tag.eq_ignore_ascii_case(b"html"){return None;}}else if !el.tag.eq_ignore_ascii_case(b"a")||attr(el.attrs,b"href").is_none(){return None;}}
                 score=score.saturating_add(16);i=e;continue;
             }
+            // State pseudo-classes decidable from attributes match
+            // statically: a checked sidebar-toggle checkbox reveals
+            // its panel (Wikipedia), disabled controls grey out.
+            if matches!(v,b"checked"|b"disabled"|b"enabled"|b"required"|b"optional"|b"read-only"|b"read-write"|b"placeholder-shown"){
+                if let Some(el)=element{
+                    let has=|name:&[u8]|attr(el.attrs,name).is_some();let tag_is=|t:&[u8]|el.tag.eq_ignore_ascii_case(t);
+                    let ok=match v{
+                        b"checked"=>has(b"checked")||has(b"selected"),
+                        b"disabled"=>has(b"disabled"),
+                        b"enabled"=>(tag_is(b"input")||tag_is(b"button")||tag_is(b"select")||tag_is(b"textarea")||tag_is(b"option"))&&!has(b"disabled"),
+                        b"required"=>has(b"required"),
+                        b"optional"=>(tag_is(b"input")||tag_is(b"select")||tag_is(b"textarea"))&&!has(b"required"),
+                        b"read-only"=>has(b"readonly")||!(tag_is(b"input")||tag_is(b"textarea")),
+                        b"read-write"=>(tag_is(b"input")||tag_is(b"textarea"))&&!has(b"readonly")&&!has(b"disabled"),
+                        _=>has(b"placeholder")&&attr(el.attrs,b"value").map_or(true,|x|trim(x).is_empty()),
+                    };
+                    if !ok{return None;}
+                }
+                score=score.saturating_add(16);i=e;continue;
+            }
             // Dynamic/state pseudo-classes never match a static render.
-            if matches!(v,b"hover"|b"focus"|b"active"|b"visited"|b"focus-visible"|b"focus-within"|b"target"|b"checked"|b"disabled"|b"enabled"|b"required"|b"optional"|b"read-only"|b"read-write"|b"placeholder-shown"|b"autofill"|b"valid"|b"invalid"|b"user-valid"|b"user-invalid"|b"in-range"|b"out-of-range"|b"indeterminate"|b"default"|b"fullscreen"|b"modal"|b"paused"|b"playing"|b"muted"|b"locked"|b"open"|b"closed"|b"defined"|b"host"|b"scope"|b"current"|b"past"|b"future"){
+            if matches!(v,b"hover"|b"focus"|b"active"|b"visited"|b"focus-visible"|b"focus-within"|b"target"|b"autofill"|b"valid"|b"invalid"|b"user-valid"|b"user-invalid"|b"in-range"|b"out-of-range"|b"indeterminate"|b"default"|b"fullscreen"|b"modal"|b"paused"|b"playing"|b"muted"|b"locked"|b"open"|b"closed"|b"defined"|b"host"|b"scope"|b"current"|b"past"|b"future"){
                 if element.is_some(){return None;}
                 score=score.saturating_add(16);i=e;continue;
             }
@@ -5767,12 +5892,68 @@ p.parse_at_width(b"<style>.wrap{max-width:960px;margin-right:auto;margin-left:au
     let pixel4_ok=p4_hn&&p4_gov&&p4_wiki&&p4_bing&&p4_tofu;
     crate::serial::line(if pixel4_ok{"H5K: BROWSER_PIXEL4_OK"}else{"H5K: BROWSER_PIXEL4_FAILED"});
     if !pixel4_ok{crate::serial::metric("H5K: BROWSER_PIXEL4_DETAIL=",(p4_hn as u64)|((p4_gov as u64)<<1)|((p4_wiki as u64)<<2)|((p4_bing as u64)<<3)|((p4_tofu as u64)<<4));crate::serial::metric("H5K: BROWSER_PIXEL4_HN_GEOM=",p4_hn_dbg);}
+    // Pixel5: real-page isolations. HN #hnmain{min-width:796px} in a
+    // separate rule must not erase width=85% (min-width shared the
+    // WIDTH declared bit and merge zeroed width_pct: beige/orange
+    // bands went full-bleed, login at the viewport edge). GOV.UK
+    // masthead band must stay full-bleed around the 66% search
+    // column (inherited-bg column bounded anc_w: white hero notch).
+    // Wikipedia checked-toggle sidebar + gradient body anc. Bing
+    // scope gaps + search containing block. Example JS fragment
+    // paragraphs + heading insertion order.
+    {
+        let mut src=alloc::vec::Vec::new();
+        src.extend_from_slice(b"<html><head><link rel='stylesheet' href='news.css'></head><body><center><table id='hnmain' border='0' cellpadding='0' cellspacing='0' width='85%' bgcolor='#f6f6ef'><tr><td bgcolor='#ff6600'><table border='0' cellpadding='0' cellspacing='0' width='100%' style='padding:2px'><tr><td style='width:18px;padding-right:4px'>Y</td><td style='line-height:12pt;height:10px'><span class='pagetop'><b class='hnname'><a href='news'>Hacker News</a></b> <a href='newest'>new</a> | <a href='front'>past</a></span></td><td style='text-align:right;padding-right:4px'><span class='pagetop'><a href='login'>login</a></span></td></tr></table></td></tr><tr><td><table border='0' cellpadding='0' cellspacing='0' class='itemlist'>");
+        for n in 0..30{src.extend_from_slice(b"<tr class='athing'><td align='right' valign='top' class='title'><span class='rank'>1.</span></td><td valign='top' class='votelinks'></td><td class='title'><span class='titleline'><a href='/s'>Story title here</a></span></td></tr>");}
+        src.extend_from_slice(b"</table></td></tr></table></center></body></html>");
+        p.parse_at_width(&src,b"https://news.ycombinator.com/",b"body{font-size:10pt;color:#828282}td{font-size:10pt;color:#828282}.pagetop{font-size:10pt;color:#222222;line-height:12px}.hnname{margin-left:1px;margin-right:5px}#hnmain{min-width:796px}@media only screen and (min-width:300px) and (max-width:750px){#hnmain{width:100%;min-width:0}body{padding:0;margin:0;width:100%}}",1215);
+    }
+    let p5_hn=p.blocks[..p.count].iter().find(|b|trim(&b.buf[..b.len])==b"login")
+        .is_some_and(|b|b.cont_w>=1000&&b.cont_w<=1070&&b.off_x>=70&&b.off_x<=110&&b.anc_w>=1000&&b.anc_w<=1070)
+        &&p.blocks[..p.count].iter().find(|b|trim(&b.buf[..b.len])==b"1.")
+            .is_some_and(|b|b.off_x>=70&&b.off_x<=110);
+    p.parse_at_width(b"<style>.mast{background:#1d70b8}.wrap{max-width:960px;margin:0 auto}.search{width:66.6666%;float:left}.go{width:50px;height:50px;text-indent:-5000px;background:#1d70b8}</style><div class='mast'><div class='wrap'><h1>The best place</h1><div class='search'><label>Search</label><form style='display:flex' action='/search'><input name='q'><button class='go' type='submit'>Search</button></form></div></div></div>",b"https://www.gov.uk/",&[],1215);
+    let p5_gov=p.blocks[..p.count].iter().find(|b|b.kind==3).is_some_and(|b|b.anc_bg==Some([0x1d,0x70,0xb8])&&b.anc_w==0)
+        &&p.blocks[..p.count].iter().find(|b|b.kind==4).is_some_and(|b|b.anc_w==0&&Page::intrinsic_width(b,1215)==50);
+    p.parse_at_width(b"<style>.side{display:none}#tog:checked~.wrap .side{display:block}.body{background:linear-gradient(#d8d8d8,#ffffff)}</style><input type='checkbox' id='tog' checked><div class='wrap'><nav class='side'><a href='/'>Main Page</a> <a href='/c'>Contents</a></nav><div class='body'><p>Welcome to Wikipedia</p></div></div>",b"https://en.wikipedia.org/",&[],1215);
+    let p5_wiki=p.blocks[..p.count].iter().any(|b|trim(&b.buf[..b.len])==b"Main Page"&&!b.hidden)
+        &&p.blocks[..p.count].iter().find(|b|trim(&b.buf[..b.len])==b"Welcome to Wikipedia")
+            .is_some_and(|b|b.anc_bg!=Some([216,216,216]));
+    p.parse_at_width(b"<style>.scopes{display:flex;list-style:none}.sbox{width:62.4%;min-width:580px;max-width:596px;margin:0 auto}form{display:flex;width:100%}</style><ul class='scopes'><li><a href='/i'>Images</a></li><li><a href='/v'>Videos</a></li><li><a href='/s'>Shopping</a></li></ul><a href='/add'>+</a><div class='sbox'><form action='/search'><input name='q' placeholder='Search the web'><button type='submit'>Go</button></form></div><footer><a href='/p'>Privacy</a> <a href='/t'>Terms</a></footer>",b"https://www.bing.com/",&[],1215);
+    let (p5_bing,p5_bing_dbg)={
+        let(mut i,mut off)=(0,0);let mut nav_gap_ok=false;let mut search_ok=false;
+        while let Some(r)=p.next_row(1215,&mut i,&mut off){
+            let texts:alloc::vec::Vec<&[u8]>=(0..r.len).map(|j|trim(&p.blocks[r.cells[j].index].buf[..p.blocks[r.cells[j].index].len])).collect();
+            if texts.iter().any(|t|*t==b"Images")&&texts.iter().any(|t|*t==b"Videos"){
+                if let (Some(a),Some(b))=(texts.iter().position(|t|*t==b"Images"),texts.iter().position(|t|*t==b"Videos")){
+                    nav_gap_ok=r.cells[b].x>=r.cells[a].x+r.cells[a].w+8;
+                }
+            }
+            for j in 0..r.len{if p.blocks[r.cells[j].index].kind==3{
+                search_ok=r.cells[j].x>=280&&r.cells[j].x<=350&&r.cells[j].w>=450&&r.cells[j].w<=570;
+            }}
+        }
+        let footer_ok=p.blocks[..p.count].iter().any(|b|trim(&b.buf[..b.len])==b"Privacy");
+        (nav_gap_ok&&search_ok&&footer_ok,(nav_gap_ok as u64)|((search_ok as u64)<<1)|((footer_ok as u64)<<2))
+    };
+    let p5_example={
+        let src=b"<html><head><style>body{font:16px/1.6 system-ui;max-width:26em;margin:auto;padding:25vh 2em 2em;text-align:center}</style></head><body><p>This domain is for use in documentation examples.</p><script>var B=document.body;B.children[0].insertAdjacentHTML('afterend',\"<p lang='ar'>Arabic text here</p><p lang='fr'>French text here</p><p><a href='https://iana.org'>Learn more</a></p>\");B.insertAdjacentHTML('afterbegin','<h1>Example Domain</h1>');</script></body></html>";
+        p.parse_at_width(src,b"https://example.com/",&[],1215);
+        let ran=p.run_js(src,b"https://example.com/",2048,|_|None).is_ok();
+        ran&&p.count>=5&&p.blocks[0].kind==1&&trim(&p.blocks[0].buf[..p.blocks[0].len])==b"Example Domain"
+            &&p.blocks[..p.count].iter().any(|b|trim(&b.buf[..b.len])==b"This domain is for use in documentation examples.")
+            &&p.blocks[..p.count].iter().any(|b|trim(&b.buf[..b.len])==b"French text here")
+            &&p.blocks[..p.count].iter().any(|b|trim(&b.buf[..b.len])==b"Learn more")
+    };
+    let pixel5_ok=p5_hn&&p5_gov&&p5_wiki&&p5_bing&&p5_example;
+    crate::serial::line(if pixel5_ok{"H5K: BROWSER_PIXEL5_OK"}else{"H5K: BROWSER_PIXEL5_FAILED"});
+    if !pixel5_ok{crate::serial::metric("H5K: BROWSER_PIXEL5_DETAIL=",(p5_hn as u64)|((p5_gov as u64)<<1)|((p5_wiki as u64)<<2)|((p5_bing as u64)<<3)|((p5_example as u64)<<4)|(p5_bing_dbg<<8));}
     let pixel3_ok=p3_center&&p3_body&&p3_hn&&p3_float&&p3_search&&p3_sprite&&p3_head;
     crate::serial::line(if pixel3_ok{"H5K: BROWSER_PIXEL3_OK"}else{"H5K: BROWSER_PIXEL3_FAILED"});
     if !pixel3_ok{crate::serial::metric("H5K: BROWSER_PIXEL3_DETAIL=",(p3_center as u64)|((p3_body as u64)<<1)|((p3_hn as u64)<<2)|((p3_float as u64)<<3)|((p3_search as u64)<<4)|((p3_sprite as u64)<<5)|((p3_head as u64)<<6)|((p3_body_dbg.0 as u64)<<16)|((p3_body_dbg.1 as u64)<<24)|((p3_body_dbg.2 as u64)<<32));}
     let pixel2_ok=pixel_inline_ok&&pixel_search_ok;
     crate::serial::line(if pixel2_ok{"H5K: BROWSER_PIXEL_INLINE_OK"}else{"H5K: BROWSER_PIXEL_INLINE_FAILED"});
     if !pixel2_ok{crate::serial::metric("H5K: BROWSER_PIXEL_INLINE_DETAIL=",(pixel_inline_ok as u64)|((pixel_search_ok as u64)<<1));}
-    crate::serial::metric("H5K: BROWSER_SELFTEST_DETAIL=",(nested_ok as u64)|((picture_ok as u64)<<1)|((pseudo_ok as u64)<<2)|((var_ok as u64)<<3)|((nav_ok as u64)<<4)|((typography_ok as u64)<<5)|((modern_grid_ok as u64)<<6)|((percentage_max_ok as u64)<<7)|((long_ok as u64)<<8)|((margin_ok as u64)<<9)|((expanded as u64)<<10)|((hi5script_ok as u64)<<11)|((images_ok as u64)<<12)|((lexical_ok as u64)<<13)|((modern_ok as u64)<<14)|((cascade_ok as u64)<<15)|((inline_ok as u64)<<16)|((flex_ok as u64)<<17)|((mixed_grid_ok as u64)<<18)|((media_ok as u64)<<19)|((tracks_ok as u64)<<20)|((ok as u64)<<21)|((css_ok as u64)<<22)|((form_ok as u64)<<23)|((result_ok as u64)<<24)|((interstitial_ok as u64)<<25)|((empty_ok as u64)<<26)|((layout_ok as u64)<<27)|((script_ok as u64)<<28)|((responsive_ok as u64)<<29)|((wide_ok as u64)<<30)|((box_ok as u64)<<31)|((child_ok as u64)<<32)|((grid_ok as u64)<<33)|((entity_ok as u64)<<34)|((rgb_ok as u64)<<35)|((coreweb::self_test() as u64)<<36)|((webp_ok as u64)<<37)|((webfont_ok as u64)<<38)|((pixel_targets_ok as u64)<<39)|((pixel_ok as u64)<<40)|((s7_ok as u64)<<41)|((s8_ok as u64)<<42)|((s9_ok as u64)<<43)|((s10_ok as u64)<<44)|((pixel2_ok as u64)<<45)|((pixel3_ok as u64)<<46)|((pixel4_ok as u64)<<47));
-    bbc_ok&&nested_ok&&picture_ok&&pseudo_ok&&var_ok&&nav_ok&&typography_ok&&modern_grid_ok&&percentage_max_ok&&long_ok&&margin_ok&&expanded&&hi5script_ok&&images_ok&&lexical_ok&&modern_ok&&cascade_ok&&inline_ok&&flex_ok&&mixed_grid_ok&&media_ok&&tracks_ok&&ok&&css_ok&&form_ok&&result_ok&&interstitial_ok&&empty_ok&&layout_ok&&script_ok&&responsive_ok&&wide_ok&&box_ok&&child_ok&&grid_ok&&entity_ok&&rgb_ok&&coreweb::self_test()&&pixel_ok&&webp_ok&&webfont_ok&&pixel_targets_ok&&s7_ok&&s8_ok&&s9_ok&&s10_ok&&pixel2_ok&&pixel3_ok&&pixel4_ok&&Bitmap::parse(b"BM").is_none()
+    crate::serial::metric("H5K: BROWSER_SELFTEST_DETAIL=",(nested_ok as u64)|((picture_ok as u64)<<1)|((pseudo_ok as u64)<<2)|((var_ok as u64)<<3)|((nav_ok as u64)<<4)|((typography_ok as u64)<<5)|((modern_grid_ok as u64)<<6)|((percentage_max_ok as u64)<<7)|((long_ok as u64)<<8)|((margin_ok as u64)<<9)|((expanded as u64)<<10)|((hi5script_ok as u64)<<11)|((images_ok as u64)<<12)|((lexical_ok as u64)<<13)|((modern_ok as u64)<<14)|((cascade_ok as u64)<<15)|((inline_ok as u64)<<16)|((flex_ok as u64)<<17)|((mixed_grid_ok as u64)<<18)|((media_ok as u64)<<19)|((tracks_ok as u64)<<20)|((ok as u64)<<21)|((css_ok as u64)<<22)|((form_ok as u64)<<23)|((result_ok as u64)<<24)|((interstitial_ok as u64)<<25)|((empty_ok as u64)<<26)|((layout_ok as u64)<<27)|((script_ok as u64)<<28)|((responsive_ok as u64)<<29)|((wide_ok as u64)<<30)|((box_ok as u64)<<31)|((child_ok as u64)<<32)|((grid_ok as u64)<<33)|((entity_ok as u64)<<34)|((rgb_ok as u64)<<35)|((coreweb::self_test() as u64)<<36)|((webp_ok as u64)<<37)|((webfont_ok as u64)<<38)|((pixel_targets_ok as u64)<<39)|((pixel_ok as u64)<<40)|((s7_ok as u64)<<41)|((s8_ok as u64)<<42)|((s9_ok as u64)<<43)|((s10_ok as u64)<<44)|((pixel2_ok as u64)<<45)|((pixel3_ok as u64)<<46)|((pixel4_ok as u64)<<47)|((pixel5_ok as u64)<<48));
+    bbc_ok&&nested_ok&&picture_ok&&pseudo_ok&&var_ok&&nav_ok&&typography_ok&&modern_grid_ok&&percentage_max_ok&&long_ok&&margin_ok&&expanded&&hi5script_ok&&images_ok&&lexical_ok&&modern_ok&&cascade_ok&&inline_ok&&flex_ok&&mixed_grid_ok&&media_ok&&tracks_ok&&ok&&css_ok&&form_ok&&result_ok&&interstitial_ok&&empty_ok&&layout_ok&&script_ok&&responsive_ok&&wide_ok&&box_ok&&child_ok&&grid_ok&&entity_ok&&rgb_ok&&coreweb::self_test()&&pixel_ok&&webp_ok&&webfont_ok&&pixel_targets_ok&&s7_ok&&s8_ok&&s9_ok&&s10_ok&&pixel2_ok&&pixel3_ok&&pixel4_ok&&pixel5_ok&&Bitmap::parse(b"BM").is_none()
 }

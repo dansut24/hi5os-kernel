@@ -844,3 +844,61 @@ https://github.com/dansut24/hi5os-kernel/actions/runs/52544589936
   if the max-width:750px mobile width:100% rule applied) although
   the fixture with the same media query at 1219px passes; cause not
   yet isolated. Nothing pushed.
+
+## Pixel5 real-page isolation (2026-12-29, local, not pushed)
+- HN 85% cap root cause (not the mobile media query): news.css
+  `#hnmain{min-width:796px}` in a separate rule erased width=85%
+  because min-width reused the WIDTH declared bit and merge_style
+  copied zero width_px/width_pct from the min-width-only block.
+  min-width now has its own declared bit (reused unused FONT bit);
+  max-height no longer zeroes a height from another rule.
+  Screenshot: beige/orange bands centred at 85%, login inside the
+  band, ranks offset, stray orange square gone. Remaining: "Hacker
+  Newsnew" jammed (hnname margin), vote arrows missing, subtext
+  not indented under titles, Y logo tiny.
+- GOV.UK hero notch: anc_w was bounded by any coloured ancestor's
+  declared width, including the 66% search column that merely
+  inherits masthead blue. Only an element declaring the background
+  itself bounds the band now (bgcolor sets BG declared).
+  Screenshot: blue full-bleed around Search/input row, magnifier
+  visible. Remaining: submit not solid 50x50 attached button,
+  label/input gap, tiny header search icon.
+- Ancestor gradient: band colour uses the lighter stop when it is
+  >24 luminance lighter; fading to white keeps prior anc instead
+  of flooding dark grey (Wikipedia/Bing nav).
+- Static state pseudo-classes :checked/:disabled/:enabled/
+  :required/:optional/:read-only/:read-write/:placeholder-shown
+  match from attributes. Wikipedia screenshot: logo/search/tabs
+  present, gradient flood reduced; sidebar still absent on the
+  real page and Welcome box still fragmented (fixture passes).
+- Bing: packed control rows break when containing widths differ
+  >64px (stray "+" tile no longer inflates the 596px search row);
+  cross-item link packing and short-link flex rows (unset gap)
+  get nav gaps; icon-only indent-hidden submit draws a magnifier
+  fallback. Screenshot: search centred ~596px, photo present.
+  Remaining: scopes still tight on real page, dark nav band,
+  blue square button without visible icon, no right nav/sign-in,
+  no footer/image credit in scroll captures.
+- example.com JS: insertAdjacentHTML with block-level fragments
+  creates separate added nodes (tag/position synced; headings get
+  heading kind/size; pre fragments insert at front; inline-only
+  fragments still merge into target text). Screenshot: English
+  paragraph intact, French/Russian/Spanish separate, Learn more
+  visible. Remaining: H1 still missing on real page, fragment
+  paragraphs full-width, Arabic tofu, Learn more not a live link.
+- Dark-band flood threshold raised 40%->55% of row width: two
+  equal grid cards (network browse layout.html) flooded the row
+  with one card colour.
+- Fixture BROWSER_PIXEL5 (detail bit 48): HN min-width/85%,
+  GOV.UK anc band, Wikipedia checked sidebar + gradient, Bing
+  scope gap/search/footer, example fragment paragraphs + H1.
+- Qualification: host 46/46, Hi5FS PASS, UEFI build exit 0
+  BASE.EFI 22355456, smoke 512+256 PASS, BROWSER_PIXEL5_OK,
+  BROWSER_PIXEL4_OK, BBC_LAYOUT_OK 0x01ffffffffffffff,
+  SELFTEST_DETAIL 0x0001ffffffffffff (49 bits), network length
+  PASS, network browse PASS (12 PASS lines, incl. layout grid
+  cards after flood fix). Screenshot gate prefix
+  2026-12-29-after-pixel5 (HN/Bing/Wikipedia/GOV.UK/example,
+  shot-build only; sandbox CA rotated at restart, prepare_tls.py
+  rerun in shot-build + relink; local QEMU romfile wrapper).
+  Nothing pushed, no CI run.
