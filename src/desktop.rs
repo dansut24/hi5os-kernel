@@ -2843,6 +2843,7 @@ v.addEventListener('error',function(){{
         serial::metric("H5K: BROWSER_DIAG_FIRST_IMAGE=",diag_first_image as u64);
         for i in 0..8{serial::metric(match i{0=>"H5K: BROWSER_DIAG_BLOCK0=",1=>"H5K: BROWSER_DIAG_BLOCK1=",2=>"H5K: BROWSER_DIAG_BLOCK2=",3=>"H5K: BROWSER_DIAG_BLOCK3=",4=>"H5K: BROWSER_DIAG_BLOCK4=",5=>"H5K: BROWSER_DIAG_BLOCK5=",6=>"H5K: BROWSER_DIAG_BLOCK6=",_=>"H5K: BROWSER_DIAG_BLOCK7="},self.page.diag_block(i));}
         serial::metric("H5K: BROWSER_DIAG_RULE_CAP_DROPPED=",self.page.diag_rule_cap_dropped as u64);
+        if self.browser_diagnostics{self.page.geometry_dump(self.win.w.saturating_sub(49));}
         self.draw();
         if cancelled{return;}
         serial::line("H5K: BROWSER_NATIVE_PAINT_CSS");serial::metric("H5K: BROWSER_NATIVE_CSS_TICKS=",crate::platform::ticks().saturating_sub(start));

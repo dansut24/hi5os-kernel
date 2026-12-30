@@ -902,3 +902,17 @@ https://github.com/dansut24/hi5os-kernel/actions/runs/52544589936
   shot-build only; sandbox CA rotated at restart, prepare_tls.py
   rerun in shot-build + relink; local QEMU romfile wrapper).
   Nothing pushed, no CI run.
+
+## Pixel6 geometry instrumentation (2026-12-30)
+- Geometry dump: Page::geometry_dump emits bounded GEOM_CELL/GEOM_HASH/
+  GEOM_ROWS serial markers (row/kind/x/y/w/h + text hash) when browser
+  diagnostics enabled, for reference-geometry diffing (100% step 2).
+- Packed-row nav gap no longer detaches form controls (input/button
+  stay attached, GOV.UK search submit).
+- Inline ancestor margin propagates to inline children (HN .hnname
+  margin-right reaches the link block).
+- Fixture BROWSER_PIXEL6 (detail bit 49). Screenshot gate attempted:
+  sandbox egress CA rotated at restart and guest TLS verification
+  fails (TLS_ERROR 62) even after prepare_tls rerun in shot-build, so
+  pixel6 corpus captures are TLS error pages, not rendering evidence;
+  pixel5 set remains latest valid corpus. BBC via Daniel UTM.

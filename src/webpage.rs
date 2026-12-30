@@ -1122,7 +1122,7 @@ impl Page{
             if depth>=coreweb::DEPTH&&!void{self.push(&mut b);overflow=1;continue;}
             // Keep each source element with explicit parent/child/sibling relationships.
             let node=dom.append(parents[depth-1],start,p-start,false).unwrap_or(parents[depth-1]);
-            let mut next=computed[depth-1];next.len=0;next.id_len=0;next.image=0;next.node=node as u16;next.padding=0;next.margin=0;next.pad_v=0;next.mar_v=0;next.align_items=0;next.display=None;next.align_set=false;next.declared=0;next.flex_column=false;next.inline_display=false;next.layout=0;next.columns=0;next.tracks=[0;4];next.gap=0;next.width_px=0;next.width_pct=0;next.max_px=0;next.max_pct=0;next.auto_margin=false;next.min_h=0;next.abs_pos=false;next.rel_pos=false;next.pos_x=0;next.pos_y=0;next.pos_flags=0;next.z=0;next.min_px=0;next.clip_hidden=false;next.indent_hidden=false;next.opacity_zero=false;next.border_w=0;next.border_color=None;next.radius=0;next.shadow=false;next.justify=0;next.anc_bg={let par=&computed[depth-1];let lum=|c:Color|(299*c[0]as i32+587*c[1]as i32+114*c[2]as i32)/1000;
+            let mut next=computed[depth-1];next.len=0;next.id_len=0;next.image=0;next.node=node as u16;next.padding=0;next.margin=if inline_tag(tag){computed[depth-1].margin}else{0};next.pad_v=0;next.mar_v=0;next.align_items=0;next.display=None;next.align_set=false;next.declared=0;next.flex_column=false;next.inline_display=false;next.layout=0;next.columns=0;next.tracks=[0;4];next.gap=0;next.width_px=0;next.width_pct=0;next.max_px=0;next.max_pct=0;next.auto_margin=false;next.min_h=0;next.abs_pos=false;next.rel_pos=false;next.pos_x=0;next.pos_y=0;next.pos_flags=0;next.z=0;next.min_px=0;next.clip_hidden=false;next.indent_hidden=false;next.opacity_zero=false;next.border_w=0;next.border_color=None;next.radius=0;next.shadow=false;next.justify=0;next.anc_bg={let par=&computed[depth-1];let lum=|c:Color|(299*c[0]as i32+587*c[1]as i32+114*c[2]as i32)/1000;
                 // A gradient fading to a much lighter stop (Wikipedia
                 // body, Bing top cover) must not flood rows with its
                 // dark first stop; the band colour is the light end.
@@ -3447,7 +3447,7 @@ document.createRange=()=>({setStart(){},setEnd(){},selectNodeContents(){},collap
                 // Link items in a nav list get a real gap even when
                 // they share a flow (Bing scopes jammed together:
                 // li margins live on the li, not the link block).
-                let nav_gap=count>0&&!hug&&item_key!=0&&seen_items[count-1]!=item_key
+                let nav_gap=count>0&&!hug&&!matches!(v.kind,3|4)&&!matches!(self.blocks[row.cells[count-1].index].kind,3|4)&&item_key!=0&&seen_items[count-1]!=item_key
                     &&(!(same_group&&same_flow)||(v.link!=0&&self.blocks[row.cells[count-1].index].link!=0));
                 let gap=if nav_gap{14}else if count>0&&v.space_before&&!hug{(Self::font_size(v)/4).max(3)as usize}else{0};
                 // Absolutely-positioned icon inside a button (GOV.UK
@@ -3534,6 +3534,20 @@ document.createRange=()=>({setStart(){},setEnd(){},selectNodeContents(){},collap
         (n,first)
     }
     pub fn has_video_blocks(&self)->bool{self.blocks[..self.count].iter().any(|b|b.video)}
+    // Geometry instrumentation (100% step 2): serial dump of laid-out
+    // rows/cells for reference-geometry diffing. Bounded to first 64
+    // rows; text identified by FNV hash + len, never raw content.
+    pub fn geometry_dump(&self,width:usize){
+        let width=width.saturating_sub(2*self.inset_x as usize).max(40);
+        let(mut i,mut off,mut y,mut row)=(0,0,0usize,0usize);
+        while row<64{let Some(r)=self.next_row(width,&mut i,&mut off)else{break;};
+            for cell in &r.cells[..r.len]{let b=&self.blocks[cell.index];
+                let mut h=0xcbf29ce484222325u64;for &c in &b.buf[..b.len]{h^=c as u64;h=h.wrapping_mul(0x100000001b3);}
+                crate::serial::metric("H5K: GEOM_CELL=",((row as u64)<<56)|((b.kind as u64)<<48)|((cell.x.min(4095) as u64)<<36)|((y.min(8191) as u64)<<23)|((cell.w.min(2047) as u64)<<12)|(r.h.min(4095) as u64));
+                crate::serial::metric("H5K: GEOM_HASH=",h^(b.len as u64));
+            }y+=r.h;row+=1;}
+        crate::serial::metric("H5K: GEOM_ROWS=",row as u64);
+    }
     fn box_hash(&self)->u64{
         let mut h=0xcbf29ce484222325u64;
         let mut mix=|v:u64|{h^=v;h=h.wrapping_mul(0x100000001b3);};
@@ -5912,7 +5926,7 @@ p.parse_at_width(b"<style>.wrap{max-width:960px;margin-right:auto;margin-left:au
         .is_some_and(|b|b.cont_w>=1000&&b.cont_w<=1070&&b.off_x>=70&&b.off_x<=110&&b.anc_w>=1000&&b.anc_w<=1070)
         &&p.blocks[..p.count].iter().find(|b|trim(&b.buf[..b.len])==b"1.")
             .is_some_and(|b|b.off_x>=70&&b.off_x<=110);
-    p.parse_at_width(b"<style>.mast{background:#1d70b8}.wrap{max-width:960px;margin:0 auto}.search{width:66.6666%;float:left}.go{width:50px;height:50px;text-indent:-5000px;background:#1d70b8}</style><div class='mast'><div class='wrap'><h1>The best place</h1><div class='search'><label>Search</label><form style='display:flex' action='/search'><input name='q'><button class='go' type='submit'>Search</button></form></div></div></div>",b"https://www.gov.uk/",&[],1215);
+    p.parse_at_width(b"<style>.mast{background:#1d70b8}.wrap{max-width:960px;margin:0 auto}.search{width:66.6666%;float:left}.go{width:50px;height:50px;text-indent:-5000px;background:#1d70b8}</style><div class='mast'><div class='wrap'><h1>The best place</h1><div class='search'><label>Search</label><form style='display:flex' action='/search'><input name='q' placeholder='Search'><button class='go' type='submit'>Search</button></form></div></div></div>",b"https://www.gov.uk/",&[],1215);
     let p5_gov=p.blocks[..p.count].iter().find(|b|b.kind==3).is_some_and(|b|b.anc_bg==Some([0x1d,0x70,0xb8])&&b.anc_w==0)
         &&p.blocks[..p.count].iter().find(|b|b.kind==4).is_some_and(|b|b.anc_w==0&&Page::intrinsic_width(b,1215)==50);
     p.parse_at_width(b"<style>.side{display:none}#tog:checked~.wrap .side{display:block}.body{background:linear-gradient(#d8d8d8,#ffffff)}</style><input type='checkbox' id='tog' checked><div class='wrap'><nav class='side'><a href='/'>Main Page</a> <a href='/c'>Contents</a></nav><div class='body'><p>Welcome to Wikipedia</p></div></div>",b"https://en.wikipedia.org/",&[],1215);
@@ -5948,12 +5962,22 @@ p.parse_at_width(b"<style>.wrap{max-width:960px;margin-right:auto;margin-left:au
     let pixel5_ok=p5_hn&&p5_gov&&p5_wiki&&p5_bing&&p5_example;
     crate::serial::line(if pixel5_ok{"H5K: BROWSER_PIXEL5_OK"}else{"H5K: BROWSER_PIXEL5_FAILED"});
     if !pixel5_ok{crate::serial::metric("H5K: BROWSER_PIXEL5_DETAIL=",(p5_hn as u64)|((p5_gov as u64)<<1)|((p5_wiki as u64)<<2)|((p5_bing as u64)<<3)|((p5_example as u64)<<4)|(p5_bing_dbg<<8));}
+    // Pixel6: geometry instrumentation + attached search submit
+    // (nav_gap must not detach input/button), HN name gap.
+    p.parse_at_width(b"<style>.go{width:50px;height:50px;text-indent:-5000px}</style><form style='display:flex' action='/search'><input name='q'><button class='go' type='submit'>Search</button></form>",b"https://www.gov.uk/",&[],900);
+    let p6_gov=p.blocks[..p.count].iter().find(|b|b.kind==3).is_some_and(|i|p.blocks[..p.count].iter().find(|b|b.kind==4).is_some_and(|b|b.cont_w==i.cont_w&&b.off_x==i.off_x&&Page::intrinsic_width(b,900)==50));
+    p.parse_at_width(b"<style>.hnname{margin-right:5px}</style><div><span><b class='hnname'><a href='/'>Hacker News</a></b> <a href='/new'>new</a> | <a href='/past'>past</a></span></div>",b"https://news.ycombinator.com/",&[],900);
+    let p6_hn=p.blocks[..p.count].iter().find(|b|trim(&b.buf[..b.len])==b"Hacker News").is_some_and(|b|b.margin>=5)
+        &&p.blocks[..p.count].iter().any(|b|trim(&b.buf[..b.len])==b"new");
+    let pixel6_ok=p6_gov&&p6_hn;
+    crate::serial::line(if pixel6_ok{"H5K: BROWSER_PIXEL6_OK"}else{"H5K: BROWSER_PIXEL6_FAILED"});
+    if !pixel6_ok{crate::serial::metric("H5K: BROWSER_PIXEL6_DETAIL=",(p6_gov as u64)|((p6_hn as u64)<<1)|((p.count as u64)<<8)|((p.blocks[..p.count].iter().find(|b|trim(&b.buf[..b.len])==b"Hacker News").map_or(0,|b|b.margin) as u64)<<16)|((p.blocks[..p.count].iter().find(|b|trim(&b.buf[..b.len])==b"new").map_or(0,|b|b.space_before as u8) as u64)<<24));}
     let pixel3_ok=p3_center&&p3_body&&p3_hn&&p3_float&&p3_search&&p3_sprite&&p3_head;
     crate::serial::line(if pixel3_ok{"H5K: BROWSER_PIXEL3_OK"}else{"H5K: BROWSER_PIXEL3_FAILED"});
     if !pixel3_ok{crate::serial::metric("H5K: BROWSER_PIXEL3_DETAIL=",(p3_center as u64)|((p3_body as u64)<<1)|((p3_hn as u64)<<2)|((p3_float as u64)<<3)|((p3_search as u64)<<4)|((p3_sprite as u64)<<5)|((p3_head as u64)<<6)|((p3_body_dbg.0 as u64)<<16)|((p3_body_dbg.1 as u64)<<24)|((p3_body_dbg.2 as u64)<<32));}
     let pixel2_ok=pixel_inline_ok&&pixel_search_ok;
     crate::serial::line(if pixel2_ok{"H5K: BROWSER_PIXEL_INLINE_OK"}else{"H5K: BROWSER_PIXEL_INLINE_FAILED"});
     if !pixel2_ok{crate::serial::metric("H5K: BROWSER_PIXEL_INLINE_DETAIL=",(pixel_inline_ok as u64)|((pixel_search_ok as u64)<<1));}
-    crate::serial::metric("H5K: BROWSER_SELFTEST_DETAIL=",(nested_ok as u64)|((picture_ok as u64)<<1)|((pseudo_ok as u64)<<2)|((var_ok as u64)<<3)|((nav_ok as u64)<<4)|((typography_ok as u64)<<5)|((modern_grid_ok as u64)<<6)|((percentage_max_ok as u64)<<7)|((long_ok as u64)<<8)|((margin_ok as u64)<<9)|((expanded as u64)<<10)|((hi5script_ok as u64)<<11)|((images_ok as u64)<<12)|((lexical_ok as u64)<<13)|((modern_ok as u64)<<14)|((cascade_ok as u64)<<15)|((inline_ok as u64)<<16)|((flex_ok as u64)<<17)|((mixed_grid_ok as u64)<<18)|((media_ok as u64)<<19)|((tracks_ok as u64)<<20)|((ok as u64)<<21)|((css_ok as u64)<<22)|((form_ok as u64)<<23)|((result_ok as u64)<<24)|((interstitial_ok as u64)<<25)|((empty_ok as u64)<<26)|((layout_ok as u64)<<27)|((script_ok as u64)<<28)|((responsive_ok as u64)<<29)|((wide_ok as u64)<<30)|((box_ok as u64)<<31)|((child_ok as u64)<<32)|((grid_ok as u64)<<33)|((entity_ok as u64)<<34)|((rgb_ok as u64)<<35)|((coreweb::self_test() as u64)<<36)|((webp_ok as u64)<<37)|((webfont_ok as u64)<<38)|((pixel_targets_ok as u64)<<39)|((pixel_ok as u64)<<40)|((s7_ok as u64)<<41)|((s8_ok as u64)<<42)|((s9_ok as u64)<<43)|((s10_ok as u64)<<44)|((pixel2_ok as u64)<<45)|((pixel3_ok as u64)<<46)|((pixel4_ok as u64)<<47)|((pixel5_ok as u64)<<48));
-    bbc_ok&&nested_ok&&picture_ok&&pseudo_ok&&var_ok&&nav_ok&&typography_ok&&modern_grid_ok&&percentage_max_ok&&long_ok&&margin_ok&&expanded&&hi5script_ok&&images_ok&&lexical_ok&&modern_ok&&cascade_ok&&inline_ok&&flex_ok&&mixed_grid_ok&&media_ok&&tracks_ok&&ok&&css_ok&&form_ok&&result_ok&&interstitial_ok&&empty_ok&&layout_ok&&script_ok&&responsive_ok&&wide_ok&&box_ok&&child_ok&&grid_ok&&entity_ok&&rgb_ok&&coreweb::self_test()&&pixel_ok&&webp_ok&&webfont_ok&&pixel_targets_ok&&s7_ok&&s8_ok&&s9_ok&&s10_ok&&pixel2_ok&&pixel3_ok&&pixel4_ok&&pixel5_ok&&Bitmap::parse(b"BM").is_none()
+    crate::serial::metric("H5K: BROWSER_SELFTEST_DETAIL=",(nested_ok as u64)|((picture_ok as u64)<<1)|((pseudo_ok as u64)<<2)|((var_ok as u64)<<3)|((nav_ok as u64)<<4)|((typography_ok as u64)<<5)|((modern_grid_ok as u64)<<6)|((percentage_max_ok as u64)<<7)|((long_ok as u64)<<8)|((margin_ok as u64)<<9)|((expanded as u64)<<10)|((hi5script_ok as u64)<<11)|((images_ok as u64)<<12)|((lexical_ok as u64)<<13)|((modern_ok as u64)<<14)|((cascade_ok as u64)<<15)|((inline_ok as u64)<<16)|((flex_ok as u64)<<17)|((mixed_grid_ok as u64)<<18)|((media_ok as u64)<<19)|((tracks_ok as u64)<<20)|((ok as u64)<<21)|((css_ok as u64)<<22)|((form_ok as u64)<<23)|((result_ok as u64)<<24)|((interstitial_ok as u64)<<25)|((empty_ok as u64)<<26)|((layout_ok as u64)<<27)|((script_ok as u64)<<28)|((responsive_ok as u64)<<29)|((wide_ok as u64)<<30)|((box_ok as u64)<<31)|((child_ok as u64)<<32)|((grid_ok as u64)<<33)|((entity_ok as u64)<<34)|((rgb_ok as u64)<<35)|((coreweb::self_test() as u64)<<36)|((webp_ok as u64)<<37)|((webfont_ok as u64)<<38)|((pixel_targets_ok as u64)<<39)|((pixel_ok as u64)<<40)|((s7_ok as u64)<<41)|((s8_ok as u64)<<42)|((s9_ok as u64)<<43)|((s10_ok as u64)<<44)|((pixel2_ok as u64)<<45)|((pixel3_ok as u64)<<46)|((pixel4_ok as u64)<<47)|((pixel5_ok as u64)<<48)|((pixel6_ok as u64)<<49));
+    bbc_ok&&nested_ok&&picture_ok&&pseudo_ok&&var_ok&&nav_ok&&typography_ok&&modern_grid_ok&&percentage_max_ok&&long_ok&&margin_ok&&expanded&&hi5script_ok&&images_ok&&lexical_ok&&modern_ok&&cascade_ok&&inline_ok&&flex_ok&&mixed_grid_ok&&media_ok&&tracks_ok&&ok&&css_ok&&form_ok&&result_ok&&interstitial_ok&&empty_ok&&layout_ok&&script_ok&&responsive_ok&&wide_ok&&box_ok&&child_ok&&grid_ok&&entity_ok&&rgb_ok&&coreweb::self_test()&&pixel_ok&&webp_ok&&webfont_ok&&pixel_targets_ok&&s7_ok&&s8_ok&&s9_ok&&s10_ok&&pixel2_ok&&pixel3_ok&&pixel4_ok&&pixel5_ok&&pixel6_ok&&Bitmap::parse(b"BM").is_none()
 }
