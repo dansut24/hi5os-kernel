@@ -2843,6 +2843,12 @@ v.addEventListener('error',function(){{
         serial::metric("H5K: BROWSER_DIAG_FIRST_IMAGE=",diag_first_image as u64);
         for i in 0..8{serial::metric(match i{0=>"H5K: BROWSER_DIAG_BLOCK0=",1=>"H5K: BROWSER_DIAG_BLOCK1=",2=>"H5K: BROWSER_DIAG_BLOCK2=",3=>"H5K: BROWSER_DIAG_BLOCK3=",4=>"H5K: BROWSER_DIAG_BLOCK4=",5=>"H5K: BROWSER_DIAG_BLOCK5=",6=>"H5K: BROWSER_DIAG_BLOCK6=",_=>"H5K: BROWSER_DIAG_BLOCK7="},self.page.diag_block(i));}
         serial::metric("H5K: BROWSER_DIAG_RULE_CAP_DROPPED=",self.page.diag_rule_cap_dropped as u64);
+        let (diag_basis,diag_spans,diag_multi,diag_max_cells,diag_tall)=self.page.diag_layout_stats(self.win.w.saturating_sub(49));
+        serial::metric("H5K: BROWSER_DIAG_BASIS_BLOCKS=",diag_basis as u64);
+        serial::metric("H5K: BROWSER_DIAG_SPAN_BLOCKS=",diag_spans as u64);
+        serial::metric("H5K: BROWSER_DIAG_MULTI_ROWS=",diag_multi as u64);
+        serial::metric("H5K: BROWSER_DIAG_MAX_CELLS=",diag_max_cells as u64);
+        serial::metric("H5K: BROWSER_DIAG_TALL_REJECTS=",diag_tall);
         if self.browser_diagnostics{self.page.geometry_dump(self.win.w.saturating_sub(49));}
         self.draw();
         if cancelled{return;}

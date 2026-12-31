@@ -1086,3 +1086,43 @@ Selectors vendoring stage 1: selectors 0.44 + servo_arc 0.7 +
 precomputed-hash 0.1.1 vendored MPL/MIT no_std forks in vendor/
 (292 changed lines, hashbrown/derive_more need no forks), anchor
 self-test in web_components, unwired pending DOM glue/shadow mode.
+
+## PIXEL13 media/basis/tall-grid (2026-12-31, local only, not pushed)
+AJ/CBC cards still stacked after PIXEL12; diagnosed on real markup
+(AJ/CBC are BBC proxies, BBC sandbox-blocked). Root causes, all
+general engine:
+(1) Unknown/vendor media features were ignored when a width
+feature decided, so AJ's IE fallback
+`@media (-ms-high-contrast:none) and (min-width:992px)
+{.container--grid .container__inner{display:block}}` applied on
+desktop and collapsed the card grid. Unknown features now fail
+the clause (spec "not all"); known features (hover, pointer,
+prefers-*, orientation, height, resolution, color) evaluate for
+the desktop viewport. The b2 self-test expectation that encoded
+ignore-unknown for prefers-reduced-motion:reduce was corrected.
+(2) flex-basis/flex-grow/grid-column were read from whichever
+descendant block came first; real CBC cards are flex themselves
+with nested flex wrappers, so the headline's basis_group pointed
+at an inner container and flex:270px never reached the row
+former. LayoutGroup now carries per-level item basis/grow/
+colspan; a new layout item resets them (not inherited
+properties), outer levels retain theirs.
+(3) flex-flow only parsed row/column: wrap-only (CBC
+.contentListCards{flex-flow:wrap}) and row-reverse wrap were
+dropped. flex-direction/flex-wrap and flex-grow/flex-basis
+split across separate rules overwrote each other in merge;
+tri-state declared flags fix both.
+(4) New DIAG markers (BASIS/SPAN/MULTI/MAX_CELLS/TALL_REJECTS)
+proved the 720px card-height cap was the AJ grid blocker
+(130 tall rejections, 2 multi-cell rows in 156). Grid rows cap
+at 1600 now (flex card rows keep 720); scroll is row-index
+based, so a >viewport row's middle is skipped — pixel
+scrolling remains stage-1 work.
+(5) Image-cell anc_bg (AJ #e0e0e0 placeholder, CBC video black)
+painted the full cell/row width; it now paints only the drawn
+image span.
+Fixture BROWSER_PIXEL13 mirrors CBC nested-flex cards in a
+flex-flow:wrap list and the AJ IE media fallback over a 12-col
+grid. Local qualification and AJ/CBC/GOV.UK captures:
+2026-12-31-after-pixel13-*.png. Not CI-qualified; BBC retest on
+Build 382 still outstanding, push decision pending.
